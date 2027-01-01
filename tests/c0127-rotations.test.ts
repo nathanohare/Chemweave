@@ -14,21 +14,27 @@ const ALL = { value: '+12.5', temperature: '20', c: '1.0', solvent: 'CHCl3' };
 
 describe('an optical rotation in Import SI', () => {
   it('is not read from the number before a power of ten or an arrow, or with a comma that can be the thousands’', () => {
-    for (const v of ['−1.2 × 10^{2}', '−1.2 × 102', '−1.2·10^{2}', '+112 → +52.7', '−1,250']) {
+    for (const v of ['−1.2 × 10^{2}', '−1.2 × 102', '−1.2·10^{2}', '+112 → +52.7', '+112 to +52.7', '−1,250']) {
       const [r, left] = read(`[α]_{D}^{20} = ${v} (c 0.1, CHCl3)`);
       expect(r, v).toBeUndefined();
       expect(left, v).toContain('c 0.1, CHCl3');
     }
     expect(read('[α]_{D}^{20} +12,5 (c 1,0; CHCl3)')[0]).toEqual(ALL);
+    expect(read('[α]_{D}^{20} +0,125 (c 1,0; CHCl3)')[0]).toEqual({ ...ALL, value: '+0.125' });
   });
   it('keeps its concentration and solvent after a unit written out or an error', () => {
-    for (const u of [' deg cm^{3} g^{−1} dm^{−1}', ' deg cm3 g−1 dm−1', '° cm³ g⁻¹ dm⁻¹', ' deg·mL·g^{−1}·dm^{−1}', ' deg mL g^{−1} dm^{−1}', ' deg·mL/(g·dm)', ' deg cm^{3} dm^{−1} g^{−1}', ' × 10^{−1} deg cm^{2} g^{−1}', ' 10⁻¹ deg cm² g⁻¹', '°', ' deg']) expect(read(`[α]_{D}^{20} = +12.5${u} (c 1.0, CHCl3)`), u).toEqual([ALL, '']);
+    for (const u of [' deg cm^{3} g^{−1} dm^{−1}', ' deg cm3 g−1 dm−1', '° cm³ g⁻¹ dm⁻¹', ' deg·mL·g^{−1}·dm^{−1}', ' deg mL g^{−1} dm^{−1}', ' deg·mL/(g·dm)', ' deg cm^{3} dm^{−1} g^{−1}', ' × 10^{−1} deg cm^{2} g^{−1}', ' 10⁻¹ deg cm² g⁻¹', ' × 10^{−1} ° cm^{2} g^{−1}', '·10^{−1}·deg·cm^{2}·g^{−1}', ' × 10^{−1} deg cm^{2}/g', '°', ' deg']) expect(read(`[α]_{D}^{20} = +12.5${u} (c 1.0, CHCl3)`), u).toEqual([ALL, '']);
     const [r, left] = read('[α]_{D}^{20} = +12.5 ± 0.5 (c 1.0, CHCl3)');
     expect(r).toEqual(ALL);
+    expect(read('[α]_{D}^{20} = +12,5 ± 0,5 (c 1,0, CHCl3)')[0]).toEqual(ALL);
     expect(left).toContain('± 0.5');
     expect(read('[α]_{D}^{20} = +12.5 deg cm^{3} g^{−1} dm^{−1} (c = 1.0 g/100 cm^{3}, CHCl3)')[0]).toMatchObject({ value: '+12.5', temperature: '20', solvent: 'CHCl3' });
   });
   it('is read where its brackets stand before the value, are square, or its temperature stands apart', () => {
-    for (const t of ['[α]_{D}^{20} (c 1.0, CHCl3) = +12.5', '[α]_{D}^{20} (c 1.0, CHCl3): +12.5°', '[α]^{20}_{D} (c = 1.0, CHCl3) +12.5', '[α]_{D} (20 °C) = +12.5 (c 1.0, CHCl3)', '[α]_{D} = +12.5 at 20 °C (c 1.0, CHCl3)', '[α]_{D}^{20} = +12.5 [c 1.0, CHCl3]']) expect(read(t), t).toEqual([ALL, '']);
+    for (const t of ['[α]_{D}^{20} (c 1.0, CHCl3) = +12.5', '[α]_{D}^{20} (c 1.0, CHCl3): +12.5°', '[α]^{20}_{D} (c = 1.0, CHCl3) +12.5', '[α]D 20 (c 1.0, CHCl3) = +12.5', '[α]_{D} (20 °C) = +12.5 (c 1.0, CHCl3)', '[α]_{D} = +12.5 at 20 °C (c 1.0, CHCl3)', '[α]_{D}^{20} = +12.5 [c 1.0, CHCl3]']) expect(read(t), t).toEqual([ALL, '']);
+    expect(read('[α]_{D} (22.5 °C) +12.5 (c 1.0, CHCl3)')).toEqual([{ ...ALL, temperature: '22.5' }, '']);
+  });
+  it('is read as of old where a reference’s number stands after its brackets', () => {
+    for (const t of ['[α]_{D}^{20} +12.5 (c 1.0, CHCl3)^{14}', '[α]_{D}^{20} = +12.5 (c 1.0, CHCl3) 12', '[α]_{D}^{20} 12.5 (c 1.0, CHCl3)^{14}']) expect(read(t)[0], t).toMatchObject({ temperature: '20', c: '1.0', solvent: 'CHCl3' });
   });
 });

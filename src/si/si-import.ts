@@ -1313,11 +1313,11 @@ function solventOnly(inside: string): { solvent: string; said: string } {
 export const parseRotation = (text: string): Values => readRotation(text).value;
 
 /** The unit of a specific rotation written out, up to its brackets: "deg cm3 g−1 dm−1", "deg·mL/(g·dm)"; signs and digits may be raised. */
-const ROTATION_UNIT = /^\s?(?:°|º|deg(?:rees?)?\.?)?[\s·∙⋅•]?(?:cm(?:[\^{<>sup]{0,5})[3³](?:\}|<\/sup>)?|m[lL])(?:\s?\/\s?\(\s?(?:g[\s·∙⋅•]?dm|dm[\s·∙⋅•]?g)\s?\)|(?:[\s·∙⋅•]?(?:g|dm)(?:[\^{<>sup]{0,5})[-−–⁻][1¹](?:\}|<\/sup>)?){2})(?=\s?[([,;.]|\s?$)/;
-/** The same as IUPAC writes it, "10^{−1} deg cm^{2} g^{−1}": the number before it is the usual one. */
-const IUPAC_UNIT = /^\s?[×x·∙⋅•*]?\s?10(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?\s?deg\.?[\s·∙⋅•]?cm(?:\^\{|<sup>)?[2²](?:\}|<\/sup>)?[\s·∙⋅•]?g(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?(?=\s?[([,;.]|\s?$)/;
+const ROTATION_UNIT = /^\s?(?:°|º|deg(?:rees?)?\.?)?[\s·∙⋅•]?(?:cm(?:\^\{|<sup>)?[3³](?:\}|<\/sup>)?|m[lL])(?:\s?\/\s?\(\s?(?:g[\s·∙⋅•]?dm|dm[\s·∙⋅•]?g)\s?\)|(?:[\s·∙⋅•]?(?:g|dm)(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?){2})(?=\s?[([,;.]|\s?$)/;
+/** The same with centimeters, "10^{−1} deg cm^{2} g^{−1}" in any order and spelling: the number before it is the usual one. */
+const TENTH_UNIT = /^\s?[×x·∙⋅•*]?\s?10(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?[\s·∙⋅•]{0,2}\(?(?:(?:°|º|deg(?:rees?)?|cm(?:\^\{|<sup>)?[2²](?:\}|<\/sup>)?|g(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?|\/\s?g)[\s·∙⋅•.]{0,2}){3}\)?(?=\s?[([,;.]|\s?$)/;
 /** A rotation's brackets before its value, "[α]D20 (c 1.0, CHCl3) = +12.5", and a temperature in brackets there, "[α]D (20 °C) = −7.5". */
-const BRACKETS_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\][^[\]=:()]{0,24}?)\s?\((c\s?[=:]?\s?\d[^()]{2,80})\)\s?[=:]?\s?([+\-−–]?\s?\d{1,4}(?:\.\d{1,3})?)(?![\d.]*\d)\s?°?(?=\s?(?:$|[;,.]\s?$))/, WARM_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\][^[\]=:()\d]{0,24}?)\s?\(\s?(\d{1,3}(?:\.\d)?)\s?°\s?C\s?\)(?=\s?[=:+\-−–])/;
+const BRACKETS_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\](?![^()]{0,24}(?:[+\-−–]\s?\d|\s\d+(?:\.\d+)?\s?°?\s?\([^()]{0,84}\)(?!\s?[=:])))[^[\]=:()]{0,24}?)\s?\((c\s?[=:]?\s?\d[^()]{2,80})\)\s?[=:]?\s?([+\-−–]?\s?\d{1,4}(?:\.\d{1,3})?)(?![\d.]*\d)\s?°?(?=\s?(?:$|[;,.]\s?$))/, WARM_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\][^[\]=:()\d]{0,24}?)\s?\(\s?(\d{1,3}(?:\.\d)?)\s?°\s?C\s?\)\s?[=:]?(?=\s?[+\-−–\d])/;
 
 /** A rotation, and what stands after it that no box holds (", lit. +12.0 (c 1.0, CHCl3)"). */
 function readRotation(textIn: string): { value: Values; left: string } {
@@ -1328,7 +1328,7 @@ function readRotation(textIn: string): { value: Values; left: string } {
   const text = oneSpace(textIn).replace(/(\[\s?[αa]\s?\])([₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹D]{1,12})/, (_, head: string, digits: string) => head + digits.replace(/[₀-₉]+|[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (run) => `_${subToDigits(run).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUP_DIGITS.indexOf(c)))}`))
     .replace(/(\[\s?[αa]\s?\][^=:\s(]{0,40}?)λ\s?=?\s?(?=\d)/, '$1')
     .replace(/(\[\s?[αa]\s?\]\s?[^=:\s(,]{0,40}),?\s(\d{1,3}(?:\.\d)?)\s?°\s?C(?=\s?[=:+\-−–]|\s\d)/, '$1 $2')
-    .replace(BRACKETS_FIRST, '$1 = $3 ($2)').replace(WARM_FIRST, '$1 $2');
+    .replace(BRACKETS_FIRST, '$1 = $3 ($2)').replace(WARM_FIRST, '$1 $2 =');
   // (the temperature and line, "D20", "20D", "^{20}_{D}" or "D 20", then "=", ":", a space or the
   // sign before the value: "[α]D20 +12.3" is +12.3, not a temperature "D20 +12." and a value "3";
   // a temperature with decimals only before "=" or ":", "[α]D 22.5 = +10.2")
@@ -1336,10 +1336,10 @@ function readRotation(textIn: string): { value: Values; left: string } {
   if (!m) return none;
   // (what is read must be all of the value: a number with a unit of temperature or length, a range, or another "=" and
   // number after it is no value read, and the text is kept; a degree sign after the value is its unit)
-  const rest = text.slice(m.end).replace(IUPAC_UNIT, '');
+  const rest = text.slice(m.end).replace(TENTH_UNIT, '');
   if (/^(?:\s?°\s?[CF](?![a-z])|\s?(?:K|nm)(?![A-Za-z])|[.,]\d|\s?[-–—−]\s?\d|[^(]{0,40}[=:]\s?[+\-−–]?\d)/.test(rest)) return none;
   // (nor is the number before a power of ten, "−1.2 × 10²", before an arrow, "+112 → +52.7", or with a comma that can be the thousands', "−1,250")
-  if (/^\s?[×x·∙⋅•*]\s?10(?!\d?[.,]\d)|^\s?°?\s?(?:→|⟶|->)/.test(rest) || /,\d{3}$/.test(m.group('v')!)) return none;
+  if (/^\s?[×x·∙⋅•*]\s?10(?!\d?[.,]\d)|^\s?°?\s?(?:→|⟶|->|(?:to|and|or|\/)\s?[+\-−–]?\s?\d)/.test(rest) || /[1-9]\d{0,2},\d{3}$/.test(m.group('v')!)) return none;
   const value: Values = { value: m.group('v')!.replaceAll(' ', '').replaceAll('−', '-').replaceAll('–', '-').replace(',', '.') };
   // (with no D, a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", and so is one from 200 up to
   // 272, too hot to be the temperature; 589 is the D line, which the empty box means. What can't be told is kept as
@@ -1357,7 +1357,7 @@ function readRotation(textIn: string): { value: Values; left: string } {
   if (high.length) value.wavelength = high[0];
   if (temps.length) value.temperature = temps[0];
   // ("−12.5 ± 0.5 (c 1.0, CHCl3)": the error has no box; "+12.5 at 20 °C (c 1.0, CHCl3)")
-  const unit = rest.replace(ROTATION_UNIT, '').replace(/^\s?(?:°|º|deg\b\.?)/, ''), spread = /^\s?±\s?\d{1,3}(?:\.\d{1,3})?\s?°?(?=\s?\()/.exec(unit)?.[0] ?? '';
+  const unit = rest.replace(ROTATION_UNIT, '').replace(/^\s?(?:°|º|deg\b\.?)/, ''), spread = /^\s?(?:±|\+\/[-−–])\s?\d{1,3}(?:[.,]\d{1,3})?\s?°?(?=\s?\()/.exec(unit)?.[0] ?? '';
   const warm = temps.length ? null : /^\s?(?:,\s)?at\s(\d{1,3}(?:\.\d)?)\s?°\s?C(?=\s?\()/.exec(unit);
   if (warm) value.temperature = warm[1];
   const after = lstrip(unit.slice(spread.length || (warm?.[0].length ?? 0)).replace(/^(\s?)\[(c\s?[=:]?\s?\d[^()[\]]{2,80})\]/, '$1($2)'), ' ,');
