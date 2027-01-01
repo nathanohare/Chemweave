@@ -124,9 +124,9 @@ export const CORRECTIONS = {
   // values no compound can have together, or another isomer's: the right one where a United States
   // government source gives it, else none
   783: { mp: { text: '-259.16 °C', source: 'HSDB' }, bp: { text: '-252.762 °C', source: 'HSDB' } }, // Hydrogen: each was given as the other
-  62695: { bp: { text: '1.05 °C', source: 'NIST' }, mp: { text: '-105.54 °C', source: 'NIST' }, vp: null }, // trans-2-Butene: the cis isomer's; NIST Chemistry WebBook: Tboil 274.2 K, Ttriple 167.61 K (Guttman and Pitzer 1945)
+  62695: { bp: null, mp: null, vp: null }, // trans-2-Butene: the cis isomer's (NIST Chemistry WebBook: it boils at 274.2 K and melts at 167.6 K)
   23973: { mp: { text: '610 °F', source: 'NIOSH' } }, // Cadmium: "32.0691 °C", a decimal point out of place
-  24273: { bp: { text: '309.2 °F', source: 'CAMEO' } }, // Vanadium tetrachloride: "1518 °C"
+  24273: { mw: 192.74, bp: { text: '309.2 °F', source: 'CAMEO' } }, // Vanadium tetrachloride: "1518 °C"
   8016: { bp: { text: '316 °F at 760 mmHg (NTP, 1992)', source: 'CAMEO' } }, // 2-(Methylamino)ethanol: "1559.24 °C"
   3893: { bp: { text: '437 °F at 100 mmHg (NTP, 1992)', source: 'CAMEO' } }, // Lauric acid: "91.4 °C"
   5371562: { bp: { text: '257 °F at 0.0005 mmHg (EPA, 1998)', source: 'CAMEO' } }, // Monocrotophos: "125 °C @ 760 MM HG", the same temperature
@@ -146,6 +146,7 @@ export const CORRECTIONS = {
   51556: { bp: null }, // Fomesafen: the boiling point of Reflex, its solution in water
   31298: { bp: null }, // Tetrakis(hydroxymethyl)phosphonium chloride: its solution's; it melts at 154 °C
   6096946: { bp: null }, // Ammonium thiosulfate: its solution's; it melts at 150 °C
+  25516: { bp: null }, // Ammonium fluoride: its solution's; it melts at 238 °C
   25154: { bp: null }, // Cadmium nitrate: the tetrahydrate's; the melting point is the anhydrous salt's
   173000778: { bp: null }, // Zirconium oxychloride: where the octahydrate loses its water
   6917: { vp: null }, // N-Vinyl-2-pyrrolidone: an estimate of 1.1X10-11 mmHg, where it boils at 96 °C at 14 mmHg
