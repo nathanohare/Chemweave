@@ -1523,8 +1523,13 @@ function asUnsaturated(p: MiniGraph | null, q: MiniGraph): boolean {
   return !!p && heavy(p).length === heavy(q).length && Math.abs(flat(p) - flat(q)) <= 1;
 }
 
-/** Whether a kept group is a cyclopentadienide, one of its five ring carbons with the charge and two C=C or an aromatic ring, whatever is on the ring. */
-function ringAnion(g: MiniGraph): boolean {
+/**
+ * Whether a kept group is a cyclopentadienide joined through its ring: one of its five ring carbons
+ * with the charge and two C=C or an aromatic ring, whatever is on the ring, and the atom the bond
+ * is on (`from`) one of the five. A ring hanging off a group joined by another atom, the phosphorus
+ * of P(C)(C)C[C-]1C=CC=C1, is no ring ligand, whatever the label over it says.
+ */
+function ringAnion(g: MiniGraph, from: number): boolean {
   // (each neighbor once, however many bonds a damaged file draws between two atoms, and no carbon with more than four:
   // the search for a ring of five went round every one of them, for minutes)
   const on = g.atoms.map(() => new Set<number>()), dbl = g.atoms.map(() => new Set<number>());
@@ -1535,7 +1540,7 @@ function ringAnion(g: MiniGraph): boolean {
   const flat = (ring: number[]): boolean => ring.every((i) => g.atoms[i].charge === -1 || ring.some((n) => dbl[i].has(n)));
   const round = (at: number, path: number[]): boolean => {
     if (on[at].size > 4) return false;
-    return path.length === 5 ? on[at].has(path[0]) && flat(path) : [...on[at]].some((n) => !path.includes(n) && round(n, [...path, n]));
+    return path.length === 5 ? on[at].has(path[0]) && path.includes(from) && flat(path) : [...on[at]].some((n) => !path.includes(n) && round(n, [...path, n]));
   };
   return g.atoms.some((x, i) => x.z === 6 && x.charge === -1 && round(i, [i]));
 }
@@ -1557,7 +1562,7 @@ function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefin
   // (a ligand kept as its anion, Cp over [CH-]1C=CC=C1, is that ligand, L₂X)
   if (cls && cls.x === minus && sameHeavyAtoms(labelGraph(a.label), kept) && (!cls.hapto || asUnsaturated(labelGraph(a.label), kept))) return cls;
   // (nor need a Cp's group be bare: Cp over a methyl- or trimethylsilylcyclopentadienide)
-  if (cls?.hapto === 5 && cls.x === minus && ringAnion(kept)) return cls;
+  if (cls?.hapto === 5 && cls.x === minus && ringAnion(kept, 0)) return cls;
   // (any other anion joined by its charged atom, O2CMe, OMs, CN or NMe2, gives the one X it gives drawn out on the same bond)
   // (so does an alkyl under a ring ligand's name, Cp over a pentyl anion)
   return minus === 1 && kept.atoms[0]?.charge === -1 && (!cls?.hapto || kept.bonds.every((b) => b.order === 1) || (sameHeavyAtoms(labelGraph(a.label), kept) && !asUnsaturated(labelGraph(a.label), kept))) ? { l: 0, x: 1 } : undefined;
@@ -1707,6 +1712,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   const notes = new Map<number, string[]>(metals.map((m) => [m, []]));
 
   // ligands written into a metal's own label (PdCl2, Pd(PPh3)4)
+  /** Metals whose label writes a whole salt, its complex with the counterions: nothing drawn on it is a ligand. */
+  const saltWhole = new Set<number>();
   const groups = new Map<number, number>();
   /** The element each labelled metal is (its label's, not the atom's own number, which a label may leave at C). */
   const metalZ = new Map<number, number>();
@@ -1743,6 +1750,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const q = parts?.charge ?? (parts?.counter.length ? parts.counter.reduce((t, c) => t + c.minus, 0) : undefined), typed = chargeAt(m);
       if (q !== undefined && (!typed || (parts?.charge !== undefined && !a.charge))) { metalCharge.set(m, q); count(drawn, m, q - typed); }
       if (parts?.counter.length) {
+        saltWhole.add(m);
         const names = [...new Set(parts.counter.map((c) => c.name))].map(typeText);
         notes.get(m)!.push(`${names.join(' and ')} ${names.length > 1 ? 'are counted as counterions, not as ligands' : 'is counted as a counterion, not as a ligand'}.`);
         if (/\]I3(?![\d+\-−])/.test(plainLabel(a.label).text)) notes.get(m)!.push(parts.counter.some((c) => c.name === 'I3') ? 'I₃ is read as one triiodide.' : 'I₃ is read as three iodides. Type it as (I3) for one triiodide.');
@@ -1838,7 +1846,15 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   for (const id of donors) {
     const a = doc.atoms.get(id)!;
     const all = (doc.adj.get(id) ?? []).filter((bid) => !onLines.has(bid)).map((bid) => doc.bonds.get(bid)!);
-    const toMetal = all.filter((b) => isMetalId.has(b.a1 === id ? b.a2 : b.a1));
+    const toMetal = all.filter((b) => isMetalId.has(b.a1 === id ? b.a2 : b.a1) && !saltWhole.has(b.a1 === id ? b.a2 : b.a1));
+    // (a salt written whole in the label, NH3 drawn on H2[PtCl6], has its complex counted as written:
+    // what is drawn on it is said to be left out, rather than counted as one ligand more)
+    for (const b of all) {
+      const m = isMetalId.has(b.a1 === id ? b.a2 : b.a1) ? (b.a1 === id ? b.a2 : b.a1) : undefined;
+      if (m === undefined || !saltWhole.has(m)) continue;
+      const said = 'What is drawn on this label is left out of the count: the label writes the whole salt, its complex and the counterions.';
+      if (!notes.get(m)!.includes(said)) notes.get(m)!.push(said);
+    }
     if (!toMetal.length) continue;
     const metalOf = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
 
