@@ -20,7 +20,7 @@ import type { Measure, Selection } from '../editor/arrange';
 import { applyArrange, forwardHeads, planArrange, readScheme, schemeNet, schemeTree, type ArrangePlan, type Scope } from './scheme-arrange';
 import { crowdedLinks, type NetJoin } from './cycle-net';
 import { boxesRoundStep, carryStepBox, joinedByPlus, maybeBoxed, moveShapesRound, moveShapesRoundAll, stepBoxMover, moveTextBeside, shapesRound, textBeside, type StepBox } from './scheme-shapes';
-import { arrowFrame, atomsOf, moveItemShape, schemeItems, type Item } from './reaction';
+import { arrowFrame, atomsOf, moveItemShape, reactionSteps, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SIZE_FORMAT, SPACING_FORMAT, styledRuns, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt, shapeCorners } from '../objects';
@@ -536,7 +536,8 @@ export function arrangeSmart(doc: Doc, m: Measure, frameId: number, patch?: Part
   // its own look first, so it is laid out at the sizes it will have
   restyleSmart(doc, frameId, data.fmt, smartParts(read));
   // (as it is laid out now, before any new layout: that says which route is its main one)
-  const plan = planSmart(doc, m, frameId, read, data, meshes, sides, flowOf(s.smart));
+  const plusses = joinedPlusses(doc, m, read);
+  const plan = planSmart(doc, m, frameId, read, data, meshes, sides, flowOf(s.smart), plusses);
   const added = plan ? applyArrange(doc, m, plan, 'Arrange Smart Scheme') : null;
   if (!added) return false;
   const now = doc.shapes.get(frameId)!;
@@ -550,18 +551,24 @@ export function arrangeSmart(doc: Doc, m: Measure, frameId: number, patch?: Part
   const mid = was && circleMiddle(doc, steps);
   if (b && was && mid && Math.hypot(was.x - mid.x, was.y - mid.y) > 1e-6) {
     const dx = was.x - mid.x, dy = was.y - mid.y;
-    moveFrameBy(doc, m, doc.shapes.get(frameId)!.frame!, dx, dy);
+    moveFrameBy(doc, m, doc.shapes.get(frameId)!.frame!, dx, dy, plusses);
     doc.updateShape(frameId, { x1: b.x1 + dx, y1: b.y1 + dy, x2: b.x2 + dx, y2: b.y2 + dy });
   } else if (b) doc.updateShape(frameId, b);
   return true;
 }
 
+/** The + signs typed between two reagents of a Smart Scheme's step that no step reads as its own, by id. */
+function joinedPlusses(doc: Doc, m: Measure, read: SmartRead): number[] {
+  const sides = read.links.flatMap((l) => [l.above, l.below]).filter((side) => side.length > 1);
+  const loose = sides.length ? loosePlusses(doc, schemeItems(doc, m), ownRefs(read)) : [];
+  return loose.length ? sides.flatMap((side) => joinedByPlus(side, loose, doc.style.bondLength)).flat().flatMap((it) => (it.plus ? [it.caption!] : [])) : [];
+}
+
 /** Where laying a Smart Scheme out as `data` says would put everything (at its own sizes and spacing). */
-function planSmart(doc: Doc, m: Measure, frameId: number, read: SmartRead, data: SmartData, meshes?: [number, number][], sides?: [number, 1 | -1 | 0][], flow?: Vec): ArrangePlan | null {
+function planSmart(doc: Doc, m: Measure, frameId: number, read: SmartRead, data: SmartData, meshes?: [number, number][], sides?: [number, 1 | -1 | 0][], flow?: Vec, plusses: readonly number[] = joinedPlusses(doc, m, read)): ArrangePlan | null {
   const scope = scopeOf(doc, doc.shapes.get(frameId)!.frame!);
   // (a + typed between two reagents, no part of the scheme, is laid out with them)
-  const plusses = read.links.some((l) => l.above.length > 1 || l.below.length > 1) ? loosePlusses(doc, schemeItems(doc, m), ownRefs(read)) : [];
-  if (plusses.length) scope.captions = new Set([...scope.captions, ...read.links.flatMap((l) => [l.above, l.below]).flatMap((side) => joinedByPlus(side, plusses, doc.style.bondLength)).flat().flatMap((it) => (it.plus ? [it.caption!] : []))]);
+  if (plusses.length) scope.captions = new Set([...scope.captions, ...plusses]);
   const first = read.slots[0]?.items[0]?.ref;
   // (its own format's settings over the drawing style's, else the drawing style's)
   const own = formatPrefs(doc, data.fmt);
@@ -611,8 +618,9 @@ function circleMiddle(doc: Doc, arrows: number[]): Vec | null {
   return n ? { x: x / n, y: y / n } : null;
 }
 
-/** Move everything in a frame by (dx, dy). Call inside an edit. */
-function moveFrameBy(doc: Doc, m: Measure, f: Frame, dx: number, dy: number): void {
+/** Move everything in a frame by (dx, dy), with the + signs `plusses` (by id) typed between its reagents. Call inside an edit. */
+function moveFrameBy(doc: Doc, m: Measure, f: Frame, dx: number, dy: number, plusses: readonly number[]): void {
+  const plusAt = plusses.flatMap((id) => { const c = doc.captions.get(id); return c ? [{ id, x: c.x, y: c.y }] : []; });
   const mem = frameMembers(doc, f), by = { x: dx, y: dy };
   // (the boxes round its steps' reagents too, which aren't in its list; those that are go with the rest)
   const items = schemeItems(doc, m), moveBoxes = stepBoxMover(doc, items, shapesRound(doc, items));
@@ -624,6 +632,8 @@ function moveFrameBy(doc: Doc, m: Measure, f: Frame, dx: number, dy: number): vo
   for (const id of mem.arrows) { const a = doc.arrows.get(id); if (a) doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
   for (const id of mem.shapes) moveItemShape(doc, id, { x: dx, y: dy }, mem.atoms);
   moveBoxes(shifts);
+  // (and a + between two of its reagents, unless it went with their box)
+  for (const was of plusAt) { const c = doc.captions.get(was.id); if (c && c.x === was.x && c.y === was.y) doc.updateCaption(c.id, { x: c.x + dx, y: c.y + dy }); }
 }
 
 /** The scheme's text: species typed as text, and the conditions on its arrows. */
@@ -1981,12 +1991,15 @@ const loosePlusses = (doc: Doc, items: readonly Item[], own: ReadonlySet<string>
 /** The boxes round each step's typed reagents, several of them or one in a group (boxesRoundStep), by its arrow: those that go with no single drawn reagent (moveRound), and were not moved by this change (`before`) already. A + between two reagents, in no box, is listed as one with no shape (id 0). */
 function stepBoxes(doc: Doc, items: Item[], round: ReadonlyMap<string, readonly number[]>, read: Pick<SmartRead, 'slots' | 'links'>, goes: (it: Item) => boolean, before?: ReadonlyMap<string, Entity | null>): Map<number, StepBox[]> {
   const out = new Map<number, StepBox[]>(), seen = new Set([...round.values()].flat()), own = ownRefs(read), loose = loosePlusses(doc, items, own);
+  // (with what every other step of the page reads too: another arrow's text in a box is no note of this one's)
+  let every: Set<string> | undefined;
+  const everyRef = () => (every ??= new Set([...own, ...reactionSteps(doc, items).flatMap(({ roles }) => [...roles.reactants, ...roles.products, ...roles.above, ...roles.below, ...(roles.inside ?? []), ...(roles.plusses ?? [])])]));
   for (const l of read.links) {
     const going = [...l.above, ...l.below, ...l.inside].filter(goes), plusses = [l.above, l.below].flatMap((side) => joinedByPlus(side.filter(goes), loose, doc.style.bondLength)).filter((g) => g.length > 1)
       .map((g): StepBox => ({ id: 0, holds: g.flatMap((it) => (it.plus ? [] : [it.ref])), texts: g.flatMap((it) => (it.plus ? [it.caption!] : [])), lines: [] }));
     if (!maybeBoxed(doc, going)) { if (plusses.length) out.set(l.arrow.id, plusses); continue; }
     const arrows = new Set([l.arrow.id, ...[...doc.arrows.values()].filter((x) => x.reagentFor === l.arrow.id).map((x) => x.id)]);
-    const boxes = boxesRoundStep(doc, items, going, arrows, own).filter(({ id }) => !before?.has('s' + id) && !seen.has(id) && !!seen.add(id)), boxed = new Set(boxes.flatMap((b) => b.texts));
+    const boxes = boxesRoundStep(doc, items, going, arrows, everyRef()).filter(({ id }) => !before?.has('s' + id) && !seen.has(id) && !!seen.add(id)), boxed = new Set(boxes.flatMap((b) => b.texts));
     out.set(l.arrow.id, [...boxes, ...plusses.map((p) => ({ ...p, texts: p.texts.filter((id) => !boxed.has(id)) }))]);
   }
   return out;

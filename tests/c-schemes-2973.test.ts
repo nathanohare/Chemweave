@@ -9,7 +9,7 @@ import { inkId } from '../src/design/geo';
 import { fitArrowToText, lineUpText } from '../src/chem/arrow-text';
 import { plainMeasure } from '../src/chem/reaction';
 import { applySchemePlan, planCleanUp } from '../src/chem/scheme-layout';
-import { arrangeSmart, makeSmart, refitSmart } from '../src/chem/smart-scheme';
+import { arrangeSmart, formatSmart, makeSmart, refitSmart } from '../src/chem/smart-scheme';
 
 const LINE = { headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as const;
 const ethane = (doc: Doc, x: number, y = 0): number => { const a = doc.addAtom(x - 7.2, y).id; doc.addBond(a, doc.addAtom(x + 7.2, y).id); return a; };
@@ -74,6 +74,21 @@ describe('a box round a typed reagent and a note', () => {
   });
 });
 
+describe("a box that also holds another arrow's text", () => {
+  it('leaves that text where it is', () => {
+    const s = step([['Pd/C', 90]], { smart: true }), b = s.box(0);
+    const other = s.doc.edit('other', () => {
+      const from = ethane(s.doc, 0, -45), to = ethane(s.doc, 230, -45), c = s.doc.addCaption({ x: b.x1, y: b.y1 - 6, runs: [{ text: 'rt, 2 h', size: 8 }], justify: 'left' }).id;
+      s.doc.addArrow({ ...LINE, tail: { x: 25, y: -45 }, head: { x: 205, y: -45 }, step: { reactants: ['a' + from], products: ['a' + to], above: [], below: ['c' + c], manual: true } } as Omit<Arrow, 'id'>);
+      s.doc.addShape({ kind: 'rect', x1: b.x1 - 4, y1: b.y1 - 16, x2: b.x2 + 16, y2: b.y2 + 3 });
+      return c;
+    }), was = { ...s.doc.captions.get(other)! };
+    s.drag();
+    expect(s.box(0).y1).not.toBe(b.y1);
+    expect(s.doc.captions.get(other)).toEqual(was);
+  });
+});
+
 describe('a box round the text of an arrow', () => {
   it('goes with it when the arrow is fitted to its text or the text is lined up', () => {
     for (const tidy of [fitArrowToText, lineUpText]) {
@@ -101,6 +116,11 @@ describe('a + between two typed reagents of a Smart Scheme, with no box', () => 
     const y = s.box(0).y1;
     s.drag();
     expect(Math.abs(s.box(0).y1 - y)).toBeGreaterThan(1);
+    expect(between(s)).toEqual(was);
+    // (and laid out again round the middle it had)
+    const x = s.box(0).x1;
+    s.doc.edit('spacing', () => formatSmart(s.doc, s.m, s.id, { structGap: 30 }));
+    expect(Math.abs(s.box(0).x1 - x)).toBeGreaterThan(1);
     expect(between(s)).toEqual(was);
   });
 });
