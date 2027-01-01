@@ -201,10 +201,10 @@ const NO_COMPOUND = /(?:^|[^A-Za-z])(?:sieves?|zeolites?|methods?|procedures?|pr
 /** Whether a match stands at a text's start or after a full stop, a semicolon or a comma. */
 const startsPart = (m: RegExpExecArray, t: string): boolean => /(?:^|[.;,]\s{0,3})$/.test(t.slice(Math.max(0, m.index - 4), m.index));
 /** What a low-resolution mass spectrum, a UV–vis or Raman spectrum, a purity or a formula and mass pasted from a drawing begins with: no field holds them, and they end the value before them. (νmax with no "IR" before it may be a Raman or UV–vis spectrum's.) */
-const OTHER_DATA = rx('(?:(?:LR|(?:GC|LC|ESI|EI|CI|APCI|FAB|MALDI)(?:-TOF)?[-‐‑–−/]?)[-‐‑–−]?)?MS(?=\\s*(?:\\(|:|=|m/z|\\[)|\\s\\d{2,4}(?:\\.\\d{1,4})?\\s?\\()|UV(?:[-‐‑–−/ ]?[Vv]is)?(?=\\s*(?:\\(|:|λ))|(?:Raman|RAMAN)(?=\\s*(?:\\(|:|[νṽ]))|(?:Chemical\\sFormula|Exact\\sMass|Molecular\\sWeight)(?=\\s?:)|ν̃?\\s?_?\\{?max\\}?(?=\\s*[(/:=]|\\s+\\d)|(?:HPLC\\s)?[Pp]urity(?=\\s*[(:=]|\\s(?:by|>|\\d))', '',
+const OTHER_DATA = rx('(?:(?:LR|GC|(?:UP|HP)?LC|TOF|ESI|EI|CI|APCI|APPI|FAB|FD|DART|ASAP|MALDI)(?:\\([+\\-−–]\\)|\\+)?[-‐‑–−/\\s]?){0,4}MS(?:[-‐‑–−/](?:ESI|EI|CI|APCI|FAB|MALDI))?(?=\\s*(?:\\(|:|=|,?\\s?m/z|\\[|ES[I+\\-−])|\\s\\d{2,4}(?:\\.\\d{1,4})?\\s?\\()|(?:[Ll]ow[- ]resolution\\s)?[Mm]ass\\sspectrum(?=\\s*[(:])|λ\\s?_?\\{?max\\}?(?=\\s*[(/:=]|\\s+\\d)|UV(?:[-‐‑–−/ ]?[Vv]is(?:ible)?)?(?=\\s*(?:\\(|:|λ))|(?:FT-?)?(?:Raman|RAMAN)(?=\\s*(?:\\(|:|[νṽ]))|(?:Chemical\\sFormula|Exact\\sMass|Molecular\\sWeight)(?=\\s?:)|ν̃?\\s?_?\\{?max\\}?(?=\\s*[(/:=]|\\s+\\d)|(?:(?:(?:UP|HP)?LC|GC|[Cc]hemical)\\s)?[Pp]urity(?=\\s*[(:=]|\\s(?:by|>|\\d))', '',
   startsPart);
 /** What no compound's name is: a list that ends in a number, "153 (25), 115", or a spectrum's line, "EI-MS 94.0 [M]+". */
-const SPECTRUM = /[,;]\s?\d{2,4}(?:\.\d{1,4})?$|m\/z|λ|ν|\[\d?M[\]+\-−–]|^(?:(?:LR|HR|GC|LC|ESI|EI|CI|APCI|FAB|MALDI)[-‐‑–−/\s]?){1,3}MS(?![A-Za-z])|^mass\sspec/i;
+const SPECTRUM = /[)\]][+⁺]?[,;]\s?\d{2,4}(?:\.\d{1,4})?$|m\/z|λ\s?max|ν\u0303?\s?max|\[\d?M(?:\][+⁺]|[+\-−–])|^(?:(?:LR|HR|GC|(?:UP|HP)?LC|TOF|ESI|EI|CI|APCI|APPI|FAB|FD|DART|ASAP|MALDI)(?:\([+\-−–]\)|\+)?[-‐‑–−/\s]?){1,4}MS(?![A-Za-z])|^MS[-‐‑–−/](?:ESI|EI|CI|APCI|FAB|MALDI)|^mass\s(?:spec|\()/i;
 /** Whether what is before an ID in parentheses can be a name: no mass spectrum ("m/z 168 (100), 115 (10)"); before one with capitals, no NMR data ("δ 128.5 (2C)") and nothing of NO_COMPOUND. */
 function nameFits(name: string, id: string): boolean {
   if (!looksLikeName(name) || SPECTRUM.test(name) || match(OTHER_DATA, `${name} (`)) return false;
@@ -354,7 +354,7 @@ const UNCLEAR_MASS = /\d{1,3},\d{3}(?:\.\d{1,3})?\s?(?:mg|g|µg|μg|kg)\b/, UNCL
 const PERCENT = rx('(?P<sign>[<>≤≥]\\s*)?(?P<v>\\d+(?:\\.\\d+)?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))', '',
   // (nor one that may be two values or one with a decimal comma, "81,55%"; nor one after its own "ee", "ee 97%", or the end of such a number)
   (m, t) => !/(?:(?:^|[^A-Za-z])(?:ee|de|e\.\s?e\.|excess)\s?[=:]?\s?[<>≤≥]?\s?(?:[-−–]\s?)?|[\d.]|\d,\d{0,3})$/.test(t.slice(Math.max(0, m.index - 12), m.index)));
-const LABEL_BEFORE = rx("(?:^|[.;]\\s+)(?P<label>[A-Za-z][A-Za-z ,'′-]{1,40}(?:\\([^()]{1,30}\\))?):\\s*$");
+const LABEL_BEFORE = rx("(?:^|[.;]\\s+)(?P<label>[A-Za-z][A-Za-z ,'′-]{1,40}(?:\\((?![^()]{0,30}\\d\\s?m?g\\b)[^()]{1,30}\\))?):\\s*$");
 const unitOf = (u: string): string => (u === 'μg' ? 'µg' : u);
 
 export function nucleusOf(report: string): string {
@@ -1067,8 +1067,8 @@ function saysLabeled(name: string, line: string): (isotope: string) => boolean {
 
 /** An IR line with its wavenumber sign and unit written plainly: "ν̃" and "ṽ" as ν, and no "cm−1" in the brackets or after a slash, "IR (KBr, cm−1)", "νmax/cm−1", "νmax (film)/cm−1". */
 const plainWavenumbers = (text: string): string => text.replace(/[ν𝜈v]\u0303|ṽ/gu, 'ν')
-  .replace(/^([^()]{0,30})\(\s?cm\s?[-−–⁻]\s?[¹1]\s?\)/, '$1').replace(/^([^()]{0,30}\([^()]{1,24}?)[,;]?\s?cm\s?[-−–⁻]\s?[¹1]\s?\)/, '$1)')
-  .replace(/^([^/]{0,60}?)\s?\/\s?\(?cm\s?[-−–⁻]\s?[¹1]\)?/, '$1');
+  .replace(/^([^()]{0,30}(?:\([^()]{1,40}\)[^()]{0,20})?)\(\s?cm\s?[-−–⁻]\s?[¹1]\s?\)/, '$1').replace(/^([^()]{0,30}\([^()]{1,24}?)[,;]?\s?(?:ν(?:max)?\s?\/?\s?)?cm\s?[-−–⁻]\s?[¹1]\s?\)/, '$1)')
+  .replace(/^([^()]{0,10}\([^()]{1,40}\)),\s?(?=ν)/, '$1 ').replace(/^([^/]{0,60}?)\s?\/\s?\(?cm\s?[-−–⁻]\s?[¹1]\)?/, '$1');
 
 export function parseIr(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
@@ -1839,7 +1839,7 @@ export function itemSpans(textIn: string): [string, number, number][] {
     // (a mass or UV spectrum after an NMR report or IR bands is no part of them; elsewhere the value before it says what to do with it)
     if (kind === 'other' && !(before && ['nmr', 'ir', 'other'].includes(before[1]))) continue;
     // (the method of "Purity by HPLC: 99%", and the "νmax" of "IR (neat): νmax 3028")
-    if (before && ((kind === 'ee' && before[1] === 'other' && /^[HUS]/.test(text[pos]) && /^(?:HPLC\s)?purity[^.;:,\d%]*$/i.test(text.slice(before[0], pos))) || (kind === 'other' && before[1] !== 'nmr' && /[νṽ]/.test(text[pos]) && !/\d{3}/.test(text.slice(before[0], pos))))) continue;
+    if (before && ((kind === 'ee' && before[1] === 'other' && /^[HUS]/.test(text[pos]) && /^(?:HPLC\s)?purity[^.;:,\d%]*$/i.test(text.slice(before[0], pos))) || (kind === 'other' && before[1] !== 'nmr' && /[νṽ]/.test(text[pos]) && (before[1] === 'ir' || !/\d{3}/.test(text.slice(before[0], pos)))))) continue;
     merged.push([pos, kind]);
   }
   return merged.map(([pos, kind], i) => [kind, pos, i + 1 < merged.length ? merged[i + 1][0] : text.length]);

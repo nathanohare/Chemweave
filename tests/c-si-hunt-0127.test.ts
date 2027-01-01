@@ -15,7 +15,7 @@ const reports = (c: I.ImportedCompound): string[] => (c.values.nmr ?? []).map((r
 
 describe('mass spectra, UV spectra and purities', () => {
   it('end the NMR report before them and are kept as text', () => {
-    for (const t of ['MS (ESI+): m/z 185.1 [M+H]+.', 'LRMS (EI) m/z 168 (M+), 153, 115.', 'GC-MS (EI): m/z 168 (100), 153.', 'MS m/z (EI) 168 (100), 153.', 'ESI-MS: m/z 185.1 [M+H]+.', 'LC/MS (ESI): 185.1.', 'UV/Vis (CH2Cl2): λmax = 254, 310 nm.', 'UV-vis (MeCN) λmax 257 nm.', 'HPLC purity: 98.5%.', 'Purity by HPLC: 99.1% (254 nm).']) {
+    for (const t of ['MS (ESI+): m/z 185.1 [M+H]+.', 'LRMS (EI) m/z 168 (M+), 153, 115.', 'GC-MS (EI): m/z 168 (100), 153.', 'MS m/z (EI) 168 (100), 153.', 'ESI-MS: m/z 185.1 [M+H]+.', 'LC/MS (ESI): 185.1.', 'UV/Vis (CH2Cl2): λmax = 254, 310 nm.', 'UV-vis (MeCN) λmax 257 nm.', 'HPLC purity: 98.5%.', 'Purity by HPLC: 99.1% (254 nm).', 'EI MS: m/z 168.', 'LREIMS m/z 168 (M+).', 'MALDI-TOF MS: 1234.5.', 'UPLC-MS (ESI): 185.1.', 'MS, m/z (%): 168 (100).', 'Mass spectrum (EI): 168 (100).', 'UV–visible (MeOH): 257 nm.', 'λmax (CH2Cl2) = 254 nm.', 'GC purity: 99%.']) {
       const c = one(`${C} ${t}`);
       expect(reports(c), t).toEqual([C]);
       expect(c.unrecognised, t).toEqual([t]);
@@ -62,7 +62,13 @@ describe('a mass spectrum on a line of its own', () => {
       expect(reports(plan.compounds[0]), t).toEqual([H, C]);
       expect(plan.compounds[0].unrecognised.join(' '), t).toContain('115 (10)');
     }
-    for (const t of ['EI-MS 92 (100)', 'EI–MS 92 (100)', 'EI-MS 108.1 (100)', 'EI-MS 94.0 [M]+, 66.0 (24)', 'Mass spectrum (EI): 94 (100), 66 (24)', 'LRMS 94.0, 66.0 (24)']) expect(ids(read('**Toluene (1)**', H, t, C)), t).toEqual([['1', 'Toluene']]);
+    for (const t of ['EI-MS 92 (100)', 'EI–MS 92 (100)', 'EI-MS 108.1 (100)', 'EI-MS 94.0 [M]+, 66.0 (24)', 'Mass spectrum (EI): 94 (100), 66 (24)', 'LRMS 94.0, 66.0 (24)', 'DART-MS 185 (100)', 'MALDI-TOF MS 1234 (100)', 'ESI(+)-MS 185 (100)', 'MS-ESI 185 (100)', 'Mass (EI) 92 (100)']) expect(ids(read('**Toluene (1)**', H, t, C)), t).toEqual([['1', 'Toluene']]);
+  });
+});
+
+describe('names that look a little like a spectrum', () => {
+  it('still start a compound', () => {
+    for (const name of ['1-Acetoxy-1λ3-benzo[d][1,2]iodaoxol-3(1H)-one', 'Phenyl-λ3-iodanediyl diacetate', 'Disperse Red, 60', 'Polysorbate, 80', 'MS-275', '5,15-Diphenylporphyrin']) expect(ids(read('**Toluene (1)**', H, `**${name} (2)**`, C)), name).toEqual([['1', 'Toluene'], ['2', name]]);
   });
 });
 
@@ -75,7 +81,7 @@ describe('the enantiomers of one compound', () => {
 
 describe('IR lines', () => {
   it('with ν̃ or ṽ, and with cm−1 in the brackets or after a slash', () => {
-    for (const t of ['IR (film): ν̃ = 3030, 1600, 750 cm−1.', 'IR (film): ṽ 3030, 1600, 750 cm−1.', 'IR (film) ν̃max/cm−1 3030, 1600, 750.', 'IR (film, cm−1) 3030, 1600, 750.', 'IR (film, cm-1): νmax 3030, 1600, 750.', 'IR (film): νmax/cm−1 3030, 1600, 750.']) {
+    for (const t of ['IR (film): ν̃ = 3030, 1600, 750 cm−1.', 'IR (film): ṽ 3030, 1600, 750 cm−1.', 'IR (film) ν̃max/cm−1 3030, 1600, 750.', 'IR (film, cm−1) 3030, 1600, 750.', 'IR (film, cm-1): νmax 3030, 1600, 750.', 'IR (film): νmax/cm−1 3030, 1600, 750.', 'IR (film) νmax (cm−1): 3030, 1600, 750.', 'IR (film, ν̃/cm−1) 3030, 1600, 750.', 'IR (film), νmax 3030, 1600, 750 cm−1.']) {
       const c = one(`${t} ${C}`);
       expect([c.values.ir, c.unrecognised, reports(c)], t).toEqual([{ method: 'film', bands: '3030, 1600, 750' }, [], [C]]);
     }
@@ -83,6 +89,7 @@ describe('IR lines', () => {
     const c = one(`${C} νmax 3030, 1600, 750 cm−1.`);
     expect([c.values.ir, reports(c), c.unrecognised]).toEqual([undefined, [C], ['νmax 3030, 1600, 750 cm−1.']]);
     for (const t of ['Stokes shift Δνmax = 5000 cm−1.', 'Raman (neat): νmax/cm−1 3000, 1600.']) expect(one(`${C} ${t}`).values.ir, t).toBeUndefined();
+    expect(one(`${H} IR (KBr, 4000–400 cm−1), νmax 3030, 1600, 750.`).values.ir.bands).toContain('3030, 1600, 750');
     expect(one(`IR (cm−1) 3030, 1600, 750. ${C}`).values.ir).toEqual({ bands: '3030, 1600, 750' });
   });
 });
