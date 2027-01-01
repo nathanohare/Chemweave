@@ -16,14 +16,16 @@ const ethane = (doc: Doc, x: number, y = 0): number => { const a = doc.addAtom(x
 const set = (ids: Iterable<number> = []) => new Set(ids);
 
 /** Typed texts on one line over the arrow of a step from ethane to ethane (a + is no reagent of the step); `smart`: a Smart Scheme, with `n` species. */
-const step = (texts: [string, number][], { smart = false, n = 2 } = {}) => {
+const step = (texts: [string, number][], { smart = false, n = 2, manual = true, drawn = false } = {}) => {
   const doc = new Doc(), m = plainMeasure(doc);
-  let ids: number[] = [], id = 0, species: number[] = [], arrow = 0;
+  let ids: number[] = [], id = 0, species: number[] = [], arrow = 0, reagent = 0;
   doc.edit('make', () => {
     species = Array.from({ length: n }, (_, i) => ethane(doc, 230 * i, 5 * i));
     ids = texts.map(([t, x]) => doc.addCaption({ x, y: -8, runs: [{ text: t, size: 8 }], justify: 'left' }).id);
     const own = ids.filter((_, i) => texts[i][0] !== '+');
-    const arrows = species.slice(1).map((to, i) => doc.addArrow({ ...LINE, tail: { x: 230 * i + 25, y: 0 }, head: { x: 230 * i + 205, y: 0 }, step: { reactants: ['a' + species[i]], products: ['a' + to], above: i ? [] : own.map((c) => 'c' + c), below: [], manual: true } } as Omit<Arrow, 'id'>).id);
+    // (`drawn`: a structure over the arrow too, left of the texts)
+    if (drawn) reagent = ethane(doc, 60, -11);
+    const arrows = species.slice(1).map((to, i) => doc.addArrow({ ...LINE, tail: { x: 230 * i + 25, y: 0 }, head: { x: 230 * i + 205, y: 0 }, step: { reactants: ['a' + species[i]], products: ['a' + to], above: i ? [] : [...(drawn ? ['a' + reagent] : []), ...own.map((c) => 'c' + c)], below: [], ...(manual ? { manual: true } : {}) } } as Omit<Arrow, 'id'>).id);
     arrow = arrows[0];
     if (smart) id = makeSmart(doc, m, { bonds: set(), shapes: set(), atoms: set(doc.atoms.keys()), captions: set(own), arrows: set(arrows) }, { layout: 'line' })!;
   });
@@ -34,7 +36,7 @@ const step = (texts: [string, number][], { smart = false, n = 2 } = {}) => {
   const rect = (pad = 4) => { const b = ids.map((_, i) => box(i)); return doc.edit('box', () => doc.addShape({ kind: 'rect', x1: Math.min(...b.map((r) => r.x1)) - pad, y1: Math.min(...b.map((r) => r.y1)) - pad, x2: Math.max(...b.map((r) => r.x2)) + pad, y2: Math.max(...b.map((r) => r.y2)) + pad }).id); };
   /** Where a shape's corner is from text `i`. */
   const off = (shape: number, i = 0) => { const s = doc.shapes.get(shape)!, b = box(i); return [s.x1 - b.x1, s.y1 - b.y1].map((v) => Math.round(v * 10) / 10); };
-  return { doc, m, ids, id, arrow: () => doc.arrows.get(arrow)!, box, drag, rect, off };
+  return { doc, m, ids, id, reagent: () => doc.atoms.get(reagent)!, arrow: () => doc.arrows.get(arrow)!, box, drag, rect, off };
 };
 /** A pen line round the text, or `part` of the way. */
 const pen = (s: ReturnType<typeof step>, part = 1): number => {
@@ -71,6 +73,20 @@ describe('a box round a typed reagent and a note', () => {
     expect(Math.abs(s.box(0).y1 - b.y1)).toBeGreaterThan(5);
     expect(s.off(box)).toEqual(at);
     expect(from()).toEqual(was);
+  });
+});
+
+describe('a box round a typed reagent and a note in a scheme made from a drawing', () => {
+  it('goes with the reagent, and the note with it', () => {
+    // (no roles set by hand: Convert to Smart Scheme reads them from the page)
+    const s = step([['Pd/C', 90]], { smart: true, manual: false });
+    expect(s.arrow().step!.manual).toBeFalsy();
+    const note = s.doc.edit('note', () => s.doc.addCaption({ x: s.box(0).x1, y: s.box(0).y1 - 3, runs: [{ text: 'see page two', size: 6 }], justify: 'left' }).id), b = s.box(0), n = s.m.captionBox(s.doc.captions.get(note)!);
+    const box = s.doc.edit('box', () => s.doc.addShape({ kind: 'rect', x1: b.x1 - 4, y1: n.y1 - 3, x2: Math.max(b.x2, n.x2) + 4, y2: b.y2 + 3 }).id), at = s.off(box), from = s.doc.captions.get(note)!.y - b.y1;
+    s.drag();
+    expect(Math.abs(s.box(0).y1 - b.y1)).toBeGreaterThan(5);
+    expect(s.off(box)).toEqual(at);
+    expect(s.doc.captions.get(note)!.y - s.box(0).y1).toBeCloseTo(from, 1);
   });
 });
 
@@ -122,5 +138,15 @@ describe('a + between two typed reagents of a Smart Scheme, with no box', () => 
     s.doc.edit('spacing', () => formatSmart(s.doc, s.m, s.id, { structGap: 30 }));
     expect(Math.abs(s.box(0).x1 - x)).toBeGreaterThan(1);
     expect(between(s)).toEqual(was);
+  });
+  it('moves once where it is beside the box of a drawn reagent', () => {
+    for (const gap of [4, 12]) {
+      const s = step([['+', 90], ['HCl', 103]], { smart: true, drawn: true });
+      const at = s.reagent(), box = s.doc.edit('box', () => s.doc.addShape({ kind: 'rect', x1: at.x - 6, y1: at.y - 6, x2: s.box(0).x1 - gap, y2: at.y + 6 }).id);
+      const from = () => { const r = s.reagent(), b = s.doc.shapes.get(box)!; return [s.box(0).x1 - r.x, s.box(0).y1 - r.y, s.box(1).x1 - r.x, s.box(1).y1 - r.y, b.x1 - r.x, b.y1 - r.y].map((v) => Math.round(v * 10) / 10); }, was = from(), y = at.y;
+      s.drag();
+      expect(Math.abs(s.reagent().y - y), String(gap)).toBeGreaterThan(5);
+      expect(from(), String(gap)).toEqual(was);
+    }
   });
 });

@@ -1942,7 +1942,8 @@ function roundsOf(doc: Doc, m: Measure, read: Pick<SmartRead, 'slots' | 'links'>
   let got: ReturnType<Rounds> | undefined;
   return () => (got ??= asBefore(doc, before, () => {
     const items = schemeItems(doc, m), round = shapesRound(doc, items);
-    return { round, beside: textBeside(doc, items, round), items, boxes: stepBoxes(doc, items, round, read, goes, before) };
+    const beside = textBeside(doc, items, round);
+    return { round, beside, items, boxes: stepBoxes(doc, items, round, beside, read, goes, before) };
   }));
 }
 
@@ -1988,18 +1989,20 @@ const holdsBoxed = (doc: Doc, l: SmartLink): boolean => { const all = [...l.abov
 /** The + signs typed on the page that no step reads as its own (`own`, by ref). */
 const loosePlusses = (doc: Doc, items: readonly Item[], own: ReadonlySet<string>): Item[] => items.filter((it) => it.plus && it.caption !== undefined && !own.has(it.ref) && !doc.captions.get(it.caption)?.attach);
 
-/** The boxes round each step's typed reagents, several of them or one in a group (boxesRoundStep), by its arrow: those that go with no single drawn reagent (moveRound), and were not moved by this change (`before`) already. A + between two reagents, in no box, is listed as one with no shape (id 0). */
-function stepBoxes(doc: Doc, items: Item[], round: ReadonlyMap<string, readonly number[]>, read: Pick<SmartRead, 'slots' | 'links'>, goes: (it: Item) => boolean, before?: ReadonlyMap<string, Entity | null>): Map<number, StepBox[]> {
+/** The boxes round each step's typed reagents, several of them or one in a group (boxesRoundStep), by its arrow: those that go with no single drawn reagent (moveRound), and were not moved by this change (`before`) already. A + between two reagents, in no box, is listed as one with no shape (id 0), but not one beside a drawn reagent's own box, which goes with that (`beside`, moveRound). */
+function stepBoxes(doc: Doc, items: Item[], round: ReadonlyMap<string, readonly number[]>, beside: ReadonlyMap<string, readonly number[]>, read: Pick<SmartRead, 'slots' | 'links'>, goes: (it: Item) => boolean, before?: ReadonlyMap<string, Entity | null>): Map<number, StepBox[]> {
   const out = new Map<number, StepBox[]>(), seen = new Set([...round.values()].flat()), own = ownRefs(read), loose = loosePlusses(doc, items, own);
-  // (with what every other step of the page reads too: another arrow's text in a box is no note of this one's)
-  let every: Set<string> | undefined;
-  const everyRef = () => (every ??= new Set([...own, ...reactionSteps(doc, items).flatMap(({ roles }) => [...roles.reactants, ...roles.products, ...roles.above, ...roles.below, ...(roles.inside ?? []), ...(roles.plusses ?? [])])]));
+  // (with what every other step of the page reads too: another arrow's text in a box is no note of this one's. Of this arrow, what the
+  // scheme has for it: a converted one's roles are read again from the page, which takes a note over its arrow for a reagent)
+  let steps: ReturnType<typeof reactionSteps> | undefined;
+  const everyRef = (arrow: number) => (steps ??= reactionSteps(doc, items), new Set([...own, ...steps.filter((x) => x.arrow.id !== arrow).flatMap(({ roles }) => [...roles.reactants, ...roles.products, ...roles.above, ...roles.below, ...(roles.inside ?? []), ...(roles.plusses ?? [])])]));
+  const carried = new Set(read.links.flatMap((l) => [...l.above, ...l.below, ...l.inside]).filter((it) => it.atoms.length > 0 && goes(it)).flatMap((it) => beside.get(it.ref) ?? []));
   for (const l of read.links) {
     const going = [...l.above, ...l.below, ...l.inside].filter(goes), plusses = [l.above, l.below].flatMap((side) => joinedByPlus(side.filter(goes), loose, doc.style.bondLength)).filter((g) => g.length > 1)
-      .map((g): StepBox => ({ id: 0, holds: g.flatMap((it) => (it.plus ? [] : [it.ref])), texts: g.flatMap((it) => (it.plus ? [it.caption!] : [])), lines: [] }));
+      .map((g): StepBox => ({ id: 0, holds: g.flatMap((it) => (it.plus ? [] : [it.ref])), texts: g.flatMap((it) => (it.plus && !carried.has(it.caption!) ? [it.caption!] : [])), lines: [] }));
     if (!maybeBoxed(doc, going)) { if (plusses.length) out.set(l.arrow.id, plusses); continue; }
     const arrows = new Set([l.arrow.id, ...[...doc.arrows.values()].filter((x) => x.reagentFor === l.arrow.id).map((x) => x.id)]);
-    const boxes = boxesRoundStep(doc, items, going, arrows, everyRef()).filter(({ id }) => !before?.has('s' + id) && !seen.has(id) && !!seen.add(id)), boxed = new Set(boxes.flatMap((b) => b.texts));
+    const boxes = boxesRoundStep(doc, items, going, arrows, everyRef(l.arrow.id)).filter(({ id }) => !before?.has('s' + id) && !seen.has(id) && !!seen.add(id)), boxed = new Set(boxes.flatMap((b) => b.texts));
     out.set(l.arrow.id, [...boxes, ...plusses.map((p) => ({ ...p, texts: p.texts.filter((id) => !boxed.has(id)) }))]);
   }
   return out;
