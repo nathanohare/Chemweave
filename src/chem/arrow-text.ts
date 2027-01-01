@@ -368,6 +368,9 @@ export function lineUpText(doc: Doc, m: Measure, r: Arrow, boxes = boxesRoundTex
 /** The boxes round an arrow's text: how far they reach past each caption towards the arrow and away from it (by caption), and a call that moves each as its text went and makes it as much larger or smaller. */
 export interface TextBoxes { room: ReadonlyMap<number, { s1: number; s2: number }>; follow: () => void }
 
+/** How far past the arrow, in bond lengths, a box round its text reaches when it is drawn round the arrow too. */
+const ACROSS_BONDS = 0.2;
+
 /** The boxes drawn round an arrow's text, found before it is lined up or typed again. */
 export function boxesRoundText(doc: Doc, m: Measure, r: Arrow, t: Record<ArrowSide, Caption[]> = arrowTexts(doc, m, r)): TextBoxes {
   const mid = (c: Caption): Vec => { const b = m.captionBox(c); return { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 }; };
@@ -380,14 +383,17 @@ export function boxesRoundText(doc: Doc, m: Measure, r: Arrow, t: Record<ArrowSi
     const its = was.filter((x) => holds.includes(x.it.ref)).map((x) => ({ id: x.id, q: inFrame(f, x.it.box) })), s = doc.shapes.get(id)!;
     if (!its.length || its.length < holds.length) continue;
     const q = inFrame(f, boxOf(turnedCorners(s, shapeMid(s), shapeTurn(s)))), s1 = Math.min(...its.map((x) => x.q.s1)), s2 = Math.max(...its.map((x) => x.q.s2));
+    // (one drawn round the arrow as well as its text is not kept clear of it)
+    if (q.s1 < -ACROSS_BONDS * doc.style.bondLength && q.s2 > ACROSS_BONDS * doc.style.bondLength) continue;
     for (const x of its) {
       const had = room.get(x.id) ?? { s1: 0, s2: 0 };
       room.set(x.id, { s1: x.q.s1 - s1 < 0.01 ? Math.max(had.s1, s1 - q.s1) : had.s1, s2: s2 - x.q.s2 < 0.01 ? Math.max(had.s2, q.s2 - s2) : had.s2 });
     }
   }
-  const move = boxMover(doc, items, boxes);
   const size = (ref: string): Vec | undefined => { const c = was.some((x) => x.it.ref === ref) ? doc.captions.get(Number(ref.slice(1))) : undefined, b = c && m.captionBox(c); return b && { x: b.x2 - b.x1, y: b.y2 - b.y1 }; };
-  const follow = (): void => move(new Map(was.flatMap(({ id, at }) => { const c = doc.captions.get(id), to = c && mid(c); return to ? [['c' + id, { x: to.x - at.x, y: to.y - at.y }] as const] : []; })), undefined, size);
+  // (text taken away is nothing for a box to go round)
+  const gone = (ref: string): boolean => was.some((x) => x.it.ref === ref) && !doc.captions.has(Number(ref.slice(1)));
+  const follow = (): void => boxMover(doc, items, boxes.map((b) => ({ ...b, holds: b.holds.filter((ref) => !gone(ref)) })))(new Map(was.flatMap(({ id, at }) => { const c = doc.captions.get(id), to = c && mid(c); return to ? [['c' + id, { x: to.x - at.x, y: to.y - at.y }] as const] : []; })), undefined, size);
   return { room, follow };
 }
 

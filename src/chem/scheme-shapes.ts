@@ -200,13 +200,13 @@ export function boxesRoundStep(doc: Doc, items: readonly Item[], going: readonly
 /**
  * Move a step's box (boxesRoundStep) as what it holds went: those of `items`, with their boxes as they were, each by `went`, its texts and lines by the
  * same on the whole, but nothing this change (`before`) moved already. When they went apart (side by side before, one over the other now) a box
- * that isn't turned goes round them as they are now, as far from them as it was; so it does round one typed again (`size`: how large that is now).
+ * that isn't turned goes round them as they are now, as far from them as it was; so it does round one typed again (`size`: how large that is now), if it was round all of it. Whether anything went.
  */
-export function carryStepBox(doc: Doc, { id, holds, texts, lines }: StepBox, items: readonly Item[], went: (ref: string) => Vec | undefined, together: Set<number>, before?: { has(key: string): boolean }, size?: (ref: string) => Vec | undefined): void {
+export function carryStepBox(doc: Doc, { id, holds, texts, lines }: StepBox, items: readonly Item[], went: (ref: string) => Vec | undefined, together: Set<number>, before?: { has(key: string): boolean }, size?: (ref: string) => Vec | undefined): boolean {
   const its = items.filter((it) => holds.includes(it.ref)), by = its.map((it) => went(it.ref) ?? { x: 0, y: 0 });
   // (how much wider and higher each is on either side of its middle)
   const more = its.map((it) => { const to = size?.(it.ref); return to ? { x: (to.x - it.box.x2 + it.box.x1) / 2, y: (to.y - it.box.y2 + it.box.y1) / 2 } : { x: 0, y: 0 }; }), grew = more.some((v) => Math.hypot(v.x, v.y) > 0.01);
-  if (!by.length || (!grew && by.every((v) => Math.hypot(v.x, v.y) < 1e-9))) return;
+  if (!by.length || (!grew && by.every((v) => Math.hypot(v.x, v.y) < 1e-9))) return false;
   const d = { x: by.reduce((t, v) => t + v.x, 0) / by.length, y: by.reduce((t, v) => t + v.y, 0) / by.length };
   const s = doc.shapes.get(id);
   if (s && !before?.has('s' + id)) {
@@ -215,7 +215,9 @@ export function carryStepBox(doc: Doc, { id, holds, texts, lines }: StepBox, ite
     const ends = (shift: boolean): Item['box'] => boxOf(all.flatMap(({ box: b, v: to, more: g }) => { const v = shift ? to : { x: 0, y: 0 }, w = shift ? g : { x: 0, y: 0 }; return [{ x: b.x1 + v.x - w.x, y: b.y1 + v.y - w.y }, { x: b.x2 + v.x + w.x, y: b.y2 + v.y + w.y }]; }));
     const was = ends(false), now = ends(true), b = boxOf([{ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 }]);
     const to = { x1: now.x1 + b.x1 - was.x1, y1: now.y1 + b.y1 - was.y1, x2: now.x2 + b.x2 - was.x2, y2: now.y2 + b.y2 - was.y2 };
-    if ((grew || by.some((v) => Math.hypot(v.x - d.x, v.y - d.y) > 0.01)) && !shapeTurn(s) && !s.pin && b.x2 > b.x1 && b.y2 > b.y1 && to.x2 - to.x1 > 1 && to.y2 - to.y1 > 1) {
+    // (a mark over part of a text has no size to keep)
+    const round = b.x1 < was.x1 + 0.5 && b.y1 < was.y1 + 0.5 && b.x2 > was.x2 - 0.5 && b.y2 > was.y2 - 0.5;
+    if (((grew && round) || by.some((v) => Math.hypot(v.x - d.x, v.y - d.y) > 0.01)) && !shapeTurn(s) && !s.pin && b.x2 > b.x1 && b.y2 > b.y1 && to.x2 - to.x1 > 1 && to.y2 - to.y1 > 1) {
       const at = (p: Vec): Vec => ({ x: to.x1 + ((p.x - b.x1) * (to.x2 - to.x1)) / (b.x2 - b.x1), y: to.y1 + ((p.y - b.y1) * (to.y2 - to.y1)) / (b.y2 - b.y1) });
       const p = at({ x: s.x1, y: s.y1 }), q = at({ x: s.x2, y: s.y2 });
       doc.updateShape(id, { x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...(s.poly ? { poly: s.poly.map(at) } : {}) });
@@ -223,6 +225,7 @@ export function carryStepBox(doc: Doc, { id, holds, texts, lines }: StepBox, ite
   }
   for (const x of lines) if (!before?.has('s' + x)) moveItemShape(doc, x, d, together);
   for (const t of texts) { const c = doc.captions.get(t); if (c && !before?.has('c' + t)) doc.updateCaption(t, { x: c.x + d.x, y: c.y + d.y }); }
+  return true;
 }
 
 /** The boxes round the reagents of every step of the drawing that go with no structure (`round`, from shapesRound), and round the texts of `lone`, an arrow that may have no structures at its ends and so be no step. */
@@ -261,9 +264,8 @@ export function boxMover(doc: Doc, items: Item[], boxes: readonly StepBox[]): Bo
     for (const b of boxes) {
       const its = b.holds.flatMap((ref) => find(ref) ?? []);
       if (held && its.some(held)) continue;
-      carryStepBox(doc, b, items, (ref) => went.get(ref), new Set(its.flatMap((it) => it.atoms)), before, size);
       // (a note in two boxes, one round the other, goes once)
-      for (const t of b.texts) done.add('c' + t);
+      if (carryStepBox(doc, b, items, (ref) => went.get(ref), new Set(its.flatMap((it) => it.atoms)), before, size)) for (const t of b.texts) done.add('c' + t);
     }
   };
 }

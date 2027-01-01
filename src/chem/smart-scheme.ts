@@ -535,7 +535,7 @@ export function arrangeSmart(doc: Doc, m: Measure, frameId: number, patch?: Part
   if (data.layout === 'cycle') markCrowded(doc, frameId, read, meshes, unmark);
   // its own look first, so it is laid out at the sizes it will have
   const plusses = restyleLined(doc, m, frameId, read, data.fmt);
-  // (as it is laid out now, before any new layout: that says which route is its main one)
+  // (flowOf: as it is laid out now, before any new layout: that says which route is its main one)
   const plan = planSmart(doc, m, frameId, read, data, meshes, sides, flowOf(s.smart), plusses);
   const added = plan ? applyArrange(doc, m, plan, 'Arrange Smart Scheme') : null;
   if (!added) return false;
@@ -2035,7 +2035,7 @@ function moveStepBoxes(doc: Doc, rounds: Rounds, arrow: number, went: (ref: stri
   const { boxes, items } = rounds();
   // (a note in two boxes, one round the other, goes once)
   const done = new Set<string>(), moved = { has: (key: string) => done.has(key) || !!before?.has(key) };
-  for (const b of boxes.get(arrow) ?? []) { carryStepBox(doc, b, items, went, together, moved); for (const t of b.texts) done.add('c' + t); }
+  for (const b of boxes.get(arrow) ?? []) if (carryStepBox(doc, b, items, went, together, moved)) for (const t of b.texts) done.add('c' + t);
 }
 
 /** The refs of all a Smart Scheme's species and steps hold, which go where those do. */

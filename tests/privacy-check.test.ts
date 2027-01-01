@@ -104,6 +104,11 @@ describe('privacy check', () => {
       // (a stream no file entry names is a page or a font)
       expect(check.pictureProblems(pdf('Zorblax', '/EF<</F 16 0 R>>'), 'a.pdf', extra), dictionary).toEqual([]);
     }
+    // the file entry in a packed stream of objects, and the letters obj in the attached file's own entry
+    const entry = deflateSync(Buffer.from('5 0 <</Type/Filespec/F(a.txt)/EF<</F 6 0 R>>>>'));
+    const packed = (w: string) => Buffer.concat([Buffer.from(`%PDF-1.7\n3 0 obj\n<</Type/ObjStm/N 1/First 4/Length ${entry.length}>>\nstream\n`), entry, Buffer.from(`\nendstream\nendobj\n6 0 obj\n<</Desc(my.obj)/Length 30>>\nstream\n${text(w).padEnd(30)}\nendstream\nendobj`)]);
+    expect(check.pictureProblems(packed('Zorblax'), 'a.pdf', extra)).toHaveLength(1);
+    expect(check.pictureProblems(packed('Anyone'), 'a.pdf', extra)).toEqual([]);
   });
 
   it('reads an Office file kept whole in an object, and an SVG written with its signs as numbers', () => {

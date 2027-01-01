@@ -5,7 +5,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { Doc, type Arrow } from '../src/model';
-import { arrowFrame, inFrame, plainMeasure } from '../src/chem/reaction';
+import { arrowFrame, inFrame, plainMeasure, schemeItems } from '../src/chem/reaction';
+import * as shapes from '../src/chem/scheme-shapes';
 import { fitArrowToText, lineUpText, setSideText } from '../src/chem/arrow-text';
 import { DEFAULT_SCHEME_PREFS, withSchemePrefs } from '../src/chem/scheme-layout';
 import { formatSmart, makeSmart, refitSmart } from '../src/chem/smart-scheme';
@@ -49,6 +50,33 @@ describe('a box round the text over an arrow', () => {
       expect(s.past(b), `${to} ${fit}`).toEqual([4, 4, 4, 4]);
     }
   });
+  it('moves with the text that is left when the other text in it is taken away', () => {
+    const s = step([['Pd/C', 90, -12], ['MeOH, rt', 90, -22]]), a = s.box(0), b = s.box(1);
+    const box = s.doc.edit('box', () => s.doc.addShape({ kind: 'rect', x1: b.x1 - 4, y1: b.y1 - 4, x2: b.x2 + 4, y2: a.y2 + 4 }).id), was = s.past(box, 1);
+    s.doc.edit('clear', () => setSideText(s.doc, s.m, s.arrow(), 'above', ''));
+    expect(s.doc.captions.has(s.ids[0])).toBe(false);
+    expect(s.past(box, 1)).toEqual(was);
+  });
+  it('keeps its size when it is over part of the text only', () => {
+    const s = step([['Pd/C, H2, MeOH, rt, 12 h', 40, -8]]), b = s.box(0);
+    const box = s.doc.edit('box', () => s.doc.addShape({ kind: 'rect', x1: b.x1 - 2, y1: b.y1 - 2, x2: b.x1 + 0.65 * (b.x2 - b.x1), y2: b.y2 + 2 }).id), wide = () => r1(s.shape(box).x2 - s.shape(box).x1), was = wide();
+    for (const text of ['Pd/C, H2', 'Zn']) { s.doc.edit('type', () => setSideText(s.doc, s.m, s.arrow(), 'above', text)); expect(wide(), text).toBe(was); }
+  });
+  it('goes on holding a drawn reagent when the text beside it is typed longer and shorter again', () => {
+    const s = step([['Pd/C', 60, -12]]), b = s.box(0);
+    const reagent = s.doc.edit('draw', () => { const a = ethane(s.doc, 106, -14), r = s.arrow(); s.doc.updateArrow(r.id, { step: { ...r.step!, above: ['a' + a, ...r.step!.above] } }); return a; });
+    const box = s.doc.edit('box', () => s.doc.addShape({ kind: 'rect', x1: b.x1 - 4, y1: -26, x2: 122, y2: b.y2 + 3 }).id);
+    for (const text of ['Pd/C, H2, MeOH, rt, 12 h', 'Pd/C']) {
+      s.doc.edit('type', () => setSideText(s.doc, s.m, s.arrow(), 'above', text));
+      const q = s.shape(box);
+      for (const i of s.doc.fragmentOf(reagent)) { const p = s.doc.atoms.get(i)!; expect(p.x > q.x1 && p.x < q.x2 && p.y > q.y1 && p.y < q.y2, text).toBe(true); }
+    }
+  });
+  it('stays round the arrow where it was drawn round that too', () => {
+    const s = step([['Pd/C', 90, -4]]), b = s.box(0), box = s.doc.edit('box', () => s.doc.addShape({ kind: 'rect', x1: b.x1 - 4, y1: b.y1 - 4, x2: b.x2 + 4, y2: 5 }).id);
+    s.doc.edit('type', () => setSideText(s.doc, s.m, s.arrow(), 'above', 'Zn'));
+    expect(s.shape(box).y2).toBeGreaterThan(3);
+  });
   it('goes with it on an arrow with no structures at its ends', () => {
     for (const tidy of [fitArrowToText, lineUpText]) {
       const s = step([['Pd/C', 60, -12]], false), b = s.rect(), x = s.box(0).x1;
@@ -80,6 +108,18 @@ describe('a note in two boxes, one round the other', () => {
       });
       expect(Math.hypot(s.box(0).x1 - b.x1, s.box(0).y1 - b.y1), String(smart)).toBeGreaterThan(1);
       expect(off(), String(smart)).toEqual(was);
+    }
+  });
+});
+
+describe('a note in two boxes, the inner one round a reagent that stays', () => {
+  it('moves with the outer one', () => {
+    for (const order of [[0, 1], [1, 0]]) {
+      const s = step([['Zn', 90, -8], ['HCl', 130, -8]]), b = s.box(0), note = s.doc.edit('note', () => s.doc.addCaption({ x: b.x1, y: b.y1 - 3, runs: [{ text: 'dry', size: 6 }], justify: 'left' }).id), at = s.doc.captions.get(note)!.x;
+      const ids = s.doc.edit('boxes', () => order.map((k) => s.doc.addShape({ kind: 'rect', x1: b.x1 - 3 - k, y1: b.y1 - 14, x2: k ? s.box(1).x2 + 4 : b.x2 + 6, y2: b.y2 + 3 + k }).id));
+      const boxes = ids.map((id, i) => ({ id, holds: s.ids.slice(0, order[i] + 1).map((c) => 'c' + c), texts: [note], lines: [] }));
+      s.doc.edit('move', () => { const items = schemeItems(s.doc, s.m); shapes.boxMover(s.doc, items, boxes)(new Map([['c' + s.ids[1], { x: 10, y: 0 }]])); });
+      expect(s.doc.captions.get(note)!.x - at).toBeCloseTo(5);
     }
   });
 });

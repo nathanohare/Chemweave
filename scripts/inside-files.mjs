@@ -47,10 +47,17 @@ function* packedInPng(b) {
 }
 
 /** The objects a PDF's file entries (/EF) name as attached files, by number: an attached file need not say itself that it is one. */
-function attachedObjects(b) {
-  const out = new Set();
-  for (let at = b.indexOf('/EF', 0, 'latin1'); at >= 0; at = b.indexOf('/EF', at + 3, 'latin1')) {
-    const entry = /^\/EF\s{0,5}<<([^>]{0,300})>>/.exec(b.toString('latin1', at, at + 320));
+function attachedObjects(b, limit) {
+  const out = new Set(), parts = [b];
+  // (objects packed together in one stream, PDF 1.5)
+  for (let at = b.indexOf('/ObjStm', 0, 'latin1'); at >= 0; at = b.indexOf('/ObjStm', at + 7, 'latin1')) {
+    const from = b.indexOf('stream', at, 'latin1');
+    if (from < 0 || from > at + 2000) continue;
+    const data = unpack(b.subarray(from + (b[from + 6] === 13 ? 8 : 7)), inflateSync, limit, 8 << 20);
+    if (data && data !== 'large') parts.push(data);
+  }
+  for (const part of parts) for (let at = part.indexOf('/EF', 0, 'latin1'); at >= 0; at = part.indexOf('/EF', at + 3, 'latin1')) {
+    const entry = /^\/EF\s{0,5}<<([^>]{0,300})>>/.exec(part.toString('latin1', at, at + 320));
     if (entry) for (const m of entry[1].matchAll(/\/(?:F|UF|DOS|Mac|Unix)\s{1,5}(\d{1,10})\s{1,5}\d{1,5}\s{1,5}R/g)) out.add(Number(m[1]));
   }
   return out;
@@ -71,17 +78,17 @@ function numberIn(b, n) {
  * given there or in another object (an attached file that stands as it is can have the word endstream in it).
  */
 function streamSays(b, at, named) {
-  const before = b.toString('latin1', Math.max(0, at - 1000), at), obj = before.lastIndexOf('obj'), dictionary = before.slice(obj + 1);
-  const number = /(\d{1,10})\s{1,5}\d{1,5}\s{1,5}$/.exec(before.slice(Math.max(0, obj - 30), Math.max(0, obj)));
-  const attached = dictionary.includes('/EmbeddedFile') || (!!number && named.has(Number(number[1])));
+  const before = b.toString('latin1', Math.max(0, at - 1000), at), head = [...before.matchAll(/(?<!\d)(\d{1,10})\s{1,5}\d{1,5}\s{1,5}obj\b/g)].pop(), number = head?.[1];
+  const dictionary = head ? before.slice(head.index + head[0].length) : before;
+  const attached = dictionary.includes('/EmbeddedFile') || (!!number && named.has(Number(number)));
   const all = [...dictionary.matchAll(/\/Length\s{1,5}(\d{1,10})(?!\d)(\s{1,5}\d{1,5}\s{1,5}R)?/g)], last = all[all.length - 1];
   // (looked up for an attached file only: a large PDF has thousands of streams)
   return { attached, said: !last ? null : !last[2] ? Number(last[1]) : attached ? numberIn(b, last[1]) : null };
 }
 
 /** The streams of a PDF, as they stand, each with whether it is an attached file. */
-function* pdfStreams(b) {
-  const named = attachedObjects(b);
+function* pdfStreams(b, limit) {
+  const named = attachedObjects(b, limit);
   for (let at = b.indexOf('stream', 0, 'latin1'); at >= 0; at = b.indexOf('stream', at + 6, 'latin1')) {
     // (the keyword, after its dictionary and before a line end; not a word in a name or a text)
     if (!/>>\s{0,20}$/.test(b.toString('latin1', Math.max(0, at - 24), at)) || (b[at + 6] !== 10 && b[at + 6] !== 13)) continue;
@@ -138,7 +145,7 @@ function* writtenOut(b) {
   const text = textOf(b);
   for (const m of text.matchAll(/\\[a-z]{1,32}-?\d{0,10}|([\da-f][\da-f\s]{127}[\da-f\s]*)/gi)) if (m[1]) yield Buffer.from(m[1].replace(/\s/g, ''), 'hex');
   // (an SVG in one may be written as it is, its signs as %3C)
-  for (const m of text.matchAll(/\bdata:image\/svg\+xml(?:;(?!base64)[\w=-]{1,40}){0,3},(%3c[^"<>\\\r\n]{1,})/gi)) yield Buffer.from(m[1].replace(/(?:%[\da-f]{2})+/gi, (h) => Buffer.from(h.replace(/%/g, ''), 'hex').toString('utf8')));
+  for (const m of text.matchAll(/\bdata:image\/svg\+xml(?:;(?!base64)[\w=-]{1,40}){0,3},(%3c[^<>\r\n]{1,})/gi)) yield Buffer.from(m[1].replace(/(?:%[\da-f]{2})+/gi, (h) => Buffer.from(h.replace(/%/g, ''), 'hex').toString('utf8')));
   for (const m of text.matchAll(/\bdata:[\w/+.;=-]{1,100};base64,([^"'<>)\\]{40}[^"'<>)\\]*)/g)) yield Buffer.from(m[1].replace(/&#(?:10|13|xa|xd);/gi, ''), 'base64');
 }
 
@@ -167,7 +174,7 @@ export function unpack(packed, inflate, limit, most = MOST_UNPACKED) {
  * or 'text', each as its data, its kind (see kindOf) and whether it is attached to a PDF; data 'large' says that one is over the limit.
  */
 export function* insideOf(b, kind, limit) {
-  const parts = kind === 'png' ? packedInPng(b) : kind === 'page' ? pdfStreams(b) : kind === 'binary' ? packedInEmf(b) : packedInSvg(b);
+  const parts = kind === 'png' ? packedInPng(b) : kind === 'page' ? pdfStreams(b, limit) : kind === 'binary' ? packedInEmf(b) : packedInSvg(b);
   for (const part of parts) {
     const [packed, attached] = kind === 'page' ? part : [part, false];
     let data = unpack(packed, kind === 'binary' ? inflateRawSync : inflateSync, limit);
