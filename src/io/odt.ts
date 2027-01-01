@@ -905,14 +905,42 @@ class OdtReader {
    * starts from the usual page here and not from the page the text is on.
    */
   private pageOfMaster(name: string): DocText['page'] | null {
+    if (this.masterPages.has(name)) return this.masterPages.get(name) ?? null;
+    const page = this.readMaster(name);
+    this.masterPages.set(name, page);
+    return page;
+  }
+  /** Each master page's own, read once (a file can name the same one over thousands of paragraphs). */
+  private masterPages = new Map<string, DocText['page'] | null>();
+
+  private readMaster(name: string): DocText['page'] | null {
     const d = this.stylesDoc;
     if (!d) return null;
     const master = Array.from(d.getElementsByTagNameNS(NS.style, 'master-page')).find((m) => attr(m, 'style', 'name') === name);
     if (!master) return null;
+    // (one page of it and then another master page's, as LibreOffice's own First Page is, lays out no section here:
+    // style:next-style-name, 19.510; it begins a page of its own, as it did before this was read)
+    const next = attr(master, 'style', 'next-style-name');
+    if (next && next !== name) return null;
     const page: Partial<DocText['page']> = {};
     if (!this.pageInto(d, master, page)) return null;
     this.pageAreas(d, master, page);
     return roomyPage({ ...this.b.doc.page, ...page });
+  }
+
+  /**
+   * The page a style's master page begins here (style:master-page-name, ODF 1.3 Part 3, 19.505), where it is another
+   * than the text is on and lays out a page of its own: the text from there on is on it, so its columns are the ones
+   * counted from then. Null where a page break alone is what it begins.
+   */
+  private startsMaster(name: string): DocText['page'] | null {
+    if (name === this.masterNow) return null;
+    const page = this.pageOfMaster(name);
+    if (!page) return null;
+    this.masterNow = name;
+    this.columns = page.cols ?? 1;
+    this.column = 0;
+    return page;
   }
 
   private readPage(d: Document, master: Element | null): void {
@@ -1240,6 +1268,9 @@ class OdtReader {
             if ((titlePage?.restart ?? t.para.restart) === undefined && (titleBreak || t.para.pageBreak || (t.master && (this.b.paraCount || this.b.hasText)))) this.b.pendingBreak = true;
             const soft = el.getElementsByTagNameNS(NS.text, 'soft-page-break').length;
             let ps = this.tableBegins(el, titlePage);
+            // (a table whose style names another master page is on that page, as a paragraph whose style does is)
+            const onMaster = t.master && (this.b.paraCount || this.b.hasText) ? this.startsMaster(t.master) : null;
+            if (onMaster) ps = { ...ps, section: { kind: 'nextPage', ...ps.section, page: onMaster } };
             const more = this.goOn(el, ps, soft);
             // (a figure of the page it begins, where the text after it is on another: in a line of its own before it, 1 point high as split-tables.ts makes one)
             if (more || t.para.breakAfter || this.startsPage(els, got.to)) ps = this.shapesBefore(ps);
@@ -1335,8 +1366,9 @@ class OdtReader {
     // (nor where its style takes it out of every list, style:list-style-name="", 19.509)
     const named = this.resolved(attr(el, 'text', 'style-name'), 'paragraph').list;
     if (named === '') return null;
-    // (a style that names a list style of its own numbers the heading by that one, not by the headings' own: 19.509)
-    if (named !== undefined && named !== OUTLINE && (this.levelKinds.has(named) || this.listKinds.has(named))) return this.byListStyle(named, level);
+    // (nor where its style names a list style of its own: the headings' numbering is for a heading whose style names
+    // none, 16.34, and LibreOffice shows such a heading without a number and without counting it)
+    if (named !== undefined && named !== OUTLINE && (this.levelKinds.has(named) || this.listKinds.has(named))) return null;
     const { n } = this.outline;
     // (one with no number still starts the levels below it again)
     if (!this.levels.get(OUTLINE)?.get(level + 1)?.number) { n.length = Math.min(n.length, level); return null; }
@@ -1346,24 +1378,6 @@ class OdtReader {
     n[level] = want;
     return { kind: 'number', level, run: this.outline, style: OUTLINE, want };
   }
-  /**
-   * A heading numbered by the list style its paragraph style names (style:list-style-name, ODF 1.3 Part 3, 19.509)
-   * rather than by the headings' own numbering: its own count, one for each such list style, as a list outside a
-   * text:list has.
-   */
-  private byListStyle(style: string, level: number): ListCtx {
-    let run = this.lastList.get(style);
-    if (!run) this.lastList.set(style, (run = { n: [] }));
-    const kind = this.kindAt(style, level) ?? 'bullet';
-    if (kind === 'bullet') return { kind, level, run, style };
-    // (the levels under this one start again, as they do under a numbered item)
-    run.n.length = Math.min(run.n.length, level + 1);
-    const first = this.listStarts.get(style)?.get(level + 1) ?? 1;
-    const want = run.n[level] === undefined ? first : Math.min(MAX_START, run.n[level]! + 1);
-    run.n[level] = want;
-    return { kind, level, run, style, want };
-  }
-
   /** The headings' count (outlineOf). */
   private outline: ListRun = { n: [] };
   /** Numbered paragraphs' lists in the body, by text:list-id. */
@@ -1512,15 +1526,17 @@ class OdtReader {
       ...(list ? { list: list.kind, ...(list.level ? { level: list.level } : {}), ...(list.cont ? { cont: true } : {}), ...(scheme ? { scheme } : {}), ...(bullet ? { bullet } : {}), indent: further > 0 ? further : undefined, firstLine: undefined } : {}),
     };
     // a style that names a master page starts a new page of it (style:master-page-name, ODF 1.3 Part 3, 19.505), but where the text starts
+    const master = !into && look.master && (this.b.paraCount || this.b.hasText) ? this.startsMaster(look.master) : null;
     if (!into && look.master && (this.b.paraCount || this.b.hasText)) {
       // (and where it is another master page, that page's paper, margins and columns are the new section's)
-      const page = look.master !== this.masterNow ? this.pageOfMaster(look.master) : null;
-      if (page) { ps.section = { kind: 'nextPage', page }; this.masterNow = look.master; }
+      if (master) ps.section = { kind: 'nextPage', page: master };
       else ps.pageBreak = true;
     }
     if (!into && p.restart !== undefined) {
       delete ps.pageBreak;
       Object.assign(ps, this.pageBegun(p));
+      // (a style that names a master page and starts the page numbers again does both)
+      if (master && ps.section) ps.section = { ...ps.section, page: master };
     }
     // a numbered item the standard numbers otherwise than counting here would (a list that starts again
     // or goes on from another, an item with its own start value): its number is its start (Restart Numbering)
@@ -1677,7 +1693,9 @@ class OdtReader {
         paras[p] = { ...ps, section: { kind: pageBreak ? 'nextPage' : 'continuous', ...own, ...ps.section, page: its } };
       }
     };
-    for (const { at, to, cols, colGap } of this.inColumns) { start(at, { ...one, cols, colGap }); start(to, one); }
+    // (the page the text is on there, which a style's master page may have changed)
+    const pageAt = (p: number): DocText['page'] => { for (let i = Math.min(p, doc.paras.length - 1); i >= 0; i--) { const its = doc.paras[i]?.section?.page; if (its) return its; } return one; };
+    for (const { at, to, cols, colGap } of this.inColumns) { const its = pageAt(at); start(at, { ...its, cols, colGap }); start(to, pageAt(to)); }
     return { ...doc, page, paras };
   }
   private newPage(n = 1): void { this.pageAt += n; this.column = 0; }

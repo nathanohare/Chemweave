@@ -951,14 +951,18 @@ class RtfReader {
     // (line breaks in the file are no text, RTF 1.9.1, Conventions of an RTF Reader: one can stand before the \* and after it)
     const pastBreaks = (at: number): number => { while (this.src[at] === '\n' || this.src[at] === '\r') at++; return at; };
     this.i = pastBreaks(this.i);
-    // the half of a {\upr ...} in the file's own letters: the Unicode half below says the same
-    if (this.st.upr && !this.src.startsWith('\\*', this.i)) { this.st.dest = 'skip'; return; }
+    // in a {\upr ...}, only the Unicode half is read: the other says the same in the file's own letters, whatever it
+    // holds (the specification's own example is two bookmarks, {\upr{\*\bkmkstart a}{\*\ud{\*\bkmkstart b}}}).
+    // (one written with no Unicode half at all is not read: the file says the text is there twice)
+    if (this.st.upr) {
+      if (/^\\\*[\r\n]*\\ud(?![a-zA-Z])/.test(this.src.slice(this.i, this.i + 40))) { this.st.upr = false; return; }
+      this.st.dest = 'skip';
+      return;
+    }
     // \*\dest: an optional destination we don't read
     if (this.src.startsWith('\\*', this.i)) {
       const at = pastBreaks(this.i + 2), m = /^\\([a-zA-Z]+)/.exec(this.src.slice(at, at + 40));
       const word = m?.[1] ?? '';
-      // the Unicode half of a {\upr ...}: it is read, and what is in it is not another half to pass over
-      if (word === 'ud' && this.st.upr) { this.st.upr = false; return; }
       if (word === 'fldinst' || (word === 'result' && this.st.dest === 'object')) return;
       // a nested table's row (RTF 1.9.1, Nested Tables): only its end is read
       if (word === 'nesttableprops' && this.st.dest === 'text') { this.st.dest = 'nestprops'; return; }
