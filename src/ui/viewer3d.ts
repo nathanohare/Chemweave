@@ -688,7 +688,7 @@ export class Viewer3d {
       pinch = null;
     };
     c.addEventListener('pointerup', (e) => {
-      if (pressed && e.detail < 2) this.clickAt(e);
+      if (pressed) this.clickAt(e);
       pressed = null;
       up(e);
     });

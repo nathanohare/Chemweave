@@ -3600,7 +3600,7 @@ function compoundKey(ids: Iterable<number>): string {
 let model3dRequest = 0;
 /** What the 3-D Model window shows (or is building): which drawing's, its atoms, each model atom's drawn one, and the structure as it was then. */
 let shown3d: { in: object; root: number; ids: number[]; map: number[]; was: string } | null = null;
-/** A structure this big (heavy atoms) is only built when asked: it can take half a minute. */
+/** A structure this big (heavy atoms) is only built when asked: it can take a minute or more. */
 const BIG_3D = 80;
 /** The big structure asked for. */
 let big3d = '';
