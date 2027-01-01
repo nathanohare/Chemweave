@@ -62,7 +62,11 @@ function purityOf(note: string, name: string): number | undefined {
   return isSaid || (/^(?:|aq\.?|aqueous|in (?:water|H2O)|w\/w|by (?:weight|mass))$/i.test(after) && SOLD_IMPURE.test(name)) ? Number(m[1]) : undefined;
 }
 
-const AMOUNT_FIRST = /^(\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?(equiv(?:alent)?s?\.?|eq\.?|mol ?%) (?:of )?(?!in )([A-Za-z([].*)$/i, AMOUNT_LAST = /^(.*[A-Za-z0-9)\]]) (\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?(equiv(?:alent)?s?\.?|eq\.?|mol ?%)$/i;
+const AMOUNT_FIRST = /^(\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?(equiv(?:alent)?s?\.?|eq\.?|mol ?%) (?:of )?(?!in )((?:[A-Za-z([]|\d+(?:,\d+)*-|\d+(?:\.\d+)? ?M ).*)$/i, AMOUNT_LAST = /^(.*[A-Za-z0-9)\]]) (\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?(equiv(?:alent)?s?\.?|eq\.?|mol ?%)$/i;
+/** What is left of a text that says more than one reagent's amount: "NaH 2 x", "LDA 1.1 to", "each of NaH and MeI". */
+const NOT_ONE = /(?:^| )(?:[x×+]|to|or|and|each|of|up|ca\.?|about)(?: |$)|equiv|\beq\b|\bmol ?%/i;
+/** What a concentration may be of without naming a reagent: "c 0.1 M", "[S] 0.1 M", and "4M MS" (sieves, whose Å was typed so). */
+const NO_SOLUTE = /^(?:c|conc\.?|\[.*|MS)$/i;
 const MOLAR_FIRST = /^(\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?M (?:aq\.? |aqueous )?(?!in |solution)([A-Za-z([][^ ]*)(?: \(?aq\.?\)?| in [^ ]+)?$/, MOLAR_LAST = /^([^ ]+) (\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?M(?: aq\.?| in [^ ]+)?$/;
 
 /**
@@ -75,15 +79,17 @@ export function looseAmount(piece: ReagentPiece): ReagentPiece {
   if (piece.equiv === undefined) {
     const first = AMOUNT_FIRST.exec(name), last = first ? null : AMOUNT_LAST.exec(name);
     const [v, unit, rest] = first ? [first[1], first[2], first[3]] : last ? [last[2], last[3], last[1]] : ['', '', ''];
-    if (v) return looseAmount({ ...piece, name: rest, equiv: /%$/.test(unit) ? num(v) / 100 : num(v) });
+    if (v && !NOT_ONE.test(rest)) return looseAmount({ ...piece, name: rest, equiv: /%$/.test(unit) ? num(v) / 100 : num(v) });
   }
   if (piece.conc !== undefined || piece.purity !== undefined) return piece;
   // (M is mol/L; "4 M HCl in dioxane" is HCl)
   const first = MOLAR_FIRST.exec(name), last = first ? null : MOLAR_LAST.exec(name);
-  if (first) return { ...piece, name: first[2], conc: num(first[1]) };
-  if (last) return { ...piece, name: last[1], conc: num(last[2]) };
-  const pure = / ?\(([^()]{1,60})\)$/.exec(name), purity = pure ? purityOf(pure[1], name.slice(0, pure.index)) : undefined;
-  return purity === undefined ? piece : { ...piece, name: name.slice(0, pure!.index), purity };
+  if (first && !NO_SOLUTE.test(first[2])) return { ...piece, name: first[2], conc: num(first[1]) };
+  if (last && !NO_SOLUTE.test(last[1])) return { ...piece, name: last[1], conc: num(last[2]) };
+  const pure = / ?\(([^()]{1,60})\)$/.exec(name), inside = pure ? /^(\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?M(?: aq\.?| in [^,;]+)?$/.exec(pure[1]) : null;
+  if (inside) return looseAmount({ ...piece, name: name.slice(0, pure!.index), conc: num(inside[1]) });
+  const purity = pure ? purityOf(pure[1], name.slice(0, pure.index)) : undefined;
+  return purity === undefined ? piece : looseAmount({ ...piece, name: name.slice(0, pure!.index), purity });
 }
 
 /**

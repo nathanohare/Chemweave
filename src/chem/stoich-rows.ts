@@ -98,7 +98,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
       continue;
     }
     // (read as the step's members are, a list number left off: "1. Oxone")
-    const pieces = reagentPieces(name), one = pieces.length === 1 ? pieces[0].name : name;
+    const pieces = reagentPieces(name), one = pieces.length === 1 ? looseAmount(pieces[0]).name : name;
     const equivNote = w.cap && w.cap.chem !== false ? readReagent(one)?.equivNote : undefined;
     read({ role: w.role, name, ...(equivNote ? { equivNote } : {}) }, drawnOutMolfile(doc, w.atoms, { species: w.species }), w.atoms);
   }
