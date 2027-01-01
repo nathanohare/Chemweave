@@ -582,8 +582,8 @@ export const HEATING_RATE = /^ {0,3}(?:(?:\/|per|PER) {0,3}(?:(?:[Mm]in(?:ute)?|
  * the part after it is a value of the gas's own ("; vapor; 3.4"), not a temperature or pressure ("; gas; 20 °C") or the liquid's value ("; gas; 1.27 (liquid)").
  */
 export const densityText = (text: string): string => plainDegrees(text)
-  // (a space between thousands, "1 230 kg/m³", as none; "Density at 20 998 kg/m³" is 20 °C and 998)
-  .replace(/(^|[:=~≈<>≤≥(;,] ?|\bdensity |\b(?:about|ca\.?) )(\d{1,2}) (\d{3})(?= ?kg ?(?:[/·.]|per\b|m))/gi, '$1$2$3')
+  // (a space between thousands, "1 230 kg/m³", is taken out; not after two digits, as "Density: 20 998 kg/m³" can be 20 °C and 998)
+  .replace(/(^|[:=~≈<>≤≥(;,] ?|\bdensity |\b(?:about|ca\.?) )([1-9])[ \u00a0\u2009\u202f](\d{3})(?= ?kg ?(?:[/·.]|per\b|m))/gi, '$1$2$3')
   .replace(/[⁄∕]/g, '/')
   // (a value with a dash before the temperature it was measured at, "0.98 – 20 °C"; not a range of temperatures before a value, "20.0 – 25 °C: 1.08")
   .replace(/^(\s?(?:(?:(?:relative )?density|specific gravity) ?[:=]? ?)?\d{1,2}\.\d{1,4})(?: [-–—] |[–—])(?=(?:\d{1,2} ?° ?[CF]|[23]\d\d(?:\.\d{1,2})? ?K)(?![A-Za-z])(?! ?\)? ?[:=,]? ?[~≈]? ?\d{1,2}\.\d))/i, '$1 at ')
