@@ -40,10 +40,10 @@ const ITEM = `(?:${UNIT}\\d*|(?:${alternatives(BARE_LIGANDS).replace('p', PIN_MA
 
 // Words that look like formulas but are not: SN1/SN2 mechanisms, transition states, IC50
 // values, photosystems, optical density, supplementary labels, protein and cell-line names.
-const EXCEPTION_WORDS = /S[NE][12]|TS\d+|IC\d+|CC\d+|[IL]D\d+|PS[12]|OD\d+|SI\d+|NIH3T3|COVID\d*|HCT\d+|HT\d+|PC\d+|PI3K\w*|CDK\d+|CDC\d+|CYP\w+|CB\d+|P2[XY]\d+|INT\d+|HSP\d+|NS\d+|HIV\d*|NK\d+|SH[23]|PDK\d+|CK\d+|TBK\d+|U2OS|UV\d*|Ho2C|H(?!2N2|4N2)\d{1,2}N\d{1,2}|B16F\d+/;
+const EXCEPTION_WORDS = /S[NE][12]|TS\d+|IC\d+|CC\d+|[IL]D\d+|PS[12]|OD\d+|SI\d+|NIH3T3|COVID\d*|HCT\d+|HT\d+|PC\d+|PI3K\w*|CDK\d+|CDC\d+|CYP\w+|CB\d+|P2[XY]\d+|INT\d+|HSP\d+|NS\d+|HIV\d*|NK\d+|SH[23]|PDK\d+|CK\d+|TBK\d+|U2OS|UV\d*|Ho2C|H\d{1,2}N1|H3N2|H7N9|B16F\d+/;
 // (U2OS, UV\d* and Ho2C: read as elements once U, V and Ho became elements: the U2OS cell line, UV
-// lamps and UV wavelengths (UV254), and HO2C (the carboxyl group) written with a lower-case o; H1N1 and its like, the
-// strains of influenza, but not N2H2 and N2H4 written the other way round; the B16F10 cell line;
+// lamps and UV wavelengths (UV254), and HO2C (the carboxyl group) written with a lower-case o; H1N1, H5N1, H3N2
+// and H7N9, strains of influenza (others, H2N2, can be formulas); the B16F10 cell line;
 // names such as HAdV5 and TrCP1, readable as Ad and Tr with elements, are told apart by formulaUnits)
 const FORMULA_EXCEPTIONS = EXCEPTION_WORDS.source;
 
@@ -73,9 +73,8 @@ const FORMULA = notAfter(new RegExp(
   + `(?!(?:${FORMULA_EXCEPTIONS})(?![A-Za-z0-9${MARKS}]))`
   + `(?:(?=[A-Za-z${MARKS}()\\[\\]-]*\\d)(?:${ITEM}{2,}`
   + `|\\[(?:${INNER}\\d*|${PAREN}){2,}\\]\\d*${ITEM}*)`
-  // one group counted in brackets, (COCl)2, with a small letter or digit in it ((NMR)2 and (COSY)3 are words with a reference), and
-  // not (SO4)2-, whose 2 may be its charge
-  + `|(?=\\([^()]*[a-z\\d])\\((?:${INNER}\\d*){2,}\\)(?!1(?!\\d))\\d+(?![+\\-−–](?![A-Za-z(]))`
+  // oxalyl chloride, the one reagent that is a group counted in brackets and no more: any other, (VOCs)4, may be a word with the number of a reference
+  + '|\\(COCl\\)2'
   + `|(?:${SINGLE_ELEMENT.join('|')}))`
   + `(?![A-Za-z0-9${MARKS}])`, 'g'), /[A-Za-z0-9\uFDD0-\uFDD4]/);
 
@@ -436,6 +435,8 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
     for (const m of formulaMatches(upto, leave)) {
       // (a core and its shell are one word, Fe3O4@SiO2: the core goes with it, but not the name in an e-mail address)
       if (m.start >= wordStart && upto[m.end] === '@' && !/^\S*\.\p{L}/u.test(text.slice(m.end))) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
+      // (and a salt with its water, CuSO4·5H2O)
+      if (m.start >= wordStart && m.end < end && /^[·⋅•]/.test(upto.slice(m.end))) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
       if (m.end <= wordStart && !before.has(m.start)) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
     }
     // (the sign that ends the word says what the number after a bracket is: [SO4]2-)
@@ -531,8 +532,8 @@ export function stereoLetters(text: string, from = 0, to = text.length): number[
   for (const m of text.matchAll(DESCRIPTOR_SET)) {
     const start = m.index! + 1;
     const tokens = m[1].split(',');
-    // (and small r and s with their locants before a name, (1r,4r)-4-methylcyclohexanol, not a time, (2s))
-    const pseudo = text[m.index! + m[0].length] === '-' && tokens.every((t) => /^\d{1,3}[a-z]?['′″]{0,2}[RSrs]$/.test(t.trim()));
+    // (and two or more of small r and s with their locants before a name, (1r,4r)-4-methylcyclohexanol: one alone may be a time or an orbital, (2s)-)
+    const pseudo = text[m.index! + m[0].length] === '-' && tokens.length > 1 && tokens.every((t) => /^\d{1,3}[a-z]?['′″]{0,2}[RSrs]$/.test(t.trim()));
     if (!pseudo && !tokens.every((t) => DESCRIPTOR.test(t.trim()))) continue;
     // (R) and (S) are descriptors wherever they stand ("the (S) isomer"); a lone E, Z, P or M only
     // when a name follows it, "(E)-" but not "panel (E)"

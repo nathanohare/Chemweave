@@ -306,7 +306,9 @@ export function nameRuns(name: string): TextRun[] {
   const atomLocants = notAfter(/(N|O|S|P|Se|Te|B|Si|As)(?=\d*[′″']*[,\-])/g, /[A-Za-z]/);
   while ((m = atomLocants.exec(name))) mark(m.index, m.index + m[1].length);
   // indicated and added hydrogen: 1H-, 2H,4H-, 4aH-, quinolin-2(1H)-one
-  const hydrogen = guardedAt(/H(?=[,\-\])])/g, (at, s) => /\d[a-z]?$/.test(s.slice(Math.max(0, at - 2), at)));
+  // (in round brackets only after the locant it goes with: (2H) alone is deuterium)
+  const hydrogen = guardedAt(/H(?=[,\-\])])/g, (at, s) => /\d[a-z]?$/.test(s.slice(Math.max(0, at - 2), at))
+    && (s[at + 1] !== ')' || /\d[a-z]?[′″']*\((?:\d+[a-z]?H,)*\d+[a-z]?$/.test(s.slice(Math.max(0, at - 40), at))));
   while ((m = hydrogen.exec(name))) mark(m.index, m.index + 1);
   // fusion locants: the letters inside [b], [2,3-c], [1,2-a:4,5-a′], and more than one for a longer edge, [1,2,3-cd]
   const fusion = /\[([0-9,′″'\-:a-z]+)\]/g;

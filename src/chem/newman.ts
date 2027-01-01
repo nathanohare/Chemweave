@@ -514,8 +514,8 @@ function condensed(mol: NewmanMol, a: number, from: number, nb: Neighbours, dept
     const o = oxo.rest, on = heavy(mol, o, nb, a);
     if (oxo.head === 'CO' && mol.atoms[o].z === 8 && !mol.atoms[o].charge && on.length === 1 && on[0].order === 1) { const t = go(on[0].atom, o); return t && 'CO2' + t; }
     const t = go(o, a);
-    // (a sulfinic acid is written SO2H)
-    return t && (oxo.head === 'SO' && t === 'OH' ? 'SO2H' : oxo.head + t);
+    // (a sulfinic acid is written SO2H, a sulfonic acid SO3H)
+    return t && (t === 'OH' && oxo.head !== 'CO' ? (oxo.head === 'SO' ? 'SO2H' : 'SO3H') : oxo.head + t);
   }
   const head = headText(mol, a, nb), kids = heavy(mol, a, nb, from);
   if (!kids.length) return head;
