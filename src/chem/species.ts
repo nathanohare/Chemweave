@@ -1141,7 +1141,7 @@ export function readReagent(name: string): Species | null {
 }
 
 /** Words after a reagent that name no other one: how much there is of it, what it is kept under, and how the step is run. */
-export const NO_REAGENT = /^(?:air|open flask|sealed tube|Ar|argon|N2|nitrogen|neat|dry|anhydrous|stir(?:ring|red)?|[µμ]w|MW|ice bath|buffer(?:ed)?|pH ?[=~≈<>]? ?\d+(?:\.\d+)?(?: buffer)?|quant\.?|cat\.?|excess|aq\.?|aqueous|sat\.?|saturated|conc\.?|dilute|\d+ (?:steps?|cycles?|times))$/i;
+export const NO_REAGENT = /^(?:air|open flask|sealed tube|Ar|argon|N2|nitrogen|neat|dry|anhydrous|stir(?:ring|red)?|[µμ]w|MW|ice bath|buffer(?:ed)?|pH ?[=~≈<>]? ?\d+(?:\.\d+)?(?: buffer)?|quant\.?(?: yield)?|cat\.?|excess|aq\.?|aqueous|sat\.?|saturated|conc\.?|dilute|\d+ (?:steps?|cycles?|times))$/i;
 
 /**
  * The species a text box over or under a reaction arrow names when the step's reagents are read

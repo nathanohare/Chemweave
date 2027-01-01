@@ -210,15 +210,24 @@ export function placeGroups(sites: readonly GenericSite[]): GenericPick | null {
   return go() ? pick : null;
 }
 
-/** A comma-separated list of choices as typed (Me, Et, Ph): trimmed, empty ones left out. A comma between two locants, as in 3,5-Me2C6H3, parts none. */
+/** A comma-separated list of choices as typed (Me, Et, Ph): trimmed, empty ones left out. A comma in brackets, or between two locants (3,5-Me2C6H3, N,N-Me2NC6H4), parts none. */
 export function splitChoices(text: string): string[] {
   const out: string[] = [];
-  let open = false;
-  for (const s of text.split(',')) {
-    if (open && /^\d{1,2}[′']?(?:-|\s*$)/.test(s)) out[out.length - 1] += `,${s}`; else out.push(s);
-    open = /^\s*(?:\d{1,2}[′']?,){0,9}\d{1,2}[′']?$/.test(out[out.length - 1]);
+  let from = 0, depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(' || ch === '[') depth++;
+    else if ((ch === ')' || ch === ']') && depth) depth--;
+    else if (ch === ',' && !locants(text.slice(Math.max(from, i - 8), i), text.slice(i + 1, i + 40)) && !(depth && /[)\]]/.test(text.slice(i)))) { out.push(text.slice(from, i)); from = i + 1; depth = 0; }
   }
+  out.push(text.slice(from));
   return out.map((s) => s.trim()).filter((s) => s);
+}
+/** Whether a comma with this before and after it is between two locants of one name: numbers with a hyphen after the last of them, or one letter twice. */
+function locants(before: string, after: string): boolean {
+  if (/(?:^|[\s,-])\d{1,2}[′']?$/.test(before) && /^\d{1,2}[′']?(?:,\d{1,2}[′']?){0,9}-/.test(after)) return true;
+  const letter = /(?:^|[\s,-])([NOS])[′']?$/.exec(before)?.[1];
+  return letter !== undefined && after[0] === letter && /^.[′']?-/.test(after);
 }
 
 /**

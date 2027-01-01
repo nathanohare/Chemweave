@@ -90,6 +90,13 @@ function phaseLabel(piece: string, last: string): boolean {
   return !!p && last !== { g: 'f', l: 'k', s: 'r' }[p];
 }
 
+const ROMAN_STEPS = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x'];
+/** Steps numbered "i. NaH ii. MeI" as "i) NaH ii) MeI": from the number the text starts with on, each the next one (the v. of "5 v. H2O" is none). */
+function romanSteps(text: string): string {
+  let next = ROMAN_STEPS.indexOf(/^\s*([ivx]{1,4})\.\s/.exec(text)?.[1] ?? '');
+  return next < 0 ? text : text.replace(/(^|[\s;,])([ivx]{1,4})\.(?=\s)/g, (all, before: string, n: string) => (n === ROMAN_STEPS[next] ? (next++, `${before}${n})`) : all));
+}
+
 /**
  * The separate things a reagent text box over or under an arrow names: "NaBH4, MeOH, 0 °C" is
  * NaBH4, MeOH and 0 °C. Commas (not those joining locants inside a name, as in 2,6-lutidine or
@@ -100,8 +107,7 @@ function phaseLabel(piece: string, last: string): boolean {
  */
 export function reagentPieces(textIn: string): ReagentPiece[] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
-  // (steps numbered "i. NaH ii. MeI" are read as "i) NaH ii) MeI": only from a first one on, as a lone i. may be a word's)
-  const spaced = oneSpace(textIn), text = /^\s*i\.\s/.test(spaced) ? spaced.replace(/(^|[\s;,])([ivx]{1,4})\.\s/g, '$1$2) ') : spaced;
+  const text = romanSteps(oneSpace(textIn));
   const parts: string[] = [];
   let depth = 0, cur = '';
   for (let i = 0; i < text.length; i++) {
@@ -184,7 +190,7 @@ const SOLD_AS_STRENGTH = /^(?:(?:aq\.?|aqueous|conc\.?|concentrated|dilute|fumin
  */
 export function strength(text: string): 'named' | 'bare' | null {
   // (a formula's digits lowered, as a caption over an arrow gives them: 98% (H₂SO₄))
-  const m = /^(\d+(?:[.,]\d+)?) ?%((?: ?\([^()]*\)){1,3})$/.exec(oneSpace(text).trim().replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)));
+  const m = /^(\d+(?:[.,]\d+)?(?: ?[–-] ?\d+(?:[.,]\d+)?)?) ?%((?: ?\([^()]*\)){1,3})$/.exec(oneSpace(text).trim().replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)));
   if (!m) return null;
   const inside = [...m[2].matchAll(/\(([^()]*)\)/g)].map((x) => x[1].trim());
   const named = (x: string): boolean => SOLD_AS_STRENGTH.test(x) || (/^(?:EtOH|ethanol)$/i.test(x) && /^(?:9[56]|70)$/.test(m[1]));

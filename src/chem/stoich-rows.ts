@@ -62,7 +62,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         if ((!counted && isCondition(bare)) || isStepResult(piece.name) || (named && !counted && strength(piece.name) === 'bare')) { conditions.push(piece.name); continue; }
         const sp = w.cap?.chem === false ? null : readReagent(piece.name) ?? counted?.ion;
         // (nor is "MW", "sealed tube" or "quant." a reagent; N2, which may be one, is)
-        if (!sp && NO_REAGENT.test(piece.name)) { conditions.push(piece.name); continue; }
+        if (!sp && piece.equiv === undefined && piece.conc === undefined && NO_REAGENT.test(piece.name.replace(/ ?\([^()]*\)$/, ''))) { conditions.push(piece.name); continue; }
         named = true;
         const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}) };
         if (!sp) { rows.push(row); continue; }

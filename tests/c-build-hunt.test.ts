@@ -17,6 +17,10 @@ describe('a peptide’s sequence', () => {
     // (an H alone may be histidine, capitals are residues, and so is every letter of a FASTA record)
     expect(['H-GK', 'AC-DEVD', '>Example\nAC-NH'].map(named)).toEqual(['H-His-Gly-Lys-OH', 'H-Ala-Cys-Asp-Glu-Val-Asp-OH', 'H-Ala-Cys-Asn-His-OH']);
   });
+  it('with an end that can’t be drawn says so', () => {
+    expect(named('Ac-DEVD-AMC')).toContain('"AMC" after the hyphen');
+    expect(named('Ac-DEVD-NH₂')).toBe('Ac-Asp-Glu-Val-Asp-NH2');
+  });
   it('in three-letter codes may have nothing between them', () => {
     expect(['AlaGlySer', 'Ac-AlaGlySer-NH2', 'SerAla'].map(named)).toEqual(['H-Ala-Gly-Ser-OH', 'Ac-Ala-Gly-Ser-NH2', 'H-Ser-Ala-OH']);
     // (small letters that spell no code are D-amino acids as before)
@@ -36,6 +40,8 @@ it('HOAt, NHS and BSTFA are the reagents of those names', () => {
 it('a list of groups keeps the locants of a name together', () => {
   expect(splitChoices('3,5-Me2C6H3, Ph,2,4,6-Me3C6H2 , H')).toEqual(['3,5-Me2C6H3', 'Ph', '2,4,6-Me3C6H2', 'H']);
   expect(splitChoices('H,Me, 4-MeO-C6H4,2-furyl')).toEqual(['H', 'Me', '4-MeO-C6H4', '2-furyl']);
+  expect(splitChoices('C6H3-3,5-Me2, 4-(3,5-Me2C6H3)C6H4, N,N-Me2NC6H4, N, O')).toEqual(['C6H3-3,5-Me2', '4-(3,5-Me2C6H3)C6H4', 'N,N-Me2NC6H4', 'N', 'O']);
+  expect(splitChoices('1,2,3, CO(Me, Et')).toEqual(['1', '2', '3', 'CO(Me', 'Et']);
 });
 
 describe('the text over an arrow', () => {
@@ -46,11 +52,16 @@ describe('the text over an arrow', () => {
   it('has its conditions on one line of the Stoichiometry Table, however they are written', async () => {
     expect(await rows('NaH, 16–24 h, 25 ˚C, ambient temperature, MW, sealed tube, 72–85%, quant.')).toEqual(['Reagent: NaH', 'Conditions: 16–24 h, 25 ˚C, ambient temperature, MW, sealed tube, 72–85%, quant.']);
     expect(await rows('NaH, 1 week, 80 oC, 25℃, room temp.')).toEqual(['Reagent: NaH', 'Conditions: 1 week, 80 oC, 25℃, room temp.']);
+    expect(await rows('NaH, MW (150 W), sealed tube (100 °C)')).toEqual(['Reagent: NaH', 'Conditions: MW (150 W), sealed tube (100 °C)']);
+    // (with an amount it stands for a reagent, and a strength of a compound is one)
+    expect(await rows('excess (2 equiv), 95–98% (H2SO4)')).toEqual(['Reagent: excess', 'Reagent: 95–98% (H2SO4)']);
     // (what may be a reagent is one)
     expect(await rows('N2, 1-4 M HCl')).toEqual(['Reagent: N2', 'Reagent: 1-4 M HCl']);
   });
   it('numbered i. ii. is a reagent for each step', () => {
     expect(reagentPieces('i. NaH, THF ii. MeI iii. HCl').map((p) => p.name)).toEqual(['NaH', 'THF', 'MeI', 'HCl']);
+    // (a text under the arrow goes on with the second step; a volume is no step)
+    expect(reagentPieces('ii. MeI, 5 v. H2O iii. HCl').map((p) => p.name)).toEqual(['MeI', '5 v. H2O', 'HCl']);
     expect(reagentPieces('NaH i. vac').map((p) => p.name)).toEqual(['NaH i. vac']);
   });
 });

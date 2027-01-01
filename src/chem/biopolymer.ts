@@ -99,6 +99,9 @@ export function parsePeptide(text: string, lowercaseD = true): ParsedPeptide {
     problems.push(what ? `${ch} (${what}) at ${where} can't be drawn: no structure for it.` : `"${ch}" at ${where} is not a one-letter amino acid code.`);
   }
   if (residues.length > MAX_RESIDUES) problems.push(`That is ${residues.length} residues; up to ${MAX_RESIDUES} can be drawn at once.`);
+  // (after an end written at the front, what follows one more hyphen is most likely the other end, Ac-DEVD-AMC, not residues)
+  const tail = ends.nTerm && !ends.cTerm ? /[-\u2010-\u2015\u2212\uFF0D]\s?([A-Za-z]{1,12})$/.exec(rest)?.[1] : undefined;
+  if (tail) problems.push(`"${tail}" after the hyphen is not an end that can be drawn (${C_TERMINI.join(', ')}). If it is part of the sequence, leave out the hyphen.`);
   return { residues, problems, ...ends };
 }
 
@@ -114,9 +117,9 @@ const codesApart = (w: string): string => {
  * written as well: H-GK may be a histidine before a gap.
  */
 function oneLetterEnds(body: string): { rest: string; nTerm?: NTerminus; cTerm?: CTerminus } {
-  const c = /^(.*[A-Za-z])\s?[-\u2010-\u2015\u2212\uFF0D]\s?(OH|NH2|OMe|OEt|OtBu|OBn|OBzl)$/s.exec(body), left = c ? c[1] : body;
+  const c = /^(.*[A-Za-z])\s?[-\u2010-\u2015\u2212\uFF0D]\s?(OH|NH[2₂]|OMe|OEt|OtBu|OBn|OBzl)$/s.exec(body), left = c ? c[1] : body;
   const n = (c ? /^(Ac|Boc|Fmoc|Cbz|Bz|H|Z)\s?[-\u2010-\u2015\u2212\uFF0D]\s?(?=[A-Za-z])/ : /^(Ac|Boc|Fmoc|Cbz|Bz)\s?[-\u2010-\u2015\u2212\uFF0D]\s?(?=[A-Za-z])/).exec(left);
-  return { rest: n ? left.slice(n[0].length) : left, ...(n ? { nTerm: N_WORDS[n[1].toLowerCase()] } : {}), ...(c ? { cTerm: C_WORDS[c[2].toLowerCase()] } : {}) };
+  return { rest: n ? left.slice(n[0].length) : left, ...(n ? { nTerm: N_WORDS[n[1].toLowerCase()] } : {}), ...(c ? { cTerm: C_WORDS[c[2].toLowerCase().replace('₂', '2')] } : {}) };
 }
 
 const N_WORDS: Record<string, NTerminus> = { h: 'H', ac: 'Ac', boc: 'Boc', fmoc: 'Fmoc', cbz: 'Cbz', z: 'Cbz', bz: 'Bz' };
