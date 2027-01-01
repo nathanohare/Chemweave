@@ -105,7 +105,7 @@ import { applySchemePlan, cleanUpMovesStructures, planCleanUp, stepsNotHeld, typ
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
 import { tidyTurnMorph } from '../morph/turn-pairing';
 import { drawFocalMark, drawLayoutPreview, type FocalLook, type LayoutPreview } from './focal-marks';
-import { adoptSideCaption, ARROW_SIDES, arrowTexts, helperBox, lineUpText, setSideText, sideAlign, sideSlot, splitStepRuns, takesHelpers, textFont, textJustify, textSize, type ArrowSide } from '../chem/arrow-text';
+import { adoptSideCaption, ARROW_SIDES, arrowTexts, boxesRoundText, helperBox, lineUpText, setSideText, sideAlign, sideSlot, splitStepRuns, takesHelpers, textFont, textJustify, textSize, type ArrowSide } from '../chem/arrow-text';
 import { prefsOf, schemePrefs, spacing } from '../chem/scheme-layout';
 import { arrowEnd, boxOf, productDrawing, pushArrowsOf, pushedAtoms, readPushes, type PushIssue, type PushReading } from '../chem/push-electrons';
 import { freeSpace } from './free-space';
@@ -11450,8 +11450,9 @@ export class Editor {
     for (const id of ids) { const c = this.doc.captions.get(id); const runs = c && splitStepRuns(c.runs); if (runs) changes.push([id, runs]); }
     if (!changes.length) return false;
     this.doc.edit('Split Steps onto Lines', () => {
+      const boxes = arrows.map((r) => boxesRoundText(this.doc, this.measure(), r));
       for (const [id, runs] of changes) this.doc.updateCaption(id, { runs });
-      for (const r of arrows) lineUpText(this.doc, this.measure(), this.doc.arrows.get(r.id)!);
+      arrows.forEach((r, i) => lineUpText(this.doc, this.measure(), this.doc.arrows.get(r.id)!, boxes[i]));
     });
     this.changed();
     return true;

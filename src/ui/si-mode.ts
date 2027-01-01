@@ -3745,6 +3745,8 @@ export class SiMode {
     if (key0 !== JSON.stringify(this.pick)) this.liveAsked = false;
     this.liveIdle();
     this.lastPageKind = this.pick.kind;
+    // (after what was being typed is put back in its box: it was typed before)
+    p.outsideShown();
     void this.readLabels();
     // (what could not be saved on the page that was here)
     this.kept(p).typed.look();
@@ -4234,8 +4236,10 @@ export class SiMode {
   }
 
   private figureHost(s: SiSection): ConstructorParameters<typeof SiFigureEditor>[0] {
+    const p = this.project!;
     return {
       ...this.tableHost(s),
+      saved: () => { if (p.tookOutside()) this.showOutside(p); },
       chosen: (f) => { this.tableChosen(null); this.figureChosen(f); },
       isChosen: (f) => this.activeFigure === f,
       remove: (f) => this.removeObject(s, 'figure', f.id),

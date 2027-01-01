@@ -11,6 +11,7 @@ import { chargeBeside, labelCharge } from '../label-charge';
 import { chemText } from '../chem/species';
 import { hashOf } from '../text/hash';
 import type { Finding } from './control';
+import { bracketCode } from './repeat-bracket';
 
 /**
  * What an atom is, the same however a file writes it: by the text of its label and not the element kept with one
@@ -39,6 +40,7 @@ function around(doc: Doc, a: Atom | undefined, wedges = false): string {
 
 /** The code of a warning's facts: on an atom, a bond, a text box or a shape of the drawing. */
 export function factsCode(doc: Doc, kind: 'atom' | 'bond' | 'caption' | 'shape', id: number, f: Finding): string {
+  if (kind === 'shape' && !f.ring && !f.with) return bracketCode(doc.shapes.get(id), f.facts);
   const parts: string[] = [f.facts ?? ''];
   if (f.ring) {
     const atoms = new Set(f.ring.flatMap((x) => { const b = doc.bonds.get(x); return b ? [b.a1, b.a2] : []; }));
@@ -53,6 +55,6 @@ export function factsCode(doc: Doc, kind: 'atom' | 'bond' | 'caption' | 'shape',
   } else if (kind === 'caption') {
     const c = doc.captions.get(id);
     if (c && f.facts === undefined) parts.push(chemText(c.runs).trim());
-  } else parts.push((doc.shapes.get(id)?.repeat ?? '').trim());
+  }
   return hashOf(parts.join('\n'));
 }
