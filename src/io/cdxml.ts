@@ -2941,7 +2941,7 @@ export const GROUP_TAG = 'Chem Illustrator group';
  * The way a label runs and its text as written here, "left H2C(HO)HC" for CH(OH)CH2: on one with brackets or styled characters, which an earlier version
  * wrote as typed (typedAsWritten), and on a centered one, whose justification doesn't say. No longer true of one whose text is another.
  */
-export const TURNED_TAG = 'Chem Illustrator turned label';
+export const TURNED_TAG = 'Chem Illustrator label direction';
 /** On the page: its page grid's fixed edges, and whether it grows (page-grid.ts). */
 export const PAGE_TAG = 'Chem Illustrator page grid';
 /** The drawing's guides (crosshairs, lines, grid, ticks), as JSON on the page: only this program reads it. */

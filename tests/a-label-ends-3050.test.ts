@@ -411,7 +411,7 @@ describe('a label between two bonds, saved and opened again', () => {
     for (const label of ['CH2CH(OH)CH2CH2', 'CH2C(O)CH2CH2']) {
       const { doc, id } = await made(label);
       doc.edit('Label Alignment', () => doc.updateAtom(id, { just: 'left' }));
-      const file = writeCdxml(doc).replace(/<objecttag[^>]*turned label[^>]*?(?:\/>|>\s*<\/objecttag>)/g, ''), t = /(<fragment[^>]*>(?:(?!<\/fragment>)[\s\S])*<\/fragment>\s*<t [^>]*>)([\s\S]*?)(<\/t>)/.exec(file)!;
+      const file = writeCdxml(doc).replace(/<objecttag[^>]*label direction[^>]*?(?:\/>|>\s*<\/objecttag>)/g, ''), t = /(<fragment[^>]*>(?:(?!<\/fragment>)[\s\S])*<\/fragment>\s*<t [^>]*>)([\s\S]*?)(<\/t>)/.exec(file)!;
       const old = file.replace(t[0], `${t[1]}<s font="3" size="10" face="96">${label}</s>${t[3]}`);
       expect(old).not.toBe(file);
       expect(await inchi(readCdxml(old).doc), label).toBe(await inchi(doc));
@@ -439,10 +439,8 @@ describe('a label between two bonds, saved and opened again', () => {
       let other = 0;
       doc.edit('Hydrogen bond', () => { other = doc.addAtom(a.x + side * 14, a.y + up * 8, 8).id; doc.addBond(id, other, 1, 'hydrogen'); });
       doc.edit('Label', () => doc.updateAtom(id, { label }));
-      const alone = new Doc();
-      alone.restoreContents(doc.contents());
-      alone.edit('Delete', () => alone.removeAtom(other));
-      const want = await inchi(alone);
+      // (the drawing's own, without the water the hydrogen bond is to)
+      const want = (await inchi(doc)).replace('.H2O', '').replace(';1H2', '').replace(/;(?=\/|$)/g, '');
       const sel = { atoms: new Set(part), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
       for (const bid of doc.bonds.keys()) if (doc.bonds.get(bid)!.display !== 'hydrogen') sel.bonds.add(bid);
       expect(await inchi(copiedDrawing(doc, sel)), `${label} copied`).toBe(want);
