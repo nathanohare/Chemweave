@@ -46,6 +46,11 @@ describe('Import SI reads decimal commas', () => {
     expect(left).toEqual(['1,250 mg']);
     const two = read('White solid (45 mg, 81,55%).');
     expect([two.values.yield, two.left]).toEqual([{ mass: '45', mass_unit: 'mg' }, ['81,55%']]);
+    // (also after "Yield:", and with a thousands comma and a point)
+    const a = read('Yield: 1,250 mg (81%).'), b = read('Yield: 45 mg (81,55%).'), d = read('White solid (1,234.5 mg, 81%).');
+    expect([a.values.yield, a.left.join()]).toEqual([{ percent: '81' }, expect.stringContaining('1,250 mg')]);
+    expect([b.values.yield, b.left.join()]).toEqual([{ mass: '45', mass_unit: 'mg' }, expect.stringContaining('81,55%')]);
+    expect([d.values.yield, d.left]).toEqual([{ percent: '81' }, ['1,234.5 mg']]);
   });
   it('and leaves names, lists and NMR reports as they are printed', () => {
     const nmr = '1H NMR (400 MHz, CDCl3) δ 7,26 (d, J = 8,0 Hz, 2H), 2,10 (s, 3H).';
@@ -54,6 +59,8 @@ describe('Import SI reads decimal commas', () => {
     expect(read(warm).values.nmr[0].text).toBe(warm);
     expect(read('[α]D20 = +12,5 (c 1,95% EtOH), mp 20,5 °C.').values.rotation).toMatchObject({ c: '1', solvent: '95% EtOH' });
     expect(read('Colorless oil (45 mg, 94%). Made from 1,2-dichlorobenzene at 20,5 °C.').left.join(' ')).toContain('1,2-dichlorobenzene at 20,5 °C');
+    for (const t of ['IR (ATR): νmax 1735,1602 cm−1.', 'HRMS (ESI) m/z calcd for C8H11O [M+H]+ 123,0804, found 123,0801. IR (film): 1735,1602.']) expect(read(t).values.ir.bands, t).toBe('1735,1602');
+    expect(read('IR (film): 1735,1602. HRMS (ESI) m/z calcd for C8H11O [M+H]+ 123,0804, found 123,0801.').values.hrms.found).toBe('123.0801');
     expect(read('Colorless oil (45 mg,94%).').values.yield).toMatchObject({ mass: '45', percent: '94' });
   });
 });

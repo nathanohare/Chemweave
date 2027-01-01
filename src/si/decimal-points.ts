@@ -7,8 +7,15 @@ const BEFORE_UNIT = /(^|[^\w,.:)\]]|[A-Za-z][:,])(\d{1,3}),(\d{1,3})(?=\s?(?:(%)
 const MELTING = /\b(?:[Mm]\.?\s?[Pp]\.?|[Mm]elting\s[Pp]oint)[\s:=]{0,3}\d{2,3}(?:,\d)?(?:\s?[-‐-―−]\s?\d{2,3}(?:,\d)?)?(?![\d,]\d|\d)/g;
 /** What a percentage or a temperature that is not the compound's stands after: a rotation's concentration, "c 1,95% EtOH", and an NMR report's conditions, "(400 MHz, CDCl3, 80,5 °C)". */
 const NOT_OWN = /\bc\s?=?\s?$|\([^()]{0,40}MHz[^()]{0,60}$/;
-/** A mass of four or five decimals, "123,0804", and an Rf, "Rf = 0,35". */
-const EXACT_MASS = /(^|[^\w,.])(\d{2,4}),(\d{4,5})(?!\d|[.,]\d)/g;
+/** A mass of four or five decimals, "123,0804", but not two bands of an IR spectrum, "1735,1602" (the words that say which of them the numbers after them are are matched too); and an Rf, "Rf = 0,35". */
+const EXACT_MASS = /(\b(?:FT-?)?IR\b|[νṽ]|\b[Ii]nfrared\b)|([A-Za-z]MS\b|\bMS\b|\bm\/z\b|\[M|\b[Cc]alc|\b[Ff]ound\b|\b[Mm]ass\b)|(^|[^\w,.])(\d{2,4}),(\d{4,5})(?!\d|[.,]\d|\s?cm\b)/g;
+const exactMasses = (text: string): string => {
+  let bands = false;
+  return text.replace(EXACT_MASS, (all: string, ir: string | undefined, ms: string | undefined, before: string, int: string, dec: string) => {
+    if (ir || ms) bands = !!ir;
+    return ir || ms || bands ? all : `${before}${int}.${dec}`;
+  });
+};
 const RETENTION_FACTOR = /(\bR_?f\s?(?:\([^()]{1,60}\)\s?)?[=:]?\s?)(0),(\d{1,3})(?!\d|[.,]\d)/g;
 /** An elemental analysis's percentage, "C, 78,65;", where the text has one. */
 const ANALYSIS = /\b(?:[Aa]nal\.|[Ee]lemental\s[Aa]nalysis|EA\s?[:(]|EA\s[Cc]alc)/;
@@ -24,7 +31,7 @@ export function decimalPoints(text: string): string {
   const units = (t: string, percents: boolean): string => t.replace(BEFORE_UNIT, (all: string, before: string, int: string, dec: string, percent: string | undefined, at: number) =>
     (NOT_OWN.test(t.slice(Math.max(0, at - 110), at + before.length)) || (dec.length === 3 ? int !== '0' : dec.length === 2 && percent && !percents) ? all : point(all, before, int, dec)));
   const start = text.search(ANALYSIS), plain = start < 0 ? text : text.slice(0, start) + text.slice(start).replace(ELEMENT, point);
-  const once = units(plain.replace(EXACT_MASS, point).replace(RETENTION_FACTOR, point).replace(MELTING, (m) => m.replace(/,/g, '.')), false);
+  const once = units(exactMasses(plain).replace(RETENTION_FACTOR, point).replace(MELTING, (m) => m.replace(/,/g, '.')), false);
   return once === text ? text : units(once, true);
 }
 

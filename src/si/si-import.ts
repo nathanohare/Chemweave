@@ -337,8 +337,8 @@ const STATE_IN_TEXT = rx(`\\bas\\s+(?:an?\\s+)?(?P<state>(?:[A-Za-z][\\w-]*\\s+)
 const YIELD_WORD = rx('^(?:Yield|Isolated\\s+yield)\\b\\s*[:=]?\\s*(?P<inside>[\\d(].*?)[.;]?\\s*$', 'i');
 // (digits counted: a run of tens of thousands of them was read again from each)
 // ("1,250 mg" can be 1250 or 1.25: not read, and never as 250)
-const MASS = rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>mg|g|µg|μg|kg)\\b', '', (m, t) => !/\d,\d{0,3}$/.test(t.slice(Math.max(0, m.index - 5), m.index)));
-const UNCLEAR_MASS = /\d{1,3},\d{3}\s?(?:mg|g|µg|μg|kg)\b/, UNCLEAR_PERCENT = /\d{1,3},\d{1,3}\s?%(?!\s?(?:ee|de|e\.\s?e\.))/;
+const MASS = rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>mg|g|µg|μg|kg)\\b', '', (m, t) => !/\d,\d{0,3}(?:\.\d{0,3})?$/.test(t.slice(Math.max(0, m.index - 9), m.index)));
+const UNCLEAR_MASS = /\d{1,3},\d{3}(?:\.\d{1,3})?\s?(?:mg|g|µg|μg|kg)\b/, UNCLEAR_PERCENT = /\d{1,3},\d{1,3}\s?%(?!\s?(?:ee|de|e\.\s?e\.))/;
 const PERCENT = rx('(?P<sign>[<>≤≥]\\s*)?(?P<v>\\d+(?:\\.\\d+)?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))', '',
   // (nor one that may be two values or one with a decimal comma, "81,55%"; nor one after its own "ee", "ee 97%", or the end of such a number)
   (m, t) => !/(?:(?:^|[^A-Za-z])(?:ee|de|e\.\s?e\.|excess)\s?[=:]?\s?[<>≤≥]?\s?(?:[-−–]\s?)?|[\d.]|\d,\d{0,3})$/.test(t.slice(Math.max(0, m.index - 12), m.index)));
@@ -2014,7 +2014,8 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // (the words of a dr's method, "10:1 dr (NMR)", are read)
     // (nor are those of an earlier er, "97:3 er before recrystallization, 99:1 er after", which is listed by itself)
     const now = more ? withoutAnother(piece).text.replace(/((?:[^A-Za-z.](?:[ed]r|ee)|[ed]\.\s?r\.)\s)(?:after|thereafter)(?=\s?[),;.])/g, '$1') : '';
-    if ((more && parseYield(blanked(now, drSpans(now, String(values.dr?.value ?? '')).method))[2]) || (ee && eeDiffer(withoutAnother(piece).text))) {
+    // (an amount that may be read two ways, "1,250 mg", "81,55%", is listed too)
+    if (UNCLEAR_MASS.test(piece) || UNCLEAR_PERCENT.test(piece) || (more && parseYield(blanked(now, drSpans(now, String(values.dr?.value ?? '')).method))[2]) || (ee && eeDiffer(withoutAnother(piece).text))) {
       // (kept, to print by hand; a part of it listed already is in it)
       for (let k = into.unrecognised.length - 1; k >= had; k--) if (piece.includes(into.unrecognised[k])) into.unrecognised.splice(k, 1);
       into.unrecognised.push(piece.endsWith('.') ? piece : piece + '.');
