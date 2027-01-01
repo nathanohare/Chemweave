@@ -20,11 +20,10 @@ export interface GrammarIssue {
 }
 
 /** The hyphens a word can be written with: the plain one, the hyphen, the non-breaking hyphen and the en dash (as in chemtext.ts). */
-const HYPHENS = '\\u002d\\u2010\\u2011\\u2013';
-const HYPHEN = new RegExp(`[${HYPHENS}]`, 'gu');
+const HYPHEN = /[\u002d\u2010\u2011\u2013]/gu;
 
 /** Words "an" goes before though they start with a consonant letter, and "a" before though they start with a vowel. */
-const AN_WORDS = /^(?:hour|honou?r|honest|heir|herb|NMR|HPLC|HRMS|MS\b|FTIR|ESI|LC|X-ray|SN[12]|SEM|STM|HMBC|HSQC|NOE|NOESY|IR|MRI|R[- ]?group|F\b|H\b|L\b|M\b|N\b|S\b|X\b)/;
+const AN_WORDS = /^(?:hour|honou?r|honest|heir|herb|NMR|HPLC|HRMS|MS\b|FTIR|ESI|LC|X-ray|SN[12]|SEM|STM|HMBC|HSQC|NOE|NOESY|IR|MRI|R[- ]?group|F\b|H\b|L\b|M\b|N\b|R\b|S\b|X\b)/;
 const A_WORDS = /^(?:uni|use|usu|uti|ura|uro|eu|one\b|once|ewe|U[.-]|UV|US\b)/i;
 /** un- before a stem starting with i, said "un" (unidentified); any other uni- is said "you" (unit, unidentate). */
 const UN_I = /^un(?:ideal|identif|idiom|ignit|illumin|illustr|imagin|impair|imped|implement|import|impos|impregn|impress|improv|incorporat|indent|index|infect|influenc|inform|inhabit|inhibit|initiat|inject|inspect|inspir|instal|instruct|insulat|insur|integrat|intelligi|intend|intent|interest|interpret|interrupt|intuitiv|invit|involv|iodinat|ironed|irradiat|isolat|isomeri[sz]|issued|italic|itemi)/i;
@@ -66,7 +65,7 @@ export function grammarIssues(text: string): GrammarIssue[] {
   }
   // "a" or "an" before the wrong sound
   // (not after a letter, hyphen, digit or closing bracket: the A of "Figure 1A" or "(4)A" is a label)
-  for (const m of text.matchAll(notAfter(new RegExp(`(a|an|A|An)\\s+([\\p{L}][\\p{L}\\d${HYPHENS}]*)`, 'gu'), new RegExp(`[\\p{L}\\d)\\]${HYPHENS}]`, 'u')))) {
+  for (const m of text.matchAll(notAfter(/(a|an|A|An)\s+([\p{L}][\p{L}\d\u002d\u2010\u2011\u2013]*)/gu, /[\p{L}\d)\]\u002d\u2010\u2011\u2013]/u))) {
     // (a word written with a hyphen of another kind is read as one with a plain hyphen: X‑ray is X-ray)
     const art = m[1], next = m[2].replace(HYPHEN, '-');
     // a capital A inside a sentence is a label ("Compound A is", "Ring A of"), not the article

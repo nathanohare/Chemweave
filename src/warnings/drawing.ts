@@ -89,12 +89,13 @@ export function fixWarning(doc: Doc, { kind, id, f }: Found, m: Measure): { shap
   else if (f.fix === 'line') {
     const b = doc.bonds.get(id), p = b && doc.atoms.get(b.a1), q = b && doc.atoms.get(b.a2);
     if (!p || !q) return null;
-    // (drawn as the bond was: a bold bond's width, and the structure's own line width where it has one)
+    // (drawn as the bond was: a bold bond's width, a dashed bond's dashes, and the structure's own line width where it has one)
     const w = bondWidths(doc.style, b);
     const width = b.display === 'bold' ? w.boldWidth : w.lineWidth;
     const line = {
       kind: 'line' as const, x1: p.x, y1: p.y, x2: q.x, y2: q.y,
       ...(b.color ? { color: b.color } : {}), ...(width === doc.style.lineWidth ? {} : { lineWidth: width }),
+      ...(b.display === 'dash' ? { dashed: true } : {}),
     };
     doc.removeAtom(p.id);
     doc.removeAtom(q.id);

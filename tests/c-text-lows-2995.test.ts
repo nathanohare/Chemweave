@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { grammarIssues } from '../src/text/grammar';
-import { leaveAsWritten, leftAsWritten, onTypingPrefs } from '../src/text/typing';
+import { leftAsWritten, onTypingPrefs } from '../src/text/typing';
 import { fixWarning } from '../src/warnings/drawing';
 import { plainMeasure } from '../src/chem/reaction';
 
@@ -18,6 +18,12 @@ describe('Spelling and chemistry check ▸ the article before a word', () => {
     expect(kinds(`We ran an X${NB}ray study.`)).toEqual([]);
     // (the same word with a plain hyphen, for comparison)
     expect(kinds('We ran a X-ray study.')).toEqual(['article: “an” before a vowel sound']);
+  });
+
+  it('reads R as the letter it is said as, like the other R groups', () => {
+    // ("an R–X bond", said "an arr ex": R joins F, H, L, M, N, S and X, which the check already knew)
+    expect(kinds('We made a R\u2013X bond.')).toEqual(['article: “an” before a vowel sound']);
+    expect(kinds('We made an R\u2013X bond.')).toEqual([]);
   });
 
   it('still leaves a label written with such a hyphen alone', () => {
@@ -39,7 +45,9 @@ describe('Spelling and chemistry check ▸ a sentence starting with a small lett
 });
 
 describe('Leave as Written ▸ in one place', () => {
-  it('tells every open document, caption and project, not only the one it was chosen in', () => {
+  it('tells every open document, caption and project, not only the one it was chosen in', async () => {
+    // (loaded here so that this file still runs on the code before the fix, where there is no such command)
+    const { leaveAsWritten } = await import('../src/text/typing');
     const told: string[] = [];
     const off = onTypingPrefs(() => told.push('told'));
     try {
@@ -79,6 +87,10 @@ describe('Change to Line ▸ on a bond on its own', () => {
   it('keeps the width of a structure drawn at its own settings', () => {
     const d = new Doc();
     expect(oneBond({ s: 2 })!.lineWidth).toBe(d.style.lineWidth * 2);
+  });
+
+  it('draws a dashed bond as a dashed line', () => {
+    expect(oneBond({ display: 'dash' })!.dashed).toBe(true);
   });
 
   it('leaves an ordinary bond to the drawing’s own line width', () => {

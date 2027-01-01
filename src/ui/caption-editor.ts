@@ -115,7 +115,7 @@ export class CaptionEditor {
   /** The speller's personal words as given then: another editor may have given it others since (it is one for all). */
   private dictGiven: ReadonlySet<string> | undefined;
   private prefsSig = '';
-  private checked: { t: RichText; spell: [number, number][]; issues: Issue[] } | null = null;
+  private checked: { t: RichText; left: number; spell: [number, number][]; issues: Issue[] } | null = null;
   private menu: HTMLDivElement | null = null;
   /** Called when the right-click menu closes (its arrow keys go). */
   private menuDone: (() => void) | null = null;
@@ -485,11 +485,13 @@ export class CaptionEditor {
       this.prefsSig = sig;
       this.checked = null;
     }
-    if (!this.checked || this.checked.t !== this.ed.t) {
+    // (left as written somewhere else since the last check: this caption is checked again too)
+    if (!this.checked || this.checked.t !== this.ed.t || this.checked.left !== leftAsWritten.size) {
       const text = this.ed.text;
       const looks = this.ed.looks();
       const leave = new Set([...ignored, ...typingPrefs.dictionary.map((w) => w.toLowerCase())]);
       this.checked = {
+        left: leftAsWritten.size,
         t: this.ed.t,
         spell: wantSpell && sp ? sp.misspelled(text, (i) => looks[i]?.pos === 'sup').filter(([a, b]) => !slipIgnored(file, SPELLING, text.slice(a, b))) : [],
         issues: rules ? findIssues(text, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, rules).filter((i) => !slipIgnored(file, FORMAT_TYPE[i.kind], text.slice(i.start, i.end))) : [],
