@@ -210,9 +210,15 @@ export function placeGroups(sites: readonly GenericSite[]): GenericPick | null {
   return go() ? pick : null;
 }
 
-/** A comma-separated list of choices as typed (Me, Et, Ph): trimmed, empty ones left out. */
+/** A comma-separated list of choices as typed (Me, Et, Ph): trimmed, empty ones left out. A comma between two locants, as in 3,5-Me2C6H3, parts none. */
 export function splitChoices(text: string): string[] {
-  return text.split(',').map((s) => s.trim()).filter((s) => s);
+  const out: string[] = [];
+  let open = false;
+  for (const s of text.split(',')) {
+    if (open && /^\d{1,2}[′']?(?:-|\s*$)/.test(s)) out[out.length - 1] += `,${s}`; else out.push(s);
+    open = /^\s*(?:\d{1,2}[′']?,){0,9}\d{1,2}[′']?$/.test(out[out.length - 1]);
+  }
+  return out.map((s) => s.trim()).filter((s) => s);
 }
 
 /**

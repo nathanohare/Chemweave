@@ -1,0 +1,56 @@
+// What a typed sequence, reagent text or list of groups is read as: everyday ways of writing them that were read as something else.
+import { describe, expect, it } from 'vitest';
+import { Doc } from '../src/model';
+import { parsePeptide, peptideName } from '../src/chem/biopolymer';
+import { formulaCounts } from '../src/chem/analysis';
+import { splitChoices } from '../src/chem/markush';
+import { readSpecies, speciesFormula } from '../src/chem/species';
+import { stoichRows } from '../src/chem/stoich-rows';
+import { reagentPieces } from '../src/chem/stoichiometry';
+
+const named = (text: string): string => { const p = parsePeptide(text); return p.problems.length ? p.problems.join(' ') : peptideName(p.residues, p); };
+
+describe('a peptide’s sequence', () => {
+  it('in one-letter codes may have its ends written on it', () => {
+    expect(['Ac-DEVD-NH2', 'Ac-DEVD', 'DEVD-NH2', 'Boc-FF-OMe', 'H-YGGFL-OH', 'Z–VAD–OMe'].map(named)).toEqual([
+      'Ac-Asp-Glu-Val-Asp-NH2', 'Ac-Asp-Glu-Val-Asp-OH', 'H-Asp-Glu-Val-Asp-NH2', 'Boc-Phe-Phe-OMe', 'H-Tyr-Gly-Gly-Phe-Leu-OH', 'Cbz-Val-Ala-Asp-OMe']);
+    // (an H alone may be histidine, capitals are residues, and so is every letter of a FASTA record)
+    expect(['H-GK', 'AC-DEVD', '>Example\nAC-NH'].map(named)).toEqual(['H-His-Gly-Lys-OH', 'H-Ala-Cys-Asp-Glu-Val-Asp-OH', 'H-Ala-Cys-Asn-His-OH']);
+  });
+  it('in three-letter codes may have nothing between them', () => {
+    expect(['AlaGlySer', 'Ac-AlaGlySer-NH2', 'SerAla'].map(named)).toEqual(['H-Ala-Gly-Ser-OH', 'Ac-Ala-Gly-Ser-NH2', 'H-Ser-Ala-OH']);
+    // (small letters that spell no code are D-amino acids as before)
+    expect(named('AfAGlyS')).toBe('H-Ala-D-Phe-Ala-Gly-D-Leu-D-Tyr-Ser-OH');
+  });
+});
+
+it('HOAt, NHS and BSTFA are the reagents of those names', () => {
+  // Formulas of 1-hydroxy-7-azabenzotriazole (CAS 39968-33-7), N-hydroxysuccinimide (CAS 6066-82-6) and N,O-bis(trimethylsilyl)trifluoroacetamide
+  // (CAS 25561-30-2), as in the Sigma-Aldrich catalog.
+  for (const [name, formula] of [['HOAt', 'C5H4N4O'], ['NHS', 'C4H5NO3'], ['BSTFA', 'C8H18F3NOSi2']]) {
+    const plain = speciesFormula(readSpecies(name)!).replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
+    expect(formulaCounts(plain), name).toEqual(formulaCounts(formula));
+  }
+});
+
+it('a list of groups keeps the locants of a name together', () => {
+  expect(splitChoices('3,5-Me2C6H3, Ph,2,4,6-Me3C6H2 , H')).toEqual(['3,5-Me2C6H3', 'Ph', '2,4,6-Me3C6H2', 'H']);
+  expect(splitChoices('H,Me, 4-MeO-C6H4,2-furyl')).toEqual(['H', 'Me', '4-MeO-C6H4', '2-furyl']);
+});
+
+describe('the text over an arrow', () => {
+  const rows = async (text: string) => {
+    const doc = new Doc(), cap = doc.edit('cap', () => doc.addCaption({ x: 0, y: 0, runs: [{ text }], justify: 'left' }));
+    return (await stoichRows(doc, [{ role: 'Conditions', atoms: [], cap, species: [] }], async (m) => ({ results: m.map(() => ({ formula: '', mw: 1 })) }))).map((r) => `${r.role}: ${r.name}`);
+  };
+  it('has its conditions on one line of the Stoichiometry Table, however they are written', async () => {
+    expect(await rows('NaH, 16–24 h, 25 ˚C, ambient temperature, MW, sealed tube, 72–85%, quant.')).toEqual(['Reagent: NaH', 'Conditions: 16–24 h, 25 ˚C, ambient temperature, MW, sealed tube, 72–85%, quant.']);
+    expect(await rows('NaH, 1 week, 80 oC, 25℃, room temp.')).toEqual(['Reagent: NaH', 'Conditions: 1 week, 80 oC, 25℃, room temp.']);
+    // (what may be a reagent is one)
+    expect(await rows('N2, 1-4 M HCl')).toEqual(['Reagent: N2', 'Reagent: 1-4 M HCl']);
+  });
+  it('numbered i. ii. is a reagent for each step', () => {
+    expect(reagentPieces('i. NaH, THF ii. MeI iii. HCl').map((p) => p.name)).toEqual(['NaH', 'THF', 'MeI', 'HCl']);
+    expect(reagentPieces('NaH i. vac').map((p) => p.name)).toEqual(['NaH i. vac']);
+  });
+});

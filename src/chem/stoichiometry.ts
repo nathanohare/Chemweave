@@ -100,7 +100,8 @@ function phaseLabel(piece: string, last: string): boolean {
  */
 export function reagentPieces(textIn: string): ReagentPiece[] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
-  const text = oneSpace(textIn);
+  // (steps numbered "i. NaH ii. MeI" are read as "i) NaH ii) MeI": only from a first one on, as a lone i. may be a word's)
+  const spaced = oneSpace(textIn), text = /^\s*i\.\s/.test(spaced) ? spaced.replace(/(^|[\s;,])([ivx]{1,4})\.\s/g, '$1$2) ') : spaced;
   const parts: string[] = [];
   let depth = 0, cur = '';
   for (let i = 0; i < text.length; i++) {
@@ -151,7 +152,7 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
 }
 
 /** A number standing on its own (not a count inside a formula, as in N2H4 or CuSO4·5H2O) with a unit of temperature, time, pressure, power or wavelength. */
-const AMOUNT_WITH_UNIT = /(?:^|\s)[−–-]?\d+(?:[.,]\d+)?\s*(?:°\s*[CF]?|º\s*C|K|h|hr|hrs|hours?|min|mins|minutes?|s|sec|d|days?|atm|bar|psi|kPa|MPa|W|nm)(?![A-Za-z0-9])/;
+const AMOUNT_WITH_UNIT = /(?:^|\s)[−–-]?\d+(?:[.,]\d+)?(?:\s?[–-]\s?\d+(?:[.,]\d+)?)?\s*(?:°\s*[CF]?|[º˚o]\s?C|℃|K|h|hr|hrs|hours?|min|mins|minutes?|s|sec|d|days?|weeks?|atm|bar|psi|kPa|MPa|W|nm)(?![A-Za-z0-9])/;
 
 /**
  * A piece of reagent text that is a condition of the step, not a species: a temperature, a time,
@@ -167,7 +168,7 @@ export function isCondition(text: string): boolean {
   const t = bare || whole;
   if (AMOUNT_WITH_UNIT.test(t)) return true;
   if (/\d\s*°/.test(t)) return true;
-  if (/^(?:r\.?t\.?|room temp(?:erature)?|reflux|overnight|o\/n|heat|Δ|hν|hv|light|blue LEDs?|microwave|sonication|dark|in the dark)$/i.test(t)) return true;
+  if (/^(?:r\.?t\.?|(?:room|ambient) temp(?:erature|\.)?|reflux|overnight|o\/n|heat|Δ|hν|hv|light|blue LEDs?|microwave|sonication|dark|in the dark)$/i.test(t)) return true;
   return /^under\s+\S+/i.test(t) || /\s+atm(?:osphere)?$/i.test(t);
 }
 
@@ -204,7 +205,7 @@ export function isStepResult(text: string): boolean {
   const t = whole.replace(/^([<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)?) ?\((e\.?r\.?|d\.? ?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E)\)$/i, '$1 $2')
     .replace(/^(e\.?r\.?|d\.? ?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E) ?\(([<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)?)\)$/i, '$1 $2')
     .replace(/\s*\([^()]*\)/g, '').trim() || whole.replace(/^\(|\)$/g, '').trim();
-  return /^[<>≥≤~]? ?\d+(?:\.\d+)? ?%(?: ?(?:(?:isolated |NMR |GC |HPLC )?yield|ee|de|brsm|conv(?:ersion|\.)?))?(?:,? (?:over|for|in) (?:\d+|two|three|four|five|six) steps)?$/i.test(t)
+  return /^[<>≥≤~]? ?\d+(?:\.\d+)?(?: ?[–-] ?\d+(?:\.\d+)?)? ?%(?: ?(?:(?:isolated |NMR |GC |HPLC )?yield|ee|de|brsm|conv(?:ersion|\.)?))?(?:,? (?:over|for|in) (?:\d+|two|three|four|five|six) steps)?$/i.test(t)
     || /^(?:(?:isolated |NMR |GC |HPLC )?yield|ee|de|conv(?:ersion|\.)?) ?[:=]? ?[<>≥≤~]? ?\d+(?:\.\d+)? ?%$/i.test(t)
     || /^[<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)? ?(?:e\.?r\.?|d\.? ?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E)$/i.test(t)
     || /^(?:e\.?r\.?|d\.? ?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E) ?[:=]? ?[<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)?$/i.test(t);
