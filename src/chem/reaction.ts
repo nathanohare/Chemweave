@@ -340,18 +340,34 @@ function rolesAsStored(r: Arrow, st: StepRoles, items: Item[], find: (ref: strin
   if (open) {
     // (nothing this step or another names already: the next step's product, in line past an empty place, is not this one's)
     // (a hidden arrow takes nothing from a shown one, as in otherStepsSpecies)
-    const named = new Set<Item | string>(), shown = !!within && !arrowHidden(within, r);
+    const shown = !!within && !arrowHidden(within, r);
+    // (what the steps name, by the part each plays: a reagent or a thing another step reads on the
+    // same side is not this step's, but the B of A → B → C is this step's product and the next
+    // step's starting material, so one named on the other side is free to be taken here)
+    const named = { reactants: new Set<Item | string>(), products: new Set<Item | string>() }, beside = new Set<Item | string>();
     for (const s of [st, ...[...(within?.arrows.values() ?? [])].flatMap((a) => (a.id !== r.id && a.step && !(shown && arrowHidden(within!, a)) ? [a.step] : []))]) {
-      for (const ref of [...s.reactants, ...s.products, ...s.above, ...s.below, ...(s.inside ?? [])]) named.add(find(ref) ?? ref);
+      for (const ref of s.reactants) named.reactants.add(find(ref) ?? ref);
+      for (const ref of s.products) named.products.add(find(ref) ?? ref);
+      for (const ref of [...s.above, ...s.below, ...(s.inside ?? [])]) beside.add(find(ref) ?? ref);
     }
+    // (the + signs of a side worked out afresh, as a straight arrow takes them)
+    const fresh: string[] = [];
     const at = (side: 'reactants' | 'products') => {
       if (st[side].length) return st[side];
-      const free = (refs: string[]) => refs.filter((ref) => !named.has(find(ref) ?? ref));
+      // (nor the other side of this step, which the same thing can't play as well)
+      const own = new Set((side === 'products' ? st.reactants : st.products).map((ref) => find(ref) ?? ref));
+      const free = (refs: string[]) => refs.filter((ref) => { const k = find(ref) ?? ref; return !beside.has(k) && !named[side].has(k) && !own.has(k); });
+      const took = (read: StepRoles, got: string[]) => { if (got.length) for (const ref of read.plusses ?? []) if (!fresh.includes(ref)) fresh.push(ref); return got; };
       // (in line with the arrow's two ends, or the way its curve runs at that end)
-      const straightOn = free(now[side]);
-      return straightOn.length ? straightOn : free(interpretArrow(endTangent(r, side === 'products'), items, bond)[side]);
+      const straightOn = took(now, free(now[side]));
+      if (straightOn.length) return straightOn;
+      const tangent = interpretArrow(endTangent(r, side === 'products'), items, bond);
+      return took(tangent, free(tangent[side]));
     };
     out = { ...st, reactants: at('reactants'), products: at('products') };
+    const plusses = [...(st.plusses ?? [])];
+    for (const ref of fresh) if (!plusses.includes(ref) && !beside.has(find(ref) ?? ref)) plusses.push(ref);
+    if (plusses.length !== (st.plusses ?? []).length) out = { ...out, plusses };
   }
   if (straight) {
     // (an arrow is never a role; a thing that can't be found, such as an empty caption, is left as it is)
