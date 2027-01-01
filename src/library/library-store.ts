@@ -10,6 +10,7 @@ import { getChecked, keepStore, putText, type KeepStore } from '../keep/store';
 import { joinPath } from '../io/workspace-file';
 import { isDeviceName } from '../si/ids';
 import { emptyLibrary, libraryText, libraryTextProblem, mergeLibraries, parseLibrary, changedIds, pruneDeleted, stampedAfter, stampedPast, type LibReference, type LibraryData } from './library';
+import { said } from '../error-text';
 
 /** Where the library's file and its PDFs are read and written. */
 export interface LibraryPlace {
@@ -117,7 +118,7 @@ export function storePlace(store: KeepStore): LibraryPlace {
       if (!isAttachmentName(name)) return null;
       if (isTauri() && !(await invoke<boolean>('path_found', { path: joinPath(joinPath(joinPath(await store.where(), 'library'), 'attachments'), name) }))) return null;
       const got = await store.get(`library/attachments/${name}`);
-      if (!got && isTauri()) throw new Error(`${name} is in your library's folder but could not be read`);
+      if (!got && isTauri()) throw said`${name} is in your library's folder but could not be read`;
       return got;
     },
     writeFile: async (name, data) => store.put(`library/attachments/${attachment(name)}`, data),

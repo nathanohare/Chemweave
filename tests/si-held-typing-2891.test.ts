@@ -143,8 +143,10 @@ describe('a library changed while an earlier save is running', () => {
     let go = (): void => {};
     hold = new Promise<void>((r) => { go = r; });
     title('Mine');
+    const typed = Date.now();
     const saving = lib.saveNow();
-    await new Promise((r) => { setTimeout(r); });
+    // (a later millisecond: which copy of a reference is newer goes by its time)
+    await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(typed));
     title('Mine, later');
     hold = null;
     go();

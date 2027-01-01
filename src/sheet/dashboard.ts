@@ -462,6 +462,7 @@ export function groupSeries(data: SeriesData[], kind: Chart['kind'], agg: Aggreg
     // (the outer category levels were the rows' own: the groups have none)
     const out: SeriesData = { ...d, cats: order, ...(d.texts ? { texts: order.map((c) => textOf(i, c)) } : {}), xs: order.map((_, j) => j + 1), ys, plus: undefined, minus: undefined, levels: undefined };
     // (each group in the format of its first row's cell; a count is a plain number)
+    if (agg === 'count') out.valueFmt = undefined;
     if (d.fmts) out.fmts = agg === 'count' ? undefined : first.map((j) => d.fmts![j]);
     if (d.plus && (agg === 'average' || agg === 'median')) {
       const sds = order.map((c) => {
