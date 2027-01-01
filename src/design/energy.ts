@@ -17,7 +17,7 @@ import { shapeBox } from '../objects';
 import { isInkId } from './geo';
 import { isPenInk } from './ink';
 import { bestRotation, crystalPlacer, defaultView, drawCrystal, WIRE_LONE_RADIUS, type CrystalSpec } from './xray';
-import { COVALENT, mvec, type M3, type V3 } from '../chem/crystal';
+import { covalent, mvec, type M3, type V3 } from '../chem/crystal';
 import { elementNumber, isMetal } from '../chem/elements';
 import { hydrogensOn, qmBonds, qmCharges, strandedHydrogens, type QmBond } from '../chem/qm-bonds';
 import { HARTREE, type QmAtom } from '../chem/qm-output';
@@ -2424,7 +2424,7 @@ function drawBalls(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBond[], r: Re
   const style = spec.view.style;
   // (lines: an atom with no line has a small ball, as crystalShapes draws it)
   const lined = new Set(spec.bonds.filter(([i, j]) => !hidden.has(i) && !hidden.has(j)).flat());
-  const ball = (el: string, i: number) => (style === 'wire' ? (lined.has(i) ? 0 : WIRE_LONE_RADIUS) : style === 'stick' ? 0.1 : style === 'fill' ? Infinity : el === 'H' ? 0.17 : Math.max(0.15, 0.38 * (COVALENT[el] ?? 1) + 0.05)) * scale;
+  const ball = (el: string, i: number) => (style === 'wire' ? (lined.has(i) ? 0 : WIRE_LONE_RADIUS) : style === 'stick' ? 0.1 : style === 'fill' ? Infinity : el === 'H' ? 0.17 : Math.max(0.15, 0.38 * (covalent(el)) + 0.05)) * scale;
   const pts = atoms.map((_, i) => place(i)).filter((p): p is Vec => !!p);
   const centre = { x: pts.reduce((s, p) => s + p.x, 0) / (pts.length || 1), y: pts.reduce((s, p) => s + p.y, 0) / (pts.length || 1) };
   const lw = doc.style.lineWidth;
