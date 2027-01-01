@@ -18,8 +18,8 @@ const cited = (labels: string[], sentence: string): string => {
 };
 
 describe('a general procedure’s heading', () => {
-  it('has a label of two parts, in square brackets or after No.', () => {
-    for (const [t, want] of [['General Procedure 2b: Hydrogenation', ['2b', 'Hydrogenation']], ['General Procedure A1', ['A1', '']], ['General Procedure IIa', ['IIa', '']], ['General Procedure [A]', ['A', '']], ['General Procedure No. 1', ['1', '']], ['General Procedure #1', ['1', '']], ['General procedure for the reduction (GP2b)', ['2b', 'Reduction']],
+  it('has a label of two parts, in square brackets or after #', () => {
+    for (const [t, want] of [['General Procedure 2b: Hydrogenation', ['2b', 'Hydrogenation']], ['General Procedure A1', ['A1', '']], ['General Procedure IIa', ['IIa', '']], ['General Procedure [A]', ['A', '']], ['General Procedure 2b for the reduction of nitroarenes', ['2b', 'Reduction of nitroarenes']], ['General Procedure 2b (0.5 mmol scale)', ['2b', '(0.5 mmol scale)']], ['General Procedure #1', ['1', '']], ['General procedure for the reduction (GP2b)', ['2b', 'Reduction']],
       ['General Procedure B – Reductive amination', ['B', 'Reductive amination']], ['General Procedure V', ['V', '']], ['Representative procedure (1.0 mmol scale)', ['', '(1.0 mmol scale)']], ['Representative procedure (1,0 mmol scale)', ['', '(1,0 mmol scale)']], ['Representative procedure (5 mmol scale)', ['', '(5 mmol scale)']], ['Representative procedure (1g scale)', ['', '(1g scale)']],
       ['General Procedure (GP IIa)', ['IIa', '']], ['General procedure - N1-alkylation', ['', 'N1-alkylation']], ['General Procedure – O2-mediated oxidation', ['', 'O2-mediated oxidation']]] as [string, string[]][]) expect(heads(t), t).toEqual([want]);
   });
@@ -79,8 +79,10 @@ describe('a citation of a procedure', () => {
   });
   it('is linked after words that are no step, and by a label with a point as of old', () => {
     for (const t of ['The title compound is a known compound.', 'CAS: 108-88-3.']) expect(cited(['General Procedure A'], `${t} Prepared according to General Procedure A.`), t).toBe('A');
-    const plan = linked('**General Procedure A.1: Suzuki coupling**', BODY, '**General Procedure B.1: Amide coupling**', BODY, '**Toluene (1)**', 'Prepared according to General Procedure B.1 from benzoic acid.', DATA);
-    expect(plan.gps.find((g) => g.key === plan.compounds[0].gp_key)?.title).toMatch(/Amide coupling/);
+    for (const [a, b] of [['A.1', 'B.1'], ['2.1', '3.1']]) {
+      const plan = linked(`**General Procedure ${a}: Suzuki coupling**`, BODY, `**General Procedure ${b}: Amide coupling**`, BODY, '**Toluene (1)**', `Prepared according to General Procedure ${b} from benzoic acid.`, DATA);
+      expect(plan.gps.find((g) => g.key === plan.compounds[0].gp_key)?.title, b).toMatch(/Amide coupling/);
+    }
   });
 });
 

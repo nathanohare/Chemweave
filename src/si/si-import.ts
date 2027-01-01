@@ -148,7 +148,7 @@ const GP_NAME = '(?:experimental\\s+)?procedures?';
 const LONG_LABEL = '[A-Z]\\d{1,2}|\\d{1,2}[a-z]|[IVX]{1,4}[a-d]';
 const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+)\\.?\\s+)?(?P<head>(?i:(?:general|typical|representative)\\s+' + GP_NAME + ')|GP(?!(?![IVX]{1,4}\\b)[A-Za-z]{2}|C(?!\\s*[:.]|\\s+[–—-]\\s)|C[\\s:.–—-]+(?i:analys[ie]s|chromato|instrument|molecular\\s+weight|(?:data|traces?|curves?|measurements?|conditions?|mals|sec|ri|uv)\\b)))(?P<rest>.*)$', 's');
 // (one of two parts only where nothing but its title, set off, goes on: "General procedure C2 arylation"; none is an amount, "(1.0 mmol scale)")
-const GP_LABEL = rx(`^\\s*[-–—]?\\s*(?:(?:No\\.?|#)\\s*)?[([]?(?:(?P<long>${LONG_LABEL})(?=[)\\]]?\\s*(?:[:.,]|\\s[–—-]\\s|$))|(?!GP)(?P<label>[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4}))[)\\]]?(?=[\\s:.,)\\]–—-]|$)(?!(?:[.,]\\d+)?\\s?(?:[mkµμ]?g|[mµμ]?mol|scale)(?![A-Za-z]))`);
+const GP_LABEL = rx(`^\\s*[-–—]?\\s*(?:#\\s*)?[([]?(?:(?P<long>${LONG_LABEL})(?=[)\\]]?(?:\\s*[:.,]|\\s[–—-]\\s|\\s(?:for|of)\\s|\\s\\(|\\s*$))|(?!GP)(?P<label>[A-Z]{1,2}|\\d{1,2}(?!(?:[.,]\\d+)?\\s?(?:[mkµμ]?g|[mµμ]?mol|scale)(?![A-Za-z]))|[IVX]{1,4}))[)\\]]?(?=[\\s:.,)\\]–—-]|$)`);
 const GP_LABEL_INSIDE = rx('\\((?:GP|General\\s+Procedure)\\s*[-–]?\\s*(?P<label>' + LONG_LABEL + '|[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\)', 'i');
 const LEADERS = rx('(?:\\.\\s?){5,}|…{2,}');   // a table of contents' dot leaders
 export { goesOnAsSentence };
@@ -2363,7 +2363,7 @@ const ONLY_ID = rx(`${STEREO}(?P<id>${HEAD_ID})${STEREO_AFTER}\\s*[.:]`);
 /** A paragraph that starts a block: [kind, head, heading runs, the rest as a paragraph or null]; ["", [], [], null] if it starts none. `series`: as for compoundHeading. */
 export function splitRunIn(p: Para, series?: ReadonlySet<string>): [string, string[], Run[], Para | null] {
   const text = paraText(p);
-  const wholeGp = text.length <= 200 && !rstrip(text, '.').replace(/\bNo\.\s/g, '').includes('. ') ? gpHeading(text) : null;
+  const wholeGp = text.length <= 200 && !rstrip(text, '.').includes('. ') ? gpHeading(text) : null;
   const [headRuns, restRuns] = boldPrefix(p.runs);
   const headText = plainOf(headRuns);
   let restPara: Para | null = null;
@@ -2566,7 +2566,7 @@ export function sentences(markup: string): string[] {
 /** A citation of a general procedure by its name. */
 const GP_CITED = rx(`\\b(?:general\\s+${GP_NAME}|GP)\\s*[-–]?\\s*(?:(?:No\\.?|#)\\s*)?[([]?(?P<label>(?:${LONG_LABEL}|[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\b)?`, 'i');
 /** What a number before a unit is: an amount, "1.0 mmol", "1 equiv". */
-const AMOUNT_AFTER = /^[.,]\d|^\s?(?:[mkµμ]?g|[mµμ]?mol|[mµμ]?L|equiv|eq|h|min|scale|steps?|atm|bar|%|°|Å)(?![A-Za-z])/;
+const AMOUNT_AFTER = /^(?:[.,]\d+)?\s?(?:[mkµμ]?g|[mµμ]?mol|[mµμ]?L|equiv|eq|h|min|scale|steps?|atm|bar|%|°|Å)(?![A-Za-z])/;
 /** Whether a sentence cites a general procedure. */
 export function citesGp(sentence: string, gp: ImportedGP, onlyOne: boolean): boolean {
   // (a raised number is a reference's: "a reported general procedure²")
@@ -2711,7 +2711,7 @@ export function commonPrefix(values: string[]): string {
 /** What a number stands after that is no compound's: "Table 1", "step 2". */
 const NUMBERED = /\b(?:tables?|schemes?|figures?|entry|steps?|refs?\.?|procedures?|GP)\s$/i;
 /** Whether a number between these texts is surely not a compound's: the 2 of "2-methylbiphenyl", "2 mmol", "10:2" or "Table 2". */
-const isOtherNumber = (before: string, after: string): boolean => /^[‐‑–-]\S|^[,:/]\d/.test(after) || AMOUNT_AFTER.test(after) || /[\d,:/‐‑–-]$/.test(before) || NUMBERED.test(before);
+const isOtherNumber = (before: string, after: string): boolean => /^[‐‑–-]\S|^[.,:/]\d/.test(after) || AMOUNT_AFTER.test(after) || /[\d,:/‐‑–-]$/.test(before) || NUMBERED.test(before);
 
 /** A name for a blank of the template, and whether it is one the program fills. */
 function blankName(before: string, after: string, vals: string[], comps: ImportedCompound[], used: Set<string>): [string, boolean] {
@@ -2745,8 +2745,8 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
       if (c.gp_key) continue;
       const own = sentences(c.procedure), at = own.findIndex((s) => citesGp(s, gp, onlyOne));
       if (at < 0) continue;
-      // (a step says what was done: "The title compound is known." and "CAS: 108-88-3." are none)
-      if (own.slice(0, at).some((s) => /\b(?:was|were)\b/.test(s))) later.push(c);
+      // (a step says what was done: "The title compound is known." and "CAS: 108-88-3." are none; another procedure is one)
+      if (own.slice(0, at).some((s) => /\b(?:was|were)\b/.test(s) || plan.gps.some((g) => citesGp(s, g, false)))) later.push(c);
       else users.push([c, own[at]]);
     }
     for (const c of later) citedLater.set(c, citedLater.get(c) ?? gp.name);
@@ -2849,7 +2849,7 @@ function gpPlaceholder(sentence: string, gp: ImportedGP): string {
   if (!gp.label) return sentence;
   // (brackets go with the label only as a pair, "(A)": "(GP A)" keeps its own, and "(A, 0.5 mmol scale)" the rest of what is in it)
   const own = `(?:\\*\\*)?${escapeRe(gp.label)}(?:\\*\\*)?`, digit = /^\d/.test(gp.label);
-  const label = `(?:(?:No\\.?|#)\\s*)?(?:(?:\\*\\*)?\\(${own}\\)(?:\\*\\*)?|${digit ? '' : `\\[${own}\\]|`}(?P<open>\\()${own}[,;]\\s|${own}(?!\\w${digit ? '|[.,]\\d|\\s?(?:[mkµμ]?g|[mµμ]?mol|[mµμ]?L|equiv|min|scale|%)(?![A-Za-z])' : ''}))`;
+  const label = `(?:(?:No\\.?|#)\\s*)?(?:(?:\\*\\*)?\\(${own}\\)(?:\\*\\*)?|${digit ? '' : `\\[${own}\\]|`}(?P<open>\\()${own}[,;]\\s|${own}(?!\\w${digit ? '|(?:[.,]\\d+)?\\s?(?:[mkµμ]?g|[mµμ]?mol|[mµμ]?L|equiv|min|scale|%)(?![A-Za-z])' : ''}))`;
   const named = rx(`\\b(?:general\\s+${GP_NAME}|GP)\\s*[-–]?\\s*${label}`, 'i');
   let done = false;
   return sub(named, (m) => { if (done || (m[0] === 'GPC' && !gp.glued)) return m[0]; done = true; return m.group('open') ? '{GP} (' : '{GP}'; }, sentence);
