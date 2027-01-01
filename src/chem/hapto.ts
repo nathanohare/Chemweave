@@ -379,36 +379,35 @@ export function joinHapto(doc: Doc, metal: number, atoms: readonly number[]): vo
 }
 
 /**
- * The carbon of a carbonyl ligand (M–C≡O) whose oxygen this is, or null. Drawn without the
- * formal charges (M–C⁻≡O⁺ in full), as usual, so the oxygen's third bond is no mistake.
+ * The carbon of a carbonyl or isocyanide ligand drawn with plain atoms, M–C≡O or M–C≡N–R, given the atom
+ * at its far end: both go to the chemistry engine as M←C⁻≡O⁺ and M←C⁻≡N⁺–R, which is how they are
+ * written (as drawn, the oxygen of the first is refused by every reader, and the nitrogen of the second
+ * has four bonds, which no neutral nitrogen has). Null for anything else: a cyanide M–C≡N, whose nitrogen
+ * carries nothing, is read as it is drawn, and so is one whose nitrogen holds a hydrogen bond or is given
+ * a pair by what is beside it.
+ * `carries`: how many more bonds the far atom has, none for a carbonyl and one, to a carbon, for an
+ * isocyanide.
  */
-export function metalCarbonyl(doc: Doc, a: Atom): Atom | null {
-  if (a.z !== 8 || a.label || a.charge) return null;
-  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
-  if (bonds.length !== 1 || bonds[0].order !== 3) return null;
-  const c = doc.atoms.get(bonds[0].a1 === a.id ? bonds[0].a2 : bonds[0].a1);
+function metalTriple(doc: Doc, a: Atom, end: number, carries: number): Atom | null {
+  if (a.z !== end || a.label || a.charge) return null;
+  const all = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
+  const plain = all.filter((b) => b.display !== 'hydrogen' && b.display !== 'dative' && !outsideValence(b));
+  if (all.length !== plain.length || plain.length !== 1 + carries) return null;
+  const triple = plain.find((b) => b.order === 3);
+  if (!triple || plain.some((b) => b !== triple && b.order !== 1)) return null;
+  const far = plain.filter((b) => b !== triple).map((b) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1));
+  if (far.some((x) => !x || x.z !== 6 || isMetalAtom(x))) return null;
+  const c = doc.atoms.get(triple.a1 === a.id ? triple.a2 : triple.a1);
   if (!c || c.z !== 6 || c.label || c.charge) return null;
   return (doc.adj.get(c.id) ?? []).some((id) => { const b = doc.bonds.get(id)!; return isMetalAtom(doc.atoms.get(b.a1 === c.id ? b.a2 : b.a1)); }) ? c : null;
 }
 
-/**
- * The carbon of an isocyanide ligand drawn with plain atoms, M–C≡N–R, given its nitrogen: as a carbonyl
- * is, it goes to the engine as M←C⁻≡N⁺–R, which is how an isocyanide is written (the nitrogen as drawn
- * has four bonds, which no neutral nitrogen has). Null for anything else, a cyanide M–C≡N with nothing
- * on its nitrogen included, which is read as it is drawn, and one whose nitrogen only holds a hydrogen
- * bond or is given a pair by what is beside it, which are that cyanide too.
- */
+/** The carbon of a carbonyl ligand drawn M–C≡O, given its oxygen (metalTriple). */
+export function metalCarbonyl(doc: Doc, a: Atom): Atom | null {
+  return metalTriple(doc, a, 8, 0);
+}
+
+/** The carbon of an isocyanide ligand drawn M–C≡N–R, given its nitrogen (metalTriple). */
 export function metalIsocyanide(doc: Doc, a: Atom): Atom | null {
-  if (a.z !== 7 || a.label || a.charge) return null;
-  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
-  if (bonds.length !== 2) return null;
-  const plain = bonds.filter((b) => b.display !== 'hydrogen' && b.display !== 'dative' && !outsideValence(b));
-  if (plain.length !== 2) return null;
-  const triple = plain.filter((b) => b.order === 3), single = plain.filter((b) => b.order === 1);
-  if (triple.length !== 1 || single.length !== 1) return null;
-  const other = doc.atoms.get(single[0].a1 === a.id ? single[0].a2 : single[0].a1);
-  if (!other || other.z !== 6 || isMetalAtom(other)) return null;
-  const c = doc.atoms.get(triple[0].a1 === a.id ? triple[0].a2 : triple[0].a1);
-  if (!c || c.z !== 6 || c.label || c.charge) return null;
-  return (doc.adj.get(c.id) ?? []).some((id) => { const b = doc.bonds.get(id)!; return isMetalAtom(doc.atoms.get(b.a1 === c.id ? b.a2 : b.a1)); }) ? c : null;
+  return metalTriple(doc, a, 7, 1);
 }
