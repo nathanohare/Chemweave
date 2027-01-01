@@ -341,16 +341,25 @@ const WEIGH_LIMIT = 120 * 120;
 /**
  * Of two pairings of a step the one that breaks and makes fewer bonds, or as many with fewer carbons that gain or lose hydrogens (an
  * acid's or alcohol's hydrogen moves far more easily), or then with fewer C–C bonds among them, or with fewer bonds from an O to a carbon beside an ester's (offTheAcyl), or `own` where they change as much:
- * methanol opens an epoxide at a C–O bond, though as many atoms stay in place where a C–C bond breaks.
+ * methanol opens an epoxide at a C–O bond, though as many atoms stay in place where a C–C bond breaks. Never one that leaves more atoms without a
+ * partner; and a metathesis, whole C=C bonds broken and made with every carbon's hydrogens kept, is taken though a methyl group that
+ * moves would change fewer bonds (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., the chapter on organometallic chemistry).
  */
 function fewerChanged(doc: Doc, A: MScene, B: MScene, own: NodeMap, other: NodeMap): NodeMap {
   const bonded = (sc: MScene, k: string) => Math.round((sc.nbr.get(k) ?? []).reduce((n, v) => n + orderOf(sc, k, v), 0));
   const carbon = (sc: MScene, k: string) => /^6(?:\^|$)/.test(sc.nodes.get(k)!.el);
-  const cost = (m: NodeMap): [number, number, number, number] => {
+  if (other.size < own.size) return own;
+  const changes = (m: NodeMap) => {
     const kept = matchBonds(A, B, m), stay = new Set(kept.values());
-    const changed = [...[...A.bonds].filter(([k]) => !kept.has(k)).map(([, b]) => [A, b] as const), ...[...B.bonds].filter(([k]) => !stay.has(k)).map(([, b]) => [B, b] as const)];
+    return [...[...A.bonds].filter(([k]) => !kept.has(k)).map(([, b]) => [A, b] as const), ...[...B.bonds].filter(([k]) => !stay.has(k)).map(([, b]) => [B, b] as const)];
+  };
+  const cost = (m: NodeMap): [number, number, number, number] => {
+    const changed = changes(m);
     return [changed.length, [...m].filter(([a, b]) => carbon(A, a) && bonded(A, a) !== bonded(B, b)).length, changed.filter(([sc, b]) => carbon(sc, b.b) && carbon(sc, b.e)).length, offTheAcyl(doc, A, changed.filter(([sc]) => sc === A).map(([, b]) => b))];
   };
+  const whole = changes(other), broken = whole.filter(([sc]) => sc === A).length;
+  if (broken > 1 && whole.length > broken && whole.every(([sc, b]) => b.order === 2 && b.kekule === undefined && carbon(sc, b.b) && carbon(sc, b.e))
+    && [...other].every(([a, b]) => bonded(A, a) === bonded(B, b))) return other;
   const was = cost(own), now = cost(other), at = was.findIndex((n, i) => n !== now[i]);
   return at >= 0 && now[at] < was[at] ? other : own;
 }

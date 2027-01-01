@@ -10,13 +10,14 @@ import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
 import { mapAtoms } from '../src/morph/atom-map';
 import { buildSteps, planOf, stepSummary } from '../src/morph/clip';
+import { stepPairs } from '../src/morph/step-pairs';
 import { respond } from '../src/worker/chem-respond';
 
 const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
 let RDKit: { get_mol(s: string): { set_new_coords(): void; get_molblock(): string; delete(): void } };
 beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
 
-const SYMBOL: Record<number, string> = { 1: 'H', 5: 'B', 6: 'C', 7: 'N', 8: 'O', 15: 'P', 17: 'Cl', 35: 'Br', 50: 'Sn', 53: 'I' };
+const SYMBOL: Record<number, string> = { 1: 'H', 5: 'B', 6: 'C', 7: 'N', 8: 'O', 15: 'P', 17: 'Cl', 35: 'Br', 50: 'Sn', 53: 'I', 13: 'Al' };
 
 /** The drawing and numbers of the step mapped last. */
 let last: { doc: Doc; numbers: Map<number, number> };
@@ -266,5 +267,82 @@ describe('Map Atoms goes by the isotopes and labels drawn', () => {
     // Clayden, Greeves and Warren: Nucleophilic substitution at saturated carbon: a tosylate leaves with its oxygen; the acetate breaks at its acyl carbon
     expect(mapped(['CC(=O)OCCOS(=O)(=O)c1ccc(C)cc1', '[OH-]', '[OH-]'], ['CC(=O)[O-]', 'OCCO', '[O-]S(=O)(=O)c1ccc(C)cc1'], true))
       .toEqual({ made: 'C2–O1 C3–O1', broken: 'C2–O2 C3–O2', unmatched: 0 });
+  }));
+});
+
+/** What `mapped` says with the C–O bonds named by what the carbon is: the C=O carbon (acyl) or not (alkyl). */
+function side(from: string[], to: string[]): { made: string[]; broken: string[] } {
+  const star = (ids: number[]) => ids.map((id) => {
+    const { doc } = last, b = doc.bonds.get(id)!, c = doc.atoms.get(b.a1)!.z === 6 ? b.a1 : b.a2;
+    return doc.neighbors(c).some((o) => o.z === 8 && doc.bondBetween(c, o.id)!.order === 2) ? 'acyl' : 'alkyl';
+  }).sort();
+  mapped(from, to);
+  const m = mapAtoms(last.doc, new Renderer(noCanvas, noCanvas));
+  return { made: star(m.made), broken: star(m.broken) };
+}
+
+describe('Map Atoms says which C–O bond of an ester breaks by what is drawn', () => {
+  it('breaks the acyl bond where the products leave out the alcohol', arial(() => {
+    // hydroxide adds to the C=O. Source: Roberts and Urey, J. Am. Chem. Soc. 1938, 60, 2391
+    const one = { made: ['acyl'], broken: ['acyl'] };
+    expect(side(['CC(=O)OC', '[OH-]'], ['CC(=O)[O-]'])).toEqual(one);
+    expect(side(['O', 'CCOC(=O)c1ccccc1'], ['OC(=O)c1ccccc1'])).toEqual(one);
+    expect(side(['COC(=O)CC(=O)OC', 'O', 'O'], ['OC(=O)CC(=O)O'])).toEqual({ made: ['acyl', 'acyl'], broken: ['acyl', 'acyl'] });
+  }));
+
+  it('breaks the other bond where the group leaves as its cation, but not with hydroxide', arial(() => {
+    // Clayden, Greeves and Warren: protecting groups and substitution at saturated carbon: 4-methoxybenzyl, diphenylmethyl and tert-butyl esters in acid
+    const alkyl = { made: ['alkyl'], broken: ['alkyl'] };
+    expect(side(['COc1ccc(COC(=O)CC(=O)OCc2ccc(OC)cc2)cc1', 'O', 'O'], ['OC(=O)CC(=O)O', 'OCc1ccc(OC)cc1', 'OCc1ccc(OC)cc1']))
+      .toEqual({ made: ['alkyl', 'alkyl'], broken: ['alkyl', 'alkyl'] });
+    expect(side(['CC(=O)OC(c1ccccc1)c1ccccc1', 'O'], ['CC(=O)O', 'OC(c1ccccc1)c1ccccc1'])).toEqual(alkyl);
+    expect(side(['COc1ccc(COC(C)=O)cc1', '[OH-]'], ['CC(=O)[O-]', 'OCc1ccc(OC)cc1'])).toEqual({ made: ['acyl'], broken: ['acyl'] });
+    // (a plain benzyl ester takes water at its C=O)
+    expect(side(['CC(=O)OCc1ccccc1', 'O'], ['CC(=O)O', 'OCc1ccccc1'])).toEqual({ made: ['acyl'], broken: ['acyl'] });
+  }));
+
+  it('goes by the wedges: a carbon turned over is the one whose bond broke', arial(() => {
+    // neutral water opens β-butyrolactone with inversion, acid or base with retention. Source: Olson and Miller, J. Am. Chem. Soc. 1938, 60, 2687
+    expect(side(['C[C@@H]1CC(=O)O1', 'O'], ['C[C@H](O)CC(=O)O'])).toEqual({ made: ['alkyl'], broken: ['alkyl'] });
+    expect(side(['C[C@@H]1CC(=O)O1', 'O'], ['C[C@@H](O)CC(=O)O'])).toEqual({ made: ['acyl'], broken: ['acyl'] });
+  }));
+});
+
+describe('Animate Reaction where fewer bonds are not the answer', () => {
+  it('breaks the acyl bond of an ester with the alcohol left out, as Map Atoms does', arial(() => {
+    // Source: Roberts and Urey, J. Am. Chem. Soc. 1938, 60, 2391 (the methyl and its oxygen leave too)
+    mapped(['CC(=O)OC', '[OH-]'], ['CC(=O)[O-]']);
+    expect(animated()).toEqual({ made: 'C3–O1', broken: 'C1–O2 C3–O2' });
+  }));
+
+  it('makes two C=C bonds of two in a metathesis, and moves no methyl group', arial(() => {
+    // Clayden, Greeves and Warren: Organometallic chemistry: alkene metathesis by the Chauvin mechanism
+    mapped(['C=CC', 'C=CC'], ['CC=CC', 'C=C']);
+    expect(animated()).toEqual({ made: 'C1–C1 C2–C2', broken: 'C1–C2 C1–C2' });
+  }));
+
+  it('leaves no atom without its partner to change fewer bonds', arial(() => {
+    // (no source needed: three methyl groups become three methanes, counted)
+    mapped(['C[Al](C)C', 'O', 'O', 'O'], ['C', 'C', 'C', 'O[Al](O)O']);
+    const step = stepSummary(buildSteps(last.doc, planOf(last.doc), new Renderer(noCanvas, noCanvas))[0]);
+    expect([step.unpairedStart.length, step.unpairedProduct.length]).toEqual([0, 0]);
+  }));
+
+  it('gives Reverse Direction the pairing that a saved double-bond move has its place in', arial(() => {
+    // (no source needed: both are the same step's pairing, whichever it is)
+    mapped(['C=CC(C)C(C)C=C'], ['CC=CCCC=CC']);
+    const { doc } = last, arrow = [...doc.arrows.keys()][0], r = new Renderer(noCanvas, noCanvas), plan = planOf(doc);
+    const start = [...doc.atoms.keys()].slice(0, 8), doubles = [...doc.bonds.values()].filter((b) => b.order === 2 && start.includes(b.a1));
+    let tried = 0;
+    for (const b of doubles) for (const u of [b.a1, b.a2]) for (const v of doc.neighbors(u).map((a) => a.id)) {
+      if (v === b.a1 || v === b.a2) continue;
+      const slides = [[[b.a1, b.a2], [u, v]]] as [[number, number], [number, number]][];
+      doc.edit('Move', () => { doc.arrows.get(arrow)!.morph = { slides } as never; });
+      const step = buildSteps(doc, plan, r)[0];
+      if (step.error) continue;
+      tried++;
+      expect([...stepPairs(doc, arrow, r)].map(([x, y]) => `${x}>${y}`).sort()).toEqual([...step.map.nmap].map(([x, y]) => `${x}>${y}`).sort());
+    }
+    expect(tried).toBeGreaterThan(0);
   }));
 });

@@ -7,6 +7,7 @@ import { MScene, orderOf, sameOrder } from './scene';
 import { acetal, acylTransfer, isomersApart } from './condense';
 import { matchBonds, type NodeMap } from './match';
 import { inRing } from '../chem/engine-guard';
+import { stereoAnchor, stereoSense } from '../chem/stereo';
 
 /**
  * The pairing of a step by its bonds, from one (`hint`) that breaks ties and the pairs chosen by hand. An ester or amide made from an
@@ -168,11 +169,63 @@ function everyAcyl(A: MScene, B: MScene, known: NodeMap): NodeMap {
 const acylIn = (doc: Doc, sc: MScene, c: string): boolean => doc.atoms.get(Number(c))?.z === 6
   && (sc.nbr.get(c) ?? []).some((o) => doc.atoms.get(Number(o))?.z === 8 && orderOf(sc, c, o) === 2 && (sc.nbr.get(o) ?? []).length === 1);
 
-/** How many of the bonds `broken` join an O to a carbon that is neither acyl nor tertiary, in a step that starts from an ester, acid or anhydride (0 in any other). */
-export function offTheAcyl(doc: Doc, A: MScene, broken: readonly { b: string; e: string }[]): number {
+/** A group label (tBu, PMB): which carbon of it the O joins isn't drawn. */
+const grouped = (doc: Doc, k: string): boolean => { const a = doc.atoms.get(Number(k)); return !!a && kindIn(doc, a).key.startsWith('group:'); };
+
+/**
+ * Whether a carbon leaves an ester as its cation, so that its own bond to the O breaks: a tertiary one, and one beside two benzene rings or beside
+ * one with an oxygen or nitrogen across from it (4-methoxybenzyl), but these not where the step starts with hydroxide or an
+ * alkoxide, which adds to the C=O (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., the chapters on substitution at saturated
+ * carbon and on protecting groups).
+ */
+function asCation(doc: Doc, A: MScene): (c: string) => boolean {
+  const near = (k: string) => A.nbr.get(k) ?? [], atom = (k: string) => doc.atoms.get(Number(k)), z = (k: string) => atom(k)?.z;
+  let base: boolean | undefined;
+  const basic = () => base ??= [...A.nodes.keys()].some((k) => z(k) === 8 && (atom(k)?.charge ?? 0) < 0 && !near(k).some((c) => acylIn(doc, A, c)));
+  const flat = (k: string) => z(k) === 6 && near(k).some((q) => A.bonds.get(A.bondBetween(k, q) ?? '')?.kekule !== undefined || orderOf(A, k, q) === 2);
+  /** Two ways from `i` that meet after three bonds: the atom across a ring of six. */
+  const across = (i: string, c: string): string[] => {
+    const ways = near(i).filter((k) => k !== c && flat(k)).flatMap((o) => near(o).filter((k) => k !== i && flat(k)).flatMap((m) => near(m).filter((k) => k !== o && flat(k))));
+    return ways.filter((k, n) => ways.indexOf(k) !== n);
+  };
+  return (c) => {
+    if (z(c) !== 6 || acylIn(doc, A, c)) return false;
+    const carbons = near(c).filter((q) => z(q) === 6);
+    if (carbons.length > 2) return near(c).every((q) => orderOf(A, c, q) === 1);
+    const rings = carbons.filter((i) => flat(i) && across(i, c).length > 0);
+    if (!rings.length || near(c).some((q) => orderOf(A, c, q) !== 1)) return false;
+    return (rings.length > 1 || across(rings[0], c).some((p) => near(p).some((x) => (z(x) === 8 || z(x) === 7) && orderOf(A, p, x) === 1))) && !basic();
+  };
+}
+
+/**
+ * How many of the bonds `broken` are not the one an ester, acid or anhydride breaks (0 in a step that starts from none): a bond from an O to a
+ * carbon that is neither acyl nor leaves as its cation, and the acyl carbon's to an O whose other carbon does.
+ */
+export function offTheAcyl(doc: Doc, A: MScene, broken: readonly { b: string; e: string }[], cation = asCation(doc, A)): number {
   const z = (k: string) => doc.atoms.get(Number(k))?.z, near = (k: string) => A.nbr.get(k) ?? [];
   if (!broken.length || ![...A.nodes.keys()].some((k) => acylIn(doc, A, k) && near(k).some((o) => orderOf(A, k, o) === 1 && z(o) === 8))) return 0;
-  return broken.filter((b) => [[b.b, b.e], [b.e, b.b]].some(([o, c]) => z(o) === 8 && z(c) === 6 && !acylIn(doc, A, c) && near(c).filter((q) => z(q) === 6).length < 3)).length;
+  return broken.filter((b) => [[b.b, b.e], [b.e, b.b]].some(([o, c]) => z(o) === 8 && z(c) === 6
+    && (acylIn(doc, A, c) ? near(o).some((q) => q !== c && cation(q)) : !grouped(doc, c) && !cation(c)))).length;
+}
+
+/**
+ * Which way round a stereocenter is drawn, its neighbors taken in this order: 1 or −1, or 0 where the drawing doesn't say. The fourth of
+ * four, or the carbon itself with three, is what the others are seen from.
+ */
+function handed(doc: Doc, c: string, order: readonly string[]): number {
+  const id = Number(c), at = doc.atoms.get(id), ids = order.map(Number);
+  if (!at || ids.length < 3 || ids.length > 4) return 0;
+  const v = ids.map((n) => {
+    const a = doc.atoms.get(n), b = doc.bondBetween(id, n), sense = b && stereoAnchor(doc, b) === id ? stereoSense(b) : null;
+    if (!a || sense === 'either') return null;
+    const x = a.x - at.x, y = a.y - at.y, long = Math.hypot(x, y) || 1;
+    return [x / long, y / long, sense === 'up' ? 1 : sense === 'down' ? -1 : 0];
+  });
+  if (v.some((w) => !w)) return 0;
+  const o = v[3] ?? [0, 0, 0], [p, q, r] = (v as number[][]).slice(0, 3).map((w) => w.map((n, i) => n - o[i]));
+  const turn = p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0]);
+  return Math.abs(turn) < 0.05 ? 0 : Math.sign(turn);
 }
 
 /** Atoms near the bonds that change above which atTheAcyl leaves a pairing as it is. */
@@ -182,32 +235,52 @@ const NEAR_LIMIT = 60;
  * `m` with the bond broken at the acyl carbon where another of an ester's or acid's bonds would cost the same: two like atoms change
  * places (the malonate's oxygen with a water's, a methyl with the glycol's carbon). Hydrolysis and esterification break the bond to the
  * C=O carbon (Roberts and Urey, J. Am. Chem. Soc. 1938, 60, 2391), but a tertiary alkyl group leaves as its cation, and where P or S
- * takes up an oxygen (Mitsunobu) the alcohol's bond breaks. An atom of `named`, paired by hand, keeps its partner, and a label or an isotope
+ * takes up an oxygen (Mitsunobu) the alcohol's bond breaks. Where wedges on both sides say that the alcohol's carbon was turned over, as
+ * when water opens a β-lactone from behind, its bond is the one that broke. The bond that breaks at a carbon and the one made in its place count
+ * as one change: the alcohol may be left out of the products. An atom of `named`, paired by hand, keeps its partner, and a label or an isotope
  * is taken only for its like: an ¹⁸O drawn in the alcohol says which bond broke.
  */
 export function atTheAcyl(doc: Doc, A: MScene, B: MScene, m: NodeMap, named: ReadonlySet<string> = new Set()): NodeMap {
   const z = (k: string) => doc.atoms.get(Number(k))?.z, near = (sc: MScene, k: string) => sc.nbr.get(k) ?? [];
-  const acyl = (c: string) => acylIn(doc, A, c);
+  const acyl = (c: string) => acylIn(doc, A, c), cation = asCation(doc, A);
   if (![...A.nodes.keys()].some((k) => acyl(k) && near(A, k).some((o) => orderOf(A, k, o) === 1 && z(o) === 8))) return m;
   const ways = (b: { b: string; e: string }) => [[b.b, b.e], [b.e, b.b]];
-  /** What a pairing changes: how many bonds, the C–C bonds among them, and the C–O bonds broken at a carbon that is neither acyl nor tertiary. */
+  /** The carbons of C–O bonds that wedges may say something of. */
+  const centers = [...A.nodes.keys()].filter((c) => z(c) === 6 && near(A, c).length > 2 && !acyl(c) && !cation(c) && near(A, c).some((o) => z(o) === 8)
+    && near(A, c).some((q) => { const b = doc.bondBetween(Number(c), Number(q)); return !!b && !!stereoSense(b); }));
+  /** How many of them are drawn the other way round than a pairing has it: turned over with no bond changed, or the same way with one O in place of another. */
+  const against = (p: NodeMap) => centers.filter((c) => {
+    const to = p.get(c), from = near(A, c);
+    if (to === undefined) return false;
+    const other = near(B, to), gone = from.filter((q) => !other.includes(p.get(q) ?? '')), come = other.filter((q) => !from.some((k) => p.get(k) === q));
+    if (from.length !== other.length || gone.length > 1 || (gone.length && (z(gone[0]) !== 8 || z(come[0]) !== 8))) return false;
+    const was = handed(doc, c, from), is = handed(doc, to, from.map((q) => (q === gone[0] ? come[0] : p.get(q)!)));
+    return was * is === (gone.length ? 1 : -1);
+  }).length;
+  /** What a pairing changes: how many bonds, the C–C bonds among them, what the wedges say against it, and the C–O bonds broken at the wrong side of the O (offTheAcyl). */
   const seen = (p: NodeMap) => {
     const kept = matchBonds(A, B, p), stay = new Set(kept.values());
     // (of a part the product leaves out as a whole nothing breaks)
     const broken = [...A.bonds].flatMap(([k, b]) => (kept.has(k) || (!p.has(b.b) && !p.has(b.e)) ? [] : [b])), made = [...B.bonds].flatMap(([k, b]) => (stay.has(k) ? [] : [b]));
+    // (at a carbon where an O leaves and another comes)
+    const at = (l: typeof broken, c: string) => l.filter((b) => ways(b).some(([o, k]) => z(o) === 8 && k === c)).length;
+    const swaps = new Set(broken.flatMap((b) => ways(b).flatMap(([o, c]) => (z(o) === 8 && z(c) === 6 && p.has(c) ? [c] : []))));
+    const exchanged = [...swaps].reduce((n, c) => n + Math.min(at(broken, c), at(made, p.get(c)!)), 0);
     return {
       broken, made,
-      cost: [broken.length + made.length, [...broken, ...made].filter((b) => z(b.b) === 6 && z(b.e) === 6).length,
-        offTheAcyl(doc, A, broken)],
-      acyl: broken.some((b) => ways(b).some(([o, c]) => z(o) === 8 && acyl(c))),
+      cost: [broken.length + made.length - exchanged, [...broken, ...made].filter((b) => z(b.b) === 6 && z(b.e) === 6).length,
+        centers.length ? against(p) : 0, offTheAcyl(doc, A, broken, cation)],
+      ester: broken.some((b) => ways(b).some(([o, c]) => z(o) === 8 && near(A, o).some(acyl) && z(c) === 6)),
     };
   };
   let best = m, is = seen(m);
   const back = new Map([...m].map(([a, b]) => [b, a]));
   const toOxide = (made: { b: string; e: string }[]) => made.some((b) => ways(b).some(([k]) => z(k) === 15 || z(k) === 16));
-  if (!(is.cost[1] + is.cost[2]) || toOxide(is.made)) return m;
+  if (!(is.cost[1] + is.cost[2] + is.cost[3]) || toOxide(is.made)) return m;
   const ends = new Set([...is.broken.flatMap((b) => [b.b, b.e]), ...is.made.flatMap((b) => [b.b, b.e].flatMap((k) => back.get(k) ?? []))]);
-  const atoms = [...new Set([...ends, ...[...ends].flatMap((k) => near(A, k))])].filter((k) => !named.has(k));
+  // (and an O that found no partner: the hydroxide's, where the products leave out the alcohol)
+  const spare = [...A.nodes.keys()].filter((k) => z(k) === 8 && !m.has(k));
+  const atoms = [...new Set([...ends, ...[...ends].flatMap((k) => near(A, k)), ...spare])].filter((k) => !named.has(k));
   if (atoms.length > NEAR_LIMIT) return m;
   const kinds = new Map<string, string>();
   const kind = (k: string): string => { let of = kinds.get(k); if (of === undefined) { const a = doc.atoms.get(Number(k)); kinds.set(k, of = a ? kindIn(doc, a).key : ''); } return of; };
@@ -229,7 +302,7 @@ export function atTheAcyl(doc: Doc, A: MScene, B: MScene, m: NodeMap, named: Rea
     }
     if (best === before) break;
   }
-  return is.acyl ? best : m;
+  return is.ester ? best : m;
 }
 
 /** Whether a bond joins P or S to an O, as in a phosphate or a sulfonate. */
