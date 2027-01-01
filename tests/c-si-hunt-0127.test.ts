@@ -27,6 +27,11 @@ describe('mass spectra, UV spectra and purities', () => {
       expect([c.values.ee?.value, reports(c), c.unrecognised.length], t).toEqual([ee, [C], 1]);
     }
   });
+  it('leave the HPLC run they name its column and conditions', () => {
+    // (made-up values, read as printed)
+    const c = one(`${C} Purity by HPLC (Chiralcel OD-H, hexane/iPrOH 90:10, 1.0 mL/min): 99.3%, tR(major) = 8.2 min, tR(minor) = 9.4 min (98% ee).`);
+    expect([c.values.ee?.value, c.values.ee?.column, c.values.ee?.flow, reports(c)]).toEqual(['98% ee', 'Chiralcel OD-H', '1.0', [C]]);
+  });
   it('end the bands of an IR spectrum', () => {
     const c = one('IR (ATR): 3030, 1600, 750 cm−1. MS (ESI): 185.1.');
     expect([c.values.ir, c.unrecognised]).toEqual([{ method: 'ATR', bands: '3030, 1600, 750' }, ['MS (ESI): 185.1.']]);
@@ -72,7 +77,7 @@ describe('a mass spectrum on a line of its own', () => {
 
 describe('names that look a little like a spectrum', () => {
   it('still start a compound', () => {
-    for (const name of ['1-Acetoxy-1λ3-benzo[d][1,2]iodaoxol-3(1H)-one', 'Phenyl-λ3-iodanediyl diacetate', 'Disperse Red, 60', 'Polysorbate, 80', 'MS-275', 'MS 275', 'Platinum/zirconia', 'Poly(ethylene glycol), 400', 'Triton X-100', '5,15-Diphenylporphyrin']) expect(ids(read('**Toluene (1)**', H, `**${name} (2)**`, C)), name).toEqual([['1', 'Toluene'], ['2', name]]);
+    for (const name of ['1-Acetoxy-1λ3-benzo[d][1,2]iodaoxol-3(1H)-one', 'Phenyl-λ3-iodanediyl diacetate', 'Disperse Red, 60', 'Polysorbate, 80', 'MS-275', 'MS 275', 'MS 275, HDAC inhibitor', 'Platinum/zirconia', 'Poly(ethylene glycol), 400', 'Triton X-100', '5,15-Diphenylporphyrin']) expect(ids(read('**Toluene (1)**', H, `**${name} (2)**`, C)), name).toEqual([['1', 'Toluene'], ['2', name]]);
   });
 });
 
