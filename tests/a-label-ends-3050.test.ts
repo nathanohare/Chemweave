@@ -301,8 +301,9 @@ describe('a label in a structure that is put together turned', () => {
         // (the larger of the two, so that the amine is the one brought to it)
         for (const s of [120, 240]) for (let k = 1, last = c; k < 5; k++) { const p = way(from + s, 14.4 * k), q = doc.addAtom(p.x, p.y + (k % 2 ? 4 : 0)).id; doc.addBond(last, q); last = q; }
         doc.addBond(n, turned(-10, 10)); doc.addBond(n, ch2); doc.addBond(ch2, co2); doc.addBond(co2, turned(42, 5, 6, { label: 'CH2F' }));
-ends = { n, c };
+        ends = { n, c };
       });
+      // no source needed: only which of the two esters above the drawing shows
       const amine = (await structures(doc)).map((x) => x.smiles).join(), want = amine.includes('C(=O)OCF') ? ions.ester : ions.reverse;
       const arrow = pushArrow(doc, plainMeasure(doc), { kind: 'atom', id: ends.n }, { kind: 'atom', id: ends.c })!;
       doc.edit('arrow', () => doc.addArrow({ headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5, tail: arrow.tail, head: arrow.head, sweep: arrow.sweep, ...(arrow.bez ? { bez: arrow.bez } : {}), pin: pushPins(doc, arrow) }));
