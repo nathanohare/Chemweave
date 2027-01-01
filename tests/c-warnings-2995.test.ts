@@ -118,9 +118,10 @@ describe('words left as written', () => {
     expect(typing.leftAsWritten.has('examplol')).toBe(true);
     expect(main).toContain('onLeftAsWritten(wordsChanged);');
   });
-  it('redraw the document when the dictionary changes', () => {
+  it('check the document again when the dictionary changes', () => {
+    // (a redraw on its own would draw the underlines it had already worked out)
     // (the settings are read before the document's mode has loaded: docMode may not be there yet)
-    expect(main).toMatch(/function wordsChanged\(\)[^}]*docMode\?\.redraw\(\)/);
+    expect(main).toMatch(/function wordsChanged\(\)[^}]*docMode\?\.wordsChanged\(\)/);
   });
 });
 
