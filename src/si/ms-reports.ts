@@ -1214,12 +1214,12 @@ function headerKinds(line: string, mass: string[]): (string | null)[] | null {
   return kinds.length > mass.length ? kinds : null;
 }
 
-/** Whether a header set apart by single spaces has a retention time's column before one of its masses', 'alone' where it is the only other one there. */
+/** Whether a header set apart by single spaces has a retention time's column before one of its masses', 'beside' where another that holds small decimals is there too, such as a concentration. */
 function timeBefore(line: string): '' | 'alone' | 'beside' {
   if (line.length > 300 || wideCells(line).length > 1) return '';
   const names = headerNames(line), last = names[names.length - 1]?.[0] ?? 0;
   const others = [...line.slice(0, last).matchAll(/[A-Za-z]+/g)].filter((m) => !names.some(([a, b]) => m.index >= a && m.index < b)).map((m) => m[0].toLowerCase());
-  return !others.some((w) => /^(?:rt|retention|time)$/.test(w)) ? '' : others.every((w) => /^(?:rt|retention|time|min|s|sec|da|component|compound|sample|name|no|id|formula|adduct|species|precursor|parent|extraction|ion)$/.test(w)) ? 'alone' : 'beside';
+  return !others.some((w) => /^(?:rt|retention|time)$/.test(w)) ? '' : !others.some((w) => /^(?:conc|concentration|amount|dilution|factor|volume|weight|purity|score|width|start|end|error|ppm|mda|diff|difference|deviation|ratio|mg|ml|ug|mm|um|ng)$/.test(w)) ? 'alone' : 'beside';
 }
 
 /** The cells of a line set apart by tabs or two or more spaces. */
