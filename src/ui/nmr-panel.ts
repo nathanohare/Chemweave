@@ -6,7 +6,7 @@ import { trimEndChars } from '../text/space-runs';
 import type { NamerGraph } from '../chem/namer-graph';
 import { MULT_OPTS, isVinylCH2, multiplet, predictCouplings, protonGroups, protonPartners, type JGraph } from '../chem/nmr/coupling';
 import { envCodes, groupKeys } from '../chem/nmr/env';
-import { signalClasses } from '../chem/nmr/signal-classes';
+import { signalClasses } from '../chem/symmetry-classes';
 import { hasC13Signal, ShiftTable, type AtomShifts, type ShiftHit } from '../chem/nmr/lookup';
 import { MeasuredStore } from '../chem/nmr/measured';
 import { blendNet, ShiftNet, type NetBlend, type NetShift } from '../chem/nmr/net';
@@ -190,7 +190,7 @@ const SLOW: ReadonlySet<ExchangeKind> = new Set<ExchangeKind>(['amide', 'carbama
  */
 export function checkRows(s: { rows: NmrRow[]; graph: JGraph }, nuc: CheckNucleus, solvent?: string): { rowIdx: number[]; rows: PredictedRow[] } {
   const rowIdx: number[] = [], rows: PredictedRow[] = [];
-  const classes = nuc === '13C' ? signalClasses(s.graph) : [];
+  const own = nuc === '13C' ? signalClasses(s.graph) : null;
   s.rows.forEach((r, k) => {
     const a = s.graph.atoms[r.atoms[0]];
     const name = a.el === 'C' ? r.numbers.map((x) => `C${x}`).join(', ') : r.label;
@@ -199,7 +199,7 @@ export function checkRows(s: { rows: NmrRow[]; graph: JGraph }, nuc: CheckNucleu
     const exchangeable = isExchangeableH(s.graph, r.atoms[0]), patterned = a.el === 'C' || exchangeable;
     const exch = r.exch && solvent ? exchangeRange(s.graph, r.atoms[0], solvent) : r.exch;
     if (nuc === '1H' && r.h1 && r.hCount) { rowIdx.push(k); rows.push({ shift: r.h1.value, spread: r.h1.spread, n: r.hCount, ...(a.el === 'C' && a.h === 2 ? { pairs: true } : {}), ...(patterned ? { mult: r.mult, j: r.j } : {}), exchangeable, range: exch && (!exch.gone || SLOW.has(exch.kind)) ? [exch.lo, exch.hi] : undefined, ...(exch?.gone ? { gone: true } : {}), label: name }); }
-    if (nuc === '13C' && r.c13) { rowIdx.push(k); rows.push({ shift: r.c13.value, spread: r.c13.spread, n: c13Atoms(r).length, label: c13Atoms(r).map((x) => `C${r.numbers[r.atoms.indexOf(x)]}`).join(', '), signals: new Set(c13Atoms(r).map((x) => classes[x])).size }); }
+    if (nuc === '13C' && r.c13) { rowIdx.push(k); rows.push({ shift: r.c13.value, spread: r.c13.spread, n: c13Atoms(r).length, label: c13Atoms(r).map((x) => `C${r.numbers[r.atoms.indexOf(x)]}`).join(', '), signals: new Set(c13Atoms(r).map((x) => own?.classes[x])).size, ...(c13Atoms(r).some((x) => own?.onDouble.has(x)) ? { onDouble: true } : {}) }); }
   });
   return { rowIdx, rows };
 }
@@ -483,7 +483,8 @@ export function measuredOverlay(r: CheckEntry, nuc: CheckNucleus, sf: number): M
   // (a hydrogen that exchanges is not in the drawn spectrum: its measured peak is named, with no line to a place where nothing is)
   const undrawn = (row: number) => nuc === '1H' && !!(r.basis[r.rowIdx[row]] as { exch?: unknown } | undefined)?.exch;
   const named = (row: number) => (pred[row] && undrawn(row) ? `${pred[row].label}: ` : '');
-  const links = res.rows.filter((m) => m.peak !== null && pred[m.row] && !undrawn(m.row)).map((m) => ({ m: list.peaks[m.peak!].value, p: pred[m.row].shift, sev: m.status === 'off' ? 'warn' as const : 'ok' as const }));
+  const links = res.rows.filter((m) => m.peak !== null && pred[m.row] && !undrawn(m.row)).map((m) => ({ m: list.peaks[m.peak!].value, p: pred[m.row].shift, sev: m.status === 'off' ? 'warn' as const : 'ok' as const }))
+    .concat((res.second ?? []).map((x) => ({ m: list.peaks[x.peak].value, p: pred[x.row].shift, sev: 'ok' as const })));
   const marks = [
     ...res.extras.map((e) => {
       const solvent = e.maybe === 'Water' || e.maybe?.startsWith('Residual');

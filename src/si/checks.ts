@@ -839,7 +839,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
         // carbons told apart, which often overlap: any number in between is right)
         const lo = facts.uniqueCarbons, hi = Math.max(lo, facts.uniqueCarbonsMax ?? lo);
         if (n && (n < lo || n > hi)) {
-          const has = hi === lo ? `${lo} symmetry-distinct carbons` : `${lo} symmetry-distinct carbons, or ${hi} if its diastereotopic CH₃/CH₂ carbons each give their own signal`;
+          const has = hi === lo ? `${lo} symmetry-distinct carbons` : `${lo} symmetry-distinct carbons, or ${hi} if its paired CH₃/CH₂ carbons (diastereotopic, or on a double bond or an amide’s N) each give their own signal`;
           out.push(w('c13', 'nmr', `¹³C NMR${label} lists ${n} signal${n === 1 ? '' : 's'}; the structure has ${has}. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)`, `c13:${rid}`, later(text, smiles)));
         }
       }

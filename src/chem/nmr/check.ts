@@ -71,8 +71,10 @@ export interface PredictedRow {
   j?: number[];
   /** Each of its carbons has two hydrogens, which may be apart (diastereotopic). */
   pairs?: boolean;
-  /** 13C: the most signals its carbons may give, 2 for a pair that may differ (menthol's two isopropyl CH₃, signal-classes.ts); 1 without it. */
+  /** 13C: the most signals its carbons may give, more than 1 when some may differ (menthol's two isopropyl CH₃, chem/symmetry-classes.ts); 1 without it. */
   signals?: number;
+  /** 13C: like groups on one end of a double bond, whose signals are furthest apart. */
+  onDouble?: boolean;
   /** Hydrogens on O, N or S: they exchange, so their shift moves and they may not be seen. */
   exchangeable?: boolean;
   /** One that exchanged with the solvent's deuterium (D2O, CD3OD): not seen, so no peak is its. */
@@ -114,8 +116,10 @@ export interface CheckResult {
   /** Measured total (H or C, peaks of the structure only) and the structure's own. */
   measuredTotal: number | null;
   structureTotal: number;
-  /** What of the structure was matched to each measured peak: H for 1H, predicted rows (sets of equivalent carbons) for 13C. */
+  /** What of the structure was matched to each measured peak: H for 1H, predicted rows (sets of equivalent carbons) for 13C, a row's second signal counted too. */
   matched?: number[];
+  /** 13C peaks taken as another signal of a row that has one (PredictedRow.signals). */
+  second?: SecondSignal[];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -598,11 +602,13 @@ function pattern(m?: string): string | null {
 
 /** The widest range, ppm, a solvent's residual or water peak is listed as in a 1H list. */
 const SOLVENT_WIDTH = 0.05;
-/** How far apart, ppm, two 13C signals of one row's carbons may be: menthol's isopropyl CH₃ are 5.0 (21.80 and 16.80: Härtner & Reinscheid, J. Mol. Struct. 2008, 872, 145), the two CH₃ of a terpene's Me₂C=CH about 8. */
-const PAIR_GAP = 9;
+/** How far, ppm, the second 13C signal of one row's carbons may be from the first and from the prediction: menthol's isopropyl CH₃ are 5.0 apart (21.80 and 16.80: Härtner & Reinscheid, J. Mol. Struct. 2008, 872, 145). */
+const PAIR_GAP = 6;
+/** The same for two groups on a double bond: the two CH₃ of a terpene's (CH₃)₂C=CH are about 8 apart. */
+const DOUBLE_BOND_GAP = 9;
 
 /** A 13C peak taken as the other signal of a row's two carbons, and the impurity it may be instead. */
-interface SecondSignal { peak: number; row: number; maybe?: string }
+export interface SecondSignal { peak: number; row: number; maybe?: string }
 
 /** A cost no assignment takes: a row barred from a peak (checkData). */
 const BARRED = 1e6;
@@ -696,23 +702,27 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   function freeCarbonPeaks(): SecondSignal[] {
     const pairs: SecondSignal[] = [];
     const load = peaks.map((_p, pi) => flow.reduce((t, f) => t + f[pi], 0));
-    const nearest = (p: MeasuredPeak, ok: (k: number, on: number) => boolean): number => rows.reduce((b, r, k) => {
-      const on = mainPeak(k);
-      return on !== null && ok(k, on) && (b < 0 || dist(p, r.shift) < dist(p, rows[b].shift)) ? k : b;
-    }, -1);
-    peaks.forEach((p, pi) => {
-      if (load[pi] > 0 || (p.n ?? 1) > 1 || solventPeak[pi]) return;
-      const alone = impurity(p) ? -1 : nearest(p, (k, on) => load[on] > cap[on] && dist(p, rows[k].shift) < tol.unmatched * sig(rows[k]));
-      if (alone >= 0) {
-        load[mainPeak(alone)!]--;
+    const mains = rows.map((_r, k) => mainPeak(k));
+    const fits = (pi: number, k: number, shared: boolean): boolean => {
+      const p = peaks[pi], r = rows[k], on = mains[k];
+      if (on === null || load[pi] > 0 || pairs.some((x) => x.peak === pi)) return false;
+      if (shared) return !impurity(p) && load[on] > cap[on] && dist(p, r.shift) < tol.unmatched * sig(r);
+      const gap = r.onDouble ? DOUBLE_BOND_GAP : PAIR_GAP;
+      return (peaks[on].n ?? 1) < r.n && dist(p, peaks[on].value) <= gap && dist(p, r.shift) <= gap && pairs.filter((x) => x.row === k).length + 1 < (r.signals ?? 1);
+    };
+    // (the nearest first, and a peak an impurity may give last)
+    const options = peaks.flatMap((p, pi) => (load[pi] > 0 || (p.n ?? 1) > 1 || solventPeak[pi] ? []
+      : rows.flatMap((r, k) => [true, false].filter((shared) => fits(pi, k, shared)).map((shared) => ({ pi, k, shared, far: dist(p, r.shift) + (impurity(p) ? 1000 : 0) })))))
+      .sort((x, y) => x.far - y.far);
+    for (const { pi, k, shared } of options) {
+      if (!fits(pi, k, shared)) continue;
+      if (shared) {
+        load[mains[k]!]--;
+        mains[k] = pi;
         load[pi] = 1;
-        flow[alone] = flow[alone].map((_u, x) => (x === pi ? 1 : 0));
-        return;
-      }
-      const row = nearest(p, (k, on) => (peaks[on].n ?? 1) < rows[k].n && dist(p, peaks[on].value) <= PAIR_GAP
-        && pairs.filter((x) => x.row === k).length + 1 < (rows[k].signals ?? 1));
-      if (row >= 0) pairs.push({ peak: pi, row, maybe: impurity(p) });
-    });
+        flow[k] = flow[k].map((_u, x) => (x === pi ? 1 : 0));
+      } else pairs.push({ peak: pi, row: k, maybe: impurity(peaks[pi]) });
+    }
     return pairs;
   }
   const out: RowMatch[] = rows.map((r, k) => {
@@ -755,7 +765,7 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
     : peaks.reduce((t, p) => t + (p.n ?? 1), 0) - extraUnits;
   const visible = rows.map((_, k) => k).filter((k) => !rows[k].exchangeable);
   const found = visible.filter((k) => out[k].peak !== null).length;
-  return { nuc, rows: out, extras, findings: findings(list, rows, out, extras, second, found, visible.length, listTotal, structureTotal), found, expected: visible.length, measuredTotal: listTotal, structureTotal, matched: used };
+  return { nuc, rows: out, extras, findings: findings(list, rows, out, extras, second, found, visible.length, listTotal, structureTotal), found, expected: visible.length, measuredTotal: listTotal, structureTotal, matched: used, ...(second.length ? { second } : {}) };
 }
 
 // (with the minus sign, ui-style S27, and none on a value that rounds to zero: 0.00, not −0.00;

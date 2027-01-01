@@ -1,10 +1,11 @@
 // Which atoms of a structure are alike (≈ give one NMR signal), for the SI Project's carbon count and
 // Check NMR Data.
 
-import { isMetal } from './elements';
+import { elementNumber, isMetal } from './elements';
+import type { JGraph } from './nmr/coupling';
 
 /** An atom as the classes see it: its element's number, isotope (0: natural), hydrogens and charge. */
-export interface ClassAtom { z: number; isotope: number; impHs: number; chg: number; /** Told apart from the start from an atom it is otherwise like. */ twin?: boolean }
+export interface ClassAtom { z: number; isotope: number; impHs: number; chg: number }
 
 /** Sort signatures and number them: each atom's class (a Map, so a big structure is quick: G4-08). */
 function relabel(sigs: string[]): number[] {
@@ -23,9 +24,62 @@ function refine(nb: [number, number][][], start: string[]): number[] {
   }
 }
 
+/** The order given the bonds of an aromatic ring, whichever of them are drawn double. */
+const AROMATIC = 1.5;
+const CARBON = 6, NITROGEN = 7, CHALCOGENS = [8, 16, 34];
+
+/**
+ * One atom of each pair of like groups on one end of a double bond whose other end has two sides (the two CH₃ of
+ * (CH₃)₂C=CH–R) or on an amide's N (DMF's two CH₃): they turn too slowly to be averaged, so each gives its own signal
+ * (Eliel & Wilen, Stereochemistry of Organic Compounds, 1994, ch. 8). `cls`: the classes without them.
+ */
+export function slowPairs(atoms: ClassAtom[], nb: [number, number][][], cls: number[]): { onDouble: number[]; onAmide: number[] } {
+  const alike = (l: number[]): boolean => l.length === 2 && cls[l[0]] === cls[l[1]];
+  // (the other end's two sides: two groups not alike, a group and a hydrogen, or a group on N and its lone pair)
+  const sided = (x: number, far: number): boolean => {
+    const on = nb[far].filter(([j]) => j !== x), a = atoms[far];
+    if (on.some(([, o]) => o !== 1)) return false;
+    return a.z === NITROGEN ? on.length === 1 && a.impHs === 0 : a.z === CARBON && (on.length === 2 ? !alike(on.map(([j]) => j)) : on.length === 1 && a.impHs === 1);
+  };
+  const onDouble: number[] = [], onAmide: number[] = [];
+  atoms.forEach((a, x) => {
+    if (nb[x].length !== 3) return;
+    const double = nb[x].find(([, o]) => o === 2);
+    if (a.z === CARBON && double) {
+      const two = nb[x].filter((n) => n !== double);
+      if (alike(two.map(([j]) => j)) && sided(x, double[0])) onDouble.push(two[1][0]);
+    } else if (a.z === NITROGEN && nb[x].every(([, o]) => o === 1)) {
+      for (const [c] of nb[x]) {
+        const two = nb[x].map(([j]) => j).filter((j) => j !== c);
+        if (alike(two) && atoms[c].z === CARBON && nb[c].some(([j, o]) => o === 2 && CHALCOGENS.includes(atoms[j].z))) onAmide.push(two[1]);
+      }
+    }
+  });
+  return { onDouble, onAmide };
+}
+
+/**
+ * Each atom's class in the NMR panel's graph (symmetryClasses), and the atoms on a double bond that are told apart from
+ * their like there (both of each pair).
+ */
+export function signalClasses(g: JGraph): { classes: number[]; onDouble: Set<number> } {
+  const atoms = g.atoms.map((a) => ({ z: elementNumber(a.el) ?? 0, isotope: a.iso ?? 0, impHs: a.h, chg: a.q ?? 0 }));
+  const bonds = g.bonds.map((b): [number, number, number] => [b.u, b.v, g.atoms[b.u].arom && g.atoms[b.v].arom ? AROMATIC : b.o]);
+  const nb = neighbors(atoms, bonds), plain = symmetryClasses(atoms, bonds, new Set(), false);
+  const onDouble = new Set(slowPairs(atoms, nb, plain).onDouble.flatMap((i) => atoms.flatMap((_a, j) => (plain[j] === plain[i] ? [j] : []))));
+  return { classes: symmetryClasses(atoms, bonds, new Set(g.atoms.flatMap((a, i) => (a.legacy ? [i] : [])))), onDouble };
+}
+
+function neighbors(atoms: ClassAtom[], bonds: [number, number, number][]): [number, number][][] {
+  const nb: [number, number][][] = atoms.map(() => []);
+  for (const [a, b, o] of bonds) { nb[a].push([b, o]); nb[b].push([a, o]); }
+  return nb;
+}
+
 /**
  * Symmetry classes (≈ NMR-distinct atoms): (element, isotope, charge, degree, H) refined with the
- * neighbours' classes and bond orders, and then diastereotopic atoms told apart.
+ * neighbours' classes and bond orders, and then like groups that turn too slowly (slowPairs) and
+ * diastereotopic atoms told apart.
  *
  * Two alike atoms on the same tetrahedral atom X whose other two ligands differ (the CH₃ pair of
  * an isopropyl group on menthol's ring, camphor's gem-dimethyl pair, the C2/C6 pair of a
@@ -39,12 +93,13 @@ function refine(nb: [number, number][][], start: string[]): number[] {
  * which is counted as two.
  */
 export function symmetryClasses(atoms: ClassAtom[], bonds: [number, number, number][], cip: Set<number> = new Set(), stereo = true): number[] {
-  const nb: [number, number][][] = atoms.map(() => []);
-  for (const [a, b, o] of bonds) { nb[a].push([b, o]); nb[b].push([a, o]); }
-  const start = atoms.map((a, i) => [a.z, a.isotope, a.chg, nb[i].length, a.impHs, ...(a.twin ? ['t'] : [])].join(','));
+  const nb = neighbors(atoms, bonds);
+  const start = atoms.map((a, i) => [a.z, a.isotope, a.chg, nb[i].length, a.impHs].join(','));
   let cls = refine(nb, start);
   // (stereo false: the constitutional classes only, as SI Assistant counts)
   if (!stereo) return cls;
+  const slow = slowPairs(atoms, nb, cls), apart = new Set([...slow.onDouble, ...slow.onAmide]);
+  if (apart.size) cls = refine(nb, cls.map((c, i) => `${c}${apart.has(i) ? ',d' : ''}`));
   // the structure's pieces (a stereocentre in a counter-ion doesn't make the cation's pairs differ)
   const piece = new Int32Array(atoms.length).fill(-1);
   atoms.forEach((_, s) => {

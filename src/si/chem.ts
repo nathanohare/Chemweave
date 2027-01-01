@@ -695,7 +695,8 @@ export interface MolFacts {
    */
   uniqueCarbons: number;
   /**
-   * The same with diastereotopic carbons told apart (menthol's two isopropyl CH₃): the most signals
+   * The same with diastereotopic carbons told apart (menthol's two isopropyl CH₃), and like groups on a double
+   * bond or an amide's N (slowPairs in chem/symmetry-classes.ts): the most signals
    * expected. Diastereotopic pairs far from a stereocentre often overlap (ibuprofen's isobutyl CH₃),
    * so any count from uniqueCarbons to this is right. Missing (old facts): the same as uniqueCarbons.
    */

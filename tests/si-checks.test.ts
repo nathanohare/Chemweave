@@ -207,7 +207,7 @@ describe('masses', () => {
     expect(c13(5, 7)).toEqual([]);
     // (the same words as SI Assistant when the two ends are the same)
     expect(c13(7, 7)).toEqual(['¹³C NMR lists 6 signals; the structure has 7 symmetry-distinct carbons. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)']);
-    expect(c13(4, 5)).toEqual(['¹³C NMR lists 6 signals; the structure has 4 symmetry-distinct carbons, or 5 if its diastereotopic CH₃/CH₂ carbons each give their own signal. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)']);
+    expect(c13(4, 5)).toEqual(['¹³C NMR lists 6 signals; the structure has 4 symmetry-distinct carbons, or 5 if its paired CH₃/CH₂ carbons (diastereotopic, or on a double bond or an amide’s N) each give their own signal. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)']);
   });
   it('works the symmetry classes out quickly for a 1,200-atom chain (G4-08)', () => {
     const chain = (n: number) => ({
