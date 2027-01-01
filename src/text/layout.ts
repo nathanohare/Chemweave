@@ -946,7 +946,7 @@ function layoutPlain(f: TextFrame, defaultSize: number, measure: Measure): TextL
     // (no line of the paragraph is wider than this)
     const widest = room + Math.max(0, -firstLine) + 1;
     /**
-     * In a document (and a placeholder that runs down or up), where a word wider than the whole line is cut to go on on the next one, as Word cuts it: after the
+     * In a document (and any slide text that runs down or up), where a word wider than the whole line is cut to go on on the next one, as Word cuts it: after the
      * last character that fits, one at least, and with no hyphen. Undefined where it isn't cut: a figure, a field or a tab.
      */
     const cutWord = (w: Word, room: number): number | undefined => {

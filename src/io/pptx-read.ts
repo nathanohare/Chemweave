@@ -214,9 +214,19 @@ const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | '
 /** Shapes that look the same flipped either way (a flip of one changes nothing to warn of). */
 const FLIP_SAME = new Set(['rect', 'roundRect', 'ellipse', 'flowChartProcess', 'flowChartAlternateProcess', 'octagon', 'plus', 'diamond', 'flowChartDecision', 'frame', 'donut', 'flowChartConnector']);
 const FLIP_WARNING = 'Some flipped shapes and pictures came in unflipped.';
-const STACKED_WARNING = 'Text stacked letter under letter (PowerPoint\'s Stacked direction, and the Mongolian ones) is shown here running across. The direction itself is kept, and is in the file again when it is saved.';
-/** The text directions PowerPoint stacks letter under letter, which are shown here running across (ECMA-376 Part 1, 20.1.10.82 ST_TextVerticalType). */
-const STACKED_VERTS = new Set(['wordArtVert', 'wordArtVertRtl', 'mongolianVert']);
+const STACKED_WARNING = 'Text stacked letter under letter (PowerPoint\'s Stacked text direction) is shown here running across. The direction is saved back with its box, unless the box is resized here.';
+/**
+ * The two text directions that stack one letter on top of another, which are shown here running
+ * across (ECMA-376 Part 1, 20.1.10.82 ST_TextVerticalType: wordArtVert, and wordArtVertRtl, whose
+ * columns go right to left). The rest of that list rotates the text, which this program can show.
+ */
+const STACKED_VERTS = new Set(['wordArtVert', 'wordArtVertRtl']);
+/**
+ * The text directions that rotate a quarter turn clockwise: `vert`, `eaVert`, which stands East Asian
+ * letters upright, and `mongolianVert`, which is `eaVert` with its lines going left to right
+ * (ECMA-376 Part 1, 20.1.10.82). PowerPoint itself, LibreOffice and Apache POI all rotate these three.
+ */
+const ROTATED_VERTS = new Set(['vert', 'eaVert', 'mongolianVert']);
 const BOX_WARNING = 'Some slide items had a position or size that could not be read, so a default was used.';
 
 /**
@@ -2948,7 +2958,7 @@ class Reader {
       // (and text running down or up is a quarter turn more: the box it is read in is turned that much, as the caption's is)
       // (a placeholder with no direction of its own runs as its layout or master has it, as its text does: 19.3.1.36 ph)
       const vert = [sp, ...(ph ? this.inherited(layout, ph) : [])].map((e) => kid(e, 'txBody', 'bodyPr')?.getAttribute('vert')).find((v) => v);
-      const quarter = across ? 0 : vert === 'vert' || vert === 'eaVert' ? 90 : vert === 'vert270' ? -90 : 0;
+      const quarter = across ? 0 : ROTATED_VERTS.has(vert ?? '') ? 90 : vert === 'vert270' ? -90 : 0;
       const boxRot = normDegrees((turn(frame).rot ?? 0) + quarter);
       if (quarter) tilt = boxRot;
       made.forEach((e, i) => {
@@ -3999,6 +4009,10 @@ class Reader {
     // reference lines saved here are made again from the references
     if (!ph && this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'))[TAG.refLines]) return;
     const from = ph ? this.inherited(layout, ph) : [];
+    // (a text direction this program cannot show, in a shape as well as a text box: said once,
+    // rather than the text running across with no word about it)
+    const stacked = [sp, ...from].map((e) => kid(e, 'txBody', 'bodyPr')?.getAttribute('vert')).find((v) => v);
+    if (stacked && STACKED_VERTS.has(stacked) && this.plain(sp).trim()) this.warnings.add(STACKED_WARNING);
     const spPr = kid(sp, 'spPr');
     const { xfrm, own: here } = placeOn(sp, from);
     const box = boxOf(xfrm, here ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
@@ -4079,9 +4093,7 @@ class Reader {
     // text running down or up: read as text in the box the other way round, turned a quarter more
     // (a placeholder's own, or its layout's: 19.3.1.36 ph)
     const vert = [sp, ...(ph ? from : [])].map((e) => kid(e, 'txBody', 'bodyPr')?.getAttribute('vert')).find((v) => v);
-    const quarter = vert === 'vert' || vert === 'eaVert' ? 90 : vert === 'vert270' ? -90 : 0;
-    // (a direction this program cannot show: said once, rather than the text quietly running across)
-    if (vert && STACKED_VERTS.has(vert)) this.warnings.add(STACKED_WARNING);
+    const quarter = ROTATED_VERTS.has(vert ?? '') ? 90 : vert === 'vert270' ? -90 : 0;
     const tbox = quarter ? { ...box, ...swapBox(box), rot: box.rot + quarter } : box;
     const ours = this.ourText(tags[TAG.text], sp, tbox, ph, from);
     // (as this program saved it: not one PowerPoint changed, whose text is read as PowerPoint has it)
@@ -5748,7 +5760,7 @@ class Reader {
       }
     }
     // (lines spaced as PowerPoint spaces them)
-    const vert = bp('vert') ?? '', turned = { ...(kind ? { ph: kind } : {}), ...(/^(?:vert|eaVert|vert270)$/.test(vert) ? { dir: vert } : {}) };
+    const vert = bp('vert') ?? '', turned = { ...(kind ? { ph: kind } : {}), ...(ROTATED_VERTS.has(vert) || vert === 'vert270' ? { dir: vert } : {}) };
     const lay = layoutText({ ...full, ...turned, wrap: c.wrap, single: PPT_SINGLE }, sizeFor, arialMeasure);
     const first = lay.lines[0] ? lay.lines[0].ascent / ASCENT : sizeFor;
     const anchor = bp('anchor') ?? 't';

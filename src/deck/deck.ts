@@ -144,7 +144,7 @@ export interface PlaceholderBox {
 /** The directions a PowerPoint box's text can run in, but for the usual one. */
 export const TEXT_VERTS: readonly string[] = ['vert', 'vert270', 'wordArtVert', 'eaVert', 'mongolianVert', 'wordArtVertRtl'];
 /** The direction text in a box with this one runs here: down, up, or (undefined) across, also for the stacked ones, which aren't drawn so here. */
-export const dirOf = (vert: string | null | undefined): Caption['dir'] => (vert === 'vert' || vert === 'eaVert' ? 'vert' : vert === 'vert270' ? 'vert270' : undefined);
+export const dirOf = (vert: string | null | undefined): Caption['dir'] => (vert === 'vert' || vert === 'eaVert' || vert === 'mongolianVert' ? 'vert' : vert === 'vert270' ? 'vert270' : undefined);
 /** How far text running this way is turned, in degrees. */
 export const quarterOf = (dir: Caption['dir']): number => (dir === 'vert' ? 90 : dir === 'vert270' ? -90 : 0);
 
@@ -1022,7 +1022,9 @@ const COLUMN = 0.5;
  * are one column, read top to bottom; the columns are read left to right. The columns are worked out
  * for the whole set at once, because comparing two boxes at a time is not an order: with boxes a
  * quarter of a point apart, a and b and b and c can each be one column while a and c are two, and
- * then which of them came first decided where they all ended up.
+ * then which of them came first decided where they all ended up. A column goes on while each box is
+ * within half a point of the one to its left, so a staircase of boxes is one column however far it
+ * goes; slides put their placeholders far enough apart for that not to matter.
  */
 function inReadingOrder<T>(items: T[], at: (x: T) => { x: number; y: number }): T[] {
   const byLeft = [...items].sort((a, b) => at(a).x - at(b).x);
@@ -1037,7 +1039,7 @@ function inReadingOrder<T>(items: T[], at: (x: T) => { x: number; y: number }): 
   return [...items].sort((a, b) => column.get(a)! - column.get(b)! || at(a).y - at(b).y || at(a).x - at(b).x);
 }
 
-/** Placeholders in reading order by the corners of their boxes: turned text doesn't start at the top left of its box. */
+/** Placeholders in reading order by the corners of their boxes: rotated text doesn't start at the top left of its box. */
 export function byBox(cs: Caption[], styles: Doc['textStyles']): Caption[] {
   return inReadingOrder(cs.map((c) => { const r = uprightRect(c, styles?.[c.ph!]).rect; return { c, x: r.x1, y: r.y1 }; }), (i) => i).map(({ c }) => c);
 }

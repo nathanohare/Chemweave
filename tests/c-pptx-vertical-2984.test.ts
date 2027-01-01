@@ -60,13 +60,21 @@ describe('an equation in a placeholder whose layout runs its text down', () => {
     return [...doc.shapes.values()].find((s) => s.math)!;
   };
 
-  it('turns the equation with the text, as the layout turns it', () => {
+  it('rotates the equation with the text, as the layout rotates it', () => {
     expect(mathIn('vert').rot).toBe(90);
     expect(mathIn('vert270').rot).toBe(-90);
   });
 
   it('leaves it upright where the layout runs its text across', () => {
     expect(mathIn('horz').rot ?? 0).toBe(0);
+  });
+
+  it('takes the direction from the master where the layout has none', () => {
+    const got = readPptx(pptDeck(slideTitle, '', layoutTitle('vert')));
+    const doc = new Doc();
+    doc.style = { ...got.master.drawing };
+    doc.restoreContents(got.slides[0].contents);
+    expect([...doc.shapes.values()].find((s) => s.math)!.rot).toBe(90);
   });
 });
 
@@ -76,14 +84,24 @@ describe('text stacked letter under letter', () => {
     const sp = `<p:sp><p:nvSpPr><p:cNvPr id="3" name="TextBox 2"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xf(40, 40, 60, 200)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr vert="${vert}" wrap="square"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1800"/><a:t>Stacked</a:t></a:r></a:p></p:txBody></p:sp>`;
     return readPptx(pptDeck(sp));
   };
-  const SAID = 'Text stacked letter under letter (PowerPoint\'s Stacked direction, and the Mongolian ones) is shown here running across. The direction itself is kept, and is in the file again when it is saved.';
+  const SAID = 'Text stacked letter under letter (PowerPoint\'s Stacked text direction) is shown here running across. The direction is saved back with its box, unless the box is resized here.';
 
   it('says that it is shown running across', () => {
-    for (const vert of ['wordArtVert', 'wordArtVertRtl', 'mongolianVert']) expect([...stacked(vert).warnings], vert).toContain(SAID);
+    for (const vert of ['wordArtVert', 'wordArtVertRtl']) expect([...stacked(vert).warnings], vert).toContain(SAID);
   });
 
   it('says nothing for the directions it can show', () => {
-    for (const vert of ['horz', 'vert', 'vert270', 'eaVert']) expect([...stacked(vert).warnings], vert).not.toContain(SAID);
+    for (const vert of ['horz', 'vert', 'vert270', 'eaVert', 'mongolianVert']) expect([...stacked(vert).warnings], vert).not.toContain(SAID);
+  });
+
+  it('says it for text in a shape, not only in a text box', () => {
+    const sp = `<p:sp><p:nvSpPr><p:cNvPr id="4" name="Rectangle 3"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(40, 40, 120, 60)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr><p:txBody><a:bodyPr vert="wordArtVert" wrap="square"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1800"/><a:t>Stacked</a:t></a:r></a:p></p:txBody></p:sp>`;
+    expect([...readPptx(pptDeck(sp)).warnings]).toContain(SAID);
+  });
+
+  it('says nothing about a shape with no text in it', () => {
+    const sp = `<p:sp><p:nvSpPr><p:cNvPr id="4" name="Rectangle 3"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xf(40, 40, 120, 60)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr><p:txBody><a:bodyPr vert="wordArtVert" wrap="square"/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>`;
+    expect([...readPptx(pptDeck(sp)).warnings]).not.toContain(SAID);
   });
 
   it('keeps the direction itself in the file', async () => {
@@ -93,6 +111,24 @@ describe('text stacked letter under letter', () => {
     back.restoreContents(got.slides[0].contents);
     const again = await writePptx({ size: Deck.blank(new Doc()).size, master: got.master, slides: [{ id: 1, layout: got.slides[0].layout, doc: back, notes: '' }] } as DeckData, opts);
     expect(strFromU8(unzipSync(again)[S1])).toContain('vert="wordArtVert"');
+  });
+});
+
+// 20.1.10.82 ST_TextVerticalType: mongolianVert is eaVert with its lines going left to right, so it
+// rotates the text rather than stacking it (LibreOffice maps it to TB_LR, Apache POI to VERTICAL)
+describe('text set to run down in Mongolian order', () => {
+  it('comes in running down, like the other rotated directions', () => {
+    const box = (vert: string) => {
+      const sp = `<p:sp><p:nvSpPr><p:cNvPr id="3" name="TextBox 2"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xf(40, 40, 60, 200)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr vert="${vert}" wrap="square"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1800"/><a:t>Down</a:t></a:r></a:p></p:txBody></p:sp>`;
+      const got = readPptx(pptDeck(sp));
+      const doc = new Doc();
+      doc.style = { ...got.master.drawing };
+      doc.restoreContents(got.slides[0].contents);
+      const c = [...doc.captions.values()][0];
+      return [c.dir, c.rot];
+    };
+    expect(box('mongolianVert')).toEqual(box('eaVert'));
+    expect(box('mongolianVert')).toEqual(['vert', 90]);
   });
 });
 
