@@ -712,7 +712,10 @@ export function followAtoms(anims: Anim[], now: AtomsGone, beside: (box: Rect) =
   };
   let changed = false;
   const out = anims.map((a) => {
-    const target = moved(a.target), trigger = a.trigger && moved(a.trigger);
+    const to = moved(a.target);
+    // (a 3-D turn is a structure's own: it says nothing about an arrow or a label, and stays where it was)
+    const target = a.effect === 'turn3d' && a.target.kind === 'atom' && to.kind !== 'atom' ? a.target : to;
+    const trigger = a.trigger && moved(a.trigger);
     if (target === a.target && trigger === a.trigger) return a;
     changed = true;
     return { ...a, target, ...(trigger ? { trigger } : {}) };
@@ -722,9 +725,9 @@ export function followAtoms(anims: Anim[], now: AtomsGone, beside: (box: Rect) =
 
 /**
  * The object beside the box a structure was erased from, to carry the animations it had: a structure
- * near enough to have been one object with it (structureBeside), else the nearest arrow, text or
- * shape it was drawn with, such as a scheme's arrow or its label. A picture, a table, a placeholder
- * and a text box are objects of their own in PowerPoint, and are left alone.
+ * near enough to have been one object with it (structureBeside), else the nearest scheme or label it
+ * was drawn with, such as a scheme's arrow or its heading. A picture, a table, a design shape, a
+ * placeholder and a text box are objects of their own in PowerPoint, and are left alone.
  */
 export function besideTarget(doc: Doc, box: Rect): AnimTarget | undefined {
   const id = structureBeside(doc, box);
@@ -732,7 +735,7 @@ export function besideTarget(doc: Doc, box: Rect): AnimTarget | undefined {
   const far = reachBeside(doc);
   let best: { target: AnimTarget; gap: number } | undefined;
   for (const part of slideParts(doc)) {
-    if (part.kind === 'highlight' || part.kind === 'picture' || part.kind === 'table') continue;
+    if (part.kind !== 'drawing' && part.kind !== 'text') continue;
     if (part.kind === 'text' && [...part.sel.captions].some((id) => { const c = doc.captions.get(id); return !c || c.ph || c.wrap !== undefined; })) continue;
     const r = selectionBox(doc, part.sel);
     if (!r) continue;

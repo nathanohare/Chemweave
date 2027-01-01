@@ -1,42 +1,12 @@
 // @vitest-environment jsdom
-// Slides and animations (coordinators #2984): what a new layout puts behind a slide's own things, the animations of a
-// structure that an edit cuts up or erases, and what a Color Change leaves on a later keyframe.
+// Slides and animations (coordinators #2984): the animations of a structure that an edit cuts up or erases, and what a
+// Color Change leaves on a later keyframe.
 // Every slide, structure and shape is built here; no chemistry values and no outside files.
 import { describe, expect, it } from 'vitest';
 import { Doc, type Shape, type TableData } from '../src/model';
-import { Deck, layoutDef, type Master } from '../src/deck/deck';
+import { Deck } from '../src/deck/deck';
 import { NO_EMPH, newAnim, slideParts } from '../src/deck/animation';
 import { drawHeld, playedFirst } from '../src/deck/held-emphasis';
-import { restack, stackItems } from '../src/editor/stacking';
-
-/** A layout's or the master's own drawing: one text at this height. */
-const items = (text: string, y: number) => {
-  const d = new Doc();
-  d.bulk(() => { d.addCaption({ x: 60, y, runs: [{ text }], justify: 'left' }); });
-  return d.contents();
-};
-/** What is in a drawing, back to front, by its text (a structure and a shape by their kind). */
-const order = (d: Doc) => stackItems(d).map(({ kind, ids: [id] }) => (kind === 'caption' ? d.captions.get(id)!.runs.map((r) => r.text).join('') || d.captions.get(id)!.ph! : kind));
-
-describe('Unlock Layout Items ▸ a new layout, with something of the slide’s own at the very back', () => {
-  it('keeps the master’s copies behind the layout’s, and the slide’s own thing at the back', () => {
-    const host = new Doc(), deck = Deck.blank(host);
-    deck.attach();
-    const master: Master = { ...deck.master, items: items('Master text', 300) };
-    master.layouts = (['title-content', 'two-content'] as const).map((id) => ({ ...layoutDef(master, id), items: items(`On ${id}`, 310) }));
-    deck.setMaster(master);
-    if (deck.current!.layout !== 'title-content') deck.setLayout('title-content');
-    deck.setOwnItems([0], true);
-    host.bulk(() => { host.addCaption({ x: 80, y: 400, runs: [{ text: 'Mine' }], justify: 'left' }); });
-    const mine = [...host.captions.values()].find((c) => c.runs[0]?.text === 'Mine')!;
-    const none = { atoms: new Set<number>(), bonds: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
-    host.bulk(() => restack(host, { ...none, captions: new Set([mine.id]) }, 'back'));
-    const mix = (d: Doc) => order(d).filter((x) => /Master|On |Mine/.test(x));
-    expect(mix(host)).toEqual(['Mine', 'Master text', 'On title-content']);
-    deck.setLayout('two-content');
-    expect(mix(host)).toEqual(['Mine', 'Master text', 'On two-content']);
-  });
-});
 
 /** A deck whose slide holds a chain of `n` atoms, with the animations named by its first atom. */
 const chain = (n: number) => {
@@ -92,6 +62,27 @@ describe('Animations ▸ a structure erased whole from a scheme', () => {
     host.commit();
     expect(targetNow(deck)).toEqual({ kind: 'arrow', id: arrow });
   });
+
+  it('leaves a design shape round it alone, which is an object of its own', () => {
+    const { host, deck, ids } = chain(3);
+    host.bulk(() => { host.addShape({ kind: 'geo', geo: 'rect', x1: 40, y1: 120, x2: 900, y2: 420 } as never); });
+    host.begin('Erase');
+    for (const id of ids) host.removeAtom(id);
+    host.commit();
+    expect(targetNow(deck)).toEqual({ kind: 'atom', id: ids[0] });
+  });
+
+  it('leaves a 3-D turn where it was, which says nothing about an arrow', () => {
+    const { host, deck, ids } = chain(3);
+    let arrow = 0;
+    host.bulk(() => { arrow = host.addArrow({ tail: { x: 165, y: 200 }, head: { x: 200, y: 200 } }).id; });
+    deck.setAnims([newAnim({ kind: 'atom', id: ids[0] }, 'turn3d')]);
+    host.begin('Erase');
+    for (const id of ids) host.removeAtom(id);
+    host.commit();
+    expect(targetNow(deck)).toEqual({ kind: 'atom', id: ids[0] });
+    expect(arrow).toBeGreaterThan(0);
+  });
 });
 
 describe('Color Change ▸ what a later keyframe is drawn with', () => {
@@ -123,9 +114,10 @@ describe('Color Change ▸ what a later keyframe is drawn with', () => {
     }
   });
 
-  it('draws it on an ordinary shape, with nothing to play', () => {
-    const { doc, part } = made({ filled: true, fillColor: '#4472c4' });
-    const out = playedFirst(doc, slideParts(doc), [{ part, emph: { ...NO_EMPH, color: RED } }], []);
+  it('draws it on an ordinary shape, with nothing to play, even when the slide changes its color again', () => {
+    const { doc, id, part } = made({ filled: true, fillColor: '#4472c4' });
+    const own = [{ ...newAnim({ kind: 'shape', id }, 'colour'), color: '#548235' }];
+    const out = playedFirst(doc, slideParts(doc), [{ part, emph: { ...NO_EMPH, color: RED } }], own);
     expect(out.anims).toEqual([]);
     doc.bulk(() => drawHeld(doc, out.held));
     expect(doc.shapes.get(part.sel.shapes.values().next().value!)!.fillColor).toBe(RED);

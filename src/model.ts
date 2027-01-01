@@ -2,6 +2,7 @@
 // spatial index for fast hit-testing. Every change goes through a transaction so it can
 // be undone as one step.
 
+import { minOf } from './io/min-max';
 import { spaceOf } from './chem/atom-place';
 import type { SectionBreak, Embedded } from './document/document';
 import { Vec, Rect, boundSweep, turnedCorners } from './geom';
@@ -2681,6 +2682,14 @@ export class Doc {
    */
   private cutAlone(bonds: ReadonlyMap<number, Bond>, cut: Map<number, number>): void {
     const ends = new Map<number, number[]>();
+    // (each part read once, however many of its bonds went)
+    const seenPart = new Map<number, { low: number; size: number }>();
+    const fragment = (id: number): { low: number; size: number } => {
+      const f = this.fragmentOf(id);
+      const part = { low: minOf(f), size: f.size };
+      for (const x of f) seenPart.set(x, part);
+      return part;
+    };
     for (const b of bonds.values()) {
       if (!this.atoms.has(b.a1) || !this.atoms.has(b.a2)) continue;
       (ends.get(b.a1) ?? ends.set(b.a1, []).get(b.a1)!).push(b.a2);
@@ -2693,7 +2702,7 @@ export class Doc {
       const was = [start];
       // bounded: each end is put in the list once
       for (let k = 0; k < was.length; k++) for (const n of ends.get(was[k]) ?? []) if (!seen.has(n)) { seen.add(n); was.push(n); }
-      const parts = was.map((id) => { const f = this.fragmentOf(id); return { id, low: Math.min(...f), size: f.size }; });
+      const parts = was.map((id) => { const f = seenPart.get(id) ?? fragment(id); return { id, low: f.low, size: f.size }; });
       let best = parts[0];
       for (const p of parts) if (p.size > best.size || (p.size === best.size && p.low < best.low)) best = p;
       if (best.size < 2) continue;

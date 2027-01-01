@@ -14,7 +14,7 @@ import { isPenId } from '../design/geo';
 import { paintedBox } from '../objects';
 import { unionRect } from './canvas';
 import { scaleArrow, scaleCaption, scaleShape } from './scale-drawing';
-import { buildSteps, isEmphasis, mainAnims, partOf, partStates, targetOf, NO_EMPH, type Anim, type Effect, type Emph, type Part } from './animation';
+import { buildSteps, isEmphasis, mainAnims, partOf, partStates, targetOf, NO_EMPH, type Anim, type Emph, type Part } from './animation';
 import { nudgeOver } from '../chem/atom-place';
 
 /** A part as emphasis has left it; `paras`: paragraphs of its text box with effects of their own. */
@@ -54,13 +54,11 @@ const onlyPlayed = (doc: Doc, part: Part): boolean => part.kind === 'table'
 /**
  * The see-through amounts and colors to play as the slide comes in rather than draw: of what a
  * drawing can't show see-through or in another color (a table, a chart, an equation, a video), and
- * of parts this slide's own animations (`own`) change it for, which count from the part as it is
- * drawn solid and in its own colors. Those come off `held`.
+ * the see-through amounts of parts this slide's own animations (`own`) change again, which count
+ * from the part as it is drawn solid. Those come off `held`.
  */
 export function playedFirst(doc: Doc, parts: Part[], held: Held[], own: Anim[]): { anims: Anim[]; held: Held[] } {
-  const main = mainAnims(own);
-  const againOf = (effect: Effect) => new Set(main.filter((a) => a.effect === effect).map((a) => partOf(parts, a.target)));
-  const again = againOf('transparency'), recoloured = againOf('colour');
+  const again = new Set(mainAnims(own).filter((a) => a.effect === 'transparency').map((a) => partOf(parts, a.target)));
   const anims: Anim[] = [];
   const rest = held.map((h): Held => {
     const cant = onlyPlayed(doc, h.part);
@@ -69,7 +67,8 @@ export function playedFirst(doc: Doc, parts: Part[], held: Held[], own: Anim[]):
       anims.push({ target: targetOf(h.part), effect: 'transparency', start: 'with', dur: 0, delay: 0, opacity: +(1 - solid(emph)).toFixed(3) });
       emph = { ...emph, alpha: 1 };
     }
-    if (emph.color && (recoloured.has(h.part) || cant)) {
+    // (a color is not counted from the one before it, as a see-through amount is: only what a drawing can't show is played)
+    if (emph.color && cant) {
       anims.push({ target: targetOf(h.part), effect: 'colour', start: 'with', dur: 0, delay: 0, color: emph.color });
       emph = { ...emph, color: undefined };
     }
