@@ -70,7 +70,8 @@ function configurations(doc: Doc, atoms: readonly number[]): Map<string, Shown> 
     near[b.b].push({ to: b.a, order: b.order, up: 0 });
     longest = Math.max(longest, Math.hypot(p.x - q.x, p.y - q.y));
   }
-  for (const l of near) l.sort((p, q) => p.to - q.to);
+  // (by the drawing's own atoms, so that the order they are listed in says nothing)
+  for (const l of near) l.sort((p, q) => map[p.to] - map[q.to] || p.to - q.to);
   const from = (i: number, j: number) => { const p = mol.atoms[i], q = mol.atoms[j], x = q.x - p.x, y = q.y - p.y, l = Math.hypot(x, y); return { x: x / (l || 1), y: y / (l || 1), length: l / (longest || 1), short: l < SHORT * longest, at: `${x.toFixed(3)},${y.toFixed(3)}` }; };
   let like: number[] | null = null;
   // (possibleStereocentres has no boron, tin or metal, which the engine reads a configuration for when all their groups differ)
@@ -125,6 +126,15 @@ function inMacrocycle(doc: Doc, bond: number): boolean {
 
 /** Whether every configuration that was shown still reads the same way, and surely so (one written just as it was reads as it did, however unclear). */
 const stillShown = (was: Map<string, Shown>, now: Map<string, Shown>): boolean => [...was].every(([key, a]) => { const b = now.get(key); return b?.way === a.way && (b.sure || b.picture === a.picture); });
+
+/**
+ * How well a changed copy of the drawing (its ids kept) shows what these atoms show in it now: 2 every configuration, surely, 1 every one, though one
+ * is not clear any more, 0 one reads the other way round or not at all. Read with the atoms in the order `listed`.
+ */
+export function configurationsKept(doc: Doc, atoms: readonly number[]): (copy: Doc, listed?: readonly number[]) => 0 | 1 | 2 {
+  const was = configurations(doc, atoms);
+  return (copy, listed = atoms) => { const now = configurations(copy, listed); return stillShown(was, now) ? 2 : [...was].every(([key, a]) => now.get(key)?.way === a.way) ? 1 : 0; };
+}
 
 /** Whether these atoms, changed in a copy of the drawing (their ids kept), show every configuration they show in the drawing. */
 export const sameConfigurations = (doc: Doc, copy: Doc, atoms: readonly number[]): boolean => stillShown(configurations(doc, atoms), configurations(copy, atoms));

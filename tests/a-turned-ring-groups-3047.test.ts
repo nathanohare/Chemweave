@@ -86,6 +86,31 @@ describe('two rings joined by a double bond', () => {
   }, 60000);
 });
 
+describe('a second ring with configurations of its own', () => {
+  // (chairs joined by a chain: from a review, each lost a center or a double bond at one step)
+  it.each([
+    ['O[C@@H]1CCCC[C@H]1/C=C/C=C/C1CCCCC1', [130, -40], ['0 chair', '1 chair']],
+    ['C1CCCCC1/C=C/C=C/C1CCCCC1', [80, 0], ['0 chair', '1 chair']],
+    ['O[C@@H]1CCCC[C@H]1/C=C/C1CCCCC1', [65, -35], ['1 chair']],
+    ['C1CCCCC1/C=C/CC1CCCCC1', [80, 0], ['0 boat']],
+    ['C1CCCCC1[C@H]1CC[C@@H](C)CC1', [45, 0], ['0 flip', '1 flip']],
+    ['O=C1CCCC/C1=C\\C1CCCCC1', [0, 60], ['0 flip', '1 flip']],
+  ] as [string, [number, number], string[]][])('keeps them: %s', async (smiles, [x, y], steps) => {
+    const doc = await drawn(smiles), ed = editorOf(doc), rings = sixRings(doc);
+    for (const r of rings) redraw(ed, r, 'chair');
+    const was = await inchi(doc);
+    await turn(ed, x, y);
+    expect(await inchi(doc)).toBe(was);
+    for (const s of steps) { const [k, step] = s.split(' '); redraw(ed, rings[Number(k)], step as Step); expect(await inchi(doc), s).toBe(was); }
+  }, 30000);
+  it('keeps the center of a ring on a double bond as the other ring is redrawn', async () => {
+    const doc = await drawn('C1CCCCC1/C=C1/CCC[C@H](C)C1'), ed = editorOf(doc), rings = sixRings(doc), was = await inchi(doc);
+    await turn(ed, 91, 45);
+    expect(await inchi(doc)).toBe(was);
+    for (const k of [0, 1, 0]) { redraw(ed, rings[k], 'chair'); expect(await inchi(doc)).toBe(was); }
+  }, 30000);
+});
+
 describe('a group laid flat again', () => {
   it('faces the page: the double bond of a propenylcyclohexane turned nearly edge-on is drawn in full view on the new chair, and undone in one step', async () => {
     const doc = await drawn('C/C=C/C1CCCCC1'), ed = editorOf(doc), [ring] = sixRings(doc);

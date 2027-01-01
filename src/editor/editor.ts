@@ -123,7 +123,8 @@ import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBrack
 import { aromaticBondInRing, circleIn, circleRing, circleRings, ellipseAxes, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { hydrogensHeldBy } from '../chem/held-ligand';
-import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, looseH, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
+import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, looseH, viewNow, viewRingOf, type RingStep, type RingView } from '../chem/ring-views';
+import { redrawRing } from '../chem/ring-step';
 import { nextNumber as nextCompound, numberConflicts, planNumbers, ROMAN_MOST, type NumberConflict, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
 import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, originOf, restsOn, undrawnAt, undrawnCount, undrawnWays, type UndrawnH } from '../chem/undrawn-hydrogens';
@@ -3701,11 +3702,11 @@ export class Editor {
     if (!('ring' in got)) return got.why;
     const vr = got.ring;
     const walking = step === 'cw' || step === 'ccw';
-    let view = viewNow(doc, vr).view;
+    let view: RingView | null = null;
     doc.edit(walking ? 'Walk Ring' : step === 'flip' ? 'Ring Flip' : 'Ring Shape', () => {
-      view = stepRing(doc, vr, step);
-      layerByDepth(doc, [...vr.ring, ...vr.subs.map((x) => x.first)]);
+      view = redrawRing(doc, vr, step);
     });
+    if (!view) return 'Drawn that way, a stereocenter or a double bond would read differently, so the ring was left as it was. Rotate the structure to another angle and try again.';
     this.changed();
     const subs = vr.subs.length > 0;
     // (a ring still picked with Tab: Tab and Shift+Tab go on to the next structure, so they are not offered for the ring)

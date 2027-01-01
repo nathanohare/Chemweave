@@ -599,11 +599,17 @@ function doubleBondReadings(doc: Doc, ids: number[], index: Map<number, number>,
   return out;
 }
 
-/** Which way round each double bond of these atoms is drawn, as the engine reads it (1 cis, −1 trans, 0 not told), with the lowest-numbered neighbor at each end it is told for. */
-export function doubleBondSenses(doc: Doc, ids: number[]): Map<number, { was: number; ends: [number, number, number, number] }> {
+/**
+ * Which way round each double bond of these atoms is drawn: `read` as the engine reads it, `seen` as the page shows it (1 cis, −1 trans, 0 not told),
+ * for the lowest-numbered neighbor at each end (`ends`: the bond's two atoms, then those two).
+ */
+export function doubleBondSenses(doc: Doc, ids: number[]): Map<number, { read: number; seen: number; ends: [number, number, number, number] }> {
   const index = new Map(ids.map((id, i) => [id, i]));
   const at = ids.map((id) => { const [x, y] = spaceOf(doc.atoms.get(id)!); return { x, y }; });
-  return new Map(doubleBondReadings(doc, ids, index, covalentIndexes(doc, ids, index), at).map(({ bid, i, j, ni, nj, was }) => [bid, { was, ends: [ids[i], ids[j], ids[Math.min(...ni)], ids[Math.min(...nj)]] }]));
+  return new Map(doubleBondReadings(doc, ids, index, covalentIndexes(doc, ids, index), at).map(({ bid, i, j, ni, nj, was }) => {
+    const ri = Math.min(...ni), rj = Math.min(...nj);
+    return [bid, { read: was, seen: sideSense(i, j, ri, rj, at), ends: [ids[i], ids[j], ids[ri], ids[rj]] }];
+  }));
 }
 
 /**
