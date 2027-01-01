@@ -627,7 +627,7 @@ const FIELD: [string, RegExp][] = [
   ['substrate_id', /^(aryl|substrate|starting|alkyne|alkene|amine|ketone|aldehyde|reactant|sm\b)/i],
   // (which yield, isolated or by NMR, GC or HPLC: yieldKinds)
   // (a quantum yield is a dye's, not the product's)
-  ['yield', /^(?!.*quantum yield).*yield/i], ['ee', /^(?:\(?%\)?\s*)?ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\.|^enantiomeric excess[\s,]{0,2}(?:[([]?%[)\]]?)?$/i],
+  ['yield', /^(?![^]*quantum\s*yield)[^]*yield/i], ['ee', /^(?:\(?%\)?\s*)?ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\.|^enantiomeric excess[\s,]{0,2}(?:[([]?%[)\]]?)?$/i],
   ['er', /^(?:\(?%\)?\s*)?er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\.|^enantiomeric ratio$/i],
   ['dr', /^(?:\(?%\)?\s*)?dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.\s?r\./i],
   ['conversion', /conv/i], ['time', /^time|^t\s*\((h|min)/i],
@@ -693,7 +693,9 @@ const headerText = (h0: string): string => splitFootnotes(h0.trim())[0].trim().r
 
 export function headerField(h0: string): string {
   const h = headerText(h0);
-  for (const [name, rx] of FIELD) if (rx.test(h)) return name === 'yield' ? yieldKinds(h)[0] : name;
+  // (of what is left of the starting material, not of the product: "ee (recovered SM)")
+  const left = /\b(?:recovered|remaining|unreacted|SM|starting\s+material|substrates?)\b/i.test(h);
+  for (const [name, rx] of FIELD) if (rx.test(h) && !(left && ['yield', 'ee', 'er', 'dr'].includes(name))) return name === 'yield' ? yieldKinds(h)[0] : name;
   return h;
 }
 
@@ -714,17 +716,20 @@ function twoYields(cell: string): [string, string] {
 const YIELD_AND_EE = /^(?:isolated\s)?yield\s?(?:[([]%[)\]]\s?)?[([/,]\s?(?:%\s?)?(?:ee|e\.\s?e\.)[a-h]?(?:,?\s?%)?\s?[)\]]?(?:[a-h](?![a-z]))?\s?(?:[([]?%[)\]]?)?$/i;
 /** A column of compound numbers that doesn't say whose: "Compound", "Cmpd.", "Compound No.". */
 const COMPOUND_HEADER = /^(?:compounds?|compd|cmpd|cpd)\.?(?:\s(?:no\.?|number|#))?$/i;
-/** A title that says which compound its values are of, "Yield of 3 (%)", "Compound 3 (%)", "3 (%)", or that is another compound's column: "Major product", "Cycloadduct". */
-const OF_ONE = /product|adduct|substrate|compound|\bof\b|yield.*\d|^\d{1,3}[a-z]{0,2}(?![a-z\d])/i;
+/**
+ * A title that leaves no doubt what its column holds: an entry, a group R, a condition, or a plain result, with its unit or method. None says which
+ * compound it is of ("Yield of 3", "Isolated ester 6a", "ee (recovered SM)").
+ */
+const PLAIN_TITLE = /^(?:entry|run|no\.?|#|R(?:\d|[′'])?|R\s?group|Ar\d?|X|Y|Z|n|aryl group|substituents?|(?:isolated |nmr |gc |hplc |1H nmr )?yields?|ee|e\.\s?e\.|enantiomeric excess|enantiomeric ratio|er|e\.\s?r\.|dr|d\.\s?r\.|conv(?:\.|ersion)?|time|t|temp(?:\.|erature)?|T|solvent|cat(?:\.|alyst)|ligand|base|additive|method|conditions?|m\.?\s?p\.?|melting point|state|colou?r|appearance|emission|absorption|(?:fluorescence )?quantum yield|\[α\]D)(?:\s?[([/,]\s?(?:%|h|min|°C|K|nm|mg|g|mmol|mol\s?%|equiv|isolated|nmr|gc|hplc|ee|e\.\s?e\.|er|ee\s?\(?%\)?|%\s?ee)\s?[)\]]?|\s?[([]?%[)\]]?){0,3}$/i;
 
 /**
- * A table's column titles with a plain "Compound" as the products' column. Only where nothing in the header leaves room for
- * another reading: beside a column of products or substrates, or a yield "of 3", the compounds may be starting materials.
+ * A table's column titles with a plain "Compound" as the products' column. Only where every other title is plain:
+ * beside a column of products or substrates, or a yield "of 3", the compounds may be starting materials.
  */
 export function productTitles(titles: readonly string[]): string[] {
   const own = titles.map((t) => headerText(normalize(t)).replace(/\s+/g, ' '));
   const plain = own.filter((h) => COMPOUND_HEADER.test(h)).length;
-  if (!plain || own.some((h) => !COMPOUND_HEADER.test(h) && (headerField(h) === 'substrate_id' || OF_ONE.test(h)))) return [...titles];
+  if (!plain || own.some((h) => !COMPOUND_HEADER.test(h) && !PLAIN_TITLE.test(h))) return [...titles];
   const out = titles.map((t, k) => (COMPOUND_HEADER.test(own[k]) ? 'Product' : t));
   // (two of them are the two halves' of a table, or else starting materials and products)
   return plain === 1 || columnBlocks(out).length === plain ? out : [...titles];
@@ -778,6 +783,8 @@ export interface Table { columns: string[]; rows: TableRow[]; bbox: [number, num
  * results/condition keywords, then body rows anchored on the first column (usually Entry).
  * Marks the lines used (in_table).
  */
+/** Whether the line right over a title is "Quantum", or ends so: "Quantum" over "yield (%)". */
+const underQuantum = (above: Row | undefined, c: Line): boolean => !!above?.lines.some((L) => /quantum\s*$/i.test(L.text) && L.bbox[0] < c.bbox[2] && c.bbox[0] < L.bbox[2] && c.bbox[1] - L.bbox[3] < 12);
 export function findTables(lines: Line[]): Table[] {
   const tables: Table[] = [];
   const ys = rowsByY(lines);
@@ -785,11 +792,11 @@ export function findTables(lines: Line[]): Table[] {
   ys.forEach((hdr, i) => {
     if (usedRows.has(i)) return;
     const cells = hdr.lines.filter((L) => !markerLetters(L.text).length).sort((a, b) => a.bbox[0] - b.bbox[0]);
-    if (cells.length < 3 || cells.filter((c) => HEADER_KW.test(splitFootnotes(c.text)[0])).length < 2) return;
-    if (!cells.some((c) => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion', 'entry'].includes(headerField(c.text)))) return;
+    const names = productTitles(cells.map((c) => (/^yields?\b/i.test(c.text) && underQuantum(ys[i - 1], c) ? `Quantum ${c.text}` : c.text)));
+    if (cells.length < 3 || names.filter((t) => HEADER_KW.test(splitFootnotes(t)[0])).length < 2) return;
+    if (!names.some((t) => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion', 'entry'].includes(headerField(t)))) return;
     const xStarts = cells.map((c) => c.bbox[0]);
     const xEnd = Math.max(...cells.map((c) => c.bbox[2])) + 40;
-    const names = productTitles(cells.map((c) => c.text));
     const colOf = (L: Line): number => { const ks = xStarts.map((x, k) => (x <= L.bbox[0] + 4 ? k : -1)).filter((k) => k >= 0); return ks.length ? Math.max(...ks) : 0; };
     const body: [number, Row][] = [];
     let lastY = hdr.cy;
@@ -954,6 +961,8 @@ export function rowFields(cells: Record<string, string>): Values {
       if ('yield' in parsed) delete parsed.ee;
       else if (ee && Number(ee.replace(/^\D/, '')) <= 100 && !('ee' in parsed)) parsed.ee = ee;
       if (ee) vv = a;
+      // (what is in brackets there is the ee, read or not: "quant. (-96)", "quant. (98,5)")
+      else vv = NO_NUMBER.exec(vv)?.[0].trim() ?? vv;
     }
     const none = NO_NUMBER.exec(vv)?.[0].trim();
     if ((f === 'yield' || f === 'yield_nmr') && none && /[([]/.test(vv)) {

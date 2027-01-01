@@ -33,6 +33,13 @@ describe('a table’s column of compounds', () => {
     for (const h of ['Major product', 'Cycloadduct', 'Compound 3 (%)']) expect(read(['Entry', 'Compound', h, 'Yield (%)', 'ee (%)'], ['1', '1a', '3a', '85', '97']), h).toEqual([]);
     expect(read(['Entry', 'Compound', 'ee of 3 (%)'], ['1', '1a', '97'])).toEqual([]);
   });
+  it('is nobody’s beside a title that isn’t plain', () => {
+    for (const h of ['Isolated ester 6a', 'Amide', 'Ester 6a (%)', 'Boronic acid', '6a']) expect(read(['Entry', 'Compound', h, 'Yield (%)'], ['1', '4a', '6a', '85']), h).toEqual([]);
+    for (const h of ['R', 'Ar', 'R1', 'Time (h)', 'mp (°C)', 'Solvent', 'Temp. (°C)']) expect(read(['Compound', h, 'Yield (%)'], ['3a', 'Ph', '85']).map((r) => [r.ids, r.yield]), h).toEqual([[['3a'], '85']]);
+  });
+  it('has no ee of the starting material left over', () => {
+    for (const h of ['ee (recovered SM)', 'ee (SM) (%)', 'ee of recovered starting material (%)', '% ee (remaining substrate)']) expect(read(['Entry', 'Product', 'Yield (%)', 'ee (%)', h], ['1', '3a', '45', '97', '40']), h).toEqual([{ ids: ['3a'], yield: '45', ee: '97' }]);
+  });
   it('has no numbers in the locants of a name', () => {
     for (const h of ['Product', 'Compound']) {
       for (const name of ['1,4-dimethoxybenzene', '2,6-lutidine', '4,4′-dimethylbiphenyl', '2-(4-tolyl)pyridine']) expect(read(['Entry', h, 'Yield (%)'], ['1', name, '85']), name).toEqual([]);
@@ -42,6 +49,10 @@ describe('a table’s column of compounds', () => {
   it('has no yield in a quantum yield', () => {
     expect(headerField('Fluorescence quantum yield (%)')).not.toBe('yield');
     expect(read(['Entry', 'Product', 'Quantum yield (%)', 'ee (%)'], ['1', '3a', '12', '97'])).toEqual([{ ids: ['3a'], ee: '97' }]);
+    for (const h of ['Quantum\nyield (%)', 'Quantum\u00a0yield (%)', 'Fluorescence quantum\nyield']) expect(records(wordTable([['Product', 'Yield (%)', h], ['3a', '85', '12']])), h).toEqual([{ ids: ['3a'], yield: '85' }]);
+    const at = (text: string, x: number, y: number): Line => ({ text, bbox: [x, y, x + 10 + 4 * text.length, y + 10], size: 10, bold_parts: [], starts_with_marker: false });
+    const pdf = findTables([at('Quantum', 420, 88), ...['Product', 'Yield (%)', 'yield (%)'].map((h, c) => at(h, 20 + 200 * c, 100)), ...['3a', '85', '12'].map((h, c) => at(h, 20 + 200 * c, 115))]);
+    expect(records(pdf[0])).toEqual([{ ids: ['3a'], yield: '85' }]);
     expect(read(['Compound', 'Emission (nm)', 'Quantum yield (%)'], ['3a', '450', '12'])).toEqual([]);
   });
 });
@@ -51,6 +62,7 @@ describe('a column of yields and ee', () => {
     for (const [h, cell] of [['Yield (ee) (%)', '85 (97)'], ['Yield (%)/ee (%)', '85/97'], ['Yield/ee (%)', '85/97'], ['Yield (ee)b (%)', '85 (97)'], ['Yield (%) (ee, %)', '85% (97%)']]) expect(read(['Entry', 'Product', h], ['1', '3a', cell]), h).toEqual([{ ids: ['3a'], yield: '85', ee: '97' }]);
     expect(read(['Entry', 'Product', 'Yield (ee) (%)'], ['1', '3a', '85 (>99)'], ['2', '3b', '72'], ['3', '3c', '60 (1.2 g)'], ['4', '3d', 'n.r.'])).toEqual([{ ids: ['3a'], yield: '85', ee: '>99' }, { ids: ['3b'], yield: '72' }, { ids: ['3c'], yield: '60' }, { ids: ['3d'] }]);
     expect(read(['Product', 'Yield (ee) (%)a', 'Yield (ee) (%)b'], ['3a', '85 (97)', '60 (20)'])).toEqual([{ ids: ['3a'], yield: '60' }]);
+    for (const cell of ['quant. (-96)', 'quant. (98,5)', 'quant. (−96)']) expect(read(['Entry', 'Product', 'Yield (ee) (%)'], ['1', '3a', cell]), cell).toEqual([{ ids: ['3a'], yield: 'quant.' }]);
     expect(read(['Entry', 'Product', 'Yield (%)'], ['1', '3a', '85 (97)'])).toEqual([{ ids: ['3a'], yield: '85' }]);
   });
   it('and the column may say enantiomeric excess', () => {
