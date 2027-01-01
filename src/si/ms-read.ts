@@ -555,7 +555,7 @@ export function wordTable(rows: string[][]): P.Table | null {
         else if (extra && !titles[k].includes(extra)) titles[k] = titles[k] ? `${titles[k]} ${extra}`.trim() : extra;
       }
     }
-    titles = P.productTitles(titles.map((t, k) => P.withWordsOver(over[k], t)), first);
+    titles = P.productTitles(P.columnBlocks(titles).length > 1 ? titles : titles.map((t, k) => P.withWordsOver(over[k], t)), first);
     const outRows: P.TableRow[] = [];
     // (each half of a table set in two halves side by side has rows of its own)
     for (const cols of P.columnBlocks(titles)) for (const row of rows.slice(h + (under ? 2 : 1))) {

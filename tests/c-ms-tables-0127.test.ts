@@ -68,6 +68,7 @@ describe('a table’s column of compounds', () => {
     const at = (text: string, c: number, y: number): Line => ({ text, bbox: [20 + 150 * c, y, 30 + 150 * c + 4 * text.length, y + 10], size: 10, bold_parts: [], starts_with_marker: false });
     const rows = [['Product', 'Yield (%)', 'Product', 'Yield (%)'], ['3a', '85', '3f', '60']];
     expect(records(findTables([at('Starting material 1', 1, 88), ...rows.flatMap((row, r) => row.map((t, c) => at(t, c, 100 + 15 * r)))])[0])).toEqual([{ ids: ['3a'], yield: '85' }, { ids: ['3f'], yield: '60' }]);
+    for (const over of ['Starting material 1', 'quantum']) expect(records(wordTable([['', '', '', over], ...rows])), over).toEqual([{ ids: ['3a'], yield: '85' }, { ids: ['3f'], yield: '60' }]);
   });
   it('has the results under a group’s title and after recrystallization', () => {
     expect(records(wordTable([['', '', 'Conversion and yield', ''], ['Entry', 'Product', 'Conv. (%)', 'ee (%)'], ['1', '3a', '51', '97']]))).toEqual([{ ids: ['3a'], conversion: '51', ee: '97' }]);
