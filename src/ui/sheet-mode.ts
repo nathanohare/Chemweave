@@ -1956,9 +1956,10 @@ export class SheetMode {
       }
     }
     if (s.filter && rows && inFilter) {
-      // (a table under a title, both filtered: its header row is no record; a cell of the table means the table's own)
+      // (a table under a title, both filtered: its header row is no record; a cell of the table means the table's own, where the
+      // filter has no column beside it, whose cells would stay behind)
       const H = { ...s.filter.range, r2: rows.r2 }, under = s.tables.some((t) => t.header && t.range.r1 > H.r1 && rangesOverlap(t.range, H));
-      if (under) return own && one ? records(own, own.range) : null;
+      if (under) return own && one && own.range.c1 <= H.c1 && own.range.c2 >= H.c2 ? records(own, own.range) : null;
       // (as far as its last record with something in it, as for a table below)
       const data = { r1: rows.r1, c1: s.filter.range.c1, r2: rows.r2, c2: s.filter.range.c2 };
       const used = rows.r2 >= rows.r1 ? s.clipToValues(data) : null;
@@ -2057,7 +2058,7 @@ export class SheetMode {
     const { r, c } = v.sel.active;
     const R = v.sel.range;
     // (a selection running past the cells in use as far as its last filled cell; nothing to filter on a blank sheet)
-    let region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
+    let region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.listRegion(r, c);
     if (!region || (region.r1 === region.r2 && !s.values.has(keyOf(r, c)))) { this.host.flash('Click in a table to filter it.'); return; }
     // a table without a header row gets its filter buttons on the first row anyway (as in Excel)
     region = { ...region };
@@ -2069,7 +2070,7 @@ export class SheetMode {
   private filterRegion(col: number): Range | null {
     const v = this.view;
     const s = v.sheet!;
-    const region = s.currentRegion(v.sel.active.r, col);
+    const region = s.listRegion(v.sel.active.r, col);
     if (region.r1 === region.r2 && !s.values.has(keyOf(v.sel.active.r, col))) { this.host.flash('Click in a table to filter it.'); return null; }
     return region;
   }

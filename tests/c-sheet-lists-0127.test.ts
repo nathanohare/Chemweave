@@ -64,12 +64,19 @@ describe('a filter on cells that are no table', () => {
     }
   });
   it('stops at a blank row where a column of formulas shows nothing', () => {
-    const { wb, s, fill } = open();
+    const { wb, priv, s, fill } = open();
     fill(LIST);
     wb.edit('Column', () => s.setColDef(2, { formula: '=IF(B2="","",B2*2)', firstRow: 1 }));
     wb.edit('Filter', () => s.setFilter({ range: { r1: 0, c1: 0, r2: 3, c2: 2 }, conditions: {} }));
     fill([['note', '1']], 6);
     expect(s.filterRows()).toEqual({ r1: 1, r2: 3 });
+    // (turned on by its button, the formulas' empty cells reaching the note: for a cell of the list and for one of the note)
+    for (const [row, range] of [[2, { r1: 0, c1: 0, r2: 3, c2: 2 }], [6, { r1: 6, c1: 0, r2: 6, c2: 2 }]] as const) {
+      wb.edit('Filter Off', () => s.setFilter(null));
+      priv.view.selectCell(row, 0);
+      priv.toggleFilter();
+      expect(s.filter?.range).toEqual(range);
+    }
   });
 });
 
@@ -89,12 +96,14 @@ describe('sorting a block wider than a table', () => {
     const { wb, priv, s, fill, column } = open();
     fill([['Runs of May'], ['Run', 'Yield', '3'], ['b', '90', '2'], ['a', '20', '1']]);
     wb.edit('Table', () => s.setTables([{ id: 't1', name: 'Runs', range: { r1: 1, c1: 0, r2: 3, c2: 1 }, header: true } as never]));
-    wb.edit('Filter', () => s.setFilter({ range: { r1: 0, c1: 0, r2: 3, c2: 2 }, conditions: {} }));
+    wb.edit('Filter', () => s.setFilter({ range: { r1: 0, c1: 0, r2: 3, c2: 1 }, conditions: {} }));
     priv.view.selectCell(2, 1);
     await priv.sort(false);
     expect([column(0, 4), column(1, 4)]).toEqual([['Runs of May', 'Run', 'a', 'b'], [null, 'Yield', 20, 90]]);
+    // (a filtered column beside the table would stay behind: refused, also from a cell of the table)
+    wb.edit('Filter', () => s.setFilter({ range: { r1: 0, c1: 0, r2: 3, c2: 2 }, conditions: {} }));
     const flash = vi.spyOn(priv.host, 'flash');
-    for (const pick of [() => priv.view.selectCell(2, 2), () => priv.view.select({ r1: 0, c1: 0, r2: 3, c2: 2 }, { r: 0, c: 0 })]) {
+    for (const pick of [() => priv.view.selectCell(2, 1), () => priv.view.selectCell(2, 2), () => priv.view.select({ r1: 0, c1: 0, r2: 3, c2: 2 }, { r: 0, c: 0 })]) {
       pick();
       await priv.sort(true);
       expect(column(0, 4)).toEqual(['Runs of May', 'Run', 'a', 'b']);

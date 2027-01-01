@@ -3555,6 +3555,25 @@ export class Sheet {
     this.applyFilter();
   }
 
+  /** Whether a row has something in it in these columns (a column of formulas gives blank rows an empty text of its own). */
+  private rowFilled(row: number, c1: number, c2: number): boolean {
+    for (let c = c1; c <= c2; c++) {
+      const k = keyOf(row, c), v = this.values.get(k);
+      if (this.cells.get(k)?.structure || (v !== undefined && v !== '' && !this.defAt(row, c))) return true;
+    }
+    return false;
+  }
+
+  /** The list around a cell for a filter: its currentRegion, but only to the blank rows above and below it where formulas that show nothing join it to what lies past them. */
+  listRegion(row: number, col: number): Range {
+    const R = this.currentRegion(row, col);
+    if (this.tables.some((t) => rangesOverlap(t.range, R)) || !this.rowFilled(row, R.c1, R.c2)) return R;
+    let r1 = row, r2 = row;
+    while (r1 > R.r1 && this.rowFilled(r1 - 1, R.c1, R.c2)) r1--; // bounded: to the region's first row
+    while (r2 < R.r2 && this.rowFilled(r2 + 1, R.c1, R.c2)) r2++; // bounded: to the region's last row
+    return { ...R, r1, r2 };
+  }
+
   /** The rows of the filtered table below its headers (reaching down over the records typed right under it, as in Excel, to the first blank row, but not into a table below it). */
   /** (`F`: the rows a filter turned on for that table would have.) */
   filterRows(F: Range | undefined = this.filter?.range): { r1: number; r2: number } | null {
@@ -3566,15 +3585,7 @@ export class Sheet {
     const below = this.tables.filter((t) => t.range.r1 > F.r2 && t.range.c1 <= F.c2 && t.range.c2 >= F.c1).map((t) => t.range.r1 - 1);
     const end = Math.min(this.lastDataRow, ...below);
     let r2 = F.r2;
-    // (a column of formulas gives blank rows an empty text of its own)
-    const filled = (row: number): boolean => {
-      for (let c = F.c1; c <= F.c2; c++) {
-        const k = keyOf(row, c), v = this.values.get(k);
-        if (this.cells.get(k)?.structure || (v !== undefined && v !== '' && !this.defAt(row, c))) return true;
-      }
-      return false;
-    };
-    while (r2 < end && filled(r2 + 1)) r2++; // bounded: to the last row of data
+    while (r2 < end && this.rowFilled(r2 + 1, F.c1, F.c2)) r2++; // bounded: to the last row of data
     return { r1: F.r1 + 1, r2 };
   }
 
