@@ -1,7 +1,7 @@
 // What a typed sequence, reagent text or list of groups is read as: everyday ways of writing them that were read as something else.
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
-import { parsePeptide, peptideName } from '../src/chem/biopolymer';
+import { parsePeptide, peptideName, threeLetter } from '../src/chem/biopolymer';
 import { formulaCounts } from '../src/chem/analysis';
 import { splitChoices } from '../src/chem/markush';
 import { readSpecies, speciesFormula } from '../src/chem/species';
@@ -11,6 +11,27 @@ import { reagentPieces } from '../src/chem/stoichiometry';
 const named = (text: string): string => { const p = parsePeptide(text); return p.problems.length ? p.problems.join(' ') : peptideName(p.residues, p); };
 
 describe('a peptide’s sequence', () => {
+  it('made up and written in any usual way is read as it was made, and with a repeat count, a group or a sign put in is never read as another', () => {
+    let seed = 7;
+    const r = (n: number): number => { seed = (seed * 48271) % 2147483647; return seed % n; };
+    const pick = <T,>(list: readonly T[]): T => list[r(list.length)];
+    const sub = (t: string): string => t.replace(/\d/g, (d) => (r(2) ? '₀₁₂₃₄₅₆₇₈₉'[Number(d)] : d));
+    const wrong: string[] = [];
+    for (let k = 0; k < 600; k++) {
+      const residues = Array.from({ length: 2 + r(7) }, () => { const code = pick([...'ACDEFGHIKLMNPQRSTVWY']); return { code, d: code !== 'G' && r(5) === 0 }; });
+      const [nTerm, front] = pick([['H', ''], ['H', 'H2N-'], ['Ac', 'Ac-'], ['Boc', 'Boc-'], ['Fmoc', 'Fmoc-'], ['Cbz', 'Cbz-']] as const), [cTerm, back] = pick([['OH', ''], ['OH', '-CO2H'], ['NH2', '-NH2'], ['OMe', '-OMe']] as const);
+      const want = peptideName(residues, { nTerm, cTerm });
+      const three = r(2) === 1, join = three ? pick(['-', '–', ' - ', residues.some((x) => x.d) ? '-' : '']) : pick(['', '', '-', ' ']);
+      const words = residues.map((x) => { const t = threeLetter(x.code); return three ? (x.d ? pick(['D-', 'D', 'd']) + t : t) : x.d ? x.code.toLowerCase() : x.code; });
+      const write = (w: string[], f = front, b = back): string => sub(f) + w.join(join) + sub(b);
+      const plain = write(words), at = r(words.length), put = (t: string) => write(words.map((w, i) => (i === at ? w + t : w)));
+      if (named(plain) !== want) wrong.push(`${plain} → ${named(plain)}`);
+      // (a count after a residue, something bonded to it, and an end that isn't drawn)
+      const other = [put(pick(['2', '₃', '8', '₁₂'])), put(pick(['(OtBu)', '[13C]', 'ψ', '(Me)', '‡'])), write(words, pick(['Suc-', 'Pal-', 'Dansyl-', 'DOTA-'])), write(words, front, pick(['-NHMe', '-NMe₂', '-NH-CH₃', '-NHNH₂', '-pNA', '-CHO', '-SBn']))];
+      for (const t of other) if (!parsePeptide(t).problems.length) wrong.push(`${t} → ${named(t)}`);
+    }
+    expect(wrong).toEqual([]);
+  });
   it('in one-letter codes may have its ends written on it', () => {
     expect(['Ac-DEVD-NH2', 'Ac-DEVD', 'DEVD-NH2', 'Boc-FF-OMe', 'H-YGGFL-OH', 'Z–VAD–OMe'].map(named)).toEqual([
       'Ac-Asp-Glu-Val-Asp-NH2', 'Ac-Asp-Glu-Val-Asp-OH', 'H-Asp-Glu-Val-Asp-NH2', 'Boc-Phe-Phe-OMe', 'H-Tyr-Gly-Gly-Phe-Leu-OH', 'Cbz-Val-Ala-Asp-OMe']);
@@ -20,20 +41,33 @@ describe('a peptide’s sequence', () => {
   it('with an end that can’t be drawn says so', () => {
     expect(named('Ac-DEVD-AMC')).toContain('"AMC" after the hyphen');
     expect(named('Ac-DEVD-NH₂')).toBe('Ac-Asp-Glu-Val-Asp-NH2');
+    for (const end of ['NH-CH₃', 'NMe ₂', 'NH-NH₂', 'NH-Me', 'NH-OH', 'pNA', 'NH']) expect(named(`DEVD-${end}`), end).toMatch(/after the hyphen is not an end|not a one-letter|pyrrolysine/);
+    expect(['Suc-AAPF-NH2', 'Pal-KTTKS', 'FAM-DEVD-NH2'].map(named).every((x) => x.includes('before the hyphen is not an end'))).toBe(true);
+    // (one letter at a time, and gaps, are residues)
+    expect(['Ac-A-G-F', 'ACD---AGF'].map(named)).toEqual(['Ac-Ala-Gly-Phe-OH', 'H-Ala-Cys-Asp-Ala-Gly-Phe-OH']);
   });
   it('has its ends read however the 2 of NH2, the spaces and a period after it are written', () => {
     expect(named('Ac-Phe-Phe-NH₂')).toBe('Ac-Phe-Phe-NH2');
     expect(['Ac-DEVD-NH2.', 'Ac-DEVD  -  NH2', 'Ac  -  DEVD-NH₂ ;'].map(named)).toEqual(Array(3).fill('Ac-Asp-Glu-Val-Asp-NH2'));
     // (the free amine and acid written as their groups)
-    expect(['H2N-FF-NH2', 'H₂N-FF-NH₂', 'NH2-FF-OH', 'H2N-FF', 'H2N-FF-COOH', 'FF-CO2H', 'H2N-Phe-Phe-COOH'].map(named)).toEqual([
-      'H-Phe-Phe-NH2', 'H-Phe-Phe-NH2', ...Array(5).fill('H-Phe-Phe-OH')]);
-    expect(['Ac-DEVD-NH ₂', 'Ac-DEVD-NH₂，', `Ac-DEVD-${' '.repeat(10)}NH2`, 'Ac－DEVD－NH2。'].map(named)).toEqual(Array(4).fill('Ac-Asp-Glu-Val-Asp-NH2'));
+    expect(['H2N-FF-NH2', 'H₂N-FF-NH₂', 'NH2-FF-OH', 'H2N-FF', 'H2N-FF-COOH', 'FF-CO2H', 'H2N-Phe-Phe-COOH', 'H₂ N-FF', 'NH ₂-FF', 'NH 2-Phe-Phe-CO ₂H'].map(named)).toEqual([
+      'H-Phe-Phe-NH2', 'H-Phe-Phe-NH2', ...Array(8).fill('H-Phe-Phe-OH')]);
+    expect(['Ac-DEVD-NH ₂', 'Ac-DEVD-NH₂，', `Ac-DEVD-${' '.repeat(10)}NH2`, 'Ac－DEVD－NH2。', 'Ac-Asp。Glu、Val；Asp-NH₂', 'Ac-DEVD-NH 2'].map(named)).toEqual(Array(6).fill('Ac-Asp-Glu-Val-Asp-NH2'));
     for (const end of ['NMe₂', 'NHCH3', 'NHMe', 'NHCH₃.', 'CONH2']) for (const front of ['Ac-', '']) expect(named(`${front}DEVD-${end}`), front + end).toContain('after the hyphen is not an end');
     expect(['ACD-NHK', 'A1-C2-D3'].map(named)).toEqual(['H-Ala-Cys-Asp-Asn-His-Lys-OH', 'H-Ala-Cys-Asp-OH']);
   });
   it('may have its residues numbered, but not how many there are of one', () => {
-    expect(['Ala1Gly2Ser3', 'Ac-Ala1-Gly2-Ser3-OH', 'Ala-Gly2-Ser', 'H-Ala8-Gly9-Ser10-OH'].map(named)).toEqual(['H-Ala-Gly-Ser-OH', 'Ac-Ala-Gly-Ser-OH', 'H-Ala-Gly-Ser-OH', 'H-Ala-Gly-Ser-OH']);
-    for (const text of ['Ac-Gly₃-NH₂', 'Ac-Gly3-NH2', 'Ala-Gly3-Ser', 'Ala2Gly3Ser3']) expect(named(text), text).toMatch(/^The \d after (Gly|Ala|Ser) is not its place/);
+    expect(['Ala1Gly2Ser3', 'Ac-Ala1-Gly2-Ser3-OH', 'Ala1-Gly-Ser', 'H-Ala8-Gly9-Ser10-OH'].map(named)).toEqual(['H-Ala-Gly-Ser-OH', 'Ac-Ala-Gly-Ser-OH', 'H-Ala-Gly-Ser-OH', 'H-Ala-Gly-Ser-OH']);
+    for (const text of ['Ac-Gly₃-NH₂', 'Ac-Gly3-NH2', 'Ala-Gly3-Ser', 'Ala-Gly2-Ser', 'Ala2Gly3Ser3', 'Ala-Gly₄-Ser']) expect(named(text), text).toMatch(/^The \d after (Gly|Ala|Ser) is not plainly its place/);
+    for (const text of ['Gly₄Ser', 'Ac-AlaGly₃Ser-NH₂', 'Ac-Gly4Ser', 'AlaGly2Ser', '(Gly4Ser)3']) expect(named(text), text).toMatch(/is not a three-letter amino acid code .* Write a repeated residue out/);
+    for (const text of ['G₄S', 'G4S', 'Ac-R₈', 'Ac-R8-NH2', 'Ac-R 8', 'R8', 'K 4 G', 'GGGGS3', 'A1C2D4']) expect(named(text), text).toMatch(/^The \d is not a place in the sequence|after the hyphen/);
+  });
+  it('in one-letter codes has only the numbers of a sequence database skipped', () => {
+    expect(['1 ACDEFGHIKL 10', '61 acd 63', '        10\nACDEFGHIKL', 'ACDEF 5 GHIKL 10'].map((t) => parsePeptide(t, false)).map((p) => [p.residues.length, p.problems])).toEqual([[10, []], [3, []], [10, []], [10, []]]);
+  });
+  it('may have D before a code with nothing between them', () => {
+    expect(['Ac-ᴰPhe-Ala-NH₂', 'Ac-DPhe-Ala-NH2', 'Ac-dPheAla-NH2', 'Ac-D-PheAla-NH2'].map(named)).toEqual(Array(4).fill('Ac-D-Phe-Ala-NH2'));
+    expect(named('ᴰPhe')).toBe('H-D-Phe-OH');
   });
   it('in three-letter codes with one that is none says which', () => {
     for (const text of ['AlaGlySec', 'AlaAib', 'Ac-AlaGlySec-NH2']) expect(named(text), text).toMatch(/^"(Sec|Aib)" is not a three-letter/);
