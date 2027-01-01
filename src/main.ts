@@ -21006,7 +21006,7 @@ let wordsTimer = 0;
 function wordsChanged(): void {
   clearTimeout(wordsTimer);
   // (the document too, once its mode has loaded: a word added from the Warnings list leaves its underline there)
-  wordsTimer = window.setTimeout(() => { siMode?.wordsChanged(); docMode?.redraw(); wordsVersion++; refreshWarnings(); }, 200);
+  wordsTimer = window.setTimeout(() => { siMode?.wordsChanged(); docMode?.wordsChanged(); wordsVersion++; refreshWarnings(); }, 200);
 }
 
 const typingDialog = new TypingDialog({

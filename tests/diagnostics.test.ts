@@ -2,10 +2,12 @@
 // Crash handling: the error log, the unexpected-close marker and the problem report it fills in.
 
 import { describe, it, expect, vi } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
 import { Diagnostics, catchErrors, errorReport, formatEntry, redact, stamp, describe as describeError, tail, BEAT_MS, STALE_MS, NOTICE_GAP_MS, FROZEN_MS } from '../src/diagnostics';
 import { forReport } from '../src/report-text';
 import { memoryStore, putText, getText } from '../src/keep/store';
 import { feedbackIssue } from '../src/feedback';
+import { said } from '../src/error-text';
 
 describe('what a problem report carries', () => {
   // (coordinators #2823: a name made of everyday words in small letters reads as the program's own, so
@@ -314,6 +316,18 @@ describe('the report', () => {
 });
 
 describe('catching errors', () => {
+  it('leaves what is written beside an error, but for the first text, out of a report, and that text is fixed in each call', () => {
+    const d = new Diagnostics({ store: memoryStore() });
+    const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const stop = catchErrors(window, { diagnostics: d, show: () => {}, now: () => 0 });
+    try { console.warn('SI structure not read', 'the new figure', said`${'the last sample'} is damaged.`, 'more of it'); } finally { stop(); quiet.mockRestore(); }
+    const report = forReport(d.entries.map((e) => formatEntry(e)).join('\n'));
+    expect(report).toContain('SI structure not read … Error: … is damaged. …');
+    expect(report).not.toMatch(/figure|sample|more of/);
+    const files = (readdirSync('src', { recursive: true }) as string[]).filter((f) => f.endsWith('.ts') && !/^cli\b/.test(f));
+    const calls = files.flatMap((f) => [...readFileSync(`src/${f}`, 'utf8').matchAll(/\bconsole\.(?:warn|error)\((?!'[^']*'[,)])[^\n]{0,80}/g)].map((m) => `${f}: ${m[0]}`));
+    expect(calls).toEqual([]);
+  });
   it('logs uncaught errors, failed promises and console errors, and shows at most one notice per half minute', () => {
     let now = 0;
     const d = new Diagnostics({ store: memoryStore() });
