@@ -174,27 +174,30 @@ const grouped = (doc: Doc, k: string): boolean => { const a = doc.atoms.get(Numb
 
 /**
  * Whether a carbon leaves an ester as its cation, so that its own bond to the O breaks: a tertiary one, and one beside two benzene rings or beside
- * one with an oxygen or nitrogen across from it (4-methoxybenzyl), but these not where the step starts with hydroxide or an
+ * one with an ether, OH or amine across from it (4-methoxybenzyl). None does where the step starts with hydroxide or an
  * alkoxide, which adds to the C=O (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., the chapters on substitution at saturated
  * carbon and on protecting groups).
  */
 function asCation(doc: Doc, A: MScene): (c: string) => boolean {
   const near = (k: string) => A.nbr.get(k) ?? [], atom = (k: string) => doc.atoms.get(Number(k)), z = (k: string) => atom(k)?.z;
   let base: boolean | undefined;
-  const basic = () => base ??= [...A.nodes.keys()].some((k) => z(k) === 8 && (atom(k)?.charge ?? 0) < 0 && !near(k).some((c) => acylIn(doc, A, c)));
+  const basic = () => base ??= [...A.nodes.keys()].some((k) => z(k) === 8 && (atom(k)?.charge ?? 0) < 0 && !near(k).some((c) => acylIn(doc, A, c) || (atom(c)?.charge ?? 0) > 0));
   const flat = (k: string) => z(k) === 6 && near(k).some((q) => A.bonds.get(A.bondBetween(k, q) ?? '')?.kekule !== undefined || orderOf(A, k, q) === 2);
   /** Two ways from `i` that meet after three bonds: the atom across a ring of six. */
   const across = (i: string, c: string): string[] => {
     const ways = near(i).filter((k) => k !== c && flat(k)).flatMap((o) => near(o).filter((k) => k !== i && flat(k)).flatMap((m) => near(m).filter((k) => k !== o && flat(k))));
     return ways.filter((k, n) => ways.indexOf(k) !== n);
   };
+  /** An OH, ether or amine: nothing on it but carbons that are no C=O's (a typed OMe too; not a nitro or acetoxy group). */
+  const gives = (x: string, p: string) => (z(x) === 8 || z(x) === 7) && !(atom(x)?.charge ?? 0) && orderOf(A, p, x) === 1
+    && (grouped(doc, x) ? /^(?:OMe|MeO|OCH3|CH3O|H3CO)$/.test(atom(x)?.label ?? '') : near(x).every((q) => z(q) === 6 && !acylIn(doc, A, q)));
   return (c) => {
-    if (z(c) !== 6 || acylIn(doc, A, c)) return false;
+    if (z(c) !== 6 || acylIn(doc, A, c) || basic()) return false;
     const carbons = near(c).filter((q) => z(q) === 6);
     if (carbons.length > 2) return near(c).every((q) => orderOf(A, c, q) === 1);
     const rings = carbons.filter((i) => flat(i) && across(i, c).length > 0);
     if (!rings.length || near(c).some((q) => orderOf(A, c, q) !== 1)) return false;
-    return (rings.length > 1 || across(rings[0], c).some((p) => near(p).some((x) => (z(x) === 8 || z(x) === 7) && orderOf(A, p, x) === 1))) && !basic();
+    return rings.length > 1 || across(rings[0], c).some((p) => near(p).some((x) => gives(x, p)));
   };
 }
 
@@ -245,10 +248,11 @@ export function atTheAcyl(doc: Doc, A: MScene, B: MScene, m: NodeMap, named: Rea
   const acyl = (c: string) => acylIn(doc, A, c), cation = asCation(doc, A);
   if (![...A.nodes.keys()].some((k) => acyl(k) && near(A, k).some((o) => orderOf(A, k, o) === 1 && z(o) === 8))) return m;
   const ways = (b: { b: string; e: string }) => [[b.b, b.e], [b.e, b.b]];
-  /** The carbons of C–O bonds that wedges may say something of. */
-  const centers = [...A.nodes.keys()].filter((c) => z(c) === 6 && near(A, c).length > 2 && !acyl(c) && !cation(c) && near(A, c).some((o) => z(o) === 8)
-    && near(A, c).some((q) => { const b = doc.bondBetween(Number(c), Number(q)); return !!b && !!stereoSense(b); }));
-  /** How many of them are drawn the other way round than a pairing has it: turned over with no bond changed, or the same way with one O in place of another. */
+  // (only where it is the one carbon with wedges: of two, a molecule with a mirror plane in it is paired as well end to end, where every wedge says the other)
+  const drawn = [...A.nodes.keys()].filter((c) => near(A, c).some((q) => { const b = doc.bondBetween(Number(c), Number(q)); return !!b && !!stereoSense(b) && stereoAnchor(doc, b) === Number(c); }));
+  /** The carbon of a C–O bond that wedges may say something of. */
+  const centers = drawn.length !== 1 ? [] : drawn.filter((c) => z(c) === 6 && near(A, c).length > 2 && !acyl(c) && !cation(c) && near(A, c).some((o) => z(o) === 8));
+  /** Whether it is drawn the other way round than a pairing has it (1 if so): turned over with no bond changed, or the same way with one O in place of another. */
   const against = (p: NodeMap) => centers.filter((c) => {
     const to = p.get(c), from = near(A, c);
     if (to === undefined) return false;
