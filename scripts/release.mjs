@@ -11,6 +11,8 @@
 //   node scripts/release.mjs signed <version> <dir>
 //     Fails unless every signature in <dir> was made with the key whose public half is in
 //     src-tauri/tauri.conf.json: installed copies refuse an update signed with any other.
+//   node scripts/release.mjs try-key
+//     Signs a throwaway file with the key in TAURI_SIGNING_PRIVATE_KEY and makes the same check.
 //   node scripts/release.mjs manifest <version> <notes file> <dir> [<earlier latest.json> [<body file> [<systems>]]]
 //     Once a platform is built and collected into <dir>: writes latest.json there, the newest
 //     version, what changed, and where each platform's signed installer is, with those an earlier
@@ -35,7 +37,9 @@
 // hand and must report nothing: see "How releases are made" in docs/developers.md. (It takes
 // about 25 minutes, so it is not part of this workflow.)
 
-import { readFileSync, writeFileSync, copyFileSync, mkdirSync, readdirSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, existsSync, statSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isMain } from './is-main.mjs';
 
@@ -199,9 +203,19 @@ export function signingKeyId(text) {
   return bytes.subarray(2, 10).toString('hex');
 }
 
+/** Fails unless every signature in `dir` was made with the key the app knows. */
+function checkSigned(dir) {
+  const key = signingKeyId(JSON.parse(readFileSync(CONF, 'utf8')).plugins.updater.pubkey);
+  const names = readdirSync(dir).filter((n) => n.endsWith('.sig'));
+  if (!names.length) throw new Error(`No signatures in ${dir}`);
+  const wrong = names.filter((n) => signingKeyId(readFileSync(join(dir, n), 'utf8')) !== key);
+  if (wrong.length) throw new Error(`${wrong.join(', ')}: signed with another key than the one in ${CONF}, so installed copies would refuse the update. Check the TAURI_SIGNING_PRIVATE_KEY secret of the release environment.`);
+  console.log(`Signed with the app's key: ${names.join(', ')}`);
+}
+
 const [cmd, version, ...rest] = process.argv.slice(2);
 const run = isMain(import.meta.url);
-if (run && !/^\d+\.\d+\.\d+$/.test(version ?? '')) throw new Error(`Not a version: ${version}`);
+if (run && cmd !== 'try-key' && !/^\d+\.\d+\.\d+$/.test(version ?? '')) throw new Error(`Not a version: ${version}`);
 
 if (!run) {
   // imported (by the tests): nothing to do
@@ -238,12 +252,18 @@ if (!run) {
     console.log(`${p.portable.exe} → ${p.portable.zip}, ${p.portable.update}`);
   }
 } else if (cmd === 'signed') {
-  const key = signingKeyId(JSON.parse(readFileSync(CONF, 'utf8')).plugins.updater.pubkey);
-  const names = readdirSync(rest[0]).filter((n) => n.endsWith('.sig'));
-  if (!names.length) throw new Error(`No signatures in ${rest[0]}`);
-  const wrong = names.filter((n) => signingKeyId(readFileSync(join(rest[0], n), 'utf8')) !== key);
-  if (wrong.length) throw new Error(`${wrong.join(', ')}: signed with another key than the one in ${CONF}, so installed copies would refuse the update. Check the TAURI_SIGNING_PRIVATE_KEY secret of the release environment.`);
-  console.log(`Signed with the app's key: ${names.join(', ')}`);
+  checkSigned(rest[0]);
+} else if (cmd === 'try-key') {
+  const dir = mkdtempSync(join(tmpdir(), 'try-key-'));
+  try {
+    const file = join(dir, 'try.txt');
+    writeFileSync(file, 'a file to sign\n');
+    const r = spawnSync(process.execPath, ['node_modules/@tauri-apps/cli/tauri.js', 'signer', 'sign', file], { encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`The TAURI_SIGNING_PRIVATE_KEY secret could not sign a file: ${r.stderr.trim()}`);
+    checkSigned(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 } else if (cmd === 'manifest') {
   const [notesFile, dir, beforeFile, bodyFile, planned = Object.keys(SYSTEMS).join(' ')] = rest;
   const signatures = {};

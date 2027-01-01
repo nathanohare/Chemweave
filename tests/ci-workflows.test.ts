@@ -186,6 +186,12 @@ describe('main-only workflows are tried on their pull request without publishing
     }
   });
 
+  it('the key is tried before anything is built or published', () => {
+    const src = text('desktop.yml'), job = jobOf(src, 'plan');
+    expect(job).toMatch(/- name: Try the signing key\n        if: steps\.pick\.outputs\.release == 'true'\n[\s\S]*run: node scripts\/release\.mjs try-key\n/);
+    for (const p of ['windows', 'macos', 'linux', 'command-line']) expect(jobOf(src, p), p).toContain('    needs: plan\n');
+  });
+
   // Why (2026-12-23): GitHub had no Mac to give for hours, and the finished Windows and Linux
   // installers of that version waited for it, because one job published all of them at once.
   it('each system is built and published on its own, and what is ready together is all published', () => {

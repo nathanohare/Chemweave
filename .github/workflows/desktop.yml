@@ -56,8 +56,8 @@ permissions:
 jobs:
   plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    # (only to see whether the signing key is there; no environment on a pull request or another branch)
+    timeout-minutes: 10
+    # (to try the signing key before anything is built or published; no environment on a pull request or another branch)
     environment: ${{ github.ref == 'refs/heads/main' && 'release' || '' }}
     outputs:
       systems: ${{ steps.pick.outputs.systems }}
@@ -77,6 +77,22 @@ jobs:
             echo "::error::The release environment has no TAURI_SIGNING_PRIVATE_KEY secret, so this version can't be published (docs/developers.md, How releases are made). Add it, then re-run the failed jobs."
             exit 1
           fi
+      # with a wrong key the command line would go out while every installer's build fails
+      - uses: actions/checkout@v7
+        if: steps.pick.outputs.release == 'true'
+      - uses: actions/setup-node@v7
+        if: steps.pick.outputs.release == 'true'
+        with:
+          node-version: 24
+          cache: npm
+      - run: node scripts/retry.mjs -- npm ci
+        if: steps.pick.outputs.release == 'true'
+      - name: Try the signing key
+        if: steps.pick.outputs.release == 'true'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: node scripts/release.mjs try-key
 
   windows:
     needs: plan

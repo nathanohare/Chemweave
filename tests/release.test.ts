@@ -28,6 +28,21 @@ describe('releases', () => {
     }
   });
 
+  it('tries a key by signing a file, and stops on one the app does not know', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'key-'));
+    try {
+      const made = spawnSync(process.execPath, ['node_modules/@tauri-apps/cli/tauri.js', 'signer', 'generate', '--ci', '-w', join(dir, 'k')], { encoding: 'utf8' });
+      expect(made.status, made.stderr).toBe(0);
+      const run = (key: string) => spawnSync(process.execPath, ['scripts/release.mjs', 'try-key'], { encoding: 'utf8', env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY: key, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '' } });
+      const other = run(readFileSync(join(dir, 'k'), 'utf8'));
+      expect([other.status, /try\.txt\.sig: signed with another key/.test(other.stderr)]).toEqual([1, true]);
+      const bad = run('not a key');
+      expect([bad.status, /could not sign a file/.test(bad.stderr)]).toEqual([1, true]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   it('names every platform the updater asks for, with its signed installer', () => {
     const all = installers('0.1.90');
     const sigs = {
