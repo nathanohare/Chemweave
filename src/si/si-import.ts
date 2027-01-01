@@ -1477,7 +1477,7 @@ const startsNumber = (m: RegExpExecArray, t: string): boolean => !/\d\s?(?:[–�
 /** Such a number with a point, where a comma can only be a decimal one (a retention time, a flow rate): "10,876" as 10.876; '' for "1.234,5". */
 const plainNumber = (v: string): string => (/^\d+(?:[.,]\d+)?$/.test(v) ? v.replace(',', '.') : '');
 /** A unit of seconds after a retention time, not the S of a stereocenter or a compound's "3s". */
-const SECONDS = '(?:s|secs?|seconds)(?![A-Za-z-])';
+const SECONDS = '(?:s|secs?|seconds?)(?![A-Za-z-])';
 /** What may stand after "(major" for it to be one peak's label: not "(major/minor)", "(major enantiomer and minor enantiomer)", "(major 99%, minor 1%)", which name two. */
 const ONE_PEAK = '(?:or)?(?![a-z])(?![^()\\d]{0,40}[^()A-Za-z](?:maj|min))(?![^()]{0,60}[^()A-Za-z](?:maj|minor))';
 /** A peak's retention time in the text and its unit ('' for none): "tR (major) = 10.9 min", "10.9 min (major)", "tmajor = 10.9 min". */
@@ -1493,14 +1493,14 @@ function peakTime(text: string, peak: 'maj' | 'min'): { v: string; unit: string 
 }
 /** Two times each with its peak after them and the unit before or after, "t (min) = 9.1 (major), 12.0 (minor)". */
 const LABELLED_TIMES = rx(`\\bt\\s?_?\\{?R?\\}?\\s?(?:[([]\\s?(?P<h>min)\\s?[)\\]])?\\s?[=:]\\s?(?P<a>${NUMBER})(?:\\s?(?P<u>min|${SECONDS}))?\\s?\\(\\s?(?P<p>maj|min)(?:or)?\\.?\\s?\\)\\s?(?:[,;/]|and|,\\s?and)?\\s?(?P<b>${NUMBER})(?:\\s?(?P<w>min|${SECONDS}))?\\s?\\(\\s?(?P<q>maj|min)(?:or)?\\.?\\s?\\)`, 'i');
-/** Times whose unit isn't plain: a unit of seconds after both, "9.1 (major), 12.0 (minor) s", in brackets or of its own, "(sec.)", "tR/s", "in seconds", and minutes with seconds, "9 min, 30 s". */
-const LATE_SECONDS = rx(`\\(\\s?(?:maj|min)(?:or)?\\.?\\s?\\)\\s?(?:${SECONDS})|[([/]\\s?(?:s|[Ss][Ee][Cc][A-Za-z]{0,4})\\.?\\s?[)\\]=:]|\\b[Ii]n\\s(?:s|[Ss]ec[a-z]{0,4})(?![A-Za-z-])|(?:^|[^\\d\\s-])\\s?[Ss]ec(?:s|ond|onds)?(?![A-Za-z-])|\\d\\s?min\\.?,?\\s?(?:and\\s)?\\d{1,2}(?:[.,]\\d+)?\\s?(?:${SECONDS})`);
+/** Times whose unit isn't plain: a unit of seconds after both, "9.1 (major), 12.0 (minor) s", in brackets or at the label, "84 (sec.)", "tR/s =", "tR in seconds =", and minutes with seconds, "9 min, 30 s". */
+const LATE_SECONDS = rx(`\\(\\s?(?:maj|min)(?:or)?\\.?\\s?\\)\\s?(?:${SECONDS})|[\\d)]\\s?[([]\\s?(?:s|[Ss][Ee][Cc][A-Za-z]{0,4})\\.?\\s?[)\\]]|\\bt[^\\d=:;]{0,40}[\\s,([/](?:s|[Ss][Ee][Cc][A-Za-z]{0,4})\\.?\\s?[)\\]]?\\s?[=:]|\\d\\s?min[a-z]*\\.?,?\\s?(?:and\\s)?\\d{1,2}(?:[.,]\\d+)?\\s?(?:${SECONDS})|\\d\\s?(?:m\\s?\\d{1,2}\\s?s(?![A-Za-z])|['′’]\\s?\\d|h\\s?\\d)`);
 /** One label for both peaks, "tmajor/tminor = 9.1/12.0 min", "tR (major) and tR (minor) = 9.1, 12.0": which time is whose isn't said at each. */
 const BOTH_PEAKS = rx('(?:\\bt[^\\d=:;]{0,8}maj(?:or)?\\.?\\s?[)}]?\\s?(?:[/,&]|,?\\s?and\\s)[^\\d=:;]{0,8}min(?:or)?|\\bt[^\\d=:;]{0,8}min(?:or)?\\.?\\s?[)}]?\\s?(?:[/,&]|,?\\s?and\\s)[^\\d=:;]{0,8}maj(?:or)?)\\.?\\s?[)}]?\\s?[=:]?\\s?\\d', 'i');
 /** Both peaks' retention times in minutes: those printed in seconds are worked out, "84 s" as 1.4, and a unit printed once is both's, "tmajor = 84, tminor = 100 s". */
 function retention(textIn: string): { major: string; minor: string } {
   // ("9 min 30 s" is 9.5 min; "9:30" stays unread)
-  const text = textIn.replace(/(\d{1,3})\s?min\s?(\d{1,2})\s?s(?:ec)?(?![A-Za-z])/g, (_m, min: string, sec: string) => `${Number((Number(min) + Number(sec) / 60).toFixed(2))} min`)
+  const text = textIn.replace(/\bselectivity[^();\d]{0,20}\(\s?s\s?\)/gi, 'selectivity').replace(/(\d{1,3})\s?min(?:ute)?s?\.?\s?(\d{1,2})\s?s(?:ecs?|econds?)?(?![A-Za-z])/g, (_m, min: string, sec: string) => `${Number((Number(min) + Number(sec) / 60).toFixed(2))} min`)
     .replace(/(\bt\s?_?\{?R?\}?[^=:\d]{0,14}[=:]\s?)\d{1,3}:\d{2}(?!\d)/gi, '$1').replace(/(^|[^\d.:])\d{1,3}:\d{2}(?=\s?min)/g, '$1');
   if (search(LATE_SECONDS, text) || search(BOTH_PEAKS, text)) return { major: '', minor: '' };
   const pair = search(LABELLED_TIMES, text), a = plainNumber(pair?.group('a') ?? ''), b = plainNumber(pair?.group('b') ?? '');
@@ -1601,7 +1601,7 @@ export function parseEe(textIn: string): Values {
   const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|before|prior|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
   if (elu) value.eluent = strip(elu[0]);
   // (a dash after a ratio is none of a range: "90/10 - 1.0 mL/min")
-  const flow = plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`, '', startsNumber), text.replace(/(\d\s?[:/]\s?\d{1,3})\s[–—−-]\s(?=\d)/g, '$1, '))?.group(1) || '');
+  const flow = plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`, '', startsNumber), text.replace(/((?:\d\s?[:/]\s?|[A-Z]-)\d{1,3})\s[–—−-]\s(?=\d)/g, '$1, '))?.group(1) || '');
   if (flow) value.flow = flow;
   const nm = search(rx('(?:λ\\s*=?\\s*)?(\\d{3})\\s*nm\\b'), text);
   if (nm) value.wavelength = nm.group(1);
