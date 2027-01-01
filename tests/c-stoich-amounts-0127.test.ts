@@ -14,7 +14,7 @@ const read = async (text: string): Promise<unknown[]> => (await rows(text)).map(
 
 describe('a reagent’s purity', () => {
   it('goes to the Purity column, so that more of it is weighed out', async () => {
-    for (const t of ['NaH (60% in mineral oil, 1.2 equiv)', 'NaH (1.2 equiv, 60% dispersion in mineral oil)', 'NaH (60%, 1.2 equiv)']) expect(await read(t), t).toEqual([['NaH', 1.2, undefined, 60, true]]);
+    for (const t of ['NaH (60% in mineral oil, 1.2 equiv)', 'NaH (1.2 equiv, 60% dispersion in mineral oil)', 'NaH (60%, 1.2 equiv)', 'NaH (60% w/w in mineral oil, 1.2 equiv)', 'NaH (60 wt.-% in oil, 1.2 equiv)', 'NaH\u00a0(60%\u00a0in\u00a0mineral\u00a0oil,\u00a01.2\u00a0equiv)']) expect(await read(t), t).toEqual([['NaH', 1.2, undefined, 60, true]]);
     expect(await read('m-CPBA (77%, 1.2 equiv)')).toEqual([['m-CPBA', 1.2, undefined, 77, true]]);
     for (const t of ['H2O2 (30% aq., 5 equiv)', 'H₂O₂ (30% aq., 5 equiv)', 'H₂O₂ 5 equiv (30%)']) expect((await read(t)).map((r) => (r as unknown[]).slice(1)), t).toEqual([[5, undefined, 30, true]]);
     expect(await read('NaOH (50 wt% aq., 2 equiv)')).toEqual([['NaOH', 2, undefined, 50, true]]);
@@ -27,6 +27,9 @@ describe('a reagent’s purity', () => {
   it('is read with no equivalents beside it', async () => {
     for (const t of ['NaH (60%)', 'NaH (60% in oil)']) expect(await read(t), t).toEqual([['NaH', undefined, undefined, 60, true]]);
   });
+  it('on a line of its own names no reagent', async () => {
+    expect((await rows('NaH\n(60% in mineral oil)')).every((r) => r.name)).toBe(true);
+  });
   it('is not a percentage that may be a yield, or a loading', async () => {
     expect(await read('MeI (1.5 equiv, 85%)')).toEqual([['MeI', 1.5, undefined, undefined, true]]);
     for (const t of ['PhCHO (85%)', 'Pd/C (10 wt%)', 'm-CPBA (≤77%)']) expect((await read(t)).map((r) => (r as unknown[])[3]), t).toEqual([undefined]);
@@ -35,7 +38,7 @@ describe('a reagent’s purity', () => {
 
 describe('a percentage that can’t be told from a loading or a yield', () => {
   it('leaves the mass empty, with a note, until the purity is typed', async () => {
-    for (const [t, percent] of [['NaOH (50 wt%, 2 equiv)', '50 wt%'], ['NaOCl (12% w/w, 2 equiv)', '12%'], ['NaOH (50% w/w, 2 equiv)', '50%'], ['m-CPBA (≤77%, 2 equiv)', '≤77%'], ['MeI (85%, 2 equiv)', '85%']]) {
+    for (const [t, percent] of [['NaOH (50 wt%, 2 equiv)', '50 wt%'], ['NaOCl (12% w/w, 2 equiv)', '12%'], ['NaOH (50% w/w, 2 equiv)', '50%'], ['m-CPBA (≤77%, 2 equiv)', '≤77%'], ['MeI (85%, 2 equiv)', '85%'], ['NaOH (50 w%, 2 equiv)', '50 w%'], ['NaOH (10 w/v%, 2 equiv)', '10 w/v%'], ['TBHP (70% decane, 2 equiv)', '70%']]) {
       // (made-up weights: 2 equiv of 100 g/mol to 1 mmol, 200 mg when pure and 400 mg at 50%)
       const row = (await rows(t))[0], sh = stoichiometryBook([{ role: 'Starting material', name: 'A', mw: 100 }, row], 1).sheets[0];
       expect([row.percent, row.purity, sh.value(2, 6)], t).toEqual([percent, undefined, '']);
@@ -43,7 +46,7 @@ describe('a percentage that can’t be told from a loading or a yield', () => {
       sh.setInput(2, 7, '50');
       expect(Number(sh.value(2, 6)), t).toBeCloseTo(400, 6);
     }
-    for (const t of ['MeI (2 equiv)', 'MeI (2 equiv, 98% ee)', 'Pd(OAc)2 (5 mol%)', 'MeI (2 equiv, 85% yield)']) expect((await rows(t))[0].percent, t).toBeUndefined();
+    for (const t of ['MeI (2 equiv)', 'MeI (2 equiv, 98% ee)', 'MeI (2 equiv, ee 98%)', 'MeI (2 equiv, 99% D)', 'Pd(OAc)2 (5 mol%)', 'MeI (2 equiv, 85% yield)']) expect((await rows(t))[0].percent, t).toBeUndefined();
   });
 });
 

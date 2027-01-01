@@ -57,10 +57,10 @@ export interface ReagentPiece { name: string; equiv?: number; conc?: number; pur
 /** Reagents sold as a part of what is weighed, whose "60%" or "30% aq." is by mass. Beside any other, a percentage alone may be a yield. */
 const SOLD_IMPURE = /^(?:NaH|KH|(?:m-?|3-?)CPBA|H2O2|HCl|HBr|HI|HF|H2SO4|HNO3|H3PO4|HClO4|TBHP|(?:t-?|tert-)BuOOH)$/i;
 /** What may stand after a purity's percent sign. */
-const AFTER_PERCENT = /^(?:(?:dispersion |suspension )?in (?:(?:mineral |paraffin )?oil|water|H[2₂]O)|(?:oil )?dispersion|purity|pure|(?:w\/w )?(?:aq\.?|aqueous)(?: solution| soln\.?)?|w\/w|by (?:weight|mass)|solution|)$/i;
+const AFTER_PERCENT = /^(?:w\/w )?(?:(?:dispersion |suspension )?(?:in )?(?:(?:mineral |min\. |paraffin )?oil|water|H[2₂]O)|(?:oil )?dispersion|purity|pure|(?:w\/w )?(?:aq\.?|aqueous)(?: solution| soln\.?)?|w\/w|by (?:weight|mass)|solution|)\.?$/i;
 /** The purity a note in brackets gives: "60% in mineral oil", "95% purity", "50 wt% aq.", or "77%" of one sold so; else undefined. */
 function purityOf(note: string, name: string): number | undefined {
-  const m = /^\s?(\d{1,2}(?:[.,]\d+)?)\s?(wt\.?\s?)?%\s?([^%]{0,40})$/.exec(oneSpace(note)), after = m?.[3].trim() ?? '';
+  const m = /^\s?(\d{1,2}(?:[.,]\d+)?)\s?((?:wt|mass|weight)\.?-?\s?)?%\s?([^%]{0,40})$/i.exec(oneSpace(note)), after = m?.[3].trim() ?? '';
   if (!m || !AFTER_PERCENT.test(after)) return undefined;
   const isSaid = /oil|dispersion|pur/i.test(after) || (/aq|water|H[2₂]O/i.test(after) && (!!m[2] || /w\/w/i.test(after)));
   const n = Number(m[1].replace(',', '.'));
@@ -68,11 +68,14 @@ function purityOf(note: string, name: string): number | undefined {
   return !(n > 0) || !(isSaid || SOLD_IMPURE.test(name.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080)))) ? undefined : n <= 1 ? n / 100 : n;
 }
 /** A percentage in a text that is no mol %, ee, yield or the like: it may be a purity. */
-const percentIn = (text: string): string | undefined => { const m = /[<>≤≥~]?\s?\d+(?:[.,]\d+)?\s?(?:wt\.?\s?|w\/w\s?)?%(?!\s?(?:ee|e\.e|de|d\.e|yield|conv|RH))/i.exec(text); return m?.[0].trim(); };
+const percentIn = (text: string): string | undefined => {
+  const m = /[<>≤≥~]?\s?\d+(?:[.,]\d+)?\s?(?!mol)(?:[A-Za-z][A-Za-z./-]{0,7}\s?)?%(?!\s?(?:(?:ee|e\.e|de|d\.e|D|RH)(?![A-Za-z])|yield|conv))/i.exec(text);
+  return !m || /(?:^|[\s(])(?:ee|de|yield)[\s:=]{0,3}$/i.test(text.slice(Math.max(0, m.index - 10), m.index)) ? undefined : m[0].trim();
+};
 
 const AMOUNT_FIRST = /^(\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?(equiv(?:alent)?s?\.?|eq\.?|mol ?%) (?:of )?(?!in )((?:[A-Za-z([]|\d+(?:,\d+)*-|\d+(?:\.\d+)? ?M ).*)$/i, AMOUNT_LAST = /^(.*[A-Za-z0-9₀-₉⁺⁻)\]]) (\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?(equiv(?:alent)?s?\.?|eq\.?|mol ?%)$/i;
 /** What is left of a text that says more than one reagent's amount: "NaH 2 x", "LDA 1.1 to", "each of NaH and MeI". */
-const NOT_ONE = /(?:^| )(?:[x×+]|to|or|and|each|of|up|ca\.?|about)(?: |$)|equiv|\beq\b|\bmol ?%/i;
+const NOT_ONE = /\d ?[x×](?: |$)|(?:^| )(?:[x×+]|to|or|and|each|of|up|ca\.?|about)(?: |$)|equiv|\beq\b|\bmol ?%/i;
 /** What a concentration may be of without naming a reagent: "c 0.1 M", "[S] 0.1 M", and "4M MS" (sieves, whose Å was typed so). */
 const NO_SOLUTE = /^(?:c|conc\.?|\[.*|MS)$/i;
 const MOLAR_FIRST = /^(\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?M (?:aq\.? |aqueous )?(?!in |solution)([A-Za-z([][^ ]*)(?: \(?aq\.?\)?| in [^ ]+(?: (?:ether|acetate|acid|alcohol))?)?$/;
@@ -96,7 +99,8 @@ export function looseAmount(piece: ReagentPiece): ReagentPiece {
   const first = MOLAR_FIRST.exec(name), last = first ? null : MOLAR_LAST.exec(name);
   if (first && !NO_SOLUTE.test(first[2])) return { ...piece, name: first[2], conc: num(first[1]) };
   if (last && !NO_SOLUTE.test(last[1])) return { ...piece, name: last[1], conc: num(last[2]) };
-  const pure = / ?\(([^()]{1,60})\)$/.exec(name), inside = pure ? /^(\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?M(?: aq\.?| in [^,;]+)?$/.exec(pure[1]) : null;
+  // (not a bracket with no name before it, on a line of its own)
+  const pure = /[^\s(] ?\(([^()]{1,60})\)$/.test(name) ? / ?\(([^()]{1,60})\)$/.exec(name) : null, inside = pure ? /^(\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?M(?: aq\.?| in [^,;]+)?$/.exec(pure[1]) : null;
   if (inside) return looseAmount({ ...piece, name: name.slice(0, pure!.index), conc: num(inside[1]) });
   // ("NaH 1.2 equiv (60%)": the name without its amount says what is sold so)
   const bare = pure ? looseAmount({ ...piece, name: name.slice(0, pure.index) }) : piece, purity = pure ? purityOf(pure[1], bare.name) : undefined;
@@ -162,7 +166,7 @@ function romanSteps(text: string): string {
  */
 export function reagentPieces(textIn: string): ReagentPiece[] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
-  const text = romanSteps(oneSpace(textIn));
+  const text = romanSteps(oneSpace(textIn.replace(/[\u00a0\u2009\u202f]/g, ' ')));
   const parts: string[] = [];
   let depth = 0, cur = '';
   for (let i = 0; i < text.length; i++) {
