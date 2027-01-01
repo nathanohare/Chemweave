@@ -2111,7 +2111,6 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       ownCounted.add(id);
       xRows.set(id, [...(xRows.get(id) ?? []), row]);
       xMetals.set(id, [...(xMetals.get(id) ?? []), m]);
-      notes.get(m)!.push('N≡O is counted as linear, LX, giving three electrons. For a bent one, draw it N=O on a single bond, or set its type to X. Counted as NO⁺ instead, each nitrosyl makes the metal\u2019s oxidation state two lower.');
       continue;
     }
     const bent = a.z === 7 && !a.charge && !a.radical && off[0]?.order === 2 && end?.z === 8 && !end.label && (doc.adj.get(end.id)?.length ?? 0) === 1 && plain.length === 1 && plain[0].order === 1;
@@ -2481,7 +2480,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       notes.get(m)!.push(`The ligands as drawn give an oxidation state of ${signed(autoOxidation)}, more than the metal's ${valence} electrons; ${signed(valence)} is shown. Set the oxidation state or the ligand types by hand.`);
       autoOxidation = valence;
     }
-    if (rows.get(m)!.some((r) => NITROSYL_LABEL.test(r.name) && r.l === 1 && r.x === 1)) notes.get(m)!.push('NO is counted as linear, LX, giving three electrons. For a bent one, set its type to X. Counted as NO⁺ instead, each NO makes the metal\'s oxidation state two lower.');
+    // (said of the reading worked out, never of a type the person set themselves)
+    const linear = rows.get(m)!.find((r) => NITROSYL_LABEL.test(r.name) && r.l === 1 && r.x === 1 && r.type === r.auto);
+    if (linear) notes.get(m)!.push(`${linear.name} is counted as linear, LX, giving three electrons. For a bent one, ${linear.name === 'N≡O' ? 'draw it N=O on a single bond or ' : ''}set its type to X. Counted as NO⁺ instead, each nitrosyl makes the metal\'s oxidation state two lower.`);
     if (rows.get(m)!.some((r) => bentRows.has(r) && !r.l && r.x === 1)) notes.get(m)!.push('N=O on a single bond is counted as bent, X, giving one electron. For a linear one, set its type to LX.');
     const oxidation = settings.ox ?? autoOxidation;
     const dn = valence - oxidation;
