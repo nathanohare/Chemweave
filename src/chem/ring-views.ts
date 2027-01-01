@@ -405,7 +405,7 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
         if (f) { out.set(here[0].first, f as Face); out.set(here[1].first, -f as Face); continue; }
       }
       // (one of two groups with no face given: nor is the other's, a hydrogen drawn there since)
-      if (here.length === 2 && here.some((x) => { const b = doc.bonds.get(x.bond)!; return unknownFrom(doc, b, vr.ring[i]) || unsaid(doc, b, vr.ring[i]); })
+      if (here.length === 2 && here.some((x, j) => { const b = doc.bonds.get(x.bond)!; return unknownFrom(doc, b, vr.ring[i]) || (unsaid(doc, b, vr.ring[i]) && plainH(doc, here[1 - j].first)); })
         && !here.some((x) => wedgeFrom(doc, doc.bonds.get(x.bond)!, vr.ring[i]))) { for (const x of here) out.set(x.first, 0); continue; }
       // a wavy bond from the ring atom: either face (the configuration is not given)
       for (const x of here) {
