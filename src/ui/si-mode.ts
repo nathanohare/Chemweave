@@ -71,7 +71,7 @@ import { stepSize } from '../text/format';
 import type { DocView } from './doc-view';
 import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { scriptText, spectrumRuns } from '../si/format';
-import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
+import { defaultsJson, captionText, headerParts, nucleiInFileName, nucleusSaid, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
 import { ChangedOutsideError, isStructureFile, SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, normalizeId, type IdReport } from '../si/compound-ids';
@@ -9530,8 +9530,11 @@ export function guessSpectrum(name: string): string {
   if (/(?:^|[^a-z0-9])ir(?:[^a-z0-9]|$)/i.test(name)) return 'IR';
   if (twoD(name)) return '2D NMR';
   // (each nucleus in NUCLEI, standing on its own: 29Si, 15N, 2H… are NMR spectra of their own kind, not proton ones)
-  const seen = nucleiInFileName(name)[0];
+  const seen = nucleiInFileName(name)[0] ?? nucleusSaid(name);
   if (seen) return (SPECTRUM_TYPES as readonly string[]).includes(seen) ? seen : 'Other NMR';
+  // (named as another measurement's: not a proton spectrum; MS alone only at the end, as it can be someone's initials)
+  if (/(?:^|[^a-z0-9])ft-?ir(?:[^a-z0-9]|$)/i.test(name)) return 'IR';
+  if (/(?:^|[^a-z0-9])(?:hr-?ms|(?:lc|gc|esi|ei|apci|maldi|tof)[\s_-]?(?:ms|tof)|uv(?:[\s_-]?vis)?|dsc|tga|p?xrd|epr)(?:[^a-z0-9]|$)/i.test(name) || /[\s_-]MS(?:\.[a-z]{3,4})?$/.test(name)) return 'Other';
   return '1H';
 }
 

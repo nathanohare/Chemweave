@@ -305,6 +305,29 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
   return strong.length ? order(strong) : order(hits.filter((h) => h.weak));
 }
 
+/** The nuclei a file name says the other way round or by the element: "C13", "C-13", "carbon", "C NMR", "CNMR". */
+const SAID = new Map<string, string>([['H', '1H'], ['C', '13C'], ['F', '19F'], ['P', '31P'], ['B', '11B'], ['proton', '1H'], ['carbon', '13C'], ['fluorine', '19F'], ['phosphorus', '31P'], ['boron', '11B'], ['dept', '13C']]);
+
+/**
+ * The nucleus of a spectrum whose file name doesn't write it mass first ("3a_13C", nucleiInFileName), '' for none:
+ * "3a_C13", "3a_Si-29", "C13 NMR 3a", "3a_CNMR", "3a C-NMR", "3a_carbon", "3a_DEPT135" (a 13C experiment). In capitals,
+ * and with "NMR" after it where it could be a compound's own number: at the name's start ("C13.pdf") or after one of its
+ * words ("SI_C13"), and always for B11 and H1, which are a plate's wells too.
+ */
+export function nucleusSaid(name: string): string {
+  const stem = name.replace(/^.*[\\/]/, '').replace(FILE_EXT, '').slice(0, 255);
+  for (const m of stem.matchAll(/(?:^|[^A-Za-z0-9])([A-Z][a-z]?)-?(\d{1,3})(?![A-Za-z0-9])([\s_-]?NMR(?![A-Za-z]))?/gi)) {
+    const nucleus = `${m[2]}${m[1]}`;
+    if (!(NUCLEI as readonly string[]).includes(nucleus) || (!m[3] && (nucleus === '11B' || nucleus === '1H' || nucleus === '2H' || !/\d/.test(stem.slice(0, m.index))))) continue;
+    return nucleus;
+  }
+  // (one letter only right before NMR, and no compound's letter: "3c NMR", "3C NMR")
+  const letter = /(?:^|[^A-Za-z0-9])([HCFPB])[\s_-]?NMR(?![A-Za-z])/.exec(stem);
+  if (letter) return SAID.get(letter[1])!;
+  const word = /(?:^|[^A-Za-z])(proton|carbon|fluorine|phosphorus|boron|dept)(?=[^A-Za-z]|nmr|$)/i.exec(stem);
+  return word ? SAID.get(word[1].toLowerCase())! : '';
+}
+
 const isNucleus = (t: string): boolean => (NUCLEI as readonly string[]).includes(t) || /^\d+[A-Z][a-z]?$/.test(t);
 
 /** The nucleus of an NMR spectrum ("1H"), or null for anything else (HPLC, IR, 2D NMR…). */
@@ -315,7 +338,7 @@ export function nmrNucleus(item: Json, c?: SiCompound): string | null {
   const own = new Set<string>(SPECTRUM_TYPES);
   // (read as any name first; only when that finds nothing, as an NMR spectrum's: "2H.pdf" names its nucleus, but "2h_29Si.pdf" is compound 2h's 29Si spectrum)
   const file = String(item.file ?? '');
-  const named = nucleiInFileName(file).find((n) => !own.has(n));
+  const named = nucleiInFileName(file).find((n) => !own.has(n)) ?? [nucleusSaid(file)].find((n) => n && !own.has(n));
   if (named) return named;
   // (then the compound's one NMR report of another nucleus, before a name read as any NMR spectrum's: "2h.pdf" of compound 2h is its own)
   if (c) {
