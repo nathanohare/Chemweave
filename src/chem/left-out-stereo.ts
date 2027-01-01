@@ -17,6 +17,12 @@ const OPPOSITE = 165, RIGHT = [70, 110] as const;
 /** A larger structure is not looked at (the axes of a long polyphenylene take seconds): atoms, bonds, and atoms times rounds. */
 const MOST_ATOMS = 600, MOST_BONDS = 900, MOST_STEPS = 400_000;
 
+/** A molfile without its hydrogen bonds (10), which join no atoms: an oximate's O–H···O makes no chelate of two ligands. */
+function readBonded(molblock: string): Mol | null {
+  const m = readMol(molblock);
+  return m && { ...m, nbrs: m.nbrs.map((l) => l.filter((n) => n.order !== 10)) };
+}
+
 /** The hydrogens of a carbon, drawn or not, by its bonds to other atoms; '' for any other atom, and for one on a metal, whose bond can be drawn several ways. */
 function carbonH(m: Mol, i: number): number | '' {
   // (a coordination or hydrogen bond, 9 and 10 in a molfile, takes none)
@@ -141,7 +147,7 @@ function opposites(m: Mol, metal: number, marks: readonly string[]): string | nu
  * Each part is a kind of metal or axis with what is known of each one of that kind, '?' where the drawing doesn't show it.
  */
 export function leftOutStereo(molblock: string): string {
-  const m = readMol(molblock);
+  const m = readBonded(molblock);
   if (!m || m.atoms.length > MOST_ATOMS || m.bonds.length > MOST_BONDS) return '';
   const metals = m.atoms.flatMap((a, i) => (isMetal(a.z) && m.nbrs[i].length > 2 ? [i] : [])), axes = axialTags(molblock, [], 'rings');
   if (!metals.length && !axes.atoms.length && !axes.bonds.length) return '';
@@ -188,7 +194,7 @@ export function isomerShown(tag: string | undefined): string {
  * whose chelate rings leave it one isomer, as ethylenediamine beside ligands all alike; two of glycinate have two.
  */
 export function unshownIsomer(molblock: string): boolean {
-  const m = readMol(molblock);
+  const m = readBonded(molblock);
   if (!m || m.atoms.length > MOST_ATOMS || m.bonds.length > MOST_BONDS) return false;
   const metals = m.atoms.flatMap((a, i) => (isMetal(a.z) && (m.nbrs[i].length === 4 || m.nbrs[i].length === 6) ? [i] : []));
   const marks = metals.length ? ligandMarks(m) : null;
@@ -219,8 +225,7 @@ function joinedOffMetal(m: Mol, metal: number, from: number, to: number): boolea
   const seen = new Set([metal, from]);
   let at = [from];
   for (let step = 0; step < 5 && at.length; step++) {
-    // (a hydrogen bond, 10 in a molfile, between two ligands makes no chelate of them: an oximate's O–H···O)
-    at = at.flatMap((k) => m.nbrs[k].flatMap((n) => (n.order === 10 || seen.has(n.to) ? [] : [(seen.add(n.to), n.to)])));
+    at = at.flatMap((k) => m.nbrs[k].flatMap((n) => (seen.has(n.to) ? [] : [(seen.add(n.to), n.to)])));
     if (at.includes(to)) return true;
   }
   return false;
