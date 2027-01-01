@@ -209,9 +209,9 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
  * less when the atoms with more or fewer hydrogens than before are counted too: by the bonds alone a ring-closing
  * metathesis would break one C–C single bond rather than the two C=C bonds.
  *
- * Also where two bonds or more break and two or more are made, none of them C–C (`swapped`): the oxygen of methanol can be taken
+ * Also where two bonds or more break and two or more are made, or one and a carbon's hydrogens change, none of them C–C (`swapped`): the oxygen of methanol can be taken
  * for that of the epoxide it opens. There, and for an isomer, a pairing that changes as much counting the hydrogens is taken too if
- * it changes fewer bonds, or for an isomer fewer C–C bonds. Not where the step makes an ester, acid, amide or acetal (`known`):
+ * it changes fewer bonds, or for an isomer fewer C–C bonds, or the hydrogens of fewer carbons. Not where the step makes an ester, acid, amide or acetal (`known`):
  * an ester's C–O bonds on either side of its oxygen cost the same, and acylTransfer says which one breaks;
  * nor by breaking a P–O or S–O bond, for the same reason.
  *
@@ -234,6 +234,8 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
       m, bonds, broken: broken.map(([k]) => k), made: made.map(([k]) => k),
       cc: [...broken, ...made].filter(([, b]) => carbons(b)).length,
       all: bonds + [...m].filter(([a, b]) => !held(a, b)).length,
+      // (the carbons among them: an acid's or alcohol's hydrogen moves far more easily than one on carbon)
+      ch: [...m].filter(([a, b]) => !held(a, b) && doc.atoms.get(Number(a))?.z === 6).length,
       // (of a part left out as a whole nothing is known)
       several: broken.filter(([, b]) => m.has(b.b) || m.has(b.e)).length > 1 && broken.some(([, b]) => carbons(b) && (m.has(b.b) || m.has(b.e)))
         && (made.filter(([, b]) => ends.has(b.b) || ends.has(b.e)).length > 1 || (m.size < A.nodes.size && m.size < B.nodes.size)),
@@ -247,7 +249,7 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
   const doubles = [...A.bonds.keys()].filter((k) => double(A, k));
   const exchanged = (c: ReturnType<typeof changes>) => c.broken.length > 1 && c.made.length > 0 && c.all === c.bonds && c.broken.every((k) => double(A, k)) && c.made.every((k) => double(B, k));
   const metathesis = !isomers && doubles.length > 1 && !exchanged(first) && first.broken.some((k) => carbons(A.bonds.get(k)!)) && first.made.some((k) => carbons(B.bonds.get(k)!));
-  const swapped = !known && first.cc === 0 && first.broken.length > 1 && first.made.length > 1;
+  const swapped = !known && first.cc === 0 && first.broken.length > 0 && first.made.length > 0 && (first.ch > 0 || (first.broken.length > 1 && first.made.length > 1));
   if (!first.several && !rearranged && !metathesis && !swapped) return own;
   const without = (sc: MScene, ...keys: string[]) => {
     const cut = new MScene(sc.style);
@@ -271,8 +273,10 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
     if (left-- <= 0) return;
     const c = changes(chemMap(doc, a, b, hint, forced, held));
     if (swapped && !isomers && c.broken.some((k) => oxoBond(doc, k))) return;
-    // (the two ties: fewer bonds and no C–C bond, the alcohol that opens an epoxide keeps its own O–C bond; or an isomer with as many bonds changed and fewer C–C among them: an acyl group or an epoxide moves to the next oxygen of an unchanged chain)
-    const less = c.all === best.all && ((!known && c.cc === 0 && c.bonds < best.bonds) || (isomers && c.bonds === best.bonds && c.cc < best.cc));
+    // (the ties: fewer bonds and no C–C bond, the alcohol that opens an epoxide keeps its own O–C bond; for an isomer fewer C–C bonds, an
+    // acyl group or an epoxide moves to the next oxygen of an unchanged chain; or each carbon keeps its hydrogens)
+    const less = c.all === best.all && ((!known && c.cc === 0 && c.bonds < best.bonds)
+      || (c.bonds === best.bonds && ((isomers && c.cc < best.cc) || ((isomers || swapped) && c.cc === best.cc && c.ch < best.ch))));
     if (less || (c.all < best.all && c.bonds <= first.bonds && (isomers || (c.bonds + c.cc < first.bonds + first.cc && c.cc <= first.cc)))) best = c;
   };
   if (metathesis) {
