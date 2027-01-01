@@ -924,11 +924,11 @@ export class SiProject {
     await this.folder.writeText(rel, dumpPyJson(data));
     this.known.set(rel, written);
     this.told.delete(rel);
-    // (what was asked for before this is over was asked for without having seen it)
-    if (came) this.cameIn.set(rel, [...(this.cameIn.get(rel) ?? []), { ...came, at: tick() }].slice(-20));
+    // (what is asked for before the page shows it was asked for without having seen it: outsideShown)
+    if (came) { this.cameIn.set(rel, [...(this.cameIn.get(rel) ?? []), { ...came, at: Infinity }].slice(-20)); this.outside = true; }
   }
 
-  /** Watched files → the changes of another program that came in with a save of something else, and when (tick): a save asked for before that would go over one unseen. */
+  /** Watched files → the changes of another program that came in with a save of something else, and when the page showed them (tick; Infinity: not yet): a save asked for before that would go over one unseen. */
   private cameIn = new Map<string, { was: string; now: string; at: number }[]>();
   /** When the save being started was asked for, or what it saves was typed (tick), if that is known. */
   private asked: number | null = null;
@@ -972,6 +972,8 @@ export class SiProject {
   /** Whether something another program changed was put in memory since this was last asked (the page may show it otherwise). */
   private outside = false;
   tookOutside(): boolean { const was = this.outside; this.outside = false; return was; }
+  /** The page is drawn with what is in memory now: what is typed from here on was typed with that program's changes in view. */
+  outsideShown(): void { for (const l of this.cameIn.values()) for (const c of l) if (c.at === Infinity) c.at = tick(); }
 
   /**
    * A file about to be saved that another program changed since it was read here: what only that

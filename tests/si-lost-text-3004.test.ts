@@ -590,22 +590,23 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
     await w.mode.saved(w.p); await settle();
     expect([isInFile(w, 'Theirs'), isInFile(w, TYPED)]).toEqual([true, false]);
   });
-  it('the project’s title typed while another of its settings is saved does not go over another program’s', async () => {
+  it('the project’s title being typed as another program’s comes in with the save of another setting does not go over it', async () => {
     const w = await world(), [, page, type] = box('the project title'), { p } = w;
     await w.go(page(w));
     type(w, 'As first saved');
     await w.mode.saved(p); await settle();
     await w.go({ kind: 'references' }); await w.go(page(w));
     changed(w, 'As first saved');
-    const real = p.folder.writeText.bind(p.folder);
-    let release = (): void => {};
-    vi.spyOn(p.folder, 'writeText').mockImplementationOnce(async (...a) => { await new Promise<void>((r) => { release = r; }); await real(...a); });
+    type(w, TYPED);
     p.settings.paste_dpi = 300;
-    const change = (w.mode as unknown as { change(p: SiProject, l: string, f: () => Promise<void>): Promise<void> }).change(p, 'Edit', () => p.saveSettings());
-    await settle();
-    type(w, TYPED); paused(w); await settle();
-    release(); await change; await w.mode.saved(p); await settle();
-    expect([isInFile(w, 'Theirs'), isInFile(w, TYPED)]).toEqual([true, false]);
+    await (w.mode as unknown as { change(p: SiProject, l: string, f: () => Promise<void>): Promise<void> }).change(p, 'Edit', () => p.saveSettings()); await settle();
+    document.activeElement?.dispatchEvent(new Event('change', { bubbles: true }));
+    await w.mode.saved(p); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, TYPED), flashes.some((m) => m.includes('Another program changed the same thing'))]).toEqual([true, false, true]);
+    // (typed again with theirs on the page, it goes in)
+    type(w, 'Typed again');
+    await w.mode.saved(p); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, 'Typed again')]).toEqual([false, true]);
   });
   it('two saves at once each know when they were asked for', async () => {
     const w = await world(), { p } = w, s = p.section(w.ids.text), guard = refusalsOf(p);

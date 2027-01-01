@@ -5,7 +5,7 @@
 // lists) and the text block (General Information unless its heading is changed). Kept in project.json
 // and front/*.txt as SI Assistant keeps them.
 
-import { markField, type SaveTyped } from './si-typed';
+import { markField, typedAt, type SaveTyped } from './si-typed';
 import { savingField } from '../editor/field-keys';
 import { tick } from '../si/asked';
 import { ChangedOutsideError, putBackKey, type Json, type SiProject } from '../si/project';
@@ -293,7 +293,8 @@ export class SiFrontPage {
     for (const [k, was] of before) follow(k, was);
     if (typed) { q.why.delete(typed.slot); q.typed.set(typed.slot, { ...typed, key: keys[0], was: '', made: typed.value() }); q.failed.delete(typed.slot); }
     q.waiting++;
-    q.asked ??= tick();
+    const at = typed ? typedAt(typed.box) : tick();
+    q.asked = Math.min(q.asked ?? at, at);
     if (!q.pages.includes(this)) q.pages.push(this);
     const clear = (): void => { q.stored.clear(); q.made.clear(); q.typed.clear(); q.rowsWas.clear(); q.pages = q.page ? [q.page] : []; q.redraw = false; };
     const saved = this.track(async () => {

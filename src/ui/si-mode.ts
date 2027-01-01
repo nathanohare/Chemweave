@@ -3745,6 +3745,8 @@ export class SiMode {
     if (key0 !== JSON.stringify(this.pick)) this.liveAsked = false;
     this.liveIdle();
     this.lastPageKind = this.pick.kind;
+    // (after what was being typed is put back in its box: it was typed before)
+    p.outsideShown();
     void this.readLabels();
     // (what could not be saved on the page that was here)
     this.kept(p).typed.look();
