@@ -1,2 +1,3 @@
-Fixed: SI Project: Manuscript Check compares the results of a table whose products stand in a column headed "Compound", "Cmpd" or their number alone, "3".
+Fixed: SI Project: Manuscript Check compares the results of a table whose only column of compounds is headed "Compound" or "Cmpd".
+Fixed: SI Project: Manuscript Check no longer takes a quantum yield in a table for the yield of the product.
 Fixed: SI Project: Manuscript Check reads the ee in a table column headed "Yield (ee) (%)" or "Yield/ee (%)", and in one headed "Enantiomeric excess".

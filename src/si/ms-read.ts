@@ -527,9 +527,9 @@ function majorOf(cell: string): string {
 export function wordTable(rows: string[][]): P.Table | null {
   for (let h = 0; h < Math.min(4, rows.length); h++) {
     const header = spannedTitles(rows[h], rows[h + 1]);
-    const fields = header.map((c) => P.headerField(c));
+    const fields = P.productTitles(header).map((c) => P.headerField(c));
     if (!(fields.some((f) => ['yield', 'yield_nmr', 'ee', 'er', 'dr'].includes(f)) && fields.some((f) => ['product_id', 'entry', 'substrate_id'].includes(f)))) continue;
-    const titles = [...header];
+    let titles = [...header];
     // (columns with one title, told apart by the group over them: "Ligand L1" over Yield and ee, "Ligand L2" over Yield and ee)
     const grouped = new Set<number>();
     const under = groupsUnder(header, rows[h + 1]);
@@ -553,6 +553,7 @@ export function wordTable(rows: string[][]): P.Table | null {
         else if (extra && !titles[k].includes(extra)) titles[k] = titles[k] ? `${titles[k]} ${extra}`.trim() : extra;
       }
     }
+    titles = P.productTitles(titles);
     const outRows: P.TableRow[] = [];
     // (each half of a table set in two halves side by side has rows of its own)
     for (const cols of P.columnBlocks(titles)) for (const row of rows.slice(h + (under ? 2 : 1))) {
