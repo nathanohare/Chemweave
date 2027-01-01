@@ -569,20 +569,21 @@ const joinedPlusses = (doc: Doc, m: Measure, read: SmartRead): number[] => pluss
 /** Give a Smart Scheme's text and arrows a look (restyleSmart). Reagents on one line with a + stay as far apart as they were, and the + takes their look. The + signs, by id. */
 function restyleLined(doc: Doc, m: Measure, frameId: number, read: SmartRead, fmt: SmartFormat | undefined, resultsSize?: number): number[] {
   const lines = plusLines(doc, m, read), plusses = plussesOf(lines), parts = smartParts(read);
+  // (each text's own box: a read one has the room for a box round it)
+  const boxes = (line: readonly Item[]) => line.map((it) => (it.caption === undefined ? it.box : m.captionBox(doc.captions.get(it.caption)!))), before = lines.map(boxes);
   restyleSmart(doc, frameId, fmt, { ...parts, conditions: [...parts.conditions, ...plusses] }, resultsSize);
-  for (const line of lines) {
+  lines.forEach((line, k) => {
     // (a structure on the line stays, and the text goes out from the first one; text alone, from its middle)
-    const now = line.map((it) => (it.caption === undefined ? it.box : m.captionBox(doc.captions.get(it.caption)!)));
-    const at: number[] = [line[0].box.x1];
-    for (let i = 1; i < line.length; i++) at.push(at[i - 1] + now[i - 1].x2 - now[i - 1].x1 + line[i].box.x1 - line[i - 1].box.x2);
+    const was = before[k], now = boxes(line), at: number[] = [was[0].x1];
+    for (let i = 1; i < line.length; i++) at.push(at[i - 1] + now[i - 1].x2 - now[i - 1].x1 + was[i].x1 - was[i - 1].x2);
     const fixed = line.findIndex((it) => it.caption === undefined), last = line.length - 1;
-    const shift = fixed >= 0 ? line[fixed].box.x1 - at[fixed] : (line[0].box.x1 + line[last].box.x2 - at[0] - at[last] - now[last].x2 + now[last].x1) / 2;
+    const shift = fixed >= 0 ? was[fixed].x1 - at[fixed] : (was[0].x1 + was[last].x2 - at[0] - at[last] - now[last].x2 + now[last].x1) / 2;
     line.forEach((it, i) => {
       if (it.caption === undefined) return;
-      const c = doc.captions.get(it.caption)!, d = { x: at[i] + shift - now[i].x1, y: (it.box.y1 + it.box.y2 - now[i].y1 - now[i].y2) / 2 };
+      const c = doc.captions.get(it.caption)!, d = { x: at[i] + shift - now[i].x1, y: (was[i].y1 + was[i].y2 - now[i].y1 - now[i].y2) / 2 };
       if (Math.hypot(d.x, d.y) > 0.01) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
     });
-  }
+  });
   return plusses;
 }
 
