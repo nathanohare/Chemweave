@@ -86,12 +86,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           page="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/release-keys.yml"
-          if ! last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-keys.yml/runs?branch=main&status=completed&per_page=20" --jq '[.workflow_runs[] | select(.event != "pull_request" and (.conclusion == "success" or .conclusion == "failure" or .conclusion == "timed_out"))][0].conclusion // ""' 2> "$RUNNER_TEMP/said"); then
+          if ! last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release-keys.yml/runs?branch=main&per_page=20" --jq '[.workflow_runs[] | select(.event != "pull_request")][0] | if . == null then "" elif .status != "completed" then "running" else .conclusion end' 2> "$RUNNER_TEMP/said"); then
             # GitHub knows a workflow once it is on main: the first release that brings it finds none
             if grep -q "HTTP 404" "$RUNNER_TEMP/said"; then last=""; else cat "$RUNNER_TEMP/said"; echo "::error::GitHub could not be asked about the Release keys workflow. Re-run this job."; exit 1; fi
           fi
           case "$last" in
             success) echo "The release keys passed their last check: $page" ;;
             "") echo "::warning::The Release keys workflow has not run on main yet, so the release's keys are not checked before this merge: $page" ;;
+            running) echo "::error::The Release keys workflow is running on main: $page. Re-run this job when it has finished."; exit 1 ;;
+            cancelled) echo "::error::The newest run of the Release keys workflow on main was cancelled or ran out of time. Run it again on $page, then re-run this job."; exit 1 ;;
             *) echo "::error::The Release keys workflow failed when it last ran on main. Read why on $page and mend it (the keys are under Settings > Environments > release), run that workflow again, then re-run this job. If the workflow itself is broken and this merge mends it, an admin can merge without waiting."; exit 1 ;;
           esac

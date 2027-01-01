@@ -4,6 +4,7 @@
 import { rawBytes } from '../io/raw-bytes';
 import { trimEndChars } from '../text/space-runs';
 import { decodeUnmarked } from '../text/code-page';
+import { said } from '../error-text';
 
 export interface SiFolder {
   /** The folder's own path or name, as shown to the person. */
@@ -206,8 +207,8 @@ export class MemoryFolder implements SiFolder {
   async move(from: string, to: string): Promise<void> {
     const f = norm(from), t = norm(to);
     if (!(unguarded(f) && unguarded(t))) await this.ask(unguarded(f) ? t : f);
-    if (!(await this.exists(f))) throw new Error(`${f} is not there (it may have been moved or deleted).`);
-    if (await this.exists(t)) throw new Error(`${t} is already there.`);
+    if (!(await this.exists(f))) throw said`${f} is not there (it may have been moved or deleted).`;
+    if (await this.exists(t)) throw said`${t} is already there.`;
     for (const k of [...this.files.keys()]) {
       if (k === f || k.startsWith(f + '/')) {
         this.files.set(t + k.slice(f.length), this.files.get(k)!);
@@ -224,7 +225,7 @@ export class MemoryFolder implements SiFolder {
   /** Only the lock is ever deleted, as on disk (anything else goes to the Trash, or is set aside). */
   async remove(rel: string): Promise<void> {
     const r = norm(rel);
-    if (r !== '.lock') throw new Error(`not an SI project's lock: ${rel}`);
+    if (r !== '.lock') throw said`not an SI project's lock: ${rel}`;
     this.files.delete(r);
   }
   async entries(rel: string, opts?: { hidden?: boolean }): Promise<FolderEntry[]> {
@@ -243,7 +244,7 @@ export class MemoryFolder implements SiFolder {
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
   async removeTrash(rel: string): Promise<void> {
-    if (!isTrashPath(rel)) throw new Error(`Only the project's Trash can be emptied this way (not ${rel}).`);
+    if (!isTrashPath(rel)) throw said`Only the project's Trash can be emptied this way (not ${rel}).`;
     const r = norm(rel);
     await this.ask(r);
     for (const k of [...this.files.keys()]) if (k === r || k.startsWith(r + '/')) this.files.delete(k);
@@ -352,7 +353,7 @@ export class DiskFolder implements SiFolder {
     return (opts?.hidden ? got : got.filter((e) => !e.name.startsWith('.'))).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
   async removeTrash(rel: string): Promise<void> {
-    if (!isTrashPath(rel)) throw new Error(`Only the project's Trash can be emptied this way (not ${rel}).`);
+    if (!isTrashPath(rel)) throw said`Only the project's Trash can be emptied this way (not ${rel}).`;
     await this.ask(rel);
     await this.invoke('si_remove_trash', { path: this.abs(rel) });
   }

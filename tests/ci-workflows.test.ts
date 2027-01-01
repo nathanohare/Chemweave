@@ -426,10 +426,12 @@ describe.skipIf(process.platform === 'win32')('the pull request from staging ask
   const src = text('main-from-staging.yml');
   const script = stepScript(src, 'The release keys passed their last check on main');
 
-  /** Runs the step with a stand-in for gh that prints `says`, or fails with `error`. */
-  function ask(says: string, error = '') {
+  /** Runs the step with a stand-in for gh that answers with these runs, newest first, or fails with `error`. */
+  function ask(runs: { status?: string; conclusion: string | null; event?: string }[], error = '') {
     const dir = mkdtempSync(join(tmpdir(), 'release-keys-'));
-    writeFileSync(join(dir, 'gh'), error ? `#!/bin/sh\necho "${error}" >&2\nexit 1\n` : `#!/bin/sh\necho "${says}"\n`, { mode: 0o755 });
+    writeFileSync(join(dir, 'runs.json'), JSON.stringify({ workflow_runs: runs.map((r) => ({ status: 'completed', event: 'schedule', ...r })) }));
+    // (called as: gh api <address> --jq <filter>)
+    writeFileSync(join(dir, 'gh'), error ? `#!/bin/sh\necho "${error}" >&2\nexit 1\n` : `#!/bin/sh\nexec jq -r "$4" "${dir}/runs.json"\n`, { mode: 0o755 });
     const r = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/app', GITHUB_SERVER_URL: 'https://github.com', RUNNER_TEMP: dir } });
     rmSync(dir, { recursive: true, force: true });
     return [r.status, /::(\w+)::/.exec(r.stdout)?.[1] ?? ''];
@@ -442,13 +444,16 @@ describe.skipIf(process.platform === 'win32')('the pull request from staging ask
   });
 
   it('passes after a good run, fails after a bad one, and warns when there was none yet', () => {
-    expect(ask('success')).toEqual([0, '']);
-    expect(ask('failure')).toEqual([1, 'error']);
-    expect(ask('timed_out')).toEqual([1, 'error']);
-    expect(ask('')).toEqual([0, 'warning']);
+    const good = { conclusion: 'success' };
+    expect(ask([good, { conclusion: 'failure' }])).toEqual([0, '']);
+    // an older good run says nothing about a newer one that failed, was stopped or is still going
+    for (const newest of [{ conclusion: 'failure' }, { conclusion: 'cancelled' }, { conclusion: 'startup_failure' }, { status: 'in_progress', conclusion: null }, { status: 'queued', conclusion: null }]) expect(ask([newest, good]), JSON.stringify(newest)).toEqual([1, 'error']);
+    // (a fork's branch named main)
+    expect(ask([{ conclusion: 'success', event: 'pull_request' }, { conclusion: 'failure' }])).toEqual([1, 'error']);
+    expect(ask([])).toEqual([0, 'warning']);
     // (the workflow is not on main yet)
-    expect(ask('', 'gh: Not Found (HTTP 404)')).toEqual([0, 'warning']);
-    expect(ask('', 'gh: Server Error (HTTP 502)')).toEqual([1, 'error']);
+    expect(ask([], 'gh: Not Found (HTTP 404)')).toEqual([0, 'warning']);
+    expect(ask([], 'gh: Server Error (HTTP 502)')).toEqual([1, 'error']);
   });
 });
 
