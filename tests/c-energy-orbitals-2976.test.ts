@@ -7,9 +7,10 @@
 
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { addPi, build, drawnOrder, piParts, shapesOf, sixRing, turn } from './orbital-kit';
+import { addPi, build, drawnOrder, editorOn, pick, piParts, shapesOf, sixRing, turn } from './orbital-kit';
 import { clearCoefs, stackOf } from '../src/chem/pi-orbitals';
 import { inFrontOf } from '../src/chem/lobe-side';
+import { restack } from '../src/editor/stacking';
 import { sheetOutlines } from '../src/chem/pi-labels';
 import { shapeCentre } from '../src/chem/orbitals';
 import { Doc, type Shape } from '../src/model';
@@ -113,5 +114,23 @@ describe('which side of its structure a lobe is on', () => {
     for (const s of shapesOf(doc, ids)) {
       expect(order.indexOf(`s${s.id}`) > structure, `shape ${s.id}`).toBe(inFrontOf(s.stack, top, s.orb));
     }
+  });
+
+  it('keeps the lobes of a re-ordered structure over it when it is bonded to one higher in the stack', () => {
+    const { doc, atoms } = build([{}, {}, {}, {}], [[0, 1, 2], [2, 3, 2]]);
+    turn(doc, [1, 0, 0], 50);
+    addPi(doc, [atoms[0], atoms[1]]);
+    const ed = editorOn(doc);
+    pick(ed, [atoms[2], atoms[3]]);
+    doc.edit('Bring to Front', () => restack(doc, ed.sel, 'front'));
+    /** For each part of an orbital: whether it is toward the reader, and whether it is drawn over the structure. */
+    const sides = () => {
+      const order = drawnOrder(doc), structure = order.indexOf('structure');
+      return piParts(doc).map((s) => `${s.orb!.front ? 'F' : 'B'}${order.indexOf(`s${s.id}`) > structure ? '+' : '-'}`);
+    };
+    expect(sides()).toEqual(['B-', 'B-', 'F+', 'F+']);
+    doc.edit('Bond', () => { doc.addBond(atoms[1], atoms[2], 1); });
+    // (the two structures keep the places they were given, and every lobe toward the reader is still drawn over them)
+    expect(sides().filter((s) => s.startsWith('F'))).not.toContain('F-');
   });
 });
