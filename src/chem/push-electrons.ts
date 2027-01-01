@@ -29,6 +29,7 @@ import { isHidden } from '../live/visible';
 import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
 import { aromaticBondInRing } from './aromatic';
+import { formulaCounts } from './analysis';
 import { atomLabelGraph, labelGraph, labelOverValent } from './labels';
 import { oneBondSmiles } from './expand';
 import { labelElectrons } from './resonance';
@@ -133,8 +134,22 @@ function typedIon(doc: Doc, id: number): { typed: number; bare: string; own: boo
   // (where the charge is on the atom the label starts with: NMe3+, CN−, or on both ends of an ion of one element, S2−−; one kept
   // on the atom too is counted once)
   const own = !(POLYHALIDE.test(bare) && /\d|[A-Z].*[A-Z]/.test(bare)) && ((Math.abs(typed) === 2 && /^(?:O2|C2|Hg2|Se?\d)$/.test(bare)) || labelHydrogens(bare, a.z) !== null
-    || Math.sign(labelGraph(spaced ? `${bare}${typed > 0 ? '+' : '-'}` : t, Math.round(doc.valenceSum(id)))?.atoms[0]?.charge ?? 0) === Math.sign(typed));
+    // (one on its own, RO−, is read as it is once bonded too: the group comes first otherwise)
+    || [Math.round(doc.valenceSum(id)), 1].some((n) => Math.sign(labelGraph(spaced ? `${bare}${typed > 0 ? '+' : '-'}` : t, n)?.atoms[0]?.charge ?? 0) === Math.sign(typed)));
   return { typed, bare, own, spaced: !!spaced };
+}
+
+/**
+ * The label of a radical on its own whose dot is not the atom's, without the dot typed in it: Br• and R•, and Br, HO and CF3, formulas
+ * with an odd number of electrons. Null for any other, as H2O, Cl2 and CO.
+ */
+function typedRadical(doc: Doc, a: Atom): string | null {
+  if (!a.label || a.charge || a.radical || doc.degree(a.id)) return null;
+  const t = a.label.trim(), bare = t.replace(/^[•·∙]|[•·∙]$/, '').trim();
+  if (!bare || /[•·∙]/.test(bare) || labelCharge(bare)) return null;
+  if (bare !== t) return bare;
+  const counts = isMetal(a.z) ? null : formulaCounts(t), zs = [...(counts ?? [])].map(([symbol, n]) => [SYMBOLS.indexOf(symbol), n]);
+  return zs.every(([z]) => z > 0) && zs.reduce((sum, [z, n]) => sum + z * n, 0) % 2 ? t : null;
 }
 
 /** Whether Expand Label can draw an atom's label out. */
@@ -458,7 +473,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     // an odd change makes or pairs an unpaired electron; a carbene (singlet or triplet) that gains
     // or loses a bond or a pair is no longer one (:CCl2 + Cl⁻ gives the carbanion CCl3⁻)
     const carbene = a.radical === 'singlet' || a.radical === 'triplet';
-    const radical: Atom['radical'] = dnA % 2 !== 0 ? (a.radical === 'doublet' ? undefined : 'doublet') : carbene && (dnA || share) ? undefined : a.radical;
+    const radical: Atom['radical'] = dnA % 2 !== 0 ? (a.radical === 'doublet' || typedRadical(doc, a) !== null ? undefined : 'doublet') : carbene && (dnA || share) ? undefined : a.radical;
     const e = electronsOf(doc, id, true);
     after.set(id, { charge: Number.isInteger(charge) ? charge : a.charge, radical, h: e ? e.h : null });
     const about = { arrows: arrowsAt([id]), atoms: [id] };
@@ -778,6 +793,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     for (const [id, x] of reading.after) {
       const a = out.atoms.get(id)!;
       const patch: Partial<Atom> = { charge: x.charge, radical: x.radical };
+      // (the dot typed in a radical's label goes with its electron)
+      const was = (reading.dn.get(id) ?? 0) % 2 ? typedRadical(doc, doc.atoms.get(id)!) : null;
+      if (was !== null && was !== a.label!.trim()) { patch.label = was; patch.fileLabel = false; }
       // a circled charge stays circled only while there is still a charge of one to circle; one shown by
       // a plain sign or a radical ion's goes back into the label
       if (a.hideCharge && (Math.abs(x.charge) !== 1 || !symbols.get(id)?.some((s) => CIRCLED.has(s.symbol ?? '')))) patch.hideCharge = undefined;
@@ -788,6 +806,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       // (acetylide keeps its triple bond and the minus of its other carbon)
       if (ion?.bare === 'C2' && ion.typed === -2) { patch.label = 'C≡C−'; patch.charge = x.charge + (a.charge ? 1 : ion.typed + 1); patch.fileLabel = false; }
       else if (ion?.own && ion.bare !== a.label!.trim()) { patch.label = ion.bare; patch.charge = x.charge + (a.charge ? 0 : ion.typed); patch.fileLabel = false; }
+      // (the other charge within the label, the + on phosphorus as OPPh3+ leaves with a pair, or the − of CO2− as it gives its bond's pair: none is left)
+      else if (ion && !a.charge && ion.typed + x.charge === 0) { patch.label = ion.bare; patch.charge = 0; patch.fileLabel = false; }
       out.updateAtom(id, patch);
     }
     for (const [kk, d] of reading.de) {
