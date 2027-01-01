@@ -4,7 +4,7 @@
 // transition state, the bonds being made or broken (longer than a bond, shorter than a contact)
 // with their lengths in Å.
 
-import { COVALENT } from './crystal';
+import { covalent } from './crystal';
 import { elementNumber, isMetal } from './elements';
 import { fitsV2000, molCoord, molProgramLine } from './molfile-header';
 import type { QmAtom } from './qm-output';
@@ -20,7 +20,7 @@ export interface QmBond {
   d: number;
 }
 
-const rad = (el: string) => COVALENT[el] ?? 1.5;
+const rad = covalent;
 const dist = (a: QmAtom, b: QmAtom) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 /**
