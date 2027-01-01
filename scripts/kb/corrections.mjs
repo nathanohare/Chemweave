@@ -130,7 +130,7 @@ export const CORRECTIONS = {
   8016: { bp: { text: '316 °F at 760 mmHg (NTP, 1992)', source: 'CAMEO' } }, // 2-(Methylamino)ethanol: "1559.24 °C"
   3893: { bp: { text: '437 °F at 100 mmHg (NTP, 1992)', source: 'CAMEO' } }, // Lauric acid: "91.4 °C"
   5371562: { bp: { text: '257 °F at 0.0005 mmHg (EPA, 1998)', source: 'CAMEO' } }, // Monocrotophos: "125 °C @ 760 MM HG", the same temperature
-  3672772: { vp: null, bp: { text: '244 °F (Decomposes)', source: 'NIOSH' } }, // Methyl ethyl ketone peroxide: "19 °C"; the vapor pressure was of its mixture with lactose
+  3672772: { vp: null, bp: { text: 'Decomposes', source: 'NIOSH' } }, // Methyl ethyl ketone peroxide: "19 °C"; the vapor pressure was of its mixture with lactose; 118 °C is where NIOSH says it decomposes, not where it boils
   12695: { vp: { text: '5.8 atm', source: 'NIOSH' } }, // Hexafluoroacetone, a gas: "5.0 mm Hg"
   6028: { bp: { text: '164 °C (3.0 kPa)', source: 'HSDB' } }, // 2,3,4,6-Tetrachlorophenol: "64 °C", below its melting point; NTP Chemical Repository: 164 °C at 23 mmHg
   643820: { density: { text: '0.8756 g/cu cm at 20 °C', source: 'HSDB' }, vp: { text: '3.0X10-2 mm Hg at 25 °C (extrapolated)', source: 'HSDB' } }, // Nerol: "3.0X01-2 mm Hg" and "9.8756"; Sigma-Aldrich W277002: 0.876 g/mL at 25 °C
