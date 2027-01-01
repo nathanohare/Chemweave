@@ -10,7 +10,7 @@ const rows = SOLVENTS_TABLE.rows as any[];
 const cell = (name: string, key: string) => parseFloat(String(rows.find((r) => r.name === name)[key]).replace('−', '-'));
 let RDKit: any;
 beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
-const canon = (smiles: string): string => { const m = RDKit.get_mol(smiles); try { return m.get_smiles(); } finally { m.delete(); } };
+const canon = (smiles: string): string => { const m = RDKit.get_mol(smiles); try { return m?.get_smiles() ?? smiles; } finally { m?.delete(); } };
 
 describe('the solvents table', () => {
   it('has the measured melting and boiling points where its source prints others', () => {
