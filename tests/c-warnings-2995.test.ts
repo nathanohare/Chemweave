@@ -191,6 +191,7 @@ describe('Electron Count', () => {
       expect(iron({ z: 6, end: 'R' }, reopen), `R ${reopen}`).toEqual([1, 0]);
       expect(iron({ z: 6, end: 'tBu' }, reopen), `tBu ${reopen}`).toEqual([1, 0]);
       expect(iron({ z: 29, end: 'CuCl' }, reopen), `CuCl ${reopen}`).toEqual([0, 1]);
+      for (const end of ['[Cu]', 'M', 'MLn']) expect(iron({ z: 6, end }, reopen), `${end} ${reopen}`).toEqual([0, 1]);
       expect(iron({ z: 5, end: 'BPh3' }, reopen), `BPh3 ${reopen}`).toEqual([0, 1]);
     }
   });

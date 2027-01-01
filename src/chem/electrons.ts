@@ -1542,10 +1542,10 @@ function ringAnion(g: MiniGraph): boolean {
 
 /** Whether the N of M–C≡N has a group of its own, drawn or in its label (NMe): an isocyanide, not a cyanide, also one that bridges to another metal or a borane or takes a hydrogen bond. */
 function holdsGroup(doc: Doc, n: Atom): boolean {
-  // (or an R, which has no element)
+  // (or an R, which has no element, as a metal's label [Cu] or MLn can have none)
   const group = (z: number | undefined) => !z || z === 1 || z === 6 || z === 14;
   if (n.label) { const g = atomLabelGraph(n, 3); return !!g && g.atoms[0].z === 7 && g.bonds.some((b) => (b.a === 0 && group(g.atoms[b.b].z)) || (b.b === 0 && group(g.atoms[b.a].z))); }
-  return (doc.adj.get(n.id) ?? []).some((id) => { const b = doc.bonds.get(id)!; return b.order === 1 && !outsideValence(b) && group(firstElement(doc.atoms.get(b.a1 === n.id ? b.a2 : b.a1)!, 1)); });
+  return (doc.adj.get(n.id) ?? []).some((id) => { const b = doc.bonds.get(id)!; const o = doc.atoms.get(b.a1 === n.id ? b.a2 : b.a1)!; return b.order === 1 && !outsideValence(b) && !(o.label && isMetalLabel(o.label)) && group(firstElement(o, 1)); });
 }
 
 /** The class a ligand's label stands for (acac LX), when its name is that ligand's: undefined for a name over some other group (countElectrons). */
