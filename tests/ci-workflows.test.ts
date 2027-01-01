@@ -387,20 +387,26 @@ function stepScript(src: string, name: string): string {
   return body.join('\n');
 }
 
+it('the speed comparison, which builds any version asked for, does not run on main, whose caches releases use', () => {
+  expect(jobOf(text('speed.yml'), 'windows')).toContain("    if: github.ref != 'refs/heads/main'\n");
+});
+
 describe.skipIf(process.platform === 'win32')('the release keys are for main only (release-keys.yml)', () => {
   it('fails unless the environment has one rule, the branch main', () => {
     const script = stepScript(text('release-keys.yml'), 'The environment is for main only').replaceAll('node scripts/retry.mjs -- ', '');
-    const look = (custom: string, rules = '') => {
+    const look = (policy: { protected_branches: boolean; custom_branch_policies: boolean } | null, rules: { name: string; type?: string }[] = []) => {
       const dir = mkdtempSync(join(tmpdir(), 'environment-'));
-      writeFileSync(join(dir, 'gh'), `#!/bin/sh\ncase "$2" in *deployment-branch-policies*) echo "${rules}";; *) echo "${custom}";; esac\n`, { mode: 0o755 });
-      const r = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/app' } });
+      writeFileSync(join(dir, 'gh'), `#!/bin/sh\ncase "$2" in *deployment-branch-policies*) echo '${JSON.stringify({ branch_policies: rules })}';; *) echo '${JSON.stringify({ deployment_branch_policy: policy })}';; esac\n`, { mode: 0o755 });
+      const r = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/app', RUNNER_TEMP: dir } });
       rmSync(dir, { recursive: true, force: true });
       return r.status;
     };
-    expect(look('true', 'branch main')).toBe(0);
-    for (const rules of ['', 'branch main, branch staging', 'branch *', 'tag main']) expect(look('true', rules), rules).toBe(1);
-    // (no limit, or "Protected branches only")
-    expect(look('false')).toBe(1);
+    // the shapes of GitHub's REST API, "Get an environment" and "List deployment branch policies"
+    const chosen = { protected_branches: false, custom_branch_policies: true }, main = { name: 'main', type: 'branch' };
+    expect(look(chosen, [main])).toBe(0);
+    for (const rules of [[], [main, { name: 'staging', type: 'branch' }], [{ name: '*', type: 'branch' }], [{ name: 'main', type: 'tag' }]]) expect(look(chosen, rules), JSON.stringify(rules)).toBe(1);
+    expect(look({ protected_branches: true, custom_branch_policies: false })).toBe(1);
+    expect(look(null)).toBe(1);
   });
 
   it('fails while a key is a secret of the whole repository, and names it', () => {

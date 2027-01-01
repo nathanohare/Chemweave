@@ -66,9 +66,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          allowed=$(node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/environments/release" --jq '.deployment_branch_policy.custom_branch_policies // false')
+          # (each try into a file of its own: what GitHub says to a failed one must not stay in the answer)
+          ask() { node scripts/retry.mjs -- bash -c 'gh api "$0" > "$1"' "repos/$GITHUB_REPOSITORY/environments/release$1" "$RUNNER_TEMP/said.json"; }
+          ask ""
+          allowed=$(jq -r '.deployment_branch_policy.custom_branch_policies // false' "$RUNNER_TEMP/said.json")
           if [ "$allowed" = "true" ]; then
-            allowed=$(node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/environments/release/deployment-branch-policies?per_page=100" --jq '[.branch_policies[] | "\(.type // "branch") \(.name)"] | join(", ")')
+            ask "/deployment-branch-policies?per_page=100"
+            allowed=$(jq -r '[.branch_policies[] | "\(.type // "branch") \(.name)"] | join(", ")' "$RUNNER_TEMP/said.json")
           fi
           if [ "$allowed" != "branch main" ]; then
             echo "::error::The release environment is not for main only (found: $allowed). Under Settings > Environments > release > Deployment branches and tags, choose Selected branches and tags and keep one rule, the branch main. Then run this workflow again."
@@ -93,7 +97,7 @@ jobs:
     name: changelog key
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     environment: release
     # no checkout: the key is all this job needs
     steps:
@@ -116,7 +120,7 @@ jobs:
             exit 1
           fi
           echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=20 -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes"
           url="git@github.com:${GITHUB_REPOSITORY}.git"
           git init -q "$RUNNER_TEMP/probe"
           cd "$RUNNER_TEMP/probe"
