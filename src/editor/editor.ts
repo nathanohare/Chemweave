@@ -31,7 +31,6 @@ import { angleOfDir, labelGap, lobeLine, openDirection, orbitalParts, orbitalSha
 import { bondsBrought, OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut, templateOrders } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { alignLabels, type LabelAlign } from '../chem/label-align';
-import { readAsTyped } from '../chem/label-ends';
 import { bondHapto, haptoEnd, joinHapto, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
 import { drawOut, drawsOut } from '../chem/draw-out';
 import { styleFromFace, plainText } from '../richtext';
@@ -190,7 +189,7 @@ import { flatten, flattenSafely, prepareTurn, stillMeans, structuresOf, type Per
 import { anglesTurn, dragTurn, DEG_PER_PX, IDENT as IDENT_TURN, type M3 } from '../chem/perspective';
 import type { TextEditing } from '../text/editing';
 import { WHY, LOCKED_WHY } from './can-run';
-import { typedAsShown } from '../io/label-turn';
+import { typedAsShown, typeOverShown } from '../io/label-turn';
 import { minOf, maxOf } from '../io/min-max';
 import { nudgeOver, spaceOf } from '../chem/atom-place';
 
@@ -10924,7 +10923,7 @@ export class Editor {
       const kept = marks.slice(lead, lead + text.trim().length);
       if (ok && doc.atoms.has(id) && (text !== was || marks !== wasMarks)) {
         // tBu, iPr… in the alkyl look chosen in Settings ▸ Preferences (t-Bu, an italic t)
-        doc.edit('Label', () => { this.applyTypedLabel(id, text.trim(), kept); if (shown && doc.atoms.get(id)!.label === a.label) readAsTyped(doc, id); });
+        doc.edit('Label', () => typeOverShown(doc, id, shown, text.trim(), kept, () => this.applyTypedLabel(id, text.trim(), kept)));
         // remembered for Repeat Label on the right-click menu (clearing a label is not a label)
         // (as typed, with the marks typed: Repeat Label styles it again, as the label box did)
         if (text.trim()) this.lastLabel = { text: text.trim(), ...(anyMarks(kept) ? { marks: kept } : {}) };

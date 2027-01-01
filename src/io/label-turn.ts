@@ -3,9 +3,10 @@
 
 import type { Atom, Bond, Doc } from '../model';
 import { labelBridge, leftOnPage, shownTurned } from '../chem/diatomic-bridge';
-import { sayOtherEnds } from '../chem/label-ends';
+import { endOfBond, readAsTyped } from '../chem/label-ends';
 import { arrowStart } from '../chem/label-sides';
 import { labelIsotopeAtom } from '../chem/label-own-marks';
+import { anyMarks } from '../chem/label-marks';
 import { atomLabelGraph, labelBonds, labelSpec, layoutLabel, type LabelBond } from '../chem/labels';
 
 /** A label with its marks (Atom.labelMarks), one for each character. */
@@ -42,6 +43,25 @@ export function typedAsShown(doc: Doc, a: Atom): MarkedLabel | null {
   if (!a.label || a.stacked || leftOnPage(doc, a) === undefined || !shownTurned(doc, a)) return null;
   const shown = drawnLeft(a.z, { text: a.label, ...(a.labelMarks ? { marks: a.labelMarks } : {}) }, labelBonds(doc, a));
   return shown && shown.text !== a.label && leftOnPage(doc, { ...a, just: 'auto', label: shown.text }) !== undefined ? shown : null;
+}
+
+/**
+ * Put what was typed in the label box, or in the Style panel, on a label shown turned round (`shown`, typedAsShown). Its text as it was, made bold or italic
+ * say, it is the same label, which keeps its ends. Any other text is a new label (`type`), read as it was typed.
+ */
+export function typeOverShown(doc: Doc, id: number, shown: MarkedLabel | null, text: string, marks: string | undefined, type: () => void): void {
+  const a = doc.atoms.get(id)!;
+  if (!shown || text !== shown.text) {
+    type();
+    if (shown && doc.atoms.get(id)!.label === a.label) readAsTyped(doc, id);
+  } else if (marks !== undefined) {
+    // (each mark to its character as typed)
+    const runs = layoutLabel({ ...labelSpec(a.z, a.label, 0, 0, 1, 1, false, false)!, marks: a.labelMarks ?? '.'.repeat(a.label!.length) }, labelBonds(doc, a), 10, (t, size) => t.length * size, 'left').runs;
+    const own = [...(a.labelMarks ?? '.'.repeat(a.label!.length))], from = runs.flatMap((r) => [...r.text].map((_, k) => r.at! + k));
+    from.forEach((k, at) => { own[k] = marks[at] ?? '.'; });
+    const now = own.join('');
+    doc.updateAtom(id, { labelMarks: anyMarks(now) ? now : undefined });
+  }
 }
 
 /** A label's atoms as read from one end of it, as text: each with its mass number, by how far along it is, and the orders of the bonds to it. `gives`: those a dative bond starts from. */
@@ -105,6 +125,16 @@ function pointsOf(inner: Element, given: readonly boolean[]): { point: Element; 
 }
 
 /**
+ * What each of a label's bonds meets of the atoms inside it in a file (pointsOf). `order`: its bonds in the order of the connection points. An earlier version
+ * left out the point of a dative bond drawn to a label it had opened: the others are matched without it.
+ */
+function pointsFor(doc: Doc, a: Atom, inner: Element, order: readonly number[]): Map<number, string> | null {
+  const given = new Set(givenOf(doc, a).map((b) => b.id)), n = pointNodes(inner).length, own = n === order.length ? order : order.filter((bid) => doc.bonds.get(bid)!.display !== 'dative');
+  const points = n === own.length ? pointsOf(inner, own.map((bid) => given.has(bid))) : null;
+  return points && new Map(own.map((bid, k) => [bid, points[k].meets]));
+}
+
+/**
  * Join the atoms a file has inside a label (`inner`) to the label's two bonds as the label is read, where they are the other way round: the label was turned
  * round by Label Alignment, or its bonds were moved, since they were written. `bonds`: the label's bonds in the order of the connection points.
  */
@@ -128,11 +158,13 @@ export interface Inside { way?: 'written' | 'turned'; /** The two readings are o
  * in the order of the connection points. Where its neighbors are on the page is no matter: they may have been moved since the atoms inside were written.
  */
 export function insideSays(doc: Doc, a: Atom, inner: Element, turned: MarkedLabel, order: readonly number[]): Inside {
-  const given = new Set(givenOf(doc, a).map((b) => b.id)), points = pointsOf(inner, order.map((bid) => given.has(bid)));
+  const points = pointsFor(doc, a, inner, order);
   const read = (label: string) => { const x = { ...a, label }; return endsRead(doc, x) ?? endRead(doc, x); }, written = read(a.label!), other = read(turned.text);
-  if ((!written && !other) || points?.length !== order.length) return { differ: false, neither: false };
+  if (!written && !other) return { differ: false, neither: false };
   // (a text that is no group, HN(O)C, fits nothing)
-  const fits = (ends: Map<number, string> | null) => !!ends && order.every((bid, k) => !ends.has(bid) || ends.get(bid) === points[k].meets);
+  // (nor does any where a point is missing for a metal, whose mark the other atoms are then without)
+  const plain = (x?: string) => (points && points.size < order.length ? x?.replaceAll('>', '') : x);
+  const fits = (ends: Map<number, string> | null) => !!ends && !!points && [...ends].every(([bid, meets]) => points.get(bid) === plain(meets));
   const differ = !written || !other || [...written].some(([bid, meets]) => other.get(bid) !== meets), [p, q] = [fits(written), fits(other)];
   return { differ, neither: !p && !q, ...(p !== q ? { way: p ? 'written' as const : 'turned' as const } : {}) };
 }
@@ -145,21 +177,39 @@ function upright(doc: Doc, a: Atom): boolean {
   return Math.abs(p.x - q.x) < 0.05 + 1e-3 * Math.hypot(p.x - q.x, p.y - q.y);
 }
 
-/** Whether a file is to say that a label's ends are told by the atoms inside it (TURNED_TAG), which older files, whose atoms inside may be out of date, don't. */
-export const endsInside = (doc: Doc, a: Atom): boolean => !!a.label && upright(doc, a) && !!endsRead(doc, a);
-
 /**
- * Whether the atoms a file has inside a label are joined to its two bonds the other way round from how it is read. `tagged`: the file says that they tell which
- * ends its bonds are at (endsInside): then the bonds say so (Bond.beginEnd), and the two agree.
+ * Whether a file is to say which end of a label each of its bonds is at (ENDS_TAG), as the page doesn't for sure: its neighbors are one above the other, or a
+ * charge or a radical keeps it from being read by its ends for now.
  */
-export function insideOther(doc: Doc, a: Atom, inner: Element, order: readonly number[], tagged: boolean): boolean {
-  const ends = endsRead(doc, a), given = new Set(givenOf(doc, a).map((b) => b.id)), points = ends && pointsOf(inner, order.map((bid) => given.has(bid)));
-  if (!ends || points?.length !== order.length) return false;
-  const [[first, u], [later, v]] = [...ends], at = (bid: number) => points[order.indexOf(bid)]?.meets;
+const pageUnsure = (doc: Doc, a: Atom): boolean => !!a.label && (upright(doc, a) || !labelBridge(doc, a));
+
+/** Which end of a label a bond is at, as Bond.beginEnd has it, for a file to say: undefined where the page does. */
+export function endForFile(doc: Doc, id: number, bid: number): string | undefined {
+  const a = doc.atoms.get(id);
+  return a && (doc.adj.get(id) ?? []).length > 1 && pageUnsure(doc, a) ? endOfBond(doc, a, bid) : undefined;
+}
+
+/** Say on its bonds the ends a file gives for a label's (`ends`, by the bond), where the page doesn't tell them and they are of the label as it is. */
+export function sayFileEnds(doc: Doc, id: number, ends: readonly (readonly [bid: number, end: string])[]): void {
+  const a = doc.atoms.get(id);
+  if (!a || ends.length !== 2 || ends[0][1][0] === ends[1][1][0] || ends.some(([, end]) => end.slice(2) !== a.label) || !pageUnsure(doc, a)) return;
+  for (const [bid, end] of ends) doc.updateBond(bid, doc.bonds.get(bid)!.a1 === id ? { beginEnd: end } : { endEnd: end });
+}
+
+/** Whether the atoms a file has inside a label are joined to its two bonds the other way round from how it is read. */
+export function insideOther(doc: Doc, a: Atom, inner: Element, order: readonly number[]): boolean {
+  const ends = endsRead(doc, a), points = ends && pointsFor(doc, a, inner, order);
+  if (!ends || !points) return false;
+  const [[first, u], [later, v]] = [...ends];
   // (one that reads the same both ways but for a metal on it, NHNH, is the same label either way)
   const plain = (x: string) => x.replaceAll('>', '');
-  if (plain(u) === plain(v) || at(first) !== v || at(later) !== u) return false;
-  if (!tagged || !upright(doc, a)) return true;
-  sayOtherEnds(doc, a.id);
-  return false;
+  return plain(u) !== plain(v) && points.get(first) === v && points.get(later) === u;
+}
+
+/** Whether the atoms a file has inside a label between two bonds are joined to its bonds, a metal's too, as the label is read now. */
+export function insideFits(doc: Doc, a: Atom, inner: Element, order: readonly number[]): boolean {
+  const ends = endsRead(doc, a);
+  if (!ends) return true;
+  const points = pointNodes(inner).length === order.length ? pointsFor(doc, a, inner, order) : null;
+  return !!points && [...ends].every(([bid, meets]) => points.get(bid) === meets);
 }

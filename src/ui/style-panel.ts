@@ -3,7 +3,7 @@
 // bond (label, charge, atom number; order and style).
 // Anything the drawing tools set automatically can be changed here by hand.
 
-import { typedAsShown } from '../io/label-turn';
+import { typedAsShown, typeOverShown } from '../io/label-turn';
 import { radioGroup } from './radio-keys';
 import { addInfo, infoIcon, setInfo } from './info-tip';
 import { Doc, Arrow, Shape, Caption, Atom, Bond, PICTURE_STYLES, turnsFreely, isDataFrame, applyBase, stripBase, type TextRun, type PictureLook, type StepRoles, type ArrowTextSide, type ArrowKind, type Pattern, type AttachSide, type Attachment, type DescriptorKey, type HighlightEnds, type HighlightFill, type HighlightLine, type HighlightShape, type HighlightSoftSide, type HighlightStyle, fileOrderShown } from '../model';
@@ -50,7 +50,6 @@ import { RIBBON_ICONS } from './ribbon-icons';
 import { attachedAtoms } from '../editor/attached';
 import { lookPatch } from '../editor/tied-look';
 import { alignLabels, labelAlignment, type LabelAlign } from '../chem/label-align';
-import { readAsTyped } from '../chem/label-ends';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize } from '../editor/label-font';
 import { BOND_STYLES, bondStylesFor, displayForOrder, dropSecondLine } from '../editor/bond-styles';
 import { clearFocal, focalKind } from '../chem/focal';
@@ -1847,7 +1846,7 @@ export class StylePanel {
       return;
     }
     this.heading('Atom');
-    this.text('Label', typedAsShown(this.doc, a)?.text ?? a.label ?? '', a.z === 6 ? 'carbon (no label)' : 'automatic', (v) => this.edit('Label', () => { const shown = typedAsShown(this.doc, a); this.applyLabel(a.id, v); if (shown && v !== shown.text && this.doc.atoms.get(a.id)!.label === a.label) readAsTyped(this.doc, a.id); }),
+    this.text('Label', typedAsShown(this.doc, a)?.text ?? a.label ?? '', a.z === 6 ? 'carbon (no label)' : 'automatic', (v) => this.edit('Label', () => typeOverShown(this.doc, a.id, typedAsShown(this.doc, a), v, undefined, () => this.applyLabel(a.id, v))),
       'Type a label (O, NH₂, OTBS, CO₂Et…); leave empty for a plain carbon.');
     this.whole('Charge', a.charge, -8, 8, (v) => this.edit('Charge', () => this.setCharge(a.id, v)));
     this.color('Color', a.color, (v) => set('Atom Color', { color: v }));

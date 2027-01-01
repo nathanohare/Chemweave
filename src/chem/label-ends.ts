@@ -49,10 +49,12 @@ function alike(doc: Doc, a: Atom, e: { left: number; right: number; link: LabelB
   return !onFirst(a) && doc.degree(a.id) === 2 && groupText(e.link.graph, -1, 0, 0) === groupText(e.link.graph, -1, e.link.at, 0);
 }
 
-/** Say that a label's two bonds are at each other's ends from how it is read now. */
-export function sayOtherEnds(doc: Doc, id: number): void {
-  const e = endsOf(doc, id);
-  if (e) say(doc, doc.atoms.get(id)!, e.right, e.left);
+/** Which end of a label a bond is at, as Bond.beginEnd says it: as it is read, or as it was said for one that isn't read by its ends for now. */
+export function endOfBond(doc: Doc, a: Atom, bid: number): string | undefined {
+  const e = endsOf(doc, a.id), b = doc.bonds.get(bid)!;
+  if (e) return bid === e.left ? `L:${a.label}` : bid === e.right ? `R:${a.label}` : undefined;
+  const said = saidAndShown(doc, a) && (b.a1 === a.id ? b.beginEnd : b.endEnd);
+  return said || undefined;
 }
 
 /** Say on a label's two bonds which end each is at (Bond.beginEnd). */

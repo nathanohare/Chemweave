@@ -35,7 +35,7 @@ import { readPageTag } from '../page-grid';
 import { cleanIgnoredText, cleanTypesOff, readIgnored } from '../warnings/control';
 import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetalLabel, SYMBOLS } from '../chem/elements';
-import { insideOther, insideSays, pointNodes, turnedLate, turnedRound } from './label-turn';
+import { insideOther, insideSays, sayFileEnds, pointNodes, turnedLate, turnedRound } from './label-turn';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
 import { signedTextValences } from '../chem/given-pairs';
@@ -544,7 +544,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
   return all.filter((k) => k.nodeName === 'n').map((k) => [num(k, 'Element', 6), num(k, 'Charge', 0), joins.has(k.getAttribute('id'))]);
 }
 
-  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; inner?: { el: Element; own: boolean; tagged: boolean; ends: boolean; order: string[] }; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number, boolean][] } }
+  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; inner?: { el: Element; own: boolean; tagged: boolean; order: string[] }; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number, boolean][] } }
   const pendingLabels: PendingLabel[] = [];
   // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
   const pendingStatedH: { atom: Atom; nh: number }[] = [];
@@ -552,6 +552,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
   // fragment, page or document: shown by their bonds once all are read (terminal: one bond; non-terminal: two or more)
   const pendingCarbonShow: { atom: Atom; terminal: boolean; nonTerminal: boolean }[] = [];
   const ownFile = isOwnFile(root);
+  /** Which end of its label each bond is at, as the file says (ENDS_TAG), by the label's atom. */
+  const fileEnds = new Map<number, [bid: number, end: string][]>();
   /** Is this dashed line drawn with this program's own dashes: in its own file, or marked so (DASH_TAG) in another program's, and given no HashSpacing? */
   const ownDashes = (el: Element): boolean => el.getAttribute('HashSpacing') === null
     && (ownFile || kids(el).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === DASH_TAG));
@@ -862,14 +864,14 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         else if (lj === 'Right' || lj === 'Left') atom.just = lj === 'Right' ? 'left' : 'right';
         else if (la === 'Right') atom.just = 'left';
         else if (la === 'Left') atom.just = 'right';
-        const tagged = /^(left|right|auto)( ends)? ([\s\S]*)$/.exec(ownTagOf(n, TURNED_TAG)?.getAttribute('Value') ?? ''), sure = tagged?.[3] === t.textContent;
-        const way = sure && tagged![1] !== 'auto' ? tagged![1] as 'left' | 'right' : undefined;
+        const tagged = /^(left|right) ([\s\S]*)$/.exec(ownTagOf(n, TURNED_TAG)?.getAttribute('Value') ?? '');
+        const way = tagged && tagged[2] === t.textContent ? tagged[1] as 'left' | 'right' : undefined;
         if (way && atom.centred) { atom.just = way; atom.fixedDir = true; }
         const nh = n.getAttribute('NumHydrogens');
         const isPlain = !type || type === 'Element';
         const signed = innerEl && !lead && txt !== shown && !atom.group && !n.hasAttribute('Charge')
           ? { text: shown, look: labelLookOf(runs, shown), inner: innerCharges(innerEl) } : undefined;
-        pendingLabels.push({ atom, text: txt, ...(signed ? { signed } : {}), hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl ? { inner: { el: innerEl, own: ownFile, tagged: !!way, ends: sure && !!tagged![2], order: (n.getAttribute('BondOrdering') ?? '').split(/\s+/) } } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
+        pendingLabels.push({ atom, text: txt, ...(signed ? { signed } : {}), hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl ? { inner: { el: innerEl, own: ownFile, tagged: !!way, order: (n.getAttribute('BondOrdering') ?? '').split(/\s+/) } } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
       } else if ((!type || type === 'Element') && n.hasAttribute('NumHydrogens')) {
         // CDX SDK, Atom_NumHydrogens: the number of implicit hydrogens on the atom; it is read on
         // every node, with or without a text (a carbene carbon is a bare node with NumHydrogens="2")
@@ -1000,6 +1002,10 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       if (hybrid) { order = hybrid.order; extra.hybrid = hybrid.hybrid; delete extra.line2; delete extra.plain; }
       const bond = doc.addBond(a1, a2, order, hybrid && hybrid.either ? 'wavy' : display, extra);
       if (chairWedge) chairWedges.set(bond.id, chairWedge);
+      for (const line of (kids(b).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ENDS_TAG)?.getAttribute('Value') ?? '').split('\n')) {
+        const said = /^([BE]) ([LR]:.+)$/.exec(line), id = said && nodeIds.get(b.getAttribute(said[1]) ?? '');
+        if (said && typeof id === 'number') fileEnds.set(id, [...(fileEnds.get(id) ?? []), [bond.id, said[2]]]);
+      }
       from('b', bond.id, b);
       bondIds.set(b.getAttribute('id') ?? '', bond.id);
       allBondIds.set(b.getAttribute('id') ?? '', bond.id);
@@ -2208,9 +2214,9 @@ function innerCharges(frag: Element): [number, number, boolean][] {
           // (an earlier version turned every label without styled characters, and no other)
           const before = atom.labelMarks ? 'written' : 'turned', late = !!inner && !inner.tagged && turnedLate({ text, marks: atom.labelMarks });
           const said = late ? insideSays(doc, atom, inner!.el, turned, pointOrder(atom, inner!)) : undefined;
-          // (this program's own file says by the atoms inside the label; another program's has the label as drawn)
-          const way = !inner?.own || !late ? 'turned' : said!.way ?? before;
-          if (said?.differ && way !== before) turnedNow.add(way === 'turned' ? turned.text : text);
+          // (another program's file has the label as drawn, unless an earlier version saved it since with its styled characters as typed, as the atoms inside say)
+          const way = !late ? 'turned' : said!.way ?? (inner!.own ? before : 'turned');
+          if (said?.differ && way !== (inner!.own ? before : 'turned')) turnedNow.add(way === 'turned' ? turned.text : text);
           if (said?.differ && said.neither && inner?.own) unsureLabels.add(way === 'turned' ? turned.text : text);
           if (way === 'turned') { atom.label = turned.text; if (turned.marks) atom.labelMarks = turned.marks; }
         }
@@ -2255,7 +2261,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         }
       }
     }
-    for (const { atom, inner } of pendingLabels) if (inner && atom.label && doc.atoms.has(atom.id) && insideOther(doc, atom, inner.el, pointOrder(atom, inner), inner.ends)) unsureLabels.add(atom.label);
+    for (const [id, ends] of fileEnds) sayFileEnds(doc, id, ends);
+    for (const { atom, inner } of pendingLabels) if (inner && atom.label && doc.atoms.has(atom.id) && insideOther(doc, atom, inner.el, pointOrder(atom, inner))) unsureLabels.add(atom.label);
     // (an object from a CDX file of a kind not known here, wherever it is: once, with what it holds of its own kind)
     // (one walk over the file with what each element is in, not a climb from each of them: a crafted file nests thousands)
     if (root.getElementsByTagName(CDX_OBJECT).length) {
@@ -2968,6 +2975,8 @@ export const GROUP_TAG = 'Chem Illustrator group';
  * wrote as typed (insideSays), and on a centered one, whose justification doesn't say. No longer true of one whose text is another.
  */
 export const TURNED_TAG = 'Chem Illustrator label direction';
+/** On a bond: the end of its label's text it is at (Bond.beginEnd), "B L:CONH" for the one at its B, a line for each, where the page doesn't tell for sure (endForFile). */
+export const ENDS_TAG = 'Chem Illustrator label ends';
 /** On the page: its page grid's fixed edges, and whether it grows (page-grid.ts). */
 export const PAGE_TAG = 'Chem Illustrator page grid';
 /** The drawing's guides (crosshairs, lines, grid, ticks), as JSON on the page: only this program reads it. */

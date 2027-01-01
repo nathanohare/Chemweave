@@ -15,7 +15,7 @@ import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, item
 import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations, ionOnMetal, oxyanionOnMetal, signedTextValences } from '../chem/given-pairs';
-import { endsInside, joinInner, pointNodes, turnedLate, turnedRound, type MarkedLabel } from './label-turn';
+import { endForFile, insideFits, joinInner, pointNodes, turnedLate, turnedRound, type MarkedLabel } from './label-turn';
 import { labelBonds, atomLabelGraph, groupBeyondText, chargedDiatomic, unreadIon, isOwnName, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, sameMolecule, labelJoinAt, laterAtom, tokenize, isGenericLabel, fileLabelZ, Measure, MiniAtom, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid, turnsIn, type TurnOf } from '../objects';
@@ -42,7 +42,7 @@ import { flagOwners } from '../chem/chiral-flag';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
 import { crystalItems } from '../design/xray';
-import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG, TEXT_IGNORED_TAG, WARNINGS_OFF_TAG, IGNORED_TAG, KEKULE_TAG, HYBRID_TAG, ALT_TAG, FOCAL_TAG, TURNED_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, KEPT_PICTURE_TAG, PICTURE_DATA, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, MAX_STEP_ARROWS, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, OWN_NUMBER_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, DASH_TAG, TURN_TAG, FROM_P_TAG, OLD_ARROW_SIZES, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, isOwnFile, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText, withoutCharge, chargelessSpan, POSITION_ATTRS } from './cdxml';
+import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG, TEXT_IGNORED_TAG, WARNINGS_OFF_TAG, IGNORED_TAG, KEKULE_TAG, HYBRID_TAG, ALT_TAG, FOCAL_TAG, TURNED_TAG, ENDS_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, KEPT_PICTURE_TAG, PICTURE_DATA, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, MAX_STEP_ARROWS, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, OWN_NUMBER_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, DASH_TAG, TURN_TAG, FROM_P_TAG, OLD_ARROW_SIZES, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, isOwnFile, SPOKES_TAG, FACE_GUESSED_TAG, SHAPE_WAVY_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText, withoutCharge, chargelessSpan, POSITION_ATTRS } from './cdxml';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { atomDrawn, frameTag } from '../editor/frames';
 import { structuresOver, tableContents } from '../editor/table-figs';
@@ -1095,7 +1095,7 @@ class CdxmlWriter {
       wrote = true;
     }
     // (a label with nothing moved or changed at it stays as the file has it)
-    if (!this.untouched(a)) { if (this.joinLabel(e, a)) wrote = true; if (this.endsTag(e, a)) wrote = true; }
+    if (!this.untouched(a)) { if (this.joinLabel(e, a) || this.joinAfresh(e, a)) wrote = true; if (this.directionTag(e, a)) wrote = true; }
     if (this.restyleLabel(e, a)) wrote = true;
     if (wrote) this.changed = true;
     return wrote;
@@ -1152,6 +1152,7 @@ class CdxmlWriter {
     const o = this.orig<Bond>('b', b.id);
     if (!e || !o) {
       const n = this.buildBond(b);
+      this.endsTag(n, b);
       this.bondEls.set(b.id, n);
       target.appendChild(n);
       this.changed = true;
@@ -1181,6 +1182,7 @@ class CdxmlWriter {
       // (a label retyped: the character the bond met may be gone)
       if (this.bondAttach(e, b, e.getAttribute('B'))) wrote = true;
     }
+    if (this.endsTag(e, b)) wrote = true;
     if (wrote) this.changed = true;
     return wrote;
   }
@@ -1325,7 +1327,7 @@ class CdxmlWriter {
       const shown = kids(n).find((k) => k.nodeName === 't')?.textContent ?? this.autoText(a).text;
       n.appendChild(this.el('objecttag', { TagType: 'String', Name: GROUP_TAG, Value: JSON.stringify(shown === a.label ? { label: a.label, smiles: a.group } : { label: a.label, shown, smiles: a.group }), Visible: 'no' }));
     }
-    this.endsTag(n, a);
+    this.directionTag(n, a);
     this.ignoredTag(n, a);
     if (a.alt) n.appendChild(this.el('objecttag', { TagType: 'String', Name: ALT_TAG, Value: a.alt, Visible: 'no' }));
     if (a.mapNo) n.appendChild(this.el('objecttag', { TagType: 'String', Name: MAP_TAG, Value: String(a.mapNo), Visible: 'no' }));
@@ -1630,9 +1632,9 @@ class CdxmlWriter {
     // keep the old label's font and bold/italic style
     const oldS = this.child(this.child(n, 't') ?? n, 's');
     const keepFont = oldS?.getAttribute('font') ?? null;
-    // (the bits every run had, so an italic alkyl prefix doesn't spread to the whole label)
+    // (the bits every run had, so an italic alkyl prefix doesn't spread to the whole label; none where they were read as the characters' own marks, which may be off now)
     const oldRuns = [...(this.child(n, 't')?.childNodes ?? [])].filter((c): c is Element => c.nodeName === 's');
-    const keepBits = oldRuns.length ? oldRuns.reduce((m, e) => m & Number(e.getAttribute('face') ?? 0), 7) : Number(oldS?.getAttribute('face') ?? 0) & 7;
+    const keepBits = this.orig<Atom>('a', a.id)?.labelMarks ? 0 : oldRuns.length ? oldRuns.reduce((m, e) => m & Number(e.getAttribute('face') ?? 0), 7) : Number(oldS?.getAttribute('face') ?? 0) & 7;
     for (const c of kids(n)) if (c.nodeName === 't' || (rebuildInner && c.nodeName === 'fragment')) n.removeChild(c);
     if (rebuildInner) for (const k of ['NodeType', 'GenericNickname', 'Warning', 'NumHydrogens', 'NeedsClean']) n.removeAttribute(k);
     if (!this.shownSpec(a)) return;
@@ -1937,7 +1939,10 @@ class CdxmlWriter {
     this.set(n, 'GenericNickname', k.nick ?? null);
     n.insertBefore(f, n.firstChild);
     this.joinLabel(n, a);
-    return true;
+    if (insideFits(this.doc, a, f, this.pointBonds(n, a))) return true;
+    n.removeChild(f);
+    this.set(n, 'GenericNickname', null);
+    return false;
   }
 
   /** Each bond's place among those written: a file read keeps its own, and the others come after in the drawing's order. */
@@ -1949,13 +1954,36 @@ class CdxmlWriter {
     return [...(this.doc.adj.get(a.id) ?? [])].sort((p, q) => (at.get(p) ?? 0) - (at.get(q) ?? 0));
   }
 
+  /** A label's bonds in the order of its connection points: the order the node's own list gives its bonds in, else the drawing's. */
+  private pointBonds(n: Element, a: Atom): number[] {
+    const own = this.inFileOrder(a), said = (n.getAttribute('BondOrdering') ?? '').split(/\s+/), place = new Map(own.map((bid) => [bid, said.indexOf(this.source('b', bid, ['b'])?.getAttribute('id') ?? '?')]));
+    return own.every((bid) => place.get(bid)! >= 0) ? [...own].sort((p, q) => place.get(p)! - place.get(q)!) : own;
+  }
+
+  /** The atoms inside a label written anew where those the file had don't fit its bonds as they are now: a metal drawn to it since has no connection point. */
+  private joinAfresh(n: Element, a: Atom): boolean {
+    const inner = a.label ? this.child(n, 'fragment') : null;
+    if (!inner || insideFits(this.doc, a, inner, this.pointBonds(n, a))) return false;
+    n.removeChild(inner);
+    this.labelChemistry(n, a);
+    return true;
+  }
+
+  /** On a bond, the ends of the labels at it that it is at, where the page doesn't tell (endForFile). Returns whether that changed. */
+  private endsTag(e: Element, b: Bond): boolean {
+    const value = ([['B', b.a1], ['E', b.a2]] as const).flatMap(([side, id]) => { const end = endForFile(this.doc, id, b.id), at = e.getAttribute('B') === this.nodeId(id) ? 'B' : e.getAttribute('E') === this.nodeId(id) ? 'E' : side; return end ? [`${at} ${end}`] : []; }).join('\n') || null;
+    const had = kids(e).find((c) => c.nodeName === 'objecttag' && c.getAttribute('Name') === ENDS_TAG);
+    if ((had?.getAttribute('Value') ?? null) === value) return false;
+    if (had) e.removeChild(had);
+    if (value) e.appendChild(this.el('objecttag', { TagType: 'String', Name: ENDS_TAG, Value: value, Visible: 'no' }));
+    return true;
+  }
+
   /** The atoms inside a label joined to its bonds as it is read now (joinInner): kept as they were written, they said the molecule it was before Label Alignment turned it. */
   private joinLabel(n: Element, a: Atom): boolean {
-    const inner = a.label ? this.child(n, 'fragment') : null, own = this.inFileOrder(a);
-    if (!inner || own.length < 2) return false;
-    // (the order the node's own list gives its bonds in, else the drawing's)
-    const said = (n.getAttribute('BondOrdering') ?? '').split(/\s+/), place = new Map(own.map((bid) => [bid, said.indexOf(this.source('b', bid, ['b'])?.getAttribute('id') ?? '?')]));
-    const order = own.every((bid) => place.get(bid)! >= 0) ? [...own].sort((p, q) => place.get(p)! - place.get(q)!) : own, joined = joinInner(this.doc, a, inner, order);
+    const inner = a.label ? this.child(n, 'fragment') : null;
+    if (!inner || this.doc.degree(a.id) < 2) return false;
+    const order = this.pointBonds(n, a), joined = joinInner(this.doc, a, inner, order);
     // (kept as they were written, the points of a label rotated since can be where each other's neighbors are now, and the reader goes by that)
     const at = order.map((bid) => { const b = this.doc.bonds.get(bid)!; return pt(this.doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!); }), points = pointNodes(inner);
     const crossed = points.length === at.length && points.some((p, k) => p.getAttribute('p') !== at[k] && at.includes(p.getAttribute('p') ?? ''));
@@ -1987,12 +2015,12 @@ class CdxmlWriter {
     }
   }
 
-  /** Which way a label runs, and that the atoms inside it tell its ends, where neither shows in what the file has otherwise. Returns whether that changed. */
-  private endsTag(n: Element, a: Atom): boolean {
+  /** Which way a label runs, where that doesn't show in what the file has otherwise. Returns whether that changed. */
+  private directionTag(n: Element, a: Atom): boolean {
     const way = a.label === null ? null : this.forcedDir(a), t = this.child(n, 't'), had = kids(n).find((c) => c.nodeName === 'objecttag' && c.getAttribute('Name') === TURNED_TAG);
     // (a centered label's justification says Center, so which way it runs is here)
     const runs = way && t && (a.centred || (this.turnedText(a) && turnedLate({ text: a.label!, marks: a.labelMarks }))) && this.saysSame(t, this.autoText(a).text, a);
-    const ends = !!t && !!this.child(n, 'fragment') && endsInside(this.doc, a), value = runs || ends ? `${runs ? way : 'auto'}${ends ? ' ends' : ''} ${t!.textContent}` : null;
+    const value = runs ? `${way} ${t!.textContent}` : null;
     if ((had?.getAttribute('Value') ?? null) === value) return false;
     if (had) n.removeChild(had);
     if (value) n.appendChild(this.el('objecttag', { TagType: 'String', Name: TURNED_TAG, Value: value, Visible: 'no' }));

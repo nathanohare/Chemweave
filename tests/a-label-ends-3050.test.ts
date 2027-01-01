@@ -393,26 +393,28 @@ describe('a label in a structure that is put together turned', () => {
   });
 });
 
+const picture = { async picture() { return { svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', png: new Uint8Array([1]), box: { x1: 0, y1: 0, x2: 9, y2: 9 }, w: 9, h: 9 }; }, async svgToPng() { return new Uint8Array([1]); }, async smiles() { return null; } };
+/** The ways to save a drawing and open it again. */
+const WAYS: [string, (doc: Doc) => Doc | Promise<Doc>][] = [
+  ['CDXML', (doc) => readCdxml(writeCdxml(doc)).doc],
+  ['CDX', (doc) => readCdxml(cdxToCdxml(cdxmlToCdx(writeCdxml(doc)))).doc],
+  ['copy and paste', (doc) => { const page = new Doc(); insertDrawing(page, ownDrawing(writeCdxml(doc)), { x: 50, y: 70 }); return page; }],
+  ['PowerPoint', async (doc) => {
+    const blank = Deck.blank(new Doc()), out = new Doc();
+    const bytes = await writePptx({ size: blank.size, master: blank.master, slides: [{ layout: 'blank', doc, notes: '' }] } as unknown as Parameters<typeof writePptx>[0], picture as unknown as PptxOptions);
+    out.restoreContents(readPptx(bytes).slides[0].contents);
+    return out;
+  }],
+  ['Word', async (doc) => {
+    const d = newDocument(), n = runStyleOf(d.styles.Normal), out = new Doc();
+    const bytes = await writeDocx({ ...d, runs: [objectRun(1, n)], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'drawing', contents: doc.contents() } } }, picture as unknown as DocxDeps);
+    const back = Object.values((await readDocx(bytes)).doc.objects).find((o) => o.kind === 'drawing') as { contents: Contents };
+    out.restoreContents(back.contents);
+    return out;
+  }],
+];
+
 describe('a label between two bonds, saved and opened again', () => {
-  const picture = { async picture() { return { svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', png: new Uint8Array([1]), box: { x1: 0, y1: 0, x2: 9, y2: 9 }, w: 9, h: 9 }; }, async svgToPng() { return new Uint8Array([1]); }, async smiles() { return null; } };
-  const WAYS: [string, (doc: Doc) => Doc | Promise<Doc>][] = [
-    ['CDXML', (doc) => readCdxml(writeCdxml(doc)).doc],
-    ['CDX', (doc) => readCdxml(cdxToCdxml(cdxmlToCdx(writeCdxml(doc)))).doc],
-    ['copy and paste', (doc) => { const page = new Doc(); insertDrawing(page, ownDrawing(writeCdxml(doc)), { x: 50, y: 70 }); return page; }],
-    ['PowerPoint', async (doc) => {
-      const blank = Deck.blank(new Doc()), out = new Doc();
-      const bytes = await writePptx({ size: blank.size, master: blank.master, slides: [{ layout: 'blank', doc, notes: '' }] } as unknown as Parameters<typeof writePptx>[0], picture as unknown as PptxOptions);
-      out.restoreContents(readPptx(bytes).slides[0].contents);
-      return out;
-    }],
-    ['Word', async (doc) => {
-      const d = newDocument(), n = runStyleOf(d.styles.Normal), out = new Doc();
-      const bytes = await writeDocx({ ...d, runs: [objectRun(1, n)], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'drawing', contents: doc.contents() } } }, picture as unknown as DocxDeps);
-      const back = Object.values((await readDocx(bytes)).doc.objects).find((o) => o.kind === 'drawing') as { contents: Contents };
-      out.restoreContents(back.contents);
-      return out;
-    }],
-  ];
   /** What a label can have that a file says with it: characters styled by hand, a mass number, an atom number, a metal, a wedge, Label Alignment. */
   const WITH: [string, (doc: Doc, id: number) => void][] = [
     ['nothing more', () => {}],
@@ -504,7 +506,7 @@ describe('a label between two bonds, saved and opened again', () => {
 
   /** A file as an earlier version wrote it: the label as typed though it runs left, and no tag saying so. */
   const earlier = (doc: Doc, label: string, face = 96): string => {
-    const file = writeCdxml(doc).replace(/<objecttag[^>]*label direction[^>]*?(?:\/>|>\s*<\/objecttag>)/g, ''), t = /(<fragment[^>]*>(?:(?!<\/fragment>)[\s\S])*<\/fragment>\s*<t [^>]*>)([\s\S]*?)(<\/t>)/.exec(file)!;
+    const file = writeCdxml(doc).replace(/<objecttag[^>]*label (?:direction|ends)[^>]*?(?:\/>|>\s*<\/objecttag>)/g, ''), t = /(<fragment[^>]*>(?:(?!<\/fragment>)[\s\S])*<\/fragment>\s*<t [^>]*>)([\s\S]*?)(<\/t>)/.exec(file)!;
     return file.replace(t[0], `${t[1]}<s font="3" size="10" face="${face}">${label}</s>${t[3]}`);
   };
 
@@ -559,7 +561,7 @@ describe('a label between two bonds, saved and opened again', () => {
     for (const label of ['CH2CH(OH)CH2CH2', 'CH2C(O)CH2CH2']) {
       const { doc, id } = await made(label);
       runLeft(doc, id);
-      const file = writeCdxml(doc).replace(/<objecttag[^>]*label direction[^>]*?(?:\/>|>\s*<\/objecttag>)/g, ''), t = /(<fragment[^>]*>(?:(?!<\/fragment>)[\s\S])*<\/fragment>\s*<t [^>]*>)([\s\S]*?)(<\/t>)/.exec(file)!;
+      const file = writeCdxml(doc).replace(/<objecttag[^>]*label (?:direction|ends)[^>]*?(?:\/>|>\s*<\/objecttag>)/g, ''), t = /(<fragment[^>]*>(?:(?!<\/fragment>)[\s\S])*<\/fragment>\s*<t [^>]*>)([\s\S]*?)(<\/t>)/.exec(file)!;
       const old = file.replace(t[0], `${t[1]}<s font="3" size="10" face="96">${label}</s>${t[3]}`);
       expect(old).not.toBe(file);
       expect(await inchi(readCdxml(old).doc), label).toBe(await inchi(doc));
@@ -765,7 +767,7 @@ describe('a label between two bonds, changed before and after it is turned round
     for (const label of ['CO2', 'CONH', 'OCH2']) for (const dx of [0.02, -0.02]) {
       const { doc, id } = await made(label), a = doc.atoms.get(id)!, [p, q] = doc.neighbors(id);
       doc.bulk(() => { doc.updateAtom(p.id, { x: a.x - 7 + dx, y: a.y + 12.5 }); doc.updateAtom(q.id, { x: a.x - 7, y: a.y - 12.5 }); for (const bid of doc.adj.get(id)!) doc.updateBond(bid, { beginEnd: undefined, endEnd: undefined }); });
-      const was = await inchi(doc), file = writeCdxml(doc).replace(/<objecttag[^>]*label direction[^>]*?(?:\/>|>\s*<\/objecttag>)/g, '');
+      const was = await inchi(doc), file = writeCdxml(doc).replace(/<objecttag[^>]*label (?:direction|ends)[^>]*?(?:\/>|>\s*<\/objecttag>)/g, '');
       const points = [...file.matchAll(/<n id="(\d+)" p="([^"]*)" NodeType="ExternalConnectionPoint" ExternalConnectionNum="(\d)"\/?>/g)];
       expect(points.length).toBe(2);
       const swap = (s: string, x: string, y: string) => s.replaceAll(x, '@').replaceAll(y, x).replaceAll('@', y);
@@ -784,5 +786,121 @@ describe('a label between two bonds, changed before and after it is turned round
     editorOf(doc).flip('h');
     for (const v of ['auto', 'left'] as const) expect(doc.edit('Label Alignment', () => alignLabels(doc, [doc.atoms.get(id)!], v))).toMatch(/^CO₂ keeps its alignment/);
     expect(doc.edit('Label Alignment', () => alignLabels(doc, [doc.atoms.get(id)!], 'right'))).toBeNull();
+  });
+
+  /** Press keys in the label box with all of its text selected, then close it. */
+  const styleIn = (ed: Editor, id: number, keys: string[]) => {
+    ed.editLabel(id);
+    const box = document.querySelector('.label-input')!;
+    for (const key of keys) {
+      const r = document.createRange();
+      r.selectNodeContents(box);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(r);
+      box.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true }));
+    }
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  };
+
+  it('stays the same molecule as it is made bold or italic in its label box, shown turned round or not', async () => {
+    for (const label of LABELS) for (const way of ['h', '', 'opened']) {
+      const first = await made(label), was = await inchi(first.doc);
+      if (way) editorOf(first.doc).flip('h');
+      const { doc, id } = way === 'opened' ? reopened(first.doc) : first, ed = editorOf(doc), text = doc.atoms.get(id)!.label;
+      for (const keys of [['i'], ['b', 'u'], ['i']]) {
+        styleIn(ed, id, keys);
+        expect([doc.atoms.get(id)!.label, await inchi(doc), await inchi(reopened(doc).doc)], `${label} ${way} ${keys}`).toEqual([text, was, was]);
+      }
+      expect([...doc.atoms.get(id)!.labelMarks!].every((m) => m === doc.atoms.get(id)!.labelMarks![0]), label).toBe(true);
+    }
+  }, 60_000);
+
+  it('stays plain in a file once its italics are taken off, shown turned round', async () => {
+    const first = await made('CO2');
+    first.doc.edit('Italic', () => first.doc.updateAtom(first.id, { labelMarks: '/'.repeat(3) }));
+    const { doc, id } = reopened(first.doc), ed = editorOf(doc), was = await inchi(doc);
+    styleIn(ed, id, ['i']);
+    ed.flip('h');
+    const again = readCdxml(writeCdxml(doc));
+    expect([[...again.doc.atoms.values()].find((a) => a.label)!.labelMarks, await inchi(again.doc), again.stats.notes ?? []]).toEqual([undefined, was, []]);
+  });
+
+  it('puts the style on the characters it was picked for, in a label shown turned round', async () => {
+    const { doc, id } = await made('CONH'), ed = editorOf(doc);
+    ed.flip('h');
+    ed.editLabel(id);
+    const box = document.querySelector('.label-input')!, r = document.createRange();
+    // (the HN of HNOC)
+    const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    let text = walk.nextNode()!, left = 2;
+    r.setStart(text, 0);
+    for (; left > text.textContent!.length; text = walk.nextNode()!) left -= text.textContent!.length;
+    r.setEnd(text, left);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(r);
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', ctrlKey: true }));
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    const { label, labelMarks: m } = doc.atoms.get(id)!;
+    expect([label, m![0] === m![1], m![2] === m![3], m![0] === m![2]]).toEqual(['CONH', true, true, false]);
+  });
+
+  it('keeps it when saved with a charge or a radical, its neighbors one above the other', async () => {
+    for (const label of ['CONH', 'CO2', 'OCH2', 'CH(OH)CH2']) for (const on of [{ charge: 1 }, { radical: 'doublet' as const }]) for (const dx of [0.02, 0.022, 0.024, 0.025, 0.026, 0.028, 0.03].flatMap((x) => [x, -x])) {
+      const { doc, id } = await made(label), a = doc.atoms.get(id)!, [p, q] = doc.neighbors(id);
+      doc.edit('Move', () => { doc.updateAtom(p.id, { x: a.x - 7 + dx, y: a.y + 12.5 }); doc.updateAtom(q.id, { x: a.x - 7, y: a.y - 12.5 }); });
+      const was = await inchi(doc);
+      doc.edit('On', () => doc.updateAtom(id, on));
+      editorOf(doc).rotateBy(180);
+      for (const [way, save] of WAYS.slice(0, 2)) {
+        const d = await save(await save(doc)), x = [...d.atoms.values()].find((y) => y.label)!.id;
+        d.edit('Off', () => d.updateAtom(x, { charge: 0, radical: undefined }));
+        expect(await inchi(d), `${label} ${JSON.stringify(on)} ${dx} ${way}`).toBe(was);
+      }
+    }
+  }, 60_000);
+
+  /** How many bonds a label has in a file, and how many connection points for them. */
+  const points = (file: string) => { const x = new DOMParser().parseFromString(file, 'application/xml'), inner = x.querySelector('n > fragment')!, id = inner.parentElement!.getAttribute('id'); return [[...x.querySelectorAll('b')].filter((b) => b.getAttribute('B') === id || b.getAttribute('E') === id).length, inner.querySelectorAll('n[NodeType="ExternalConnectionPoint"]').length]; };
+
+  it('has a connection point for a metal drawn to it after it was opened, or joined to it', async () => {
+    for (const label of ['CONH', 'CO2', 'SO2NH', 'CH(OH)CH2']) for (const flip of [false, true]) for (const how of ['bond', 'join', 'joined in the file']) {
+      const first = (await made(label)).doc;
+      if (flip) editorOf(first).flip('h');
+      if (how === 'joined in the file') { const x = [...first.atoms.values()].find((a) => a.label)!, pd = first.edit('Metal', () => first.addAtom(x.x + 3, x.y + 16, 46).id), c = first.edit('Metal', () => first.addAtom(x.x + 20, x.y + 26, 17).id); first.edit('Bond', () => { first.addBond(x.id, pd, 1, 'dative'); first.addBond(pd, c, 1); }); }
+      const { doc, id } = reopened(first), a = doc.atoms.get(id)!;
+      if (how === 'joined in the file') { const pd = [...doc.atoms.values()].find((x) => x.z === 46)!.id; let other = 0; doc.edit('Metal', () => { other = doc.addAtom(a.x - 30, a.y + 40, 46).id; doc.addBond(other, doc.addAtom(a.x - 44, a.y + 40, 17).id, 1); }); doc.edit('Join', () => mergeAtom(doc, pd, other)); } else if (how === 'bond') doc.edit('Bond', () => doc.addBond(id, doc.addAtom(a.x + 3, a.y + 16, 46).id, 1, 'dative'));
+      else {
+        // (an atom with a dative bond, joined into the label)
+        let from = 0;
+        doc.edit('Metal', () => { from = doc.addAtom(a.x + 1, a.y + 1, 7).id; doc.addBond(from, doc.addAtom(a.x + 3, a.y + 16, 46).id, 1, 'dative'); });
+        doc.edit('Join', () => mergeAtom(doc, id, from));
+      }
+      const now = await inchi(doc), file = writeCdxml(doc), [bonds, n] = points(file);
+      expect(n, `${label} ${flip} ${how}`).toBe(bonds);
+      const again = readCdxml(file);
+      expect([await inchi(again.doc), again.stats.notes ?? []], `${label} ${flip} ${how}`).toEqual([now, []]);
+    }
+  });
+
+  it('opens a label an earlier version saved as typed, with a metal and no connection point for it, as it was shown, and another program\'s styled one it saved', async () => {
+    const plain = (file: string) => file.replace(/<objecttag[^>]*label (?:direction|ends)[^>]*?(?:\/>|>\s*<\/objecttag>)/g, '');
+    /** The label's text written as typed, the look of its characters kept. */
+    const asTyped = (file: string, label: string, face: number) => { const t = /(<\/fragment>\s*<t [^>]*>)([\s\S]*?)(<\/t>)/.exec(file)!; return file.replace(t[0], `${t[1]}<s font="3" size="10" face="${face}">${label}</s>${t[3]}`); };
+    for (const label of ['CH(OH)CH2', 'C(O)NH']) {
+      const { doc, id } = await made(label), a = doc.atoms.get(id)!;
+      runLeft(doc, id);
+      doc.bulk(() => doc.addBond(id, doc.addAtom(a.x - 4, a.y + 16, 46).id, 1, 'dative'));
+      const was = await inchi(doc), file = asTyped(plain(writeCdxml(doc)), label, 96), x = new DOMParser().parseFromString(file, 'application/xml');
+      const inner = x.querySelector('n > fragment')!, last = [...inner.querySelectorAll('n[NodeType="ExternalConnectionPoint"]')].at(-1)!, at = last.getAttribute('id');
+      for (const e of [last, ...[...inner.querySelectorAll('b')].filter((b) => b.getAttribute('B') === at || b.getAttribute('E') === at)]) e.remove();
+      expect(await inchi(readCdxml(new XMLSerializer().serializeToString(x)).doc), label).toBe(was);
+    }
+    for (const label of ['CONH', 'OCH2']) {
+      const { doc, id } = await made(label);
+      runLeft(doc, id);
+      const was = await inchi(doc), file = asTyped(plain(writeCdxml(doc)), label, 98).replace(/CreationProgram="[^"]*"/, 'CreationProgram="Another Program"');
+      const got = readCdxml(file);
+      expect(await inchi(got.doc), label).toBe(was);
+    }
   });
 });
