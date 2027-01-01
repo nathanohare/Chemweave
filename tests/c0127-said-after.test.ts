@@ -19,6 +19,7 @@ describe('a sentence after an HRMS or CCDC value', () => {
 
   it('is not listed when it gives the values', () => {
     expect(left('HRMS (EI) m/z: M+ calcd for C8H8O 120.0570. Found 120.0572.')).toEqual([]);
+    expect(left('HRMS (ESI) m/z: [M+Na]+ calcd for C8H8ONa 143.0467. Found 143.0469 M + Na.')).toEqual([]);
     expect(left('Anal. Calcd for C8H8O: C, 79.97; H, 6.71. Found: C, 79.90; H, 6.70.')).toEqual([]);
   });
 });
