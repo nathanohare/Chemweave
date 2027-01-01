@@ -44,6 +44,9 @@ updates:
       - dependency-name: windows
       - dependency-name: windows-core
       - dependency-name: webview2-com
+      # (and the Linux window libraries, src/lib.rs and src/stopped.rs)
+      - dependency-name: gtk
+      - dependency-name: webkit2gtk
       # (Tauri's own minor versions too: both of its halves move together, by hand; see npm above)
       - dependency-name: tauri
         update-types: ['version-update:semver-major', 'version-update:semver-minor']
