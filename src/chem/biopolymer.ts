@@ -166,7 +166,7 @@ function notAPlace(rest: string): string {
 /** Three-letter codes written with nothing between them, each with its capital (AlaGlySer, Ala1Gly2Ser3, DPheAla), parted by hyphens, up to half of them no
  * code there is (the Sec of AlaGlySec, then said to be none); any other word as it is. */
 const codesApart = (w: string): string => {
-  const codes = w.match(/[DLdl]?[A-Z][a-z]{2}\d{0,4}/g) ?? [], bare = (c: string) => c.replace(/\d+$/, '').slice(-3).toLowerCase();
+  const codes = w.match(/[DLdl]?[A-Z][a-z]{2}\d{0,4}/g) ?? [], bare = (c: string) => c.replace(/\d/g, '').slice(-3).toLowerCase();
   // (numbered all or none)
   return codes.join('') === w && new Set(codes.map((c) => /\d/.test(c))).size === 1 && 2 * codes.filter((c) => THREE.has(bare(c))).length >= codes.length
     ? codes.map((c) => c.replace(/^([DLdl])(?=[A-Z])/, '$1-')).join('-') : w;
