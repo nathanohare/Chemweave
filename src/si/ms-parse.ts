@@ -627,7 +627,7 @@ const FIELD: [string, RegExp][] = [
   ['substrate_id', /^(aryl|substrate|starting|alkyne|alkene|amine|ketone|aldehyde|reactant|sm\b)/i],
   // (which yield, isolated or by NMR, GC or HPLC: yieldKinds)
   // (a quantum yield is a dye's, not the product's)
-  ['yield', /^(?![^]*quantum\s*yield)[^]*yield/i], ['ee', /^(?:\(?%\)?\s*)?ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\.|^enantiomeric excess[\s,]{0,2}(?:[([]?%[)\]]?)?$/i],
+  ['yield', /^(?![^]*quantum)[^]*yield/i], ['ee', /^(?:\(?%\)?\s*)?ee[a-h]?\b|\bee[a-h]?\s*\(|e\.e\.|^enantiomeric excess[\s,]{0,2}(?:[([]?%[)\]]?)?$/i],
   ['er', /^(?:\(?%\)?\s*)?er[a-h]?\b|\ber[a-h]?\s*\(|e\.r\.|^enantiomeric ratio$/i],
   ['dr', /^(?:\(?%\)?\s*)?dr[a-h]?\b|\bdr[a-h]?\s*\(|d\.\s?r\./i],
   ['conversion', /conv/i], ['time', /^time|^t\s*\((h|min)/i],
@@ -691,11 +691,17 @@ export function yieldKinds(h0: string): ['yield' | 'yield_nmr', 'yield' | 'yield
 /** A column header without its footnote letters. */
 const headerText = (h0: string): string => splitFootnotes(h0.trim())[0].trim().replace(/([)%])[a-h]$/, '$1');
 
+/** What a title says of the starting material left over, whose ee and yield are not the product's: "ee (recovered SM)", "ee of remaining 1a". */
+export const NOT_THE_PRODUCTS = /\b(?:recov(?:ered|ery|\.)|rec\.|remaining|unreacted)|\bof\s(?:the\s)?(?:SM|s\.\s?m\.|starting\s+material|substrate)(?![a-z])|[([]\s?(?:SM|s\.\s?m\.|starting\s+material|substrate)\s?[)\]]/i;
+
 export function headerField(h0: string): string {
   const h = headerText(h0);
-  // (of what is left of the starting material, not of the product: "ee (recovered SM)")
-  const left = /\b(?:recovered|remaining|unreacted|SM|starting\s+material|substrates?)\b/i.test(h);
-  for (const [name, rx] of FIELD) if (rx.test(h) && !(left && ['yield', 'ee', 'er', 'dr'].includes(name))) return name === 'yield' ? yieldKinds(h)[0] : name;
+  const left = NOT_THE_PRODUCTS.test(h);
+  for (const [name, rx] of FIELD) {
+    if (!rx.test(h)) continue;
+    const field = name === 'yield' ? yieldKinds(h)[0] : name;
+    if (!left || !['yield', 'ee', 'er', 'dr'].includes(field)) return field;
+  }
   return h;
 }
 
@@ -783,8 +789,11 @@ export interface Table { columns: string[]; rows: TableRow[]; bbox: [number, num
  * results/condition keywords, then body rows anchored on the first column (usually Entry).
  * Marks the lines used (in_table).
  */
-/** Whether the line right over a title is "Quantum", or ends so: "Quantum" over "yield (%)". */
-const underQuantum = (above: Row | undefined, c: Line): boolean => !!above?.lines.some((L) => /quantum\s*$/i.test(L.text) && L.bbox[0] < c.bbox[2] && c.bbox[0] < L.bbox[2] && c.bbox[1] - L.bbox[3] < 12);
+/** A title with the line right over it, where that is the start of it: "Quantum" over "yield (%)", "Recovered 1" over "ee (%)", any word over "compound". */
+function wrappedTitle(above: Row | undefined, c: Line): string {
+  const over = above?.lines.find((L) => L.bbox[0] < c.bbox[2] && c.bbox[0] < L.bbox[2] && c.bbox[1] - L.bbox[3] < 6 && L.text.length < 40)?.text.trim();
+  return over && (NOT_THE_PRODUCTS.test(over) || /quantum/i.test(over) || COMPOUND_HEADER.test(headerText(normalize(c.text)))) ? `${over} ${c.text}` : c.text;
+}
 export function findTables(lines: Line[]): Table[] {
   const tables: Table[] = [];
   const ys = rowsByY(lines);
@@ -792,7 +801,7 @@ export function findTables(lines: Line[]): Table[] {
   ys.forEach((hdr, i) => {
     if (usedRows.has(i)) return;
     const cells = hdr.lines.filter((L) => !markerLetters(L.text).length).sort((a, b) => a.bbox[0] - b.bbox[0]);
-    const names = productTitles(cells.map((c) => (/^yields?\b/i.test(c.text) && underQuantum(ys[i - 1], c) ? `Quantum ${c.text}` : c.text)));
+    const names = productTitles(cells.map((c) => wrappedTitle(ys[i - 1], c)));
     if (cells.length < 3 || names.filter((t) => HEADER_KW.test(splitFootnotes(t)[0])).length < 2) return;
     if (!names.some((t) => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion', 'entry'].includes(headerField(t)))) return;
     const xStarts = cells.map((c) => c.bbox[0]);

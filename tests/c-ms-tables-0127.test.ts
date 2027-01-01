@@ -15,6 +15,14 @@ function read(...rows: string[][]): Partial<Rec>[] {
   return word;
 }
 
+/** A table with a heading over two lines: the first row's words stand right over the second's. */
+function wrapped(...rows: string[][]): Partial<Rec>[] {
+  const lines = rows.flatMap((row, r) => row.flatMap((text, c): Line[] => (text ? [{ text, bbox: [20 + 200 * c, 100 + 12 * r, 30 + 200 * c + 4 * text.length, 110 + 12 * r], size: 10, bold_parts: [], starts_with_marker: false }] : [])));
+  const word = records(wordTable(rows));
+  expect(records(findTables(lines)[0])).toEqual(word);
+  return word;
+}
+
 describe('a table’s column of compounds', () => {
   it('is the products’ one where no other column can be', () => {
     for (const h of ['Compound', 'Compounds', 'Cmpd', 'Compd.', 'Cpd', 'Compound No.']) expect(read([h, 'Yield (%)', 'ee (%)'], ['3a', '85', '97'], ['3b', '72', '95']), h).toEqual([{ ids: ['3a'], yield: '85', ee: '97' }, { ids: ['3b'], yield: '72', ee: '95' }]);
@@ -37,8 +45,16 @@ describe('a table’s column of compounds', () => {
     for (const h of ['Isolated ester 6a', 'Amide', 'Ester 6a (%)', 'Boronic acid', '6a']) expect(read(['Entry', 'Compound', h, 'Yield (%)'], ['1', '4a', '6a', '85']), h).toEqual([]);
     for (const h of ['R', 'Ar', 'R1', 'Time (h)', 'mp (°C)', 'Solvent', 'Temp. (°C)']) expect(read(['Compound', h, 'Yield (%)'], ['3a', 'Ph', '85']).map((r) => [r.ids, r.yield]), h).toEqual([[['3a'], '85']]);
   });
+  it('is not the second line of another heading', () => {
+    for (const h of ['Starting', 'Carbonyl', 'Nitro', 'Diazo', 'Parent', 'Racemic']) expect(wrapped(['', h, ''], ['Entry', 'compound', 'Yield (%)'], ['1', '2a', '85']), h).toEqual([]);
+    for (const [h, col] of [['Recovered SM', 'Enantiomeric excess (%)'], ['Recovered 1', 'ee (%)']]) expect(wrapped(['', '', '', h], ['Entry', 'Product', 'Yield (%)', col], ['1', '3a', '45', '40']), h).toEqual([{ ids: ['3a'], yield: '45' }]);
+  });
+  it('has the results under a heading that names the substrate used', () => {
+    for (const h of ['Yield (%) (1 mmol substrate)', 'Yield (%) from substrate 1a', 'Yield (%) with Sm(OTf)3']) expect(read(['Entry', 'Product', h], ['1', '3a', '85']), h).toEqual([{ ids: ['3a'], yield: '85' }]);
+    for (const h of ['NMR yield (%) from substrate 1a', 'GC yield (%) (0.2 mmol substrate)', 'NMR yield of recovered SM (%)', 'NMR yield (%) (unreacted SM by difference)']) expect(headerField(h), h).toBe('yield_nmr');
+  });
   it('has no ee of the starting material left over', () => {
-    for (const h of ['ee (recovered SM)', 'ee (SM) (%)', 'ee of recovered starting material (%)', '% ee (remaining substrate)']) expect(read(['Entry', 'Product', 'Yield (%)', 'ee (%)', h], ['1', '3a', '45', '97', '40']), h).toEqual([{ ids: ['3a'], yield: '45', ee: '97' }]);
+    for (const h of ['ee (recovered SM)', 'ee (SM) (%)', 'ee of recovered starting material (%)', '% ee (remaining substrate)', 'ee (%) of rec. 1a', 'ee (%) (s.m.)', 'ee of recovery (%)']) expect(read(['Entry', 'Product', 'Yield (%)', 'ee (%)', h], ['1', '3a', '45', '97', '40']), h).toEqual([{ ids: ['3a'], yield: '45', ee: '97' }]);
   });
   it('has no numbers in the locants of a name', () => {
     for (const h of ['Product', 'Compound']) {
@@ -50,9 +66,8 @@ describe('a table’s column of compounds', () => {
     expect(headerField('Fluorescence quantum yield (%)')).not.toBe('yield');
     expect(read(['Entry', 'Product', 'Quantum yield (%)', 'ee (%)'], ['1', '3a', '12', '97'])).toEqual([{ ids: ['3a'], ee: '97' }]);
     for (const h of ['Quantum\nyield (%)', 'Quantum\u00a0yield (%)', 'Fluorescence quantum\nyield']) expect(records(wordTable([['Product', 'Yield (%)', h], ['3a', '85', '12']])), h).toEqual([{ ids: ['3a'], yield: '85' }]);
-    const at = (text: string, x: number, y: number): Line => ({ text, bbox: [x, y, x + 10 + 4 * text.length, y + 10], size: 10, bold_parts: [], starts_with_marker: false });
-    const pdf = findTables([at('Quantum', 420, 88), ...['Product', 'Yield (%)', 'yield (%)'].map((h, c) => at(h, 20 + 200 * c, 100)), ...['3a', '85', '12'].map((h, c) => at(h, 20 + 200 * c, 115))]);
-    expect(records(pdf[0])).toEqual([{ ids: ['3a'], yield: '85' }]);
+    expect(wrapped(['', '', 'Quantum'], ['Product', 'Yield (%)', 'yield (%)'], ['3a', '85', '12'])).toEqual([{ ids: ['3a'], yield: '85' }]);
+    expect(read(['Product', 'Yield (%)', 'Quantum-yield (%)'], ['3a', '85', '12'])).toEqual([{ ids: ['3a'], yield: '85' }]);
     expect(read(['Compound', 'Emission (nm)', 'Quantum yield (%)'], ['3a', '450', '12'])).toEqual([]);
   });
 });

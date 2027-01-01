@@ -537,7 +537,7 @@ export function wordTable(rows: string[][]): P.Table | null {
     const merged = new Set(under ? header.flatMap((t, k) => (t.trim() && rows[h + 1][k]?.trim() === t.trim() && header.filter((x) => x.trim() === t.trim()).length > 1 ? [k] : [])) : []);
     for (const k of merged) grouped.add(k);
     for (const aboveIn of under ? [...rows.slice(0, h), under] : rows.slice(0, h)) {
-      if (aboveIn !== under && new Set(aboveIn.filter((c) => c.trim())).size < 2) continue; // a title row across the table
+      if (aboveIn !== under && new Set(aboveIn.filter((c) => c.trim())).size < 2 && (aboveIn[0]?.trim() || aboveIn.some((c) => /^(?:table|scheme)\b/i.test(c.trim())))) continue; // a title row across the table (one title over a later column is a heading's first words)
       // (a row shorter than the columns has nothing over the last ones)
       const above = [...aboveIn, ...header.slice(aboveIn.length).map(() => '')];
       for (let k = 1; k < above.length; k++) {
