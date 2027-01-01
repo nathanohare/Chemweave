@@ -20,6 +20,7 @@ import { OBJECT_CHAR, equationRun, nextObjectId, type DocText } from '../documen
 import type { SiFolder } from './folder';
 import { customSrc } from './preview-edit';
 import type { SourceBlock, SourceSpan } from './source-map';
+import { ours, said } from '../error-text';
 
 export const CUSTOM_TEXT_FILE = 'chemweave-custom-text.json';
 
@@ -67,7 +68,7 @@ export async function readCustomTextToChange(folder: SiFolder): Promise<CustomTe
   const raw = await folder.readText(CUSTOM_TEXT_FILE);
   if (!raw || !raw.trim()) return [];
   const got = parseCustomText(raw);
-  if (!got) throw new Error(`${CUSTOM_TEXT_FILE} in the project folder cannot be read (partially synced or manually edited), so it was not overwritten. Repair or remove it, then try again.`);
+  if (!got) throw said`${ours(CUSTOM_TEXT_FILE)} in the project folder cannot be read (partially synced or manually edited), so it was not overwritten. Repair or remove it, then try again.`;
   return got;
 }
 
