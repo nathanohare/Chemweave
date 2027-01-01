@@ -1,6 +1,7 @@
 // Every slide of a running show as a picture to pick (G, the show's menu, a Slide Picker action
 // button): over the show in the slide show, and over the presenter's own window in presenter view.
 
+import { slideLabels } from '../deck/behind';
 import { firstSlideNumber, type Deck } from '../deck/deck';
 import type { Player } from '../deck/playback';
 import { paintSlide } from '../deck/slide-view';
@@ -47,7 +48,7 @@ export class ShowGrid {
     grid.querySelector('.now')?.scrollIntoView?.({ block: 'center' });
     // the pictures a few at a time, so the grid comes up at once
     const open = () => grid.isConnected;
-    const paints = todo.map(([c, i]) => labelledPaint(() => d.slides[i] && d.docOf(i), () => { if (d.slides[i]) paintSlide(c, W, H, window.devicePixelRatio || 1, d.page(i), d.docOf(i), '#fff'); }));
+    const paints = todo.map(([c, i]) => labelledPaint(() => slideLabels(d, i), () => { if (d.slides[i]) paintSlide(c, W, H, window.devicePixelRatio || 1, d.page(i), d.docOf(i), '#fff'); }));
     // (pictures still loading draw grey at first: the slides again once they are in, a few at a time too, until the grid is closed)
     const pictures = repaintWhenPictures(open, () => paintFewAtATime(paints, open)), labels = repaintWhenLabels(open, () => paints);
     this.repaint = () => { pictures(); labels(); };

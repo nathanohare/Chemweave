@@ -147,7 +147,7 @@ import { putTorsion, refitTorsion, torsionFrameOf, type TorsionData } from '../d
 import {
   applyDiagramStructures, diagramContents, diagramFrameOf, overItems, heldLane, heldLines, putDiagram, refitDiagramStructures, refitDiagrams, ungroupDiagram, type DiagramData,
 } from '../design/diagrams';
-import { attachWhereItIs, looseFlags, placeAttached, refitAttached, withTiedText } from './attached';
+import { attachWhereItIs, flagsGoing, looseFlags, placeAttached, refitAttached, withTiedText } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { shownFragments, isHidden } from '../live/visible';
 import { atomDrawn, atomPickable, figureHeld, frameAround, frameBox, frameMembers, refitFrames, refitChangedFrames, defaultPad, holdsNothing, thingsInside } from './frames';
@@ -7614,7 +7614,7 @@ export class Editor {
     // (the repeat brackets of groups that go whole go with them, worked out while all is still there)
     const brackets = this.bracketsGoing(s, kept);
     // (and the chiral flag of a structure that goes whole, stuck to it or not)
-    const flags = looseFlags(doc, (first) => [...doc.fragmentOf(first)].every((id) => s.atoms.has(id) && !kept.has(id)));
+    const flags = flagsGoing(doc, [...s.atoms].filter((id) => !kept.has(id)));
     doc.edit('Delete', () => {
       // (shapes first: a charge sign or radical dot finds the atom it is stuck to while it is still
       // there, rather than taking one from an atom nearby that stays)
@@ -7798,8 +7798,8 @@ export class Editor {
   private erase(h: NonNullable<Hit>): void {
     const doc = this.doc;
     if (h.kind === 'atom') {
-      // (with the signs, lone pairs and orbitals on it, as Delete takes them)
-      for (const id of marksOf(doc, new Set([h.id]))) doc.removeShape(id);
+      // (with the signs, lone pairs and orbitals on it, and its structure's chiral flag when it is the last of it, as Delete takes them)
+      for (const id of [...marksOf(doc, new Set([h.id])), ...flagsGoing(doc, [h.id])]) doc.removeShape(id);
       doc.removeAtom(h.id);
     } else if (h.kind === 'bond') this.removeBondAndOrphans(h.id);
     else if (h.kind === 'caption') doc.removeCaption(h.id);
@@ -7808,7 +7808,7 @@ export class Editor {
       // (an energy diagram, plate or other compound object erased by its frame goes whole, as Delete takes it)
       const whole = withCompoundParts(doc, { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([h.id]) });
       if (whole.shapes.size === 1 && !whole.atoms.size && !whole.captions.size && !whole.arrows.size) { removeShapeAndCharge(doc, h.id); return; }
-      const brackets = this.bracketsGoing(whole, new Set());
+      const brackets = [...this.bracketsGoing(whole, new Set()), ...flagsGoing(doc, whole.atoms)];
       for (const id of whole.shapes) removeShapeAndCharge(doc, id, whole.shapes);
       for (const id of brackets) doc.removeShape(id);
       for (const id of whole.bonds) if (doc.bonds.has(id)) doc.removeBond(id);
@@ -7828,11 +7828,15 @@ export class Editor {
     const b = doc.bonds.get(id);
     if (!b) return;
     const point = this.goesWithSelection({ kind: 'bond', id });
-    doc.removeBond(id);
-    for (const aid of [b.a1, b.a2]) {
+    const going = [b.a1, b.a2].filter((aid) => {
       const a = doc.atoms.get(aid);
-      if (point && !a?.multi) continue;
-      if (!a || doc.degree(aid) !== 0 || a.label || a.z !== 6) continue;
+      return a && (!point || a.multi) && !a.label && a.z === 6 && (doc.adj.get(aid) ?? []).every((x) => x === id);
+    });
+    // (with the chiral flag of a structure that was this bond alone)
+    for (const s of flagsGoing(doc, going)) doc.removeShape(s);
+    doc.removeBond(id);
+    for (const aid of going) {
+      if (!doc.atoms.has(aid)) continue;
       // (with its charge sign, wherever that was moved to, and its other marks)
       for (const s of marksOf(doc, new Set([aid]))) doc.removeShape(s);
       doc.removeAtom(aid);
@@ -10483,7 +10487,7 @@ export class Editor {
           if (a.label || a.z !== 6 || a.charge || a.attach || a.radical || a.isotope) doc.updateAtom(id, { label: null, z: 6, charge: 0, hideCharge: undefined, isotope: 0, fileLabel: false, attach: undefined, attachNum: undefined, group: undefined, radical: undefined, hByRule: undefined });
           else {
             // (with its lone pairs and orbitals, as Delete takes them)
-            for (const mark of marksOf(doc, new Set([id]))) doc.removeShape(mark);
+            for (const mark of [...marksOf(doc, new Set([id])), ...flagsGoing(doc, [id])]) doc.removeShape(mark);
             doc.removeAtom(id);
           }
         });

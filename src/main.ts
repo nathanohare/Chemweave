@@ -9322,7 +9322,8 @@ async function matchFocalPoints(): Promise<void> {
   // (nothing selected: the structures that are shown, not one hidden in the Selection Pane)
   const frags = (picked.size ? doc.fragments() : editor.wholeDrawingFragments()).filter((f) => [...f].some((id) => !doc.atoms.get(id)?.multi) && (!picked.size || [...f].some((id) => picked.has(id))));
   const own = frags.filter((f) => focalAtoms(doc, f).length);
-  if (!picked.size && editor.structuresLocked) { flash(LOCKED_WHY); return; }
+  // (with nothing selected, those drawn since Lock Structures was turned on)
+  if (!picked.size && editor.structuresLocked && !frags.length) { flash(LOCKED_WHY); return; }
   if (frags.length < 2 || !own.length) { flash(WHY.focalMatch, 6000); return; }
   const ref = focalReference(doc, own)!;
   const others = frags.filter((f) => f !== ref);
@@ -17127,8 +17128,9 @@ function lockedCommand(name: string): boolean {
   // (with one structure drawn, these take it without its being selected: held, unless it was drawn since the lock)
   if (name === 'draw-resonance' || name === 'practice-resonance') return !editor.sel.bonds.size && !editor.wholeDrawingFragments().length;
   // (with nothing selected, those drawn since the lock are cleaned up, or gone through)
-  return name === 'match-focal-points' || name === 'orient-like'
-    || ((name === 'clean-up' || name === 'next-structure' || name === 'prev-structure') && !editor.wholeDrawingFragments().length);
+  // (and compared with one another)
+  return name === 'orient-like'
+    || ((name === 'match-focal-points' || name === 'clean-up' || name === 'next-structure' || name === 'prev-structure') && !editor.wholeDrawingFragments().length);
 }
 
 /** Run a menu command in the way that suits the tab showing. False when it doesn't apply there. */
