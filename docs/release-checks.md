@@ -95,3 +95,6 @@ outside the repository. Here, only:
 
 - [ ] **Installer and portable copy.** The setup `.exe` installs without a SmartScreen warning, and
   the portable zip starts and updates.
+- [ ] **Update from the `.msi`.** A copy of the previous version installed from the `.msi` updates from
+  the app after one administrator prompt, asks nothing about uninstalling, and is still the only
+  Chemweave under Installed apps.

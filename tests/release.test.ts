@@ -39,6 +39,17 @@ describe('releases', () => {
     expect(Object.keys(systemFeed(m, 'linux', null).platforms)).toHaveLength(4);
   });
 
+  it('gives a copy installed from the Windows .msi the .msi, and the other copies the setup .exe', () => {
+    const [setup, msi]: { as: string; signed?: boolean }[] = installers('0.1.90').windows.files;
+    const m = manifest('0.1.90', '', { [setup.as]: 'SETUP', [msi.as]: 'MSI' });
+    const at = (name: string) => `https://github.com/nathanohare/Chemweave/releases/download/v0.1.90/${name}`;
+    expect(msi.signed).toBe(true);
+    // (the updater asks for windows-x86_64-msi first; without it, it got the setup .exe, which asks to uninstall that copy)
+    expect(m.platforms['windows-x86_64-msi']).toEqual({ signature: 'MSI', url: at('Chemweave_0.1.90_x64.msi') });
+    for (const k of ['windows-x86_64', 'windows-x86_64-nsis']) expect(m.platforms[k], k).toEqual({ signature: 'SETUP', url: at('Chemweave_0.1.90_x64-setup.exe') });
+    expect(systemFeed(m, 'windows', null).platforms['windows-x86_64-msi'].signature).toBe('MSI');
+  });
+
   it('stops when one of a system’s installers came without its signature', () => {
     const dir = mkdtempSync(join(tmpdir(), 'release-'));
     try {
@@ -49,10 +60,13 @@ describe('releases', () => {
       writeFileSync(join(dir, rpm.as), '');
       const portable = installers('0.1.91').windows.portable.update;
       writeFileSync(join(dir, portable), '');
+      const msi = installers('0.1.91').windows.files[1].as;
+      writeFileSync(join(dir, msi), '');
       const run = spawnSync(process.execPath, ['scripts/release.mjs', 'manifest', '0.1.91', join(dir, 'notes.txt'), dir], { encoding: 'utf8' });
       expect(run.status).toBe(1);
       expect(run.stderr).toContain(rpm.as);
       expect(run.stderr).toContain(portable);
+      expect(run.stderr).toContain(msi);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 

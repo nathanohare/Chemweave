@@ -1,0 +1,1 @@
+Fixed: App and Settings: Install and Restart updates a Windows copy installed from the .msi in place. It asked whether to uninstall Chemweave, and then moved it to your user folder or left a second copy there.

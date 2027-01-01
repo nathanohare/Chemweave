@@ -20,6 +20,8 @@ Download the newest installer from the **Releases** page of the project on GitHu
 
 The installer puts the app in your own user folder, so it doesn't need administrator rights. On a computer managed by an IT department, their rules may still block programs they haven't approved; if so, ask them, since neither the installer nor the portable copy below gets around those rules.
 
+The file ending in `x64.msi` is for IT departments: it installs Chemweave for everyone who uses the computer and needs an administrator. A copy installed from it updates from the app too, but each update also needs an administrator. If you can't give one, or **Apps ▸ Installed apps** in Windows Settings lists Chemweave twice (older versions could leave a second copy when they updated), keep the one you want and uninstall the other. Your settings are kept as long as you leave **Delete the application data** unchecked.
+
 ### Windows, without installing (portable copy)
 
 A portable copy runs from a flash drive or any folder, with nothing installed, and keeps its settings with it.
