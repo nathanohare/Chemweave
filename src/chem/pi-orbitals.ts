@@ -21,6 +21,7 @@ import { newGroupNumber } from '../group-numbers';
 import { atomNormal, facingBond, inPerspective, outOfFrame } from './atom-frame';
 import type { ParameterSet } from './huckel';
 import { lobeAlong, lobeLength, lobeStart } from './lobe-3d';
+import { inFrontOf, topStack } from './lobe-side';
 import { angleOfDir, coversLabel, facingViewer, isUpper, labelGap, LOBE_PAINT, lobeByHand, lobeLine, lobeStyle, NEARER, newOrbitalId, offLabels, PHASE_COLOURS, phase, phaseInks, pinIn3d, shapeCentre, VEIL, sharedLook, type OrbitalLook, type OrbitalStyle } from './orbitals';
 import type { V3 } from './perspective';
 import { coefBox, coefShape, coefText, markText, movedByHand, placeCoefs, putThere, sheetOutlines, type CoefLabel } from './pi-labels';
@@ -519,7 +520,7 @@ function sheetPaint(look: Pick<PiLook, 'look' | 'colours' | 'flip' | 'clear' | '
 const linkOf = (link: string | undefined): { link?: string } => (link ? { link } : {});
 
 /** The place in the stack of the structure an atom is in, if it has one: as editor/stacking.ts (placeOf) reads it. */
-export const stackOf = (doc: Doc, atom: number): number | undefined => [...doc.fragmentOf(atom)].reduce<number | undefined>((top, id) => { const v = doc.atoms.get(id)?.stack; return v !== undefined && (top === undefined || v > top) ? v : top; }, undefined);
+export const stackOf = (doc: Doc, atom: number): number | undefined => topStack(doc.fragmentOf(atom), doc);
 
 /** Put the parts in the drawing (inside an edit), in the place of `was` where given: the same shapes, group and layer as far as they go. */
 function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; clear?: boolean } = {}): number[] {
@@ -560,7 +561,7 @@ function put(doc: Doc, m: Made, was: Shape[] = [], repaint: { paint?: boolean; c
   // the place in the stack each was given (a file gives every object one) says which side of the structure it is on: the parts
   // behind it take the places behind it, each side in order of depth. Once one changes sides, all of them leave their places
   const side = (o: OrbitalTag | undefined) => `${!!o?.front}${!!o?.behind}`, mine = (p: Part) => there.get(lobe(p.shape, p.atom)), given = slots.some((s) => s.stack !== undefined);
-  const base = given ? stackOf(doc, m.atoms[0]) : undefined, over = (stack: number | undefined, p: Part) => (stack === undefined || base === undefined ? !!p.shape.orb!.front : stack > base), above = (p: Part) => { const s = mine(p); return over(s && (shows(s) || !shows(p.shape)) ? s.stack : undefined, p); };
+  const base = given ? stackOf(doc, m.atoms[0]) : undefined, over = (stack: number | undefined, p: Part) => inFrontOf(stack, base, p.shape.orb), above = (p: Part) => { const s = mine(p); return over(s && (shows(s) || !shows(p.shape)) ? s.stack : undefined, p); };
   const wanted = given ? [...parts.filter((p) => !above(p)), ...parts.filter(above)] : parts;
   const restack = given && wanted.some((p, i) => shows(p.shape) && ((!!mine(p) && shows(mine(p)!) && side(mine(p)!.orb) !== side(p.shape.orb)) || (i < slots.length && over(slots[i].stack, p) !== above(p))));
   const ids: number[] = [], topmost = slots[slots.length - 1]?.stack;

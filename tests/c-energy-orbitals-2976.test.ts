@@ -7,8 +7,9 @@
 
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { build, addPi, piParts } from './orbital-kit';
-import { clearCoefs } from '../src/chem/pi-orbitals';
+import { addPi, build, drawnOrder, piParts, shapesOf, sixRing, turn } from './orbital-kit';
+import { clearCoefs, stackOf } from '../src/chem/pi-orbitals';
+import { inFrontOf } from '../src/chem/lobe-side';
 import { sheetOutlines } from '../src/chem/pi-labels';
 import { shapeCentre } from '../src/chem/orbitals';
 import { Doc, type Shape } from '../src/model';
@@ -93,5 +94,24 @@ describe('Settings ▸ Structure Drawing ▸ Place charges outside rings, on a l
     for (const n of [6, 7, 8]) { const { at, ring } = ringCharge(n); expect(inPolygon(at, ring), `ring of ${n}`).toBe(false); }
     const guide = readFileSync('docs/guide/drawing.md', 'utf8');
     expect(guide).toContain('It counts rings of up to eight atoms');
+  });
+});
+
+describe('which side of its structure a lobe is on', () => {
+  it('is read the same way by the drawing order and by the orbital itself', () => {
+    const { doc, atoms } = sixRing();
+    turn(doc, [1, 0, 0], 50);
+    const ids = addPi(doc, atoms);
+    // (places in the stack as a file gives them: the structure between the two halves of the orbital)
+    doc.edit('Places', () => {
+      for (const id of atoms) doc.updateAtom(id, { stack: 100 });
+      shapesOf(doc, ids).forEach((s, i) => doc.updateShape(s.id, { stack: i % 2 ? 150 : 50 }));
+    });
+    const order = drawnOrder(doc), structure = order.indexOf('structure');
+    const top = stackOf(doc, atoms[0]);
+    expect(top).toBe(100);
+    for (const s of shapesOf(doc, ids)) {
+      expect(order.indexOf(`s${s.id}`) > structure, `shape ${s.id}`).toBe(inFrontOf(s.stack, top, s.orb));
+    }
   });
 });
