@@ -5,8 +5,9 @@
 import { describe, expect, it } from 'vitest';
 import { parseHtmlTable } from '../src/io/table-clip';
 import { htmlToRich } from '../src/text/html';
+import { tablesIn } from '../src/ui/doc-mode';
 
-const page = (css: string, body: string): string => `<html><head><style>\n<!--table\n\t{mso-displayed-decimal-separator:"\\.";}\n${css}\n-->\n</style></head><body>${body}</body></html>`;
+const page = (css: string, body: string): string => `<html><head><meta name=ProgId content=Excel.Sheet><style>\n<!--table\n\t{mso-displayed-decimal-separator:"\\.";}\n${css}\n-->\n</style></head><body>${body}</body></html>`;
 const CSS = `td {color:black; font-weight:400; vertical-align:bottom;}
 .xl65 {font-weight:700;} .xl66 {color:red; font-style:italic;} .xl67 {color:white; background:navy; mso-pattern:black none;}
 .font5 {vertical-align:sub;} td.xl68 {text-decoration:line-through;} p.MsoNormal {font-size:11.0pt; font-weight:700;}
@@ -22,7 +23,15 @@ describe('a table pasted from Excel', () => {
   it('shows white text of a filled cell in the text’s own color, as the fill is not pasted', () => {
     expect(cells('<td class=xl67>Yield</td>')).toEqual([[{ text: 'Yield' }]]);
   });
-  it('and text with Word’s own styles as before', () => {
-    expect(htmlToRich(page(CSS, '<p class=MsoNormal>Text</p>'))!.runs).toEqual([{ text: 'Text' }]);
+  it('keeps it in a table pasted into a document, which is read on its own', () => {
+    expect(tablesIn(page(CSS, '<table><tr><td class=xl65>Run</td></tr></table>')).map((t) => parseHtmlTable(t)![0][0].runs)).toEqual([[{ text: 'Run', bold: true }]]);
+  });
+  it('reads the rules after an @import, and leaves out the size and font, which plain cells have too', () => {
+    expect(htmlToRich(page('@import url("a.css"); .xl70 {font-weight:700; font-size:20.0pt; display:none;}', '<span class=xl70>Run</span>'))!.runs).toEqual([{ text: 'Run', bold: true }]);
+  });
+  it('reads a page that is not from Excel as before: a Word list keeps its own level', () => {
+    const css = '<style>p.Bulleted {mso-list:l0 level1 lfo1; font-weight:700;}</style>';
+    expect(htmlToRich(`${css}<p class=Bulleted style='mso-list:none'>Text</p>`)).toMatchObject({ runs: [{ text: 'Text' }] });
+    expect(htmlToRich(`${css}<p class=Bulleted>Text</p>`)!.runs).toEqual([{ text: 'Text' }]);
   });
 });
