@@ -11,6 +11,7 @@ import { cliMeasure } from './png-fonts';
 import { recordPicture, type Picture } from '../render/picture';
 import { colorChannels } from '../render/css-color';
 import { labelsReady } from './engine';
+import { ours, said } from '../error-text';
 
 export type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
 
@@ -57,7 +58,7 @@ export async function view(d: Drawing, strict = false): Promise<Content[]> {
   // (a Word figure hidden in the Selection Pane: nothing of it is shown)
   if (d.unseen) {
     const why = "the figure is hidden in Word's Selection Pane (itself or the text box it is in)";
-    if (strict) throw new Error(`${d.name}: ${why}.`);
+    if (strict) throw said`${d.name}: ${ours(why)}.`;
     return [{ type: 'text', text: `No picture: ${why}.` }];
   }
   try {
@@ -104,8 +105,8 @@ export async function pngArgs(args: Args): Promise<PngOptions> {
 /** A plain message for a file that can't be read (not there, a folder), or the error as it is. */
 export function fileError(path: string, e: unknown): Error {
   const code = (e as NodeJS.ErrnoException).code;
-  if (code === 'ENOENT') return new Error(`${path} is not there.`);
-  if (code === 'EISDIR') return new Error(`${path} is a folder; give a file.`);
+  if (code === 'ENOENT') return said`${path} is not there.`;
+  if (code === 'EISDIR') return said`${path} is a folder; give a file.`;
   return e as Error;
 }
 
@@ -171,7 +172,7 @@ export async function recordAt(path: string, args: Args, key = 'index'): Promise
   // which a window note's 300 characters would otherwise be spent on; outside review of #1285)
   const windowNotes = [...(unread.partial ?? []).map((p) => `${p[0].toUpperCase()}${p.slice(1).replace(/\.$/, '')}.`), ...(notes ?? []).map((n) => (n.startsWith(`${path}: `) ? n.slice(path.length + 2) : n.replaceAll(path, basename(path))))];
   if (d) return { d, i, total, notes: [...(left ? [left] : []), ...(notes ?? [])], windowNotes };
-  if (empty?.includes(i)) throw new Error(`${path}: slide ${i + 1} (record ${i}) is empty.`);
+  if (empty?.includes(i)) throw said`${path}: slide ${i + 1} (record ${i}) is empty.`;
   if (i < total) throw new Error(unreadNote(path, unread) || `${path}: record ${i} could not be read.`);
   throw new Error(total === 1 ? `${path} holds one drawing: leave "${key}" out, or give 0.` : total ? `${path} holds ${total} drawings: "${key}" goes from 0 to ${total - 1}.` : `${path} has nothing to show.`);
 }
@@ -222,6 +223,6 @@ export function outFormat(args: Args, output: string): OutFormat {
   }
   if (!output) throw new Error('Give "format" when writing to "output_dir".');
   const byName = formatOfName(output);
-  if (!byName) throw new Error(`The format can't be told from ${output}; give "format".`);
+  if (!byName) throw said`The format can't be told from ${output}; give "format".`;
   return byName;
 }

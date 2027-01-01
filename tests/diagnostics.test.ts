@@ -2,9 +2,24 @@
 // Crash handling: the error log, the unexpected-close marker and the problem report it fills in.
 
 import { describe, it, expect, vi } from 'vitest';
-import { Diagnostics, catchErrors, errorReport, redact, stamp, describe as describeError, tail, BEAT_MS, STALE_MS, NOTICE_GAP_MS, FROZEN_MS } from '../src/diagnostics';
+import { Diagnostics, catchErrors, errorReport, formatEntry, redact, stamp, describe as describeError, tail, BEAT_MS, STALE_MS, NOTICE_GAP_MS, FROZEN_MS } from '../src/diagnostics';
+import { forReport } from '../src/report-text';
 import { memoryStore, putText, getText } from '../src/keep/store';
 import { feedbackIssue } from '../src/feedback';
+
+describe('what a problem report carries', () => {
+  // (coordinators #2823: a name made of everyday words in small letters reads as the program's own, so
+  // the cleaning kept "the new figure is damaged." whole. An error thrown with the `said` tag of
+  // src/error-text.ts gives the log the same message with a "…" in place of the name, on its own line,
+  // which is what a report carries. Here the two forms are given to the log as the tag gives them.)
+  it('carries the message a thrown error gave for it, in place of a name the cleaning would keep', () => {
+    const d = new Diagnostics({ store: memoryStore(), now: () => 0 });
+    const entry = d.record('error', 'Error: the new figure is damaged.', undefined, 'Error: … is damaged.');
+    const report = forReport(formatEntry(entry));
+    expect(report).toBe('1970-01-01 00:00:00 ERROR Error: … is damaged.');
+    expect(report).not.toContain('the new figure');
+  });
+});
 
 describe('the log', () => {
   it('hides the person\'s user name in file paths', () => {
