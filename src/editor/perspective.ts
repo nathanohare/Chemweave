@@ -15,7 +15,7 @@ import { axesDiffer, drawnAxes } from '../chem/axis-keep';
 import { onlyAxesShown, redrawWedges, wedgeCentres } from '../chem/place3d';
 import { mirrorRule, stereoAnchor, turnedHDot } from '../chem/stereo';
 import { depthCentres, drawnHand, flatCentre, haworthToTurn, sheetOf } from '../chem/ring-views';
-import { flatUnlessChanged } from '../chem/shown-molecule';
+import { axesShown, axisTurned, flatUnlessChanged, keepAxes } from '../chem/shown-molecule';
 import type { PoseResult, Pose } from '../chem/pose3d';
 import {
   IDENT, apply, centroid, cisTrans3d, clearOfEdge, drawingFrame, facingNormal, fitToDrawing, fitTurn, keepsStereo, mirrored, modelScale, neighbours, offPlane, sheetSide, sheetWidth, turnAbout,
@@ -374,6 +374,8 @@ export class PerspectiveTurn {
   lastGood: M3 = IDENT;
   /** What the drawing meant before (a SMILES per structure), to check it still does after. */
   before: Promise<(string | null)[]> | null = null;
+  /** The chiral axes each structure showed before, which that SMILES leaves out. */
+  axes: ReturnType<typeof axesShown>[] = [];
   /** The structures with repeat brackets as they were before the turn, to put the brackets round them again (null: none; undefined: not looked for yet). */
   private bracketed: Doc | null | undefined;
   /** The orbitals this turn has to carry itself, as they were before it, by piece. */
@@ -450,6 +452,8 @@ export class PerspectiveTurn {
     carryAxes(doc, axes);
     followBrackets(doc, this.bracketed, { turned: true, quick: !final });
     layerByDepth(doc, this.atomIds);
+    // (an allene drawn flat beside a chair has no depth that tells which way round it is: its wedge says it, as before the turn)
+    if (final) for (const [k, piece] of this.pieces.entries()) if (this.axes[k]?.size) keepAxes(doc, piece.ids.filter((id) => doc.atoms.has(id)), this.axes[k]);
     return unshown;
   }
 
@@ -507,6 +511,7 @@ export async function prepareTurn(doc: Doc, structures: number[][], real: boolea
     }
   }
   const turn = new PerspectiveTurn(pieces);
+  turn.axes = pieces.map((p) => axesShown(doc, p.ids));
   if (host) turn.before = Promise.all(pieces.map((p) => host.smiles(toMolfile(doc, p.ids).molblock).catch(() => null)));
   return { turn, notes };
 }
@@ -515,6 +520,8 @@ export async function prepareTurn(doc: Doc, structures: number[][], real: boolea
 export async function stillMeans(doc: Doc, turn: PerspectiveTurn, host: PerspectiveHost): Promise<boolean | null> {
   const before = await turn.before;
   if (!before) return null;
+  // (the engine's SMILES leave out an axis of an allene or a biaryl: one that now reads the other way round is another molecule)
+  if (turn.pieces.some((p, k) => !!turn.axes[k]?.size && axisTurned(turn.axes[k], axesShown(doc, structuresOf(doc, p.ids).flat())))) return false;
   // (with the atoms the turn added to each structure: a crowded centre's hydrogen, drawn wedged
   // when no bond could carry its wedge, is what says the centre's configuration now)
   const after = await Promise.all(turn.pieces.map((p) => host.smiles(toMolfile(doc, structuresOf(doc, p.ids).flat()).molblock).catch(() => null)));

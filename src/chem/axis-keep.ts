@@ -22,7 +22,7 @@ export interface DrawnAxis { ends: [number, number]; turn: 1 | -1; /** Each end'
  */
 const ranksOf = new Map<string, AxisRanks>();
 const RANKS_KEPT = 8;
-function ranksFor(atoms: readonly MAtom[], bonds: readonly MBond[]): AxisRanks {
+export function ranksFor(atoms: readonly MAtom[], bonds: readonly MBond[]): AxisRanks {
   const key = `${atoms.map((a) => `${a.z},${a.charge},${a.iso}`).join(' ')}|${bonds.map((b) => `${Math.min(b.a, b.b)},${Math.max(b.a, b.b)},${b.order}`).join(' ')}`;
   const ranks: AxisRanks = ranksOf.get(key) ?? new Map();
   ranksOf.delete(key);

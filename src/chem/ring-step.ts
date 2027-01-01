@@ -9,7 +9,7 @@ import { doubleBondSenses } from './cleanup';
 import { layerByDepth } from './crossing';
 import { cisTrans3d, type V3 } from './perspective';
 import { stepRing, structuresCopy, type GroupLayout, type RingStep, type RingView, type ViewRing } from './ring-views';
-import { configurationsKept } from './shown-molecule';
+import { configurationsKept, marksToKeep } from './shown-molecule';
 
 /** One way to redraw the ring: how its groups are laid out, and whether double bonds that then read the other way round are tilted (tiltDoubles). */
 interface Way { groups: GroupLayout; tilt: boolean }
@@ -40,7 +40,7 @@ function tiltDoubles(doc: Doc, ring: ReadonlySet<number>, ids: number[], was: Re
         const [p, q, r, t] = at.map((v, e): V3 => (e === k || e === k + 2 ? [v![0], v![1], v![2] + dz] : v!));
         return cisTrans3d(p, q, r, t) === (before > 0 ? 'c' : 't');
       }) ?? 0;
-      if (by) for (const id of piece) { const a = doc.atoms.get(id)!; if (a.depth !== undefined) doc.updateAtom(id, { depth: a.depth + by }); }
+      if (by) for (const id of piece) { const a = doc.atoms.get(id)!; if (a.depth !== undefined) doc.updateAtom(id, { depth: a.depth + by, ...(a.xyz ? { xyz: [a.xyz[0], a.xyz[1], a.xyz[2] - by] as [number, number, number] } : {}) }); }
       break;
     }
   }
@@ -65,7 +65,7 @@ export function redrawRing(doc: Doc, vr: ViewRing, step: RingStep): RingView | n
   // (the structure from its first atom in the drawing, as the engine is given it)
   const own = doc.fragmentOf(vr.ring[0]), start = [...doc.atoms.keys()].find((id) => own.has(id))!, ids = [...doc.fragmentOf(start)];
   const ring = new Set(vr.ring), L = doc.style.bondLength * (doc.atoms.get(vr.ring[0])!.s ?? 1);
-  const kept = configurationsKept(doc, ids), was = doubleBondSenses(doc, ids);
+  const kept = configurationsKept(doc, ids), marks = marksToKeep(doc, ids), was = doubleBondSenses(doc, ids);
   const go = (d: Doc, way: Way): RingView => {
     const view = stepRing(d, vr, step, way.groups);
     if (way.tilt) tiltDoubles(d, ring, ids, was, L);
@@ -78,15 +78,19 @@ export function redrawRing(doc: Doc, vr: ViewRing, step: RingStep): RingView | n
     const first = Math.min(kept(copy), kept(copy, [...copy.fragmentOf(start)]));
     return first && [[...own], [...copy.atoms.keys()], [...ids].reverse()].every((listed) => kept(copy, listed)) ? first : first / 2;
   };
-  let best: { way: Way; rank: number } | null = null;
+  let best: { way: Way; rank: number; looks: ReturnType<typeof marks> } | null = null;
   for (const way of WAYS) {
     const copy = structuresCopy(doc, ids);
-    copy.edit('Ring', () => { go(copy, way); });
+    let looks: ReturnType<typeof marks> = [];
+    copy.edit('Ring', () => { go(copy, way); looks = marks(copy); });
     const clear = shows(copy);
     if (!clear) continue;
-    const rank = unclear(copy, ids, L) + (2 - clear) / 4;
-    if (!best || rank < best.rank) best = { way, rank };
+    const rank = unclear(copy, ids, L) + (2 - clear) / 4 + (looks.length ? 0.1 : 0);
+    if (!best || rank < best.rank) best = { way, rank, looks };
     if (!rank) break;
   }
-  return best && go(doc, best.way);
+  if (!best) return null;
+  const view = go(doc, best.way);
+  for (const [id, display] of best.looks) doc.updateBond(id, { display });
+  return view;
 }
