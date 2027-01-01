@@ -1,3 +1,6 @@
 Fixed: Canvas: Rotate, Flip, Clean Up, Chair, 3-D Rotation, Join or dragging no longer reverses a label between two bonds, such as the CO2 of an ester or the CONH of an amide, which made it another molecule. The label is shown the other way round instead (O2C), or typed so where it can't be (CH=N as N=CH).
-Fixed: Canvas: A template saved or placed with a label between two bonds, and a turned or flipped picture made editable, keep which end each bond is on.
-Fixed: Canvas: A label with brackets that runs to the left, such as CH(OH)CH2 shown as H2C(HO)HC, is no longer read from its other end after saving and opening the file.
+Fixed: Files: A label between two bonds that runs to the left and has brackets, such as CH(OH)CH2, or characters styled by hand, such as an italic letter, is no longer reversed when a drawing is saved and opened again, or copied and pasted. Files saved so by earlier versions open as they were drawn.
+Fixed: Files: A label saved running to the left, then rotated and set to run by its bonds again, is no longer reversed when the drawing is saved a second time and opened.
+Fixed: Canvas: A template, a turned or flipped picture made editable, and Draw Next Intermediate keep which end of a label each bond is on.
+Fixed: Canvas: R groups drawn in the R-Group Table, variable attachment points and numbered repeat groups no longer come out with some of their CO2 or CONH labels reversed, which listed other molecules than the ones drawn.
+Fixed: Canvas: Label Alignment ▸ Center no longer reverses a label between two bonds.

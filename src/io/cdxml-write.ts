@@ -15,6 +15,7 @@ import { arrowRoles, interpretArrow, isStepArrow, isStepArrowAmong, isStep, item
 import { hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBridge } from '../chem/diatomic-bridge';
 import { givenPairs, headDonations, ionOnMetal, oxyanionOnMetal, signedTextValences } from '../chem/given-pairs';
+import { turnedRound } from './label-turn';
 import { labelBonds, atomLabelGraph, groupBeyondText, chargedDiatomic, unreadIon, isOwnName, readingBonds, labelSpec, layoutLabel, labelDir, hydronium, labelGraph, readAsWritten, sameMolecule, labelJoinAt, laterAtom, tokenize, isGenericLabel, fileLabelZ, Measure, MiniAtom, MiniGraph, kekulize, labelLook, labelPieces, isCarbonylLabel, CARBONYL_LIGAND } from '../chem/labels';
 import { Vec, DEG, arcCenter, norm, sub, Rect, turnedCorners, turnAbout } from '../geom';
 import { arrowEllipse, bezPoints, boxOf, elbowRoute, isElbow, shapeTurn, shapeMid, turnsIn, type TurnOf } from '../objects';
@@ -1401,7 +1402,7 @@ class CdxmlWriter {
   private turnLabel(n: Element, t: Element, a: Atom): boolean {
     const want = this.autoText(a).text;
     const sorted = (x: string) => [...x].sort().join('');
-    if (a.label === null || a.labelMarks || this.saysSame(t, want, a) || sorted(t.textContent ?? '') !== sorted(want)) return false;
+    if (a.label === null || this.saysSame(t, want, a) || sorted(t.textContent ?? '') !== sorted(want)) return false;
     // (each character keeps the color, font and size it had: the runs are turned, not rebuilt in one look; review of PR #1074)
     const looks = runLooks(t);
     this.nodeLabel(n, a, false);
@@ -1532,23 +1533,8 @@ class CdxmlWriter {
       let label = a.label;
       let marks: string | undefined;
       // (only a formula turns, H2C(HO)HC for CH(OH)CH2: a name like (3,4)-MDP reads the same both ways round)
-      if (this.forcedDir(a) === 'left') {
-        const size = this.doc.style.labelSize * (a.s ?? 1);
-        const noCharge = { ...spec, ...labelLook(a), charge: 0 }, dirs = labelBonds(this.doc, a);
-        const lay = layoutLabel(noCharge, dirs, size, this.measure, a.just).runs;
-        const drawn = lay.map((r) => r.text).join('');
-        // (one with brackets only where the reader turns it back: (t-Bu)2P, which starts with them, is never turned)
-        const back = /^[A-Za-z0-9]+$/.test(a.label) ? null : labelSpec(a.z, drawn, 0, 0, 1, 1, false, false);
-        if ((!back || layoutLabel(back, dirs, size, this.measure, 'left').runs.map((r) => r.text).join('') === a.label) && [...drawn].sort().join('') === [...a.label].sort().join('')) {
-          if (!a.labelMarks) label = drawn;
-          else if (!a.fileLabel && lay.every((r) => r.at !== undefined)) {
-            // a label typed here with marks: turned, with each mark going with its character
-            const m: string[] = [];
-            for (const r of lay) [...r.text].forEach((_, k) => m.push(a.labelMarks![r.at! + k] ?? '.'));
-            if (m.length === [...drawn].length) { label = drawn; marks = m.join(''); }
-          }
-        }
-      }
+      const turned = this.forcedDir(a) === 'left' ? turnedRound(a.z, { text: a.label, ...(a.labelMarks ? { marks: a.labelMarks } : {}) }, labelBonds(this.doc, a)) : null;
+      if (turned) { label = turned.text; marks = turned.marks; }
       const body = label;
       return { text: label + (chargeText && !/[+\-−⁺⁻]$/.test(a.label) && chargeBeside(a) && oneCharge(a).label === a.label ? chargeText : ''), hCount: 0, body, ...(marks !== undefined ? { marks } : {}) };
     }
@@ -2075,7 +2061,9 @@ class CdxmlWriter {
     if (a.stackedLoose && a.stacked) t.setAttribute('LineHeight', 'auto');
     // the node's LabelDisplay (a ChemDraw file's) says the same, as it comes first when read
     const n = t.parentElement;
-    if (n?.nodeName === 'n' && n.hasAttribute('LabelDisplay')) {
+    // (one that runs by its bonds again isn't told a way: read back as told, its text would be turned)
+    if (n?.nodeName === 'n' && !centred && dir !== 'up' && dir !== 'down' && !this.forcedDir(a)) n.removeAttribute('LabelDisplay');
+    else if (n?.nodeName === 'n' && n.hasAttribute('LabelDisplay')) {
       n.setAttribute('LabelDisplay', centred ? 'Center' : dir === 'up' ? 'Above' : dir === 'down' ? 'Below' : right ? 'Right' : 'Left');
     } else if (n?.nodeName === 'n' && centred) {
       if (a.fixedDir) n.setAttribute('LabelDisplay', 'Center');

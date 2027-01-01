@@ -122,6 +122,16 @@ export const showsLaterCentre = (doc: Doc, id: number): boolean => { const link 
 /** The atom of the label the bond meets, by the character it is drawn to (0: none said, or one past its end). */
 const charAt = (b: Bond, a: Atom): number => { const ch = (b.a1 === a.id ? b.beginAttach : b.endAttach) ?? 0; return ch < (a.label ?? '').length ? ch : 0; };
 
+/** Where the two ends of a label's text are, by their letters: the C and the O of CO2, and the last C of CH2CH(OH), not the O of the group on it. */
+export function endLetters(label: string): [first: number, last: number] {
+  const at: number[] = [];
+  let deep = 0;
+  for (let k = 0; k < label.length; k++) { if (label[k] === '(') deep++; else if (label[k] === ')') deep--; else if (!deep && /[A-GI-Z]/.test(label[k])) at.push(k); }
+  // (a label all in brackets but one atom, (CH2)2O or O(CH2)2: any letter)
+  const any = [...label].flatMap((c, k) => (/[A-GI-Z]/.test(c) ? [k] : [])), use = at.length > 1 ? at : any;
+  return use.length ? [use[0], use[use.length - 1]] : [0, 0];
+}
+
 /** Whether a label is shown with its text turned round, CONH as HNOC, as one whose bonds lean to the right is (layoutLabel). */
 export function shownTurned(doc: Doc, a: Atom): boolean {
   const text = labelSpec(a.z, a.label, 0, 0, 1, 1, false, false), spec = text && { ...text, ...labelLook(a) }, dirs = labelBonds(doc, a);
@@ -155,10 +165,7 @@ function linkBridge(doc: Doc, a: Atom, wedges: boolean): LabelBridge | null {
   if (bonds.length !== 2 || bonds.some((b) => outsideValence(b) || ![1, 2, 3].includes(b.order))) return null;
   const own = bonds[0].order + bonds[1].order;
   // (one drawn to the last atom written and the other to the first is at the group's two ends)
-  const chars = bonds.map((b) => charAt(b, a)), atomAt = (k: number) => /[A-GI-Z]/.test(a.label![k]);
-  let first = 0, last = a.label.length - 1;
-  while (first < last && !atomAt(first)) first++;
-  while (last > first && !atomAt(last)) last--;
+  const chars = bonds.map((b) => charAt(b, a)), [first, last] = endLetters(a.label);
   const ends = Math.min(...chars) <= first && Math.max(...chars) >= last && last > first;
   if (!ends && bonds.some((b) => { const ch = charAt(b, a); return !!ch && !!labelJoinAt(a.label!, own, ch, joinValence(b), otherIsMetal(doc, b, a.id)).k; })) return null;
   // (nothing to work out for the labels that are no such group)

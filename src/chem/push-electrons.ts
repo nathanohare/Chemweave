@@ -33,6 +33,7 @@ import { atomLabelGraph, labelGraph, labelOverValent } from './labels';
 import { oneBondSmiles } from './expand';
 import { labelElectrons } from './resonance';
 import { labelCharge } from '../label-charge';
+import { keepLabelEnds } from './label-ends';
 import { chargeAsUsual } from './typed-charge';
 import { typedPlusOnly } from './arrow-ends';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
@@ -865,6 +866,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       away.push({ moving, d });
       shift({ moving, d });
     }
+    // (a structure turned to meet another: its CO2 or CONH still has each bond at the end it was drawn at)
+    keepLabelEnds(out, new Map<string, unknown>([...[...out.atoms.keys()].map((id) => [`a${id}`, doc.atoms.get(id) ?? null] as const), ...[...atoms].flatMap((id) => doc.adj.get(id) ?? []).map((id) => [`b${id}`, doc.bonds.get(id)!] as const), ...[...out.bonds.keys()].filter((id) => !doc.bonds.has(id)).map((id) => [`b${id}`, null] as const)]));
 
     for (const s of bracketed?.shapes.values() ?? []) {
       const copy = structuredClone(s);

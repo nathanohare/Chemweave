@@ -7,7 +7,7 @@ import data from './templates.json';
 import conformerData from './conformers.json';
 import metalData from './metal-templates.json';
 import ligandData from './ligand-library.json';
-import { enhancedGroupsFor, isMetalAtom, outsideValence, radicalElectrons, type Doc, type BondDisplay, type EnhancedStereo } from '../model';
+import { enhancedGroupsFor, isMetalAtom, outsideValence, radicalElectrons, type Atom, type Doc, type BondDisplay, type EnhancedStereo } from '../model';
 import { mirrorRule, possibleStereocentres, turnedHDot } from './stereo';
 import { atomDrawn, atomPickable } from '../editor/frames';
 import { Vec, add, sub, mul, dot, norm, dist, angleOf, DEG } from '../geom';
@@ -17,7 +17,7 @@ import { circledRingsThroughBond, circleRing, takesBonds } from './aromatic';
 import { bondHapto } from './hapto';
 import { atomLabelGraph } from './labels';
 import { inRing } from './engine-guard';
-import { labelBridge } from './diatomic-bridge';
+import { labelBridge, shownTurned } from './diatomic-bridge';
 import { keepLabelEnds } from './label-ends';
 
 /**
@@ -71,6 +71,12 @@ export function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMo
     ...(file === 'shown' || file === 'rule' ? { fileLabel: true } : {}), ...(file === 'rule' ? { hByRule: true } : {}),
     ...(just === 'left' || just === 'right' ? { just } : {}),
   };
+}
+/** The way a label between two bonds runs in a template, where that isn't the way it would by itself: also that of a centered one, as a template has no such labels. */
+function justOf(doc: Doc, a: Atom): { just?: 'left' | 'right' } {
+  if (a.just === 'left' || a.just === 'right') return { just: a.just };
+  const plain = { ...a, centred: undefined, stacked: undefined }, was = shownTurned(doc, a);
+  return shownTurned(doc, plain) === was ? {} : { just: was ? 'left' : 'right' };
 }
 /** A template atom's enhanced stereo, when it is one Chemweave reads (a hand-edited settings file's other values are not). */
 export function templateEnhStereo(more: TemplateAtomMore | undefined): EnhancedStereo | undefined {
@@ -267,7 +273,7 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
       ...(a.label && a.group ? { grp: a.group } : {}),
       // (and a ChemDraw file's label's hydrogen rule: a bare N there is an amine, not an N with none)
       // (and which way a label between two bonds is shown, which says which end each bond is at: O2C)
-      ...(a.label && (a.just === 'left' || a.just === 'right') && labelBridge(doc, a) ? { just: a.just } : {}),
+      ...(a.label && labelBridge(doc, a) ? justOf(doc, a) : {}),
       ...(a.label && a.fileLabel ? { file: a.hByRule ? 'rule' as const : 'shown' as const } : {}),
     };
     const has = Object.keys(more).length > 0;
@@ -681,11 +687,6 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     const own = { ...(begin && !shared.has(ids[i]) ? { beginAttach: begin } : {}), ...(end && !shared.has(ids[j]) ? { endAttach: end } : {}) };
     if (Object.keys(own).length) doc.updateBond(b.id, own);
   }
-  // (a label between two of its bonds, CONH, keeps which it meets at each end however the template is turned to fit)
-  if (t.atoms.some((m, i) => m[4] && !skip.has(i) && !shared.has(ids[i]))) {
-    const own = templatePoints(t, { origin: { x: 0, y: 0 }, scale: 1, angle: 0, mirror: false });
-    keepLabelEnds(doc, new Map(own.flatMap((p, i) => (skip.has(i) ? [] : [[`a${ids[i]}`, { ...doc.atoms.get(ids[i])!, x: p.x, y: p.y }] as const]))), (id) => id >= firstNew);
-  }
   for (const [m, members, display] of t.hapto ?? []) bondHapto(doc, ids[m], members.map((i) => ids[i]), display ?? 'solid');
   // (a point numbered in the template is made once, for all its groups)
   const points = new Map<number, number>();
@@ -711,6 +712,16 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
       if (!takesBonds(fa, Math.ceil(used - 1e-6) + bo, doc)) bo = 1;
     }
     if (!doc.bondBetween(ids[from], pt)) doc.addBond(ids[from], pt, bo, display ?? 'solid', extra);
+  }
+  // (a label between two of its bonds, CONH, keeps which it meets at each end however the template is turned to fit)
+  if (t.atoms.some((m, i) => m[4] && !skip.has(i) && !shared.has(ids[i]))) {
+    const own = templatePoints(t, { origin: { x: 0, y: 0 }, scale: 1, angle: 0, mirror: false });
+    const before = new Map(own.flatMap((p, i) => (skip.has(i) ? [] : [[`a${ids[i]}`, { ...doc.atoms.get(ids[i])!, x: p.x, y: p.y }] as const])));
+    for (const [, members, ring, , point] of t.variable ?? []) {
+      const pt = point === undefined || point === null ? undefined : points.get(point), on = ring.length < 3 ? members : ring;
+      for (const c of pt !== undefined ? [pt] : doc.centresOf.get(ids[members[0]]) ?? []) if (c >= firstNew) before.set(`a${c}`, { ...doc.atoms.get(c)!, x: on.reduce((n, i) => n + own[i].x, 0) / on.length, y: on.reduce((n, i) => n + own[i].y, 0) / on.length });
+    }
+    keepLabelEnds(doc, before, (id) => id >= firstNew);
   }
   if (opts.bondFrom !== undefined && !doc.bondBetween(opts.bondFrom, ids[t.attach])) doc.addBond(opts.bondFrom, ids[t.attach], 1, 'solid', extra);
   // A shared atom takes the template's H mark only when it is still a carbon with one hydrogen

@@ -9,10 +9,25 @@ import { describe, expect, it } from 'vitest';
 import { drawingOfMany, structures } from '../src/cli/ops';
 import { Editor } from '../src/editor/editor';
 import { mirrorX, snapshot, transform } from '../src/editor/arrange';
-import { Doc } from '../src/model';
+import { Doc, type Contents } from '../src/model';
 import { placeTemplate, templateFromAtoms } from '../src/chem/templates';
-import { labelBridge } from '../src/chem/diatomic-bridge';
+import { groupText, labelBridge } from '../src/chem/diatomic-bridge';
+import { arrowStart } from '../src/chem/label-sides';
 import { mergeAtom } from '../src/chem/join';
+import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
+import { insertDrawing, ownDrawing } from '../src/io/clipboard';
+import { writePptx, type PptxOptions } from '../src/io/pptx-write';
+import { readPptx } from '../src/io/pptx-read';
+import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
+import { newDocument, objectRun, paraFromStyle, runStyleOf } from '../src/document/document';
+import { Deck } from '../src/deck/deck';
+import { toMolfile } from '../src/chem/molfile';
+import { bracketsAround } from '../src/objects';
+import { expandNumbered, repeatGroups } from '../src/chem/polymer';
+import { withGroups } from '../src/chem/rgroup';
+import { buildVariant, genericSites } from '../src/chem/markush';
+import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
+import { pushArrow, pushPins } from '../src/chem/mechanism';
 import { labelAlignPatch } from '../src/chem/label-align';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -177,4 +192,240 @@ describe('a label between two bonds through the commands that move atoms', () =>
       }
     }
   }, 60_000);
+
+  it('keeps what a metal is bonded to, with a label typed from its other end', async () => {
+    const wrong: string[] = [];
+    for (const label of ['C(=O)NH', 'C(=O)O', 'OCO', 'NHCH=N', 'CH=NO', 'C(=NH)NH', 'CONH', 'C(O)NH']) for (const ch of [undefined, ...[...label].flatMap((c, k) => (/[NO]/.test(c) ? [k] : []))]) {
+      const { doc, id } = await made(label), a = doc.atoms.get(id)!;
+      const bond = doc.edit('Bond', () => doc.addBond(id, doc.addAtom(a.x + 1, a.y - 20, 46).id, 1, 'dative', ch === undefined ? {} : { beginAttach: ch }).id);
+      const from = () => groupText(labelBridge(doc, doc.atoms.get(id))!.graph, -1, arrowStart(doc, doc.bonds.get(bond)!), 0);
+      const was = [from(), await inchi(doc)];
+      editorOf(doc).rotateBy(180);
+      if (from() !== was[0] || await inchi(doc) !== was[1]) wrong.push(`${label} from ${ch}: ${doc.atoms.get(id)!.label} from ${doc.bonds.get(bond)!.beginAttach}`);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('leaves each bond at the character it is drawn to, by hand and as it goes from a single to a triple bond and back', async () => {
+    for (const side of [0, 1]) {
+      const { doc, id } = await made('CONH'), bonds = [...doc.adj.get(id)!], second = labelBridge(doc, doc.atoms.get(id))!.second, drawn = await inchi(doc);
+      // (each drawn to the end it is not on the side of)
+      doc.edit('Bond', () => { for (const bid of bonds) doc.updateBond(bid, { [doc.bonds.get(bid)!.a1 === id ? 'beginAttach' : 'endAttach']: bid === second ? 0 : 2 }); });
+      const was = await inchi(doc);
+      expect(was).not.toBe(drawn);
+      for (const order of [2, 3, 1]) doc.edit('Bond', () => doc.updateBond(bonds[side], { order }));
+      expect(await inchi(doc)).toBe(was);
+    }
+  });
+
+  it('types a label from its other end with the hydrogens after their atom', async () => {
+    const { doc, id } = await made('CH=NNH'), was = await inchi(doc);
+    editorOf(doc).rotateBy(180);
+    expect(doc.atoms.get(id)!.label).toBe('NHN=CH');
+    expect(await inchi(doc)).toBe(was);
+  });
+});
+
+describe('a label in a structure that is put together turned', () => {
+  const way = (deg: number, r = 14.4) => ({ x: r * Math.cos((deg * Math.PI) / 180), y: r * Math.sin((deg * Math.PI) / 180) });
+  let seen = 0;
+  const ofSmiles = async (smiles: string) => inchi((await drawingOfMany([{ text: smiles, kind: 'smiles' }])).doc);
+
+  it('keeps the molecule of a drawn R group, whichever way its bond points', async () => {
+    // no source needed: each SMILES is the same structure written out
+    for (const [label, smiles] of [['CO2', 'ClC(=O)OCF'], ['CONH', 'ClC(=O)NCF'], ['OCH2', 'ClOCCF']]) for (const inner of [false, true]) {
+      const drawing = new Doc();
+      drawing.edit('draw', () => {
+        const at = [0, 1, 2, 3, 4].map((k) => ({ x: k * 14.4, y: k % 2 ? 3 : 0 })), n = inner ? 1 : 0;
+        const ids = [drawing.addAtom(at[0].x, at[0].y, 0, { attach: 'Wavy' }).id, ...(inner ? [drawing.addAtom(at[1].x, at[1].y, 6).id] : []), drawing.addAtom(at[1 + n].x, at[1 + n].y, 6, { label }).id, drawing.addAtom(at[2 + n].x, at[2 + n].y, 6, { label: 'CH2F' }).id];
+        for (let k = 1; k < ids.length; k++) drawing.addBond(ids[k - 1], ids[k]);
+      });
+      const want = await ofSmiles(inner ? smiles.replace('Cl', 'ClC') : smiles);
+      for (const deg of [0, 90, 135, 180, 225, 300]) {
+        const doc = new Doc();
+        doc.edit('core', () => { const r = doc.addAtom(way(deg).x, way(deg).y, 6, { label: 'R1' }); doc.addBond(doc.addAtom(0, 0, 17).id, r.id); });
+        const value = { drawing: drawing.contents() };
+        expect(await inchi(withGroups(doc, doc.atoms.keys(), { R1: value })), `${label} at ${deg}`).toBe(want);
+        expect(await inchi(buildVariant(doc, doc.atoms.keys(), genericSites(doc, doc.atoms.keys()), [value])), `${label} at ${deg}, Expand Generic Structure`).toBe(want);
+      }
+    }
+  });
+
+  it('keeps the molecule of a group at each place of a variable attachment', async () => {
+    const doc = new Doc();
+    let ring: number[] = [];
+    doc.edit('draw', () => {
+      ring = [0, 1, 2, 3, 4, 5].map((k) => doc.addAtom(way(60 * k).x, way(60 * k).y).id);
+      ring.forEach((a, k) => doc.addBond(a, ring[(k + 1) % 6], k % 2 ? 1 : 2));
+      doc.addBond(ring[0], doc.addAtom(28.8, 0, 17).id);
+      const ids = [doc.addAtom(0, 0, 0, { multi: ring.slice(1), variable: true, ringOf: ring }).id, doc.addAtom(-20, -20).id, doc.addAtom(-34, -18, 6, { label: 'CO2' }).id, doc.addAtom(-48, -22).id];
+      for (let k = 1; k < 4; k++) doc.addBond(ids[k - 1], ids[k]);
+    });
+    const sites = genericSites(doc, doc.atoms.keys());
+    // no source needed: the same structures written out, ortho, meta, para, meta and ortho
+    const [o, m, p] = await Promise.all(['COC(=O)Cc1ccccc1Cl', 'COC(=O)Cc1cccc(Cl)c1', 'COC(=O)Cc1ccc(Cl)cc1'].map(ofSmiles));
+    const got = [];
+    for (const at of ring.slice(1)) got.push(await inchi(buildVariant(doc, doc.atoms.keys(), sites, [String(at)])));
+    expect(got).toEqual([o, m, p, m, o]);
+  });
+
+  it('has each unit of a numbered repeat group the same way round, wherever the chain goes on', async () => {
+    // no source needed: the chains written out, each label one way round or the other as the drawing has it
+    const want = { CO2: ['FCC(=O)OCC(=O)OCl', 'FCOC(=O)COC(=O)Cl'], CONH: ['FCC(=O)NCC(=O)NCl', 'FCNC(=O)CNC(=O)Cl'] };
+    for (const label of ['CO2', 'CONH'] as const) for (const deg of [0, 40, 60, 80, 280, 300, 320]) {
+      const doc = new Doc(), on = way(deg);
+      doc.edit('draw', () => {
+        const at = [{ x: -14.4, y: 3 }, { x: 0, y: 0 }, { x: 14.4, y: 3 }, { x: 14.4 + on.x, y: 3 + on.y }], ids = at.map((p, i) => doc.addAtom(p.x, p.y, [9, 6, 6, 17][i], i === 2 ? { label } : {}).id);
+        for (let i = 1; i < 4; i++) doc.addBond(ids[i - 1], ids[i]);
+        const [l, r] = bracketsAround({ x1: -7, y1: -6, x2: 14.4 + on.x / 2, y2: 9 }, 'square');
+        doc.addShape({ ...l, bracketPair: 1 }); doc.addShape({ ...r, repeat: '2', bracketPair: 1 });
+      });
+      const out = expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc))?.doc;
+      if (!out || out.atoms.size === doc.atoms.size) continue;
+      const a = [...doc.atoms.values()].find((x) => x.label)!, link = labelBridge(doc, a)!, last = doc.bonds.get(link.second)!, ends = [last.a1, last.a2].map((id) => doc.atoms.get(id)!.z);
+      expect(await inchi(out), `${label} ${deg}`).toBe(await ofSmiles(want[label][ends.includes(17) ? 0 : 1]));
+      seen++;
+    }
+    expect(seen).toBeGreaterThan(5);
+  });
+
+  it('keeps the molecule of an amine that Draw Next Intermediate turns to meet a carbocation', async () => {
+    // no source needed: the ammonium ions written out, the amine being one ester or its reverse by the way it is drawn
+    const ions = { ester: await ofSmiles('C[NH+](C(CCCC)CCCC)CC(=O)OCF'), reverse: await ofSmiles('C[NH+](C(CCCC)CCCC)COC(=O)CF') };
+    for (const deg of [0, 60, 120, 180, 240, 300]) for (const from of [90, 270]) {
+      const doc = new Doc(), far = way(from, 60);
+      let ends = { n: 0, c: 0 };
+      doc.edit('draw', () => {
+        const turned = (x: number, y: number, z = 6, more = {}) => { const u = way(deg, 1); return doc.addAtom(far.x + x * u.x - y * u.y, far.y + x * u.y + y * u.x, z, more).id; };
+        const c = doc.addAtom(0, 0, 6, { charge: 1 }).id, n = turned(0, 0, 7), ch2 = turned(14, 4), co2 = turned(28, 0, 6, { label: 'CO2' });
+        // (the larger of the two, so that the amine is the one brought to it)
+        for (const s of [120, 240]) for (let k = 1, last = c; k < 5; k++) { const p = way(from + s, 14.4 * k), q = doc.addAtom(p.x, p.y + (k % 2 ? 4 : 0)).id; doc.addBond(last, q); last = q; }
+        doc.addBond(n, turned(-10, 10)); doc.addBond(n, ch2); doc.addBond(ch2, co2); doc.addBond(co2, turned(42, 5, 6, { label: 'CH2F' }));
+ends = { n, c };
+      });
+      const amine = (await structures(doc)).map((x) => x.smiles).join(), want = amine.includes('C(=O)OCF') ? ions.ester : ions.reverse;
+      const arrow = pushArrow(doc, plainMeasure(doc), { kind: 'atom', id: ends.n }, { kind: 'atom', id: ends.c })!;
+      doc.edit('arrow', () => doc.addArrow({ headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5, tail: arrow.tail, head: arrow.head, sweep: arrow.sweep, ...(arrow.bez ? { bez: arrow.bez } : {}), pin: pushPins(doc, arrow) }));
+      const out = productDrawing(doc, readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())))!;
+      expect(await inchi(out), `${deg} ${from}`).toBe(want);
+    }
+  });
+});
+
+describe('a label between two bonds, saved and opened again', () => {
+  const picture = { async picture() { return { svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', png: new Uint8Array([1]), box: { x1: 0, y1: 0, x2: 9, y2: 9 }, w: 9, h: 9 }; }, async svgToPng() { return new Uint8Array([1]); }, async smiles() { return null; } };
+  const WAYS: [string, (doc: Doc) => Doc | Promise<Doc>][] = [
+    ['CDXML', (doc) => readCdxml(writeCdxml(doc)).doc],
+    ['CDX', (doc) => readCdxml(cdxToCdxml(cdxmlToCdx(writeCdxml(doc)))).doc],
+    ['copy and paste', (doc) => { const page = new Doc(); insertDrawing(page, ownDrawing(writeCdxml(doc)), { x: 50, y: 70 }); return page; }],
+    ['PowerPoint', async (doc) => {
+      const blank = Deck.blank(new Doc()), out = new Doc();
+      const bytes = await writePptx({ size: blank.size, master: blank.master, slides: [{ layout: 'blank', doc, notes: '' }] } as unknown as Parameters<typeof writePptx>[0], picture as unknown as PptxOptions);
+      out.restoreContents(readPptx(bytes).slides[0].contents);
+      return out;
+    }],
+    ['Word', async (doc) => {
+      const d = newDocument(), n = runStyleOf(d.styles.Normal), out = new Doc();
+      const bytes = await writeDocx({ ...d, runs: [objectRun(1, n)], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'drawing', contents: doc.contents() } } }, picture as unknown as DocxDeps);
+      const back = Object.values((await readDocx(bytes)).doc.objects).find((o) => o.kind === 'drawing') as { contents: Contents };
+      out.restoreContents(back.contents);
+      return out;
+    }],
+  ];
+  /** What a label can have that a file says with it: characters styled by hand, a mass number, an atom number, a metal, a wedge, Label Alignment. */
+  const WITH: [string, (doc: Doc, id: number) => void][] = [
+    ['nothing more', () => {}],
+    ['an italic letter', (doc, id) => doc.updateAtom(id, { labelMarks: '/'.padEnd(doc.atoms.get(id)!.label!.length, '.') })],
+    ['lowered numbers', (doc, id) => doc.updateAtom(id, { labelMarks: [...doc.atoms.get(id)!.label!].map((c) => (/\d/.test(c) ? '_' : '.')).join('') })],
+    ['a mass number', (doc, id) => doc.updateAtom(id, { isotope: 13 })],
+    ['an atom number', (doc, id) => doc.updateAtom(id, { mapNo: 4 })],
+    ['Label Alignment Center', (doc, id) => doc.updateAtom(id, labelAlignPatch(doc, doc.atoms.get(id)!, 'center'))],
+    ['Label Alignment Right', (doc, id) => doc.updateAtom(id, labelAlignPatch(doc, doc.atoms.get(id)!, 'right'))],
+  ];
+  /** The molecule, and the atoms beside the one with an atom number. */
+  const all = async (doc: Doc) => {
+    const ids = [...doc.atoms.keys()], [, , , counts, ...lines] = toMolfile(doc, ids, '', { maps: true } as never).molblock.split('\n'), n = Number(counts.slice(0, 3));
+    const mapped = lines.slice(0, n).findIndex((l) => Number(l.slice(60, 63)) === 4);
+    const beside = lines.slice(n, n + Number(counts.slice(3, 6))).map((l) => [Number(l.slice(0, 3)) - 1, Number(l.slice(3, 6)) - 1]).filter((b) => b.includes(mapped)).map((b) => lines[b[0] === mapped ? b[1] : b[0]].slice(31, 34).trim());
+    return `${await inchi(doc)} ${beside.sort().join()}`;
+  };
+  for (const [way, save] of WAYS) it(`${way}: stays the same molecule, rotated or flipped and saved again and again`, async () => {
+    const wrong: string[] = [];
+    for (const label of LABELS) for (const [what, set] of WITH) {
+      const { doc, id } = await made(label);
+      doc.edit('Label', () => set(doc, id));
+      const was = await all(doc);
+      let now = doc;
+      for (const step of ['none', '180', 'h', '90', '90'] as const) {
+        const ed = editorOf(now);
+        if (step === 'h') ed.flip('h'); else if (step !== 'none') ed.rotateBy(Number(step));
+        now = await save(now);
+        if (await all(now) !== was) { wrong.push(`${label} with ${what}, ${step}`); break; }
+      }
+    }
+    expect(wrong).toEqual([]);
+  }, 300_000);
+
+  it('opens a label with brackets that an earlier version saved as typed, and not as drawn, as it was shown', async () => {
+    for (const label of ['CH(OH)CH2', 'C(O)NH']) {
+      const { doc, id } = await made(label);
+      doc.edit('Label Alignment', () => doc.updateAtom(id, { just: 'left' }));
+      const file = writeCdxml(doc), t = /(<fragment[^>]*>(?:(?!<\/fragment>)[\s\S])*<\/fragment>\s*<t [^>]*>)([\s\S]*?)(<\/t>)/.exec(file)!;
+      const old = file.replace(t[0], `${t[1]}<s font="3" size="10" face="96">${label}</s>${t[3]}`);
+      expect(old).not.toBe(file);
+      expect(await inchi(readCdxml(old).doc), label).toBe(await inchi(doc));
+    }
+  });
+
+  it('stays so as it is centered and set to run by its bonds again', async () => {
+    for (const label of LABELS) {
+      const { doc, id } = await made(label), was = await inchi(doc);
+      editorOf(doc).flip('h');
+      for (const v of ['center', 'auto', 'center'] as const) {
+        doc.edit('Label Alignment', () => doc.updateAtom(id, labelAlignPatch(doc, doc.atoms.get(id)!, v)));
+        expect(await inchi(doc), `${label} ${v}`).toBe(was);
+      }
+    }
+  });
+
+  it('keeps R and S as it is rotated, and its mass number on its atom', async () => {
+    for (const label of ['CHMeO', 'CH(OH)CH2', 'CHFCH2', 'CH2CH(OH)', 'CHDCH2', 'C(CN)HO', 'CHBrCH=CH']) for (const side of [0, 1]) {
+      const { doc, id } = await made(label), b = doc.bonds.get([...doc.adj.get(id)!][side])!;
+      doc.edit('Wedge', () => { doc.removeBond(b.id); doc.addBond(id, b.a1 === id ? b.a2 : b.a1, 1, 'wedge'); });
+      const was = await inchi(doc);
+      for (const deg of [180, 90, 90]) { editorOf(doc).rotateBy(deg); expect(await inchi(doc), `${label} ${side}`).toBe(was); }
+    }
+    const { doc, id } = await made('CH2CH2');
+    doc.edit('Isotope', () => doc.updateAtom(id, { isotope: 13 }));
+    const was = await inchi(doc);
+    editorOf(doc).rotateBy(180);
+    expect(await inchi(doc)).toBe(was);
+  });
+
+  it('comes out of a template centered, and with a variable attachment, as it was drawn', async () => {
+    for (const label of LABELS) {
+      const { doc, id } = await made(label), was = await inchi(doc);
+      doc.edit('Label Alignment', () => doc.updateAtom(id, labelAlignPatch(doc, doc.atoms.get(id)!, 'center')));
+      const t = templateFromAtoms(doc, doc.atoms.keys(), 'Example', 'own-3')!;
+      for (const angle of [0, 1, Math.PI]) {
+        const page = new Doc();
+        page.edit('Template', () => placeTemplate(page, t, { origin: { x: 100, y: 100 }, scale: 14.4, angle, mirror: false }));
+        expect(await inchi(page), `${label} at ${angle}`).toBe(was);
+      }
+    }
+    const doc = new Doc();
+    doc.edit('draw', () => {
+      const ring = [0, 1, 2, 3, 4, 5].map((k) => doc.addAtom(14.4 * Math.cos(k * Math.PI / 3), 14.4 * Math.sin(k * Math.PI / 3)).id);
+      ring.forEach((a, k) => doc.addBond(a, ring[(k + 1) % 6], k % 2 ? 1 : 2));
+      const ids = [doc.addAtom(0, 0, 0, { multi: ring, variable: true, ringOf: ring }).id, doc.addAtom(-25, -3, 6, { label: 'CO2' }).id, doc.addAtom(-39, 2).id];
+      doc.addBond(ids[0], ids[1]); doc.addBond(ids[1], ids[2]);
+    });
+    const meets = (d: Doc) => { const a = [...d.atoms.values()].find((x) => x.label === 'CO2')!, b = d.bonds.get(labelBridge(d, a)!.second)!; return !!d.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!.multi; };
+    const t = templateFromAtoms(doc, doc.atoms.keys(), 'Example', 'own-4')!;
+    for (const angle of [0, 1.5, Math.PI, 4]) {
+      const page = new Doc();
+      page.edit('Template', () => placeTemplate(page, t, { origin: { x: 100, y: 100 }, scale: 14.4, angle, mirror: false }));
+      expect(meets(page), `variable attachment at ${angle}`).toBe(meets(doc));
+    }
+  });
 });
