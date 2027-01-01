@@ -1,0 +1,1 @@
+Fixed: Knowledge Base: the Solvents table has the measured boiling point of benzonitrile (190.7 °C), melting points of cyclohexanone, ethyl acetoacetate, 3-pentanol and dimethyl phthalate, and vapor pressures of benzonitrile, p-xylene, 1-hexanol and diethylene glycol.
