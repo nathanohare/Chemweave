@@ -9,7 +9,7 @@ export const CORRECTIONS = {
   // an alkynal; NIOSH Pocket Guide 0407: CH3C6H10OH, 114.2, freezing point −58 °F (−50 °C)
   87468080: { formula: 'C7H14O', mw: 114.19, smiles: null }, // Methylcyclohexanol
   15619088: { formula: 'C6H6O4S', mw: 174.17, smiles: null }, // Hydroxybenzenesulfonic acid: benzenesulfonic acid hydrate
-  156614055: { formula: 'C6H3Cl5Si', mw: 280.42, smiles: null }, // Trichloro(dichlorophenyl)silane: phenyltrichlorosilane with 2 HCl
+  156614055: { formula: 'C6H3Cl5Si', mw: 280.42, smiles: null, vp: null }, // Trichloro(dichlorophenyl)silane: phenyltrichlorosilane with 2 HCl; 70 mmHg at 25 °C, and it boils at 260 °C
   20259910: { formula: 'C15H16', mw: 196.29, smiles: null }, // Isopropylbiphenyl: biphenyl with propane
   56846457: { formula: 'C8H11N', mw: 121.18, smiles: null }, // Xylidine: its six isomers together
   134692469: { formula: 'C6H14O3', mw: 134.17, smiles: null }, // Dipropylene Glycol: two isomers together
@@ -130,10 +130,10 @@ export const CORRECTIONS = {
   8016: { bp: { text: '316 °F at 760 mmHg (NTP, 1992)', source: 'CAMEO' } }, // 2-(Methylamino)ethanol: "1559.24 °C"
   3893: { bp: { text: '437 °F at 100 mmHg (NTP, 1992)', source: 'CAMEO' } }, // Lauric acid: "91.4 °C"
   5371562: { bp: { text: '257 °F at 0.0005 mmHg (EPA, 1998)', source: 'CAMEO' } }, // Monocrotophos: "125 °C @ 760 MM HG", the same temperature
-  3672772: { bp: { text: '244 °F (Decomposes)', source: 'NIOSH' } }, // Methyl ethyl ketone peroxide: "19 °C"
+  3672772: { vp: null, bp: { text: '244 °F (Decomposes)', source: 'NIOSH' } }, // Methyl ethyl ketone peroxide: "19 °C"; the vapor pressure was of its mixture with lactose
   12695: { vp: { text: '5.8 atm', source: 'NIOSH' } }, // Hexafluoroacetone, a gas: "5.0 mm Hg"
   6028: { bp: { text: '164 °C (3.0 kPa)', source: 'HSDB' } }, // 2,3,4,6-Tetrachlorophenol: "64 °C", below its melting point; NTP Chemical Repository: 164 °C at 23 mmHg
-  643820: { density: { text: '0.8756 g/cu cm at 20 °C', source: 'HSDB' } }, // Nerol: "9.8756"; Sigma-Aldrich W277002: 0.876 g/mL at 25 °C
+  643820: { density: { text: '0.8756 g/cu cm at 20 °C', source: 'HSDB' }, vp: { text: '3.0X10-2 mm Hg at 25 °C (extrapolated)', source: 'HSDB' } }, // Nerol: "3.0X01-2 mm Hg" and "9.8756"; Sigma-Aldrich W277002: 0.876 g/mL at 25 °C
   7321: { bp: null }, // 2,4-Dinitroaniline: "56.7 °C", and it melts at 188 °C
   19855: { bp: null }, // 2-Ethylbutyl acrylate: "10 °C", with 1.7 mmHg at 20 °C
   7173: { bp: null }, // 2,4-D isopropyl ester: "30 °C @ 1 mm Hg", with 0.0002 mmHg at 25 °C
@@ -156,6 +156,8 @@ export const CORRECTIONS = {
   11594: { density: null }, // 2-Methylheptane: 0.608, less dense than pentane
   12276: { density: null }, // Isophthalonitrile: 4.42, its vapor's against air (128.1 over 29.0)
   73281: { density: null }, // Nicosulfuron: "9.53 g/mL"
+  16682730: { density: null }, // Phenylmercuric acetate: 0.24, a solid with 60% mercury
+  13297: { density: null }, // 1-(Phenylazo)-2-naphthol: 0.18, a solid
   6325: { density: null }, // Ethylene: "50.5678 g/cu cm"
   22833307: { formula: 'C12H24', mw: 168.32, smiles: null, density: null }, // Propene tetramer: the dodecenes; the density was 0.2937, a liquid's without its first digit
   // molar masses PubChem gives to three figures or fewer

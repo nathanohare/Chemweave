@@ -3,7 +3,9 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import WATER from '../src/kb/pka-water.json';
+import DMSO from '../src/kb/pka-dmso.json';
 import PICS from '../src/kb/pka-pics.json';
+import SERIES from '../src/kb/pka-series.json';
 import { COMPOUND_RECORDS, constantsRow } from '../src/kb/compounds';
 import { EXTRA_RECORDS } from '../src/kb/compounds-extra';
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -16,7 +18,7 @@ const canon = (smiles: string): string => { const m = RDKit.get_mol(smiles); try
 
 describe('the properties table', () => {
   it('gives hydrogen and trans-2-butene their own melting and boiling points, or none', () => {
-    // CRC Handbook of Chemistry and Physics, hydrogen: melts at −259.16 °C, boils at −252.88 °C
+    // CRC Handbook of Chemistry and Physics, hydrogen: melts at −259.16 °C, boils at −252.88 °C (HSDB: −252.762 °C)
     const h = row('Hydrogen');
     expect([Math.round(h.mp), Math.round(h.bp)]).toEqual([-259, -253]);
     // NIST Chemistry WebBook, (Z)-2-butene: Tboil 276.8 K, Tfus 134.3 K. Its record gave the same two
@@ -68,7 +70,18 @@ describe('the pKa values in water', () => {
       const m = RDKit.get_mol(smiles), atoms = m.get_num_atoms();
       m.delete();
       expect((PICS as any)[r[1]].atoms.length, name).toBe(atoms);
+      // (no two atoms of the drawing on top of each other: a bond is 1 long)
+      const at = (PICS as any)[r[1]].atoms as [number, number, string][];
+      expect(Math.min(...at.flatMap((a, i) => at.slice(i + 1).map((b) => Math.hypot(a[0] - b[0], a[1] - b[1])))), name).toBeGreaterThan(0.9);
     }
+  });
+  it('stand in the series of their own kind, and no series holds a structure the tables don\'t', () => {
+    const at = SERIES.rows as Record<string, number>, kind = (smiles: string) => Object.entries(at).find(([k]) => k.startsWith(`${smiles}|`))?.[1];
+    // (no source needed: dimethylaniline is their parent)
+    expect(kind('CN(C)c1ccc(C#N)cc1')).toBe(kind('CN(C)c1ccccc1'));
+    expect(kind('CN(C)c1cccc(C#N)c1')).toBe(kind('CN(C)c1ccccc1'));
+    const have = new Set([...rows, ...(DMSO.rows as unknown as typeof rows)].map((r) => r[1]));
+    expect(Object.keys(at).filter((k) => !have.has(k.split('|')[0]))).toEqual([]);
   });
   it('number benzo[f]quinolines from C1 to N4', () => {
     // IUPAC fused-ring nomenclature (FR-5.4): the nitrogen of benzo[f]quinoline is N4 and C3 is next to it;
