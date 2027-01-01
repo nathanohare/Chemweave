@@ -465,7 +465,9 @@ export function orbitalPartsOf(doc: Doc): (id: number) => Shape[] {
     for (const l of legacy.values()) for (const r of legacyRuns(l)) for (const x of r) out.set(x.id, r);
     return out;
   };
-  return (id) => { by ??= build(); return by.get(id) ?? []; };
+  // (a shape that is no part of an orbital is answered without the index: selecting a box or an
+  //  arrow in a drawing of many orbitals shouldn't walk them all, and the index holds no such shape)
+  return (id) => { if (!doc.shapes.get(id)?.orb) return []; by ??= build(); return by.get(id) ?? []; };
 }
 
 /** The atom an orbital's parts are stuck to, if any. */

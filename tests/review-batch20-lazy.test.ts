@@ -64,7 +64,7 @@ describe('F151: the All Charts pane', () => {
 
 describe('F174: Reuse Slides', () => {
   it('is shown before any of its pictures is painted, and then paints them all', () => {
-    const from = { slides: Array.from({ length: 12 }, () => ({})), size: { w: 960, h: 540 }, page: () => ({}), docOf: () => new Doc() } as unknown as Deck;
+    const from = { slides: Array.from({ length: 12 }, () => ({})), size: { w: 960, h: 540 }, master: {}, page: () => ({}), docOf: () => new Doc() } as unknown as Deck;
     void pickReuseSlides('big.pptx', from, false);
     expect(paints.order[0]).toBe('shown');
     expect(paints.slides).toBeLessThan(12);
@@ -74,7 +74,7 @@ describe('F174: Reuse Slides', () => {
   });
 
   it('stops painting when the window is closed', () => {
-    const from = { slides: Array.from({ length: 12 }, () => ({})), size: { w: 960, h: 540 }, page: () => ({}), docOf: () => new Doc() } as unknown as Deck;
+    const from = { slides: Array.from({ length: 12 }, () => ({})), size: { w: 960, h: 540 }, master: {}, page: () => ({}), docOf: () => new Doc() } as unknown as Deck;
     void pickReuseSlides('big.pptx', from, false);
     document.querySelector('dialog')!.dispatchEvent(new Event('close'));
     vi.runAllTimers();

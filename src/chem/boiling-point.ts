@@ -302,7 +302,8 @@ const withoutVaporAfter = (text: string): string => text.replace(AFTER_COMMA, (m
  * pressure, one that a colon gives to the next temperature with that one, and each temperature in one unit.
  */
 export function onePressureEach(text: string): string {
-  let out = firstOfVapors(withoutLengths(text).replace(VP, '; vapor pressure')).replace(VAPOR_AT_FIRST, '$1; ').replace(/ ?(?:\( ?\)|\[ ?\])/g, '')
+  // (one with a temperature of its own is taken out, after a comma in a clause of its own, so that a pressure before that stays the boiling point's; "10 mm Hg vapor pressure at 25 °C" is the vapor's)
+  let out = firstOfVapors(withoutLengths(text).replace(VP, '; vapor pressure')).replace(VAPOR_AT_FIRST, (_m, name: string, at: number, all: string) => `${/(?:,|\band)$/.test(all.slice(Math.max(0, at - 4), at)) ? ';' : ''}${name}; `).replace(/ ?(?:\( ?\)|\[ ?\])/g, '')
     .replace(BP_AFTER, (_m, unit: string, bp?: string, apart?: string) => `${unit}${bp ?? apart ? `(${bp ?? apart} mm Hg)` : '(in vacuo)'}`);
   // "100 °C, 10 mm Hg: 50 °C" as "100 °C; 10 mm Hg: 50 °C" (from the last back, so that the places before stay)
   const all = [...out.matchAll(TEMPERATURE)];
