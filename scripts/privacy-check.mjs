@@ -132,7 +132,7 @@ export function pictureProblems(bytes, where, extra = new Set(), depth = 4, limi
   const out = is === '.png' ? textProblems(pngText(b), where, extra) : [];
   if (INSIDE[is]) for (const { data, kind, attached } of insideOf(b, INSIDE[is], limit)) {
     // (a PDF's own pages, fonts and pixels are no text to read)
-    if (is === '.pdf' && !kind && !attached) continue;
+    if (is === '.pdf' && data !== 'large' && !kind && !attached) continue;
     if (data === 'large') out.push(`${where}: what is packed inside is too large to be read`);
     else out.push(...insideProblems(data, kind, `${where}!inside${kind}`, extra, depth - 1, limit));
   }
@@ -154,7 +154,8 @@ export function officeProblems(bytes, where, extra = new Set(), depth = 4, limit
   try { files = unzipSync(bytes); } catch { return []; }
   const out = [];
   for (const [name, data] of Object.entries(files)) {
-    if (PICTURE.test(name)) out.push(...insideProblems(data, kindOf(Buffer.from(data.buffer, data.byteOffset, data.byteLength)), `${where}!${name}`, extra, depth - 1, limit));
+    const part = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+    if (PICTURE.test(name)) out.push(...insideProblems(part, kindOf(part), `${where}!${name}`, extra, depth - 1, limit));
     if (OFFICE.test(name) && depth > 0) out.push(...officeProblems(data, `${where}!${name}`, extra, depth - 1, limit));
     if (!/\.(xml|rels)$/i.test(name)) continue;
     const xml = strFromU8(data);

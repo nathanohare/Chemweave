@@ -89,6 +89,8 @@ describe('privacy check', () => {
       expect(officeProblems(zipSync({ [`word/media/${name}`]: bytes }), 'x.docx', extra), name).toHaveLength(1);
     }
     for (const [name, bytes] of await pictures('<CDXML Name="Scheme 1"><page/></CDXML>')) expect(check.pictureProblems(bytes, name, extra), name).toEqual([]);
+    // a picture's own text in an Office file
+    expect(officeProblems(zipSync({ 'word/media/a.svg': strToU8('<svg><title>by Zorblax</title></svg>') }), 'x.docx', extra)).toHaveLength(1);
     // an Office file inside another
     expect(officeProblems(zipSync({ 'word/embeddings/a.xlsx': zipSync({ 'docProps/core.xml': strToU8('<a><dc:creator>Zq</dc:creator></a>') }) }), 'x.docx', extra)).toHaveLength(1);
   });
