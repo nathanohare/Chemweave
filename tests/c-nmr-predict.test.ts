@@ -26,7 +26,11 @@ describe('the two H of a CH2', () => {
   // Eliel & Wilen, Stereochemistry of Organic Compounds, 1994, ch. 8); rings that flip are averaged
   it('are one signal where a mirror or an axis changes them over', () => {
     for (const s of ['CCBr', 'OCC(F)(F)F', 'CC(C)(C)CO', 'CC(C)CO', 'C1CCOC1', 'O=C1CCCCC1', 'C1CCCCC1', 'C1CC1', 'C1CCNCC1', 'CC1(C)CC(=O)CC(=O)C1', 'C1CN2CCN1CC2', 'CCOP(=O)(OCC)OCC', 'CCS(=O)(=O)CC',
-      'C=C(C)C', 'C=C1CCCCC1', 'C1C2CC3CC1CC(C2)C3', 'COC(=O)CNC(=O)OC(C)(C)C', 'CSCc1ccccc1', 'C1O[C@H](C)[C@@H](C)O1']) expect(apart(s), s).toEqual([]);
+      'C=C(C)C', 'C=C1CCCCC1', 'C1C2CC3CC1CC(C2)C3', 'COC(=O)CNC(=O)OC(C)(C)C', 'CSCc1ccccc1', 'C1O[C@H](C)[C@@H](C)O1',
+      // a trimethoxybenzamide and a salt, and a phosphate's two ethyl groups beside O- and =O
+      'COc1cc(C(=O)N2CCOCC2)cc(OC)c1OC', '[Na+].[O-]S(=O)(=O)CCN1CCOCC1', 'CCOP(=O)([O-])OCC',
+      // DBU, whose amidine N is flat, and a tin alkyl
+      'C1CCC2=NCCCN2CC1', 'CCCC[Sn](C)(C)C']) expect(apart(s), s).toEqual([]);
   });
   it('are two signals where they are diastereotopic', () => {
     // acetaldehyde diethyl acetal, diethyl sulfoxide and a phosphonate's ethyl esters have no stereocentre and still show two (Eliel & Wilen, ch. 8)
@@ -42,6 +46,13 @@ describe('the two H of a CH2', () => {
     expect(apart('C1O[C@H](C)[C@H](C)O1')).toEqual([0]);
     // a CH2= with two kinds of group at the other end, as methyl methacrylate's
     expect(apart('C=C(C)C(=O)OC')).toEqual([0]);
+    // cis-1,3-dimethylcyclobutane and cis-bicyclo[3.3.0]octane, each CH2 with a face toward the groups and one away
+    expect(apart('C[C@H]1C[C@@H](C)C1')).toEqual([2, 5]);
+    expect(apart('C1C[C@H]2CCC[C@H]2C1')).toEqual([0, 1, 3, 4, 5, 7]);
+    // bicyclo[2.1.1]hexane: its one-carbon bridges, not the two-carbon one
+    expect(apart('C1CC2CC1C2')).toEqual(expect.arrayContaining([3, 5]));
+    // a stereocentre on a cyclohexylidene group: its ring can't turn round on the C=C
+    expect(apart('C[C@H](O)C=C1CCCCC1')).toEqual([5, 6, 7, 8, 9]);
     // norbornane: exo and endo, but not its bridge
     expect(apart('C1CC2CCC1C2')).toEqual([0, 1, 3, 4]);
     // Tröger's base: its bridging N can't turn inside out
@@ -84,6 +95,8 @@ describe('the shifts shown', () => {
     expect([s[5].h1!.value, s[6].h1!.value].every((v) => v > 6.5 && v < 7.6)).toBe(true);
     expect(s[0].h1!.measured).toBeUndefined();
     expect(s[0].c13!.measured).toBeDefined();
+    // vanillin's H5 is an ortho H of a phenol, not one at 5.43 ppm
+    expect(predict('COc1cc(C=O)ccc1O', 'CDCl3')[8].h1!.value).toBeGreaterThan(6.8);
     // (ethanol's list is right and stays)
     expect(predict('CCO', 'CDCl3')[0].h1!.measured).toBeDefined();
   });
