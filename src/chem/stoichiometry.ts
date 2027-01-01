@@ -33,6 +33,8 @@ export interface StoichRow {
   conc?: number;
   /** Its purity written with it, as "NaH (60% in mineral oil)" (% by mass; else pure). */
   purity?: number;
+  /** A percentage written with it that can't be told from a loading or a yield, "50 wt%": no mass is given until its purity is typed. */
+  percent?: string;
   /** Drawn with an R group or an element list: several compounds, so no formula or weight of its own. */
   generic?: boolean;
 }
@@ -50,24 +52,32 @@ export function yieldRows(n: number, conditions = false): { conditions: number; 
 }
 
 /** One thing named in a reagent text box: its name, with any amount written beside it. */
-export interface ReagentPiece { name: string; equiv?: number; conc?: number; purity?: number }
+export interface ReagentPiece { name: string; equiv?: number; conc?: number; purity?: number; percent?: string }
 
 /** Reagents sold as a part of what is weighed, whose "60%" or "30% aq." is by mass. Beside any other, a percentage alone may be a yield. */
 const SOLD_IMPURE = /^(?:NaH|KH|(?:m-?|3-?)CPBA|H2O2|HCl|HBr|HI|HF|H2SO4|HNO3|H3PO4|HClO4|TBHP|(?:t-?|tert-)BuOOH)$/i;
-/** The purity a note in brackets gives: "60% in mineral oil", "60% dispersion in oil", "95% purity", or "77%" and "48% aq." of one sold so; else undefined. */
+/** What may stand after a purity's percent sign. */
+const AFTER_PERCENT = /^(?:(?:dispersion |suspension )?in (?:(?:mineral |paraffin )?oil|water|H[2₂]O)|(?:oil )?dispersion|purity|pure|(?:w\/w )?(?:aq\.?|aqueous)(?: solution| soln\.?)?|w\/w|by (?:weight|mass)|solution|)$/i;
+/** The purity a note in brackets gives: "60% in mineral oil", "95% purity", "50 wt% aq.", or "77%" of one sold so; else undefined. */
 function purityOf(note: string, name: string): number | undefined {
-  const m = /^\s?(\d{1,2}(?:\.\d+)?)\s?(?:wt\.?\s?)?%\s?([^%]{0,40})$/.exec(oneSpace(note)), after = m?.[2].trim() ?? '';
-  if (!m || Number(m[1]) <= 1) return undefined;
-  const isSaid = /^(?:(?:dispersion |suspension )?in (?:(?:mineral|paraffin) )?oil|(?:oil )?dispersion|purity|pure)$/i.test(after);
-  return isSaid || (/^(?:|aq\.?|aqueous|in (?:water|H2O)|w\/w|by (?:weight|mass))$/i.test(after) && SOLD_IMPURE.test(name)) ? Number(m[1]) : undefined;
+  const m = /^\s?(\d{1,2}(?:[.,]\d+)?)\s?(wt\.?\s?)?%\s?([^%]{0,40})$/.exec(oneSpace(note)), after = m?.[3].trim() ?? '';
+  if (!m || !AFTER_PERCENT.test(after)) return undefined;
+  const isSaid = /oil|dispersion|pur/i.test(after) || (/aq|water|H[2₂]O/i.test(after) && (!!m[2] || /w\/w/i.test(after)));
+  const n = Number(m[1].replace(',', '.'));
+  // (the column reads a number of 1 or less as a fraction: 1% is 0.01 there)
+  return !(n > 0) || !(isSaid || SOLD_IMPURE.test(name.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080)))) ? undefined : n <= 1 ? n / 100 : n;
 }
+/** A percentage in a text that is no mol %, ee, yield or the like: it may be a purity. */
+const percentIn = (text: string): string | undefined => { const m = /[<>≤≥~]?\s?\d+(?:[.,]\d+)?\s?(?:wt\.?\s?|w\/w\s?)?%(?!\s?(?:ee|e\.e|de|d\.e|yield|conv|RH))/i.exec(text); return m?.[0].trim(); };
 
-const AMOUNT_FIRST = /^(\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?(equiv(?:alent)?s?\.?|eq\.?|mol ?%) (?:of )?(?!in )((?:[A-Za-z([]|\d+(?:,\d+)*-|\d+(?:\.\d+)? ?M ).*)$/i, AMOUNT_LAST = /^(.*[A-Za-z0-9)\]]) (\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?(equiv(?:alent)?s?\.?|eq\.?|mol ?%)$/i;
+const AMOUNT_FIRST = /^(\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?(equiv(?:alent)?s?\.?|eq\.?|mol ?%) (?:of )?(?!in )((?:[A-Za-z([]|\d+(?:,\d+)*-|\d+(?:\.\d+)? ?M ).*)$/i, AMOUNT_LAST = /^(.*[A-Za-z0-9₀-₉⁺⁻)\]]) (\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?(equiv(?:alent)?s?\.?|eq\.?|mol ?%)$/i;
 /** What is left of a text that says more than one reagent's amount: "NaH 2 x", "LDA 1.1 to", "each of NaH and MeI". */
 const NOT_ONE = /(?:^| )(?:[x×+]|to|or|and|each|of|up|ca\.?|about)(?: |$)|equiv|\beq\b|\bmol ?%/i;
 /** What a concentration may be of without naming a reagent: "c 0.1 M", "[S] 0.1 M", and "4M MS" (sieves, whose Å was typed so). */
 const NO_SOLUTE = /^(?:c|conc\.?|\[.*|MS)$/i;
-const MOLAR_FIRST = /^(\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?M (?:aq\.? |aqueous )?(?!in |solution)([A-Za-z([][^ ]*)(?: \(?aq\.?\)?| in [^ ]+)?$/, MOLAR_LAST = /^([^ ]+) (\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?M(?: aq\.?| in [^ ]+)?$/;
+const MOLAR_FIRST = /^(\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?M (?:aq\.? |aqueous )?(?!in |solution)([A-Za-z([][^ ]*)(?: \(?aq\.?\)?| in [^ ]+(?: (?:ether|acetate|acid|alcohol))?)?$/;
+/** ("THF 0.1 M" is the reaction's concentration, so one after the name needs its solvent.) */
+const MOLAR_LAST = /^([^ ]+) (\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?M(?: aq\.?| in [^ ]+(?: (?:ether|acetate|acid|alcohol))?)$/;
 
 /**
  * A reagent with its amount or purity written beside the name instead of in brackets after it: "K2CO3 2 equiv", "5 mol% Pd(OAc)2",
@@ -88,8 +98,11 @@ export function looseAmount(piece: ReagentPiece): ReagentPiece {
   if (last && !NO_SOLUTE.test(last[1])) return { ...piece, name: last[1], conc: num(last[2]) };
   const pure = / ?\(([^()]{1,60})\)$/.exec(name), inside = pure ? /^(\d+(?:\.\d+|,\d{1,2})?|\.\d+) ?M(?: aq\.?| in [^,;]+)?$/.exec(pure[1]) : null;
   if (inside) return looseAmount({ ...piece, name: name.slice(0, pure!.index), conc: num(inside[1]) });
-  const purity = pure ? purityOf(pure[1], name.slice(0, pure.index)) : undefined;
-  return purity === undefined ? piece : looseAmount({ ...piece, name: name.slice(0, pure!.index), purity });
+  // ("NaH 1.2 equiv (60%)": the name without its amount says what is sold so)
+  const bare = pure ? looseAmount({ ...piece, name: name.slice(0, pure.index) }) : piece, purity = pure ? purityOf(pure[1], bare.name) : undefined;
+  if (purity !== undefined) return { ...bare, purity };
+  const percent = percentIn(name);
+  return percent && !piece.percent ? { ...piece, percent } : piece;
 }
 
 /**
@@ -190,9 +203,13 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
         if (eq) { piece.equiv = Number(eq[1]); read = true; }
         else if (pc) { piece.equiv = Number(pc[1]) / 100; read = true; }
         else if (molar) { piece.conc = Number(molar[1]); read = true; }
-        else { const purity = purityOf(bit, t.slice(0, amounts.index).trim()); if (purity !== undefined) piece.purity = purity; }
+        else {
+          const purity = purityOf(bit, looseAmount({ name: t.slice(0, amounts.index).trim() }).name), percent = purity === undefined ? percentIn(bit) : undefined;
+          if (purity !== undefined) piece.purity = purity;
+          if (percent) piece.percent = percent;
+        }
       }
-      if (read) t = t.slice(0, amounts.index).trim(); else delete piece.purity;
+      if (read) t = t.slice(0, amounts.index).trim(); else { delete piece.purity; delete piece.percent; }
     }
     piece.name = t;
     if (t) out.push(piece);
@@ -289,8 +306,10 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
       if (r.formula) sh.setInput(y, 2, valueInput(r.formula));
       if (r.conc) sh.setInput(y, 9, String(r.conc));
       if (r.purity) sh.setInput(y, 7, String(r.purity));
+      if (r.percent && !r.purity) sh.setNote(y, 7, { kind: 'note', author: '', date: '', text: `The drawing says “${r.percent}”. If that is the purity, type it here; if not, type 100. The mass is left empty until then.`, noAuthorLine: true });
       if (r.equivNote) sh.setNote(y, 4, { kind: 'note', author: '', date: '', text: r.equivNote, noAuthorLine: true });
-      const mass = `IF(OR(H${n}="",NOT(ISNUMBER(H${n}))),F${n}*D${n},IF(H${n}<=0,F${n}*D${n},IF(H${n}<=1,F${n}*D${n}/H${n},F${n}*D${n}*100/H${n})))`;
+      const pure = `IF(OR(H${n}="",NOT(ISNUMBER(H${n}))),F${n}*D${n},IF(H${n}<=0,F${n}*D${n},IF(H${n}<=1,F${n}*D${n}/H${n},F${n}*D${n}*100/H${n})))`;
+      const mass = r.percent && !r.purity ? `IF(H${n}="","",${pure})` : pure;
       const solution = `IF(ISNUMBER(J${n}),J${n}>0,FALSE)`;
       // (a density of 0 or text, or a mass that is text, leaves the volume empty, not #DIV/0! or #VALUE!)
       const volume = `IF(${solution},1000*F${n}/J${n},IF(NOT(AND(ISNUMBER(I${n}),ISNUMBER(G${n}))),"",IF(I${n}<=0,"",G${n}/I${n})))`;

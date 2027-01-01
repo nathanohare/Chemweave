@@ -65,7 +65,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         // (nor is "MW", "sealed tube" or "quant." a reagent; N2, which may be one, is)
         if (!sp && piece.equiv === undefined && piece.conc === undefined && NO_REAGENT.test(piece.name.replace(/ ?\([^()]*\)$/, ''))) { conditions.push(written.name); continue; }
         named = true;
-        const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}), ...(piece.purity ? { purity: piece.purity } : {}) };
+        const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}), ...(piece.purity ? { purity: piece.purity } : piece.percent ? { percent: piece.percent } : {}) };
         if (!sp) { rows.push(row); continue; }
         if (counted && row.equiv === undefined) row.equiv = counted.n;
         if (sp.equivNote) row.equivNote = sp.equivNote;
