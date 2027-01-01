@@ -1,0 +1,1 @@
+Changed: NMR: The predicted couplings of a vinyl group (CH2=CH–X) are closer to measured ones: styrene's larger coupling is 17.5 Hz (measured 17.9; before, 16.3), and silicon, phosphorus and boron groups now raise both couplings.

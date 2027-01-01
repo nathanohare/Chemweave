@@ -29,6 +29,17 @@ export function setJOptions(o: { diastereotopic?: boolean; merge?: number; min?:
 
 const ELNEG: Record<string, number> = { H: 2.2, C: 2.55, N: 3.04, O: 3.44, F: 3.98, Cl: 3.16, Br: 2.96, I: 2.66, S: 2.58, P: 2.19, Si: 1.9, B: 2.04, Se: 2.55, Sn: 1.96 };
 
+/**
+ * A terminal vinyl's couplings, CH2=CH–X, [cis, trans] in Hz by the element of X: the means of the monosubstituted ethylenes (and ethylene) in
+ * Pretsch, Bühlmann and Badertscher, Structure Determination of Organic Compounds, 4th ed., Springer 2009, pp. 166-167 (21 carbon, 7 oxygen,
+ * 6 sulfur, 4 nitrogen and 2 phosphorus groups, one of each other).
+ */
+const VINYL: Record<string, readonly [number, number]> = {
+  H: [11.6, 19.1], C: [10.4, 17.5], N: [7.9, 15.1], O: [6.4, 14.0], F: [4.7, 12.8], Si: [14.6, 20.2], P: [12.2, 18.3], S: [10.0, 16.6], Cl: [7.5, 14.5], Br: [7.1, 14.9], I: [7.8, 15.9],
+};
+/** Another element's, by its electronegativity: the line through those 46 compounds. */
+const vinylBy = (el: string): readonly [number, number] => { const e = (ELNEG[el] ?? 2.5) - 2.2; return [11.9 - 4.6 * e, 18.5 - 3.7 * e]; };
+
 export function predictCouplings(g: JGraph): Coupling[] {
   const nbs: Nb[][] = g.atoms.map(() => []);
   g.bonds.forEach((b, i) => { nbs[b.u].push({ n: b.v, o: b.o, bond: i }); nbs[b.v].push({ n: b.u, o: b.o, bond: i }); });
@@ -91,16 +102,18 @@ export function predictCouplings(g: JGraph): Coupling[] {
       // 10.4) while heteroatoms lower it (vinyl acetate 6.3, Z-1-chloropropene 7.0).
       // (a ring of eight or more atoms can hold an E double bond, trans-cyclooctene: it is one where it is drawn so)
       const r = ring.bond[bi] >= 8 && b.ez === 'E' ? 0 : ring.bond[bi];
-      const e = subst(u, [v]) + subst(v, [u]);
-      const heteroSubst = (i: number) => nbs[i].filter((x) => x.n !== (i === u ? v : u) && !isC(x.n)).reduce((t, x) => t + Math.max(0, (ELNEG[at[x.n].el] ?? 2.5) - 2.2), 0);
-      let cis = r === 3 ? 1.5 : r === 4 ? 2.8 : r === 5 ? 5.5 : r === 6 ? 10.0 : 10.8 - 3.7 * (heteroSubst(u) + heteroSubst(v));
-      let trans = 17.2 - 2.5 * e;
       if (at[u].h === 2 || at[v].h === 2) {
         // terminal vinyl: both couplings, the =CH2 protons are inequivalent
+        const x = at[u].h === 2 ? nbs[v].find((y) => y.n !== u) : nbs[u].find((y) => y.n !== v), el = x ? at[x.n].el : 'H';
+        const [cis, trans] = Object.hasOwn(VINYL, el) ? VINYL[el] : vinylBy(el);
         out.push({ a: Math.min(u, v), b: Math.max(u, v), j: trans, kind: 'trans' });
         out.push({ a: Math.min(u, v), b: Math.max(u, v), j: cis, kind: 'cis' });
         return;
       }
+      const e = subst(u, [v]) + subst(v, [u]);
+      const heteroSubst = (i: number) => nbs[i].filter((x) => x.n !== (i === u ? v : u) && !isC(x.n)).reduce((t, x) => t + Math.max(0, (ELNEG[at[x.n].el] ?? 2.5) - 2.2), 0);
+      let cis = r === 3 ? 1.5 : r === 4 ? 2.8 : r === 5 ? 5.5 : r === 6 ? 10.0 : 10.8 - 3.7 * (heteroSubst(u) + heteroSubst(v));
+      let trans = 17.2 - 2.5 * e;
       // a 1,2-disubstituted cis alkene conjugated to an aryl or C=O is larger (cis-stilbene 12.2,
       // Z-methyl cinnamate 12.7, Z-methyl crotonate 11.5)
       const conj = (i: number) => (nbs[i].some((x) => x.n !== (i === u ? v : u) && isC(x.n) && hyb(x.n) !== 3) ? 1 : 0);
