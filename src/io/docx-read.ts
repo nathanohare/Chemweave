@@ -3973,6 +3973,44 @@ class DocxReader {
     this.fieldEnded(f);
   }
 
+  /** How many blocks and field marks pastText may still look at in the file: a damaged one can have thousands of fields with no end. */
+  private looksLeft = 1_000_000;
+  /** Whether a field's result, from its separator on, goes over a table, or never ends though the document's text does. */
+  private pastText(sep: Element): boolean {
+    let block: Element | null = sep;
+    while (block && !(block.localName === 'p' && block.namespaceURI === this.W)) block = block.parentElement; // bounded: up the tree
+    if (!block) return false;
+    let depth = 0, on = false;
+    /** Whether the field ends in these. */
+    const ends = (el: Element): boolean => {
+      for (const c of el.getElementsByTagNameNS(this.W, 'fldChar')) {
+        if (--this.looksLeft < 0) return true;
+        if (!on) { on = c === sep; continue; }
+        const type = this.a(c, 'fldCharType');
+        if (type === 'begin') depth++;
+        else if (type === 'end' && !depth--) return true;
+      }
+      return false;
+    };
+    if (ends(block)) return false;
+    on = true;
+    for (let at: Element = block; ;) { // bounded: looksLeft
+      if (--this.looksLeft < 0) return false;
+      const next: Element | null = at.nextElementSibling;
+      if (next) {
+        if (next.localName === 'tbl') return true;
+        if (ends(next)) return false;
+        at = next;
+        continue;
+      }
+      // (out of a content control, as round a table of contents, into what it is in)
+      const up: Element | null = at.parentElement;
+      if (!up || up.localName === 'body') return !!up;
+      if (!/^(?:sdtContent|sdt|customXml|ins|moveTo)$/.test(up.localName)) return false;
+      at = up;
+    }
+  }
+
   /** A field's instruction is known: caption numbers and references become ours; other fields keep the text Word showed. */
   /** A field's look, raised or lowered as its shown result is. */
   private raisedAs(f: Field): RProps { return f.shown ? { ...f.props, pos: f.shown.pos, raise: f.shown.raise } : f.props; }
@@ -3984,6 +4022,8 @@ class DocxReader {
     // (with nothing left of it but what is deleted, its characters outside the deletion: the field it was)
     if (!f.instr.trim() && f.lost) f.instr = f.lost;
     const ins = f.instr.trim();
+    // (one over a table, or with no end at all, would take the cells' text and all after it: it is left as the text it shows)
+    if (f.sep && !simple && !/^HYPERLINK\b/i.test(ins) && this.pastText(f.sep)) { this.warn('fields'); return; }
     const seq = /^SEQ\s+(?:"([^"]+)"|(\S+))([^]*)/i.exec(ins);
     // (one starting again (\r, \s), repeating the last number (\c), not in arabic numbers or with a numeric picture is kept
     // as Word had it, showing that text and still counting, as rtf.ts does; one hidden (\h, or whose result is hidden text) is
@@ -5655,6 +5695,9 @@ class DocxReader {
           // Word's: a file saved before that kept it only here)
           const fill = shades[ri]?.[ci];
           if (fill) out.fill = fill; else if (mine.shd) delete out.fill;
+          // (cells merged or split in Word, empty ones too, whose text is the same)
+          if (printed && (theirs.span ?? 1) !== (c.span ?? 1)) { if (theirs.span) out.span = theirs.span; else delete out.span; }
+          if (printed && (theirs.rowSpan ?? 1) !== (c.rowSpan ?? 1)) { if (theirs.rowSpan) out.rowSpan = theirs.rowSpan; else delete out.rowSpan; }
           return out;
         }));
         final.size = table.size;
