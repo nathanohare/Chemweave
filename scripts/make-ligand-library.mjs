@@ -635,6 +635,99 @@ function tangles(t) {
   }
   return n;
 }
+/**
+ * How much of a drawing sits on top of something else: atoms not joined to each other that are
+ * nearly on one spot, and atoms on a bond they aren't part of (what Chemweave warns about).
+ */
+function overlaps(t) {
+  const P = t.atoms;
+  const joined = new Set(t.bonds.flatMap((b) => [`${b.a}-${b.b}`, `${b.b}-${b.a}`]));
+  let n = 0;
+  for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
+    if (!joined.has(`${i}-${j}`) && Math.hypot(P[i].x - P[j].x, P[i].y - P[j].y) < 0.3) n++;
+  }
+  for (const b of t.bonds) {
+    const a = P[b.a], dx = P[b.b].x - a.x, dy = P[b.b].y - a.y, l2 = dx * dx + dy * dy || 1;
+    for (let i = 0; i < P.length; i++) {
+      if (i === b.a || i === b.b) continue;
+      const k = ((P[i].x - a.x) * dx + (P[i].y - a.y) * dy) / l2;
+      if (k > 0 && k < 1 && Math.hypot(P[i].x - a.x - k * dx, P[i].y - a.y - k * dy) < 0.15) n++;
+    }
+  }
+  return n;
+}
+
+/**
+ * A full drawing whose groups sit on each other (the rings of PCyPh2, DavePhos's NMe2 on its P) is
+ * opened out: a group joined by one single bond is turned in the plane round the atom it hangs
+ * from, whichever turn clears most, until nothing is left to gain. Never round an atom with a
+ * wedge (turning its groups past each other could draw the other enantiomer) or a double bond.
+ */
+function openOut(t) {
+  const P = t.atoms;
+  const around = P.map((_, i) => neighbours(t, i));
+  const fixed = new Set(t.bonds.flatMap((b) => (b.stereo || b.order === 2 && around[b.a].length + around[b.b].length < 5 ? [b.a, b.b] : [])));
+  const groups = [];
+  for (const b of t.bonds) for (const [near, far] of [[b.a, b.b], [b.b, b.a]]) {
+    if (b.order !== 1 || fixed.has(near) || around[near].length < 2) continue;
+    const side = reach(t, far, near);
+    if (!side.has(near) && side.size <= P.length / 2) groups.push({ near, side: [...side] });
+  }
+  /** Bonds on one atom that come closer together than 50° (70° is a little tight). */
+  const tight = () => {
+    let n = 0;
+    P.forEach((c, i) => {
+      const as = around[i].map((j) => Math.atan2(P[j].y - c.y, P[j].x - c.x)).sort((x, y) => x - y);
+      as.forEach((x, k) => {
+        if (as.length < 2) return;
+        const gap = k + 1 < as.length ? as[k + 1] - x : as[0] + 2 * Math.PI - x;
+        const deg = (gap * 180) / Math.PI;
+        n += deg < 50 ? 8 : deg < 70 ? 1 : deg < 85 ? 0.2 : 0;
+      });
+    });
+    return n;
+  };
+  const cost = () => 20 * overlaps(t) + tangles(t) + tight();
+  const turn = ({ near, side }, deg) => {
+    const c = P[near], cs = Math.cos((deg * Math.PI) / 180), sn = Math.sin((deg * Math.PI) / 180);
+    for (const i of side) {
+      const x = P[i].x - c.x, y = P[i].y - c.y;
+      P[i].x = c.x + x * cs - y * sn; P[i].y = c.y + x * sn + y * cs;
+    }
+  };
+  // the metal of a chelate is in a ring of its own, so it is moved instead (not where a donor's
+  // wedges are read with the bond to it)
+  const M = P[t.metal], donors = around[t.metal];
+  const metalMoves = [];
+  if (donors.length > 1 && !donors.some((d) => fixed.has(d))) {
+    for (const r of [0.15, 0.3, 0.5, 0.75, 1, 1.3]) for (let deg = 0; deg < 360; deg += 15) metalMoves.push([r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180)]);
+  }
+  const stretch = () => donors.reduce((n, d) => n + 4 * Math.max(0, 0.9 - Math.hypot(M.x - P[d].x, M.y - P[d].y), Math.hypot(M.x - P[d].x, M.y - P[d].y) - 1.3), 0);
+  for (let now = cost() + stretch(), round = 0; round < 20; round++) {
+    let best = null, least = now - 0.1;
+    const { x: mx, y: my } = M;
+    for (const [dx, dy] of metalMoves) {
+      M.x = mx + dx; M.y = my + dy;
+      const c = cost() + stretch();
+      if (c < least) { least = c; best = [dx, dy]; }
+    }
+    M.x = mx; M.y = my;
+    if (best) { M.x += best[0]; M.y += best[1]; now = least; }
+    best = null;
+    for (const g of groups) for (let deg = -165; deg <= 180; deg += 15) {
+      if (!deg) continue;
+      const was = g.side.map((i) => [P[i].x, P[i].y]);
+      turn(g, deg);
+      const c = cost() + stretch() + Math.abs(deg) / 1000;
+      g.side.forEach((i, k) => { [P[i].x, P[i].y] = was[k]; });
+      if (c < least) { least = c; best = [g, deg]; }
+    }
+    if (best) turn(...best);
+    const then = cost() + stretch();
+    if (!best && round) break;
+    now = then;
+  }
+}
 const ids = new Set();
 const abbrs = new Map();
 for (const fam of FAMILIES) {
@@ -1433,6 +1526,17 @@ console.log(`Wrote ${ligands.length} ligands (${templates.length} drawings) to $
   for (const f of full) {
     const base = byId.get(f.id.replace(/-full$/, '')) ?? metalTemplates.get(f.id.replace(/-full$/, ''));
     if (base) alignTo(f, base, 4);
+    const t = {
+      atoms: f.atoms.map(([x, y]) => ({ x, y })), metal: f.attach,
+      bonds: f.bonds.map(([a, b, order, display]) => ({ a, b, order, stereo: display ? 1 : 0 })),
+    };
+    const n = overlaps(t);
+    if (!n) continue;
+    const key = stereoKey(f), was = f.atoms.map((a) => [a[0], a[1]]);
+    openOut(t);
+    f.atoms.forEach((a, i) => { a[0] = r3(t.atoms[i].x); a[1] = r3(t.atoms[i].y); });
+    if (stereoKey(f) !== key) { console.log(`${f.id}: opening it out would change its stereo`); f.atoms.forEach((a, i) => { [a[0], a[1]] = was[i]; }); }
+    else console.log(`${f.id}: opened out, ${n} overlaps to ${overlaps(t)}`);
   }
 }
 const fullFile = path.join(root, 'src', 'chem', 'ligand-library-full.json');
