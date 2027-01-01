@@ -25,6 +25,7 @@ import { fullTitle, fullTitleTags, sdHeader, sdItems, sdTitle, sdValue, titleCut
 import { TITLE, TITLE_HEAD, cellText, sdfPlan, structureColumn } from './sdf-plan';
 import { withoutBom } from '../text/bom';
 import { guessCodePage } from '../text/code-page';
+import { said } from '../error-text';
 
 export interface SheetFileDeps extends XlsxPictures {
   /** Waits until every structure's properties (and SMILES) are worked out. */
@@ -99,7 +100,7 @@ export async function writeSheetFile(book: Workbook, name: string, deps: SheetFi
   const sheets = ext === 'csv' || sd ? [showing] : book.sheets;
   for (const s of sheets) {
     const failed = s.chemistryFailures.values().next().value;
-    if (failed) throw new Error(`${deps.failure?.() ?? failed.detail} The file was not saved because some chemistry results could not be calculated.`);
+    if (failed) throw said`${deps.failure?.() ?? failed.detail} The file was not saved because some chemistry results could not be calculated.`;
   }
   if (ext === 'csv' || sd) {
     const s = showing;
@@ -107,7 +108,7 @@ export async function writeSheetFile(book: Workbook, name: string, deps: SheetFi
     for (const [key, cell] of s.cells) {
       if (!cell.structure || colOf(key) === molCol) continue;
       const failed = s.values.get(key);
-      if (failed instanceof ChemistryEngineError) throw new Error(`${deps.failure?.() ?? failed.detail} The file was not saved because some structures could not be written as SMILES. Saving as .xlsx keeps the drawn structures.`);
+      if (failed instanceof ChemistryEngineError) throw said`${deps.failure?.() ?? failed.detail} The file was not saved because some structures could not be written as SMILES. Saving as .xlsx keeps the drawn structures.`;
     }
   }
   if (ext === 'csv') return '﻿' + csvText(showing);

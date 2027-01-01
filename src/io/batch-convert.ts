@@ -24,6 +24,7 @@ import { decodedPictures, unreadFills } from '../render/fx-ready';
 import { picturesDecoded } from '../render/images';
 import { trimEndChars } from '../text/space-runs';
 import { fullTitleTags, sdItems, unguarded } from './sd-text';
+import { said } from '../error-text';
 
 export type BatchFormat = 'cdxml' | 'cdx' | 'mol' | 'svg' | 'png' | 'smi';
 
@@ -153,7 +154,7 @@ export async function freeBatchName(stem: string, ext: string, used: Set<string>
     if (free) return name;
     if (key !== null) claimed.delete(key);
   }
-  throw new Error(`every name for ${stem}.${ext} is taken in the folder`);
+  throw said`every name for ${stem}.${ext} is taken in the folder`;
 }
 
 /**
@@ -176,7 +177,7 @@ export async function writeNewBatchFile(stem: string, ext: string, used: Set<str
       releaseBatchName(folder, name);
     }
   }
-  throw new Error(`every name for ${stem}.${ext} is taken in the folder`);
+  throw said`every name for ${stem}.${ext} is taken in the folder`;
 }
 
 /** Names freeBatchName has handed out whose files aren't written yet, by folder. */

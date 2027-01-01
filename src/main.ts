@@ -559,6 +559,7 @@ import { dragPress } from './ui/drag-press';
 import { paneEdge } from './ui/pane-edge';
 import { withoutBom } from './text/bom';
 import { trimEndChars } from './text/space-runs';
+import { ours, said } from './error-text';
 
 /** The kind of tab last brought to the front (null: none yet): a new mode fades in (enterTab). */
 let enteredMode: Tab['mode'] | null = null;
@@ -19695,9 +19696,9 @@ const updates = new UpdateUI({
       // (each step has a limit: nothing can be done in the window meanwhile, and one held up by a drive
       // that doesn't answer calls the update off, which says so)
       const unwritten: string[] = [], late = await siSavedAll(unwritten);
-      if (late.length) throw new Error(`${late.join(', ')} ${late.length === 1 ? 'is' : 'are'} still being saved, and the place ${late.length === 1 ? 'it is' : 'they are'} kept in does not answer`);
+      if (late.length) throw said`${late.join(', ')} ${ours(late.length === 1 ? 'is' : 'are')} still being saved, and the place ${ours(late.length === 1 ? 'it is' : 'they are')} kept in does not answer`;
       if (isAsking()) throw asked();
-      if (unwritten.length) throw new Error(`the latest change to ${unwritten.join(', ')} could not be written, and would be lost`);
+      if (unwritten.length) throw said`the latest change to ${unwritten.join(', ')} could not be written, and would be lost`;
       // (saved a moment ago in the program an embedded object is open in: into its document, as closing does)
       await inTime(ws.bringInSaves(), ANSWER_MS, 'a file open in another program can’t be read just now');
       await ws.finishWrites();
@@ -19717,7 +19718,7 @@ const updates = new UpdateUI({
         void keeping.finally(() => { if (restartMade !== made) void import('./keep/restart').then(({ forgetRestart }) => forgetRestart(keepStore(), made)).catch(() => {}); }).catch(() => {});
         throw e;
       })).filter((n) => !agreed.has(n));
-      if (lost.length) throw new Error(`the unsaved changes to ${lost.join(', ')} couldn’t be kept for the restart. Save ${lost.length === 1 ? 'it' : 'them'}, then install again`);
+      if (lost.length) throw said`the unsaved changes to ${lost.join(', ')} couldn’t be kept for the restart. Save ${ours(lost.length === 1 ? 'it' : 'them')}, then install again`;
       closingForUpdate = true;
       await keptWritten([() => keeper.end(), () => diagnostics.end(), () => library.flush()]);
       await within(releaseSiProjects(), KEPT_CLOSE_MS);
@@ -19862,7 +19863,9 @@ function renderErrorLog(): void {
   $('#errors-count').textContent = n ? String(n) : '';
   if (!diagnostics.entries.length) { body.innerHTML = `<p class="muted">No errors or warnings since ${escapeHtml(stamp(diagnostics.started).slice(11, 16))}.</p>`; return; }
   body.innerHTML = diagnostics.entries.map((e) => {
-    const head = escapeHtml(formatEntry({ ...e, detail: undefined }).slice(11));
+    // (the Error Console shows the whole message, as the log on this computer does: the line a report
+    // would carry instead is left off here)
+    const head = escapeHtml(formatEntry({ ...e, detail: undefined, safe: undefined }).slice(11));
     return e.detail
       ? `<details class="entry ${e.level}"><summary>${head}</summary><pre>${escapeHtml(e.detail)}</pre></details>`
       : `<div class="entry ${e.level}">${head}</div>`;

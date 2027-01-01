@@ -31,6 +31,7 @@ import { nextObjectId, OBJECT_CHAR, type DocObject, type DocText, type HfKey } f
 import { bibliographies, citationNumbers, citationTexts, citeSuper, citeText, fieldOrder, formatOf, piecesText, withCitesRaised, type Piece, type Reference } from './references';
 import { citeFormat } from './cite-styles';
 import { hasDetails, placeRef, readCiteField, styleFromCsl, writeCite, zoteroStyleOf, type CiteLive } from './live-cites';
+import { said } from '../error-text';
 
 /** Zotero's commands, as its Word plugin's toolbar has them. */
 export type ZoteroCommand = 'addEditCitation' | 'addEditBibliography' | 'refresh' | 'setDocPrefs' | 'removeCodes';
@@ -436,7 +437,7 @@ class DocStore implements ZoteroStore {
   private field(fieldId: unknown): { id: number; o: DocObject } {
     const id = this.moved.get(Number(fieldId)) ?? Number(fieldId);
     const o = this.t.objects[id];
-    if (!Number.isInteger(id) || (o?.kind !== 'cite' && o?.kind !== 'bib') || !objectRunOf(this.t, id)) throw new Error(`The citation or bibliography ${String(fieldId)} is no longer in the document.`);
+    if (!Number.isInteger(id) || (o?.kind !== 'cite' && o?.kind !== 'bib') || !objectRunOf(this.t, id)) throw said`The citation or bibliography ${String(fieldId)} is no longer in the document.`;
     return { id, o };
   }
 
@@ -795,7 +796,7 @@ class Transaction {
       case 'Field.removeCode': s.unlink(id()); return null;
       case 'Field.getText': case 'Field.getCode': {
         const f = s.fields().find((x) => x.id === id());
-        if (!f) throw new Error(`The citation or bibliography ${id()} is no longer there.`);
+        if (!f) throw said`The citation or bibliography ${id()} is no longer there.`;
         return command === 'Field.getText' ? f.text : f.code;
       }
       default: throw new Error(`Chemweave can't do ${command} yet.`);
