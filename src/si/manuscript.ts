@@ -687,6 +687,11 @@ export function checkAgainstSi(whole: DocText, view: SiView, gone?: Gone): SiFin
         if (cols.get(k) === 'yield' && s.trim() && !/yield/i.test(s) && notIsolated(`Yield ${s}`)) cols.delete(k);
       });
     }
+    // (a title over two rows, "Quantum" over "yield (%)", "ee (%)" over "(recovered SM)")
+    for (const [k, col] of [...cols]) {
+      const title = rows.slice(0, headRows).map((x) => textOf(x[k]?.runs ?? [], c)).join(' ');
+      if (NOT_THE_PRODUCTS.test(title) || (col === 'yield' && /quantum/i.test(title))) cols.delete(k);
+    }
     const name = tableName(paraLines ??= textOf(t.runs, c).split('\n'), paraOf.get(tid) ?? 0, tableNo);
     for (let r = headRows; r < rows.length; r++) {
       const row = rows[r];

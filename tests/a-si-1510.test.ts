@@ -96,6 +96,9 @@ describe('Check Against SI', () => {
   it('compares the isolated yield only, not an NMR, GC or HPLC yield beside it', () => {
     for (const head of ['NMR yield (%)', 'GC yield (%)', 'Yield (HPLC)', 'NMR yield (%) (GC yield)']) expect(yields(table([[head, 'Isolated yield (%)']], ['95', '82'])), head).toEqual([]);
     expect(yields(table([['Yield (%)', 'Yield (%)'], ['NMR', 'isolated']], ['95', '82']))).toEqual([]);
+    // (a quantum yield, its heading over one row or two, is not the reaction's)
+    expect(yields(table([['Quantum yield (%)']], ['95']))).toEqual([]);
+    expect(yields(table([['Quantum'], ['yield (%)']], ['95']))).toEqual([]);
     // (the isolated one is still compared, and still replaced)
     const t = table([['NMR yield (%)', 'Isolated yield (%)']], ['95', '85']);
     const found = yields(t);
