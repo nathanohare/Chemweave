@@ -10,6 +10,7 @@ describe('a BibTeX file’s own abbreviations', () => {
     const r = one(String.raw`@string{jacs = {J. Am. Chem. Soc.}} @STRING(press = "Example" # " Press")
 @article{a, author = {Example, Ann}, title = "Salts" # { of } # "{\"U}bung", journal = JACS, publisher = press, month = 10 # "~" # jan, volume = 133, year = 2011}`);
     expect([r.journal, r.publisher, r.title, r.volume, r.year]).toEqual(['J. Am. Chem. Soc.', 'Example Press', 'Salts of Übung', '133', '2011']);
+    expect(one('@string{sep = " and "}\n@article{a, author = "Ann Example" # sep # "Jo Sample", title = {x}}').authors).toEqual(['Example, Ann', 'Sample, Jo']);
   });
   it('leave a name the file does not define, and a # inside a value, as they are', () => {
     const r = one('@article{a, title = {C# and F#}, journal = joc, note = "no. # 5", year = 2011}');
@@ -48,6 +49,9 @@ describe('a report, a patent or a program', () => {
     expect(print(report, 'angewandte')).toBe('A. Example, Salts, Example Institute, 2001.');
     expect(print(report, 'nature')).toBe('Example, A. Salts. Example Institute (2001).');
     expect(print('@patent{a, author = {Example, Ann}, title = {Salts}, number = {US 1234567}, year = 2001}')).toBe('Example, A. Salts. US 1234567, 2001.');
+    expect(one('@patent{a, author = {Example, Ann}, title = {Salts}, number = {US 1234567}, publisher = {Example Corp.}}')).toMatchObject({ publisher: 'Example Corp.', issue: 'US 1234567' });
+    for (const tag of ['M1', 'IS']) expect(print(`TY  - PAT\nAU  - Example, A.\nTI  - Salts\n${tag}  - US 1234567\nPY  - 2001\nER  - `), tag).toBe('Example, A. Salts. US 1234567, 2001.');
+    expect(print(report.replace('year', 'number = {TR-12}, year'))).toBe('Example, A. Salts. Example Institute, TR-12, 2001.');
     expect(print('@misc{a, author = {Example, Ann}, title = {Salts}, year = 2001}')).toBe('Example, A. Salts. 2001.');
   });
   it('has one mark between its parts whatever it lacks', () => {

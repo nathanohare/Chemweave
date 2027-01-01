@@ -946,7 +946,9 @@ function bibtexFields(body: string, strings: ReadonlyMap<string, string>, keyed 
       more = body[k] === '#';
       if (more) { k++; while (k < n && /\s/.test(body[k])) k++; i = k; }
     }
-    fields[key] = cut(parts).replace(/\s+/g, ' ').trim();
+    const value = cut(parts).replace(/\s+/g, ' ');
+    // (a text that is joined to others keeps the spaces it ends with: @string{sep = " and "})
+    fields[key] = keyed ? value.trim() : value;
     const comma = body.indexOf(',', i);
     if (comma < 0) break;
     i = comma + 1;
@@ -1051,8 +1053,8 @@ export function parseBibtex(text: string): Reference[] {
       type, authors, title: untagged(delatex(e.title ?? '')),
       journal: untagged(delatex(e.journal || e.journaltitle || e.booktitle || '')),
       year: delatex(e.year || (e.date ?? '').slice(0, 4)),
-      volume: delatex(e.volume ?? ''), issue: kind === 'patent' ? '' : delatex(e.number ?? ''), pages: delatex(e.pages || e.eid || e['article-number'] || e.articleno || ''), doi: delatexAddress(e.doi ?? '') || doiInUrl(url), url,
-      publisher: untagged(delatex((kind === 'patent' ? e.number : '') || e.publisher || e.school || e.institution || '')), note: plainTitle(delatex(e.note ?? '')),
+      volume: delatex(e.volume ?? ''), issue: delatex(e.number ?? ''), pages: delatex(e.pages || e.eid || e['article-number'] || e.articleno || ''), doi: delatexAddress(e.doi ?? '') || doiInUrl(url), url,
+      publisher: untagged(delatex(e.publisher || e.school || e.institution || '')), note: plainTitle(delatex(e.note ?? '')),
     }), delatex(e.urldate ?? '')));
   }
   return refs;
@@ -1072,7 +1074,7 @@ function risRef({ tags: e, AU }: RisEntry): Reference {
   return withAccessed(cleanRef({
     type, authors: AU.map(untagged).map(risAuthor), title: untagged(e.TI || e.T1 || ''),
     journal: untagged(e.J2 || e.JO || e.JA || e.T2 || e.JF || ''),
-    year: (e.PY || e.Y1 || e.DA || '').slice(0, 4), volume: e.VL ?? '', issue: e.IS ?? '', pages,
+    year: (e.PY || e.Y1 || e.DA || '').slice(0, 4), volume: e.VL ?? '', issue: e.IS || (e.TY === 'PAT' ? e.M1 : '') || '', pages,
     doi: e.DO || doiInUrl(e.UR ?? ''), url: e.UR ?? '', publisher: untagged(e.PB ?? ''),
     // (Y2 is the day a page was read, "2021/03/04/", but a conference's own date)
     note: plainTitle(e.N1 ?? ''),
@@ -1578,8 +1580,8 @@ export function formatReference(r: Reference, style?: CiteStyle | CiteFormat): P
       if (f.title && title) put(f.titleQuotes ? `“${titled(title, f.afterTitle.trim())}” ` : titled(title, f.afterTitle));
       if (r.journal) put(r.journal.trim(), f.journalItalic ? { italic: true } : {});
       else if (!f.title && title) put(title);
-      // (a report, a patent or a program has no journal: who published it, or the patent's number, and the year come next)
-      const source = r.type === 'misc' && !r.journal ? r.publisher : '';
+      // (a report, a patent or a program has no journal: who published it, its number and the year come next)
+      const source = r.type === 'misc' && !r.journal ? [r.publisher, r.volume ? '' : r.issue].filter(Boolean).join(', ') : '';
       const apart = (): string => { const last = out[out.length - 1]?.text ?? ''; return !last ? '' : /[.,;?!]”?\s*$/.test(last) ? ' ' : sep; };
       if (!r.journal && !f.title && title && (source || r.year)) put(apart());
       put(source);
