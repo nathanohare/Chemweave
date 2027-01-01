@@ -1,7 +1,8 @@
-// Moving the Compound Library to a folder that already holds one (coordinators #2987,
-// `library-move-saved-before`): the library there was never merged with this copy, so its stamps
-// come from another computer's clock and say nothing about what happened here first. A reference
-// changed here keeps its change, whether it was saved before the move or changed while it ran.
+// Moving the Compound Library to a folder that already holds one: the library there was never
+// merged with this copy, so its dates come from another computer's clock and say nothing about what
+// happened here first. A reference changed here keeps its change, whether it was saved before the
+// move or changed while it ran, where the copy there is dated later than now; a copy really changed
+// later still wins.
 // (No chemistry values: what is tested is which copy of a reference and which PDF is kept.)
 import { describe, expect, it } from 'vitest';
 import { emptyLibrary, libraryText, parseLibrary, type LibReference, type LibraryData } from '../src/library/library';
@@ -172,6 +173,24 @@ describe('the clock while the move runs', () => {
     await lib.flush();
     expect(lib.data.references.map((r) => r.title)).toEqual(['Mine, changed']);
     expect(shown(last)).toEqual([['Mine, changed', 'r-1-2.pdf']]);
+  });
+});
+
+describe('a compound changed here', () => {
+  it('is kept over a copy dated later than now, and named in the message', async () => {
+    const now = Date.now();
+    const cpd = (id: string, label: string, modified: number) => ({ id, label, name: 'A compound', smiles: 'CCO', files: [], added: 1, modified });
+    const here = place('here', libraryText({ ...emptyLibrary(), compounds: [cpd('c-1', '1a', now - HOUR)] } as unknown as LibraryData));
+    const lib = new Library(here, 0);
+    await lib.load();
+    lib.change((l) => ({ ...l, compounds: l.compounds.map((c) => ({ ...c, label: '1b', modified: Date.now() })) }));
+    await lib.saveNow();
+    await lib.flush();
+    const there = place('there', libraryText({ ...emptyLibrary(), compounds: [cpd('c-1', '9z', now + HOUR)] } as unknown as LibraryData));
+    const note = await lib.moveTo(there);
+    expect(lib.data.compounds.map((c) => c.label)).toEqual(['1b']);
+    expect(note).toContain('One reference or compound you changed here was kept');
+    expect(note).toContain('1b');
   });
 });
 

@@ -581,10 +581,16 @@ export function changedIds(was: LibraryData, next: LibraryData): string[] {
  * The library here with the items `changed` in it since the last save stamped later than in the copy `there`, where that copy's time
  * is still to come: the computer that wrote it has its clock ahead, so its time says nothing about which change was the last.
  */
+/**
+ * Whether a stamp is dated later than the time given: only a computer whose clock is ahead writes
+ * one, so a change made here is taken to have happened first (stampedPast, and a library moved).
+ */
+export const datedAhead = (at: number, now: number): boolean => at > now;
+
 export function stampedPast(mine: LibraryData, there: LibraryData, changed: ReadonlySet<string>, now = Date.now()): LibraryData {
   if (!changed.size) return mine;
   const theirs = new Map<string, number>();
-  const ahead = (id: string, at: number): void => { if (at > now && changed.has(id) && at > (theirs.get(id) ?? 0)) theirs.set(id, at); };
+  const ahead = (id: string, at: number): void => { if (datedAhead(at, now) && changed.has(id) && at > (theirs.get(id) ?? 0)) theirs.set(id, at); };
   for (const list of [there.references, there.compounds, there.collections]) for (const x of list) ahead(x.id, x.modified);
   for (const [id, at] of Object.entries(there.deleted)) ahead(id, at);
   if (!theirs.size) return mine;

@@ -9,7 +9,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getChecked, keepStore, putText, type KeepStore } from '../keep/store';
 import { joinPath } from '../io/workspace-file';
 import { isDeviceName } from '../si/ids';
-import { emptyLibrary, libraryText, libraryTextProblem, mergeLibraries, parseLibrary, changedIds, pruneDeleted, stampedAfter, stampedPast, type LibReference, type LibraryData } from './library';
+import { emptyLibrary, libraryText, libraryTextProblem, mergeLibraries, parseLibrary, changedIds, datedAhead, pruneDeleted, stampedAfter, stampedPast, type LibReference, type LibraryData } from './library';
 import { said } from '../error-text';
 
 /** Where the library's file and its PDFs are read and written. */
@@ -322,6 +322,10 @@ async function settles(p: Promise<unknown>, ms: number): Promise<boolean> {
   try { return await Promise.race([p.then(() => true, () => true), late]); } finally { clearTimeout(timer); }
 }
 
+/** When each reference, compound and collection of a library was last changed, by id. */
+const stampsOf = (lib: LibraryData): Map<string, number> =>
+  new Map([...lib.references, ...lib.compounds, ...lib.collections].map((x) => [x.id, x.modified]));
+
 /**
  * The library while the app is open: loaded the first time it is needed, changed in memory
  * (each change tells the listeners), and saved a moment after the last change, merged with
@@ -477,7 +481,7 @@ export class Library {
       const names = (list: string[]): string => `${list.slice(0, 3).map((t) => `“${t.length > 60 ? `${t.slice(0, 59)}…` : t}”`).join(', ')}${list.length > 3 ? ` and ${list.length - 3} more` : ''}`;
       const note = [
         unread && `Its file in the old place could not be read any more (${unread.replace(/\.$/, '')}), so what was last read from it, with the changes made here since, was moved.`,
-        kept.length > 0 && `${kept.length === 1 ? 'One reference you changed here was' : `${kept.length} references you changed here were`} kept over ${kept.length === 1 ? 'a copy' : 'copies'} in the new folder dated later than now, which another computer's clock may have written: ${names(kept)}. Their PDFs are still in the folder.`,
+        kept.length > 0 && `${kept.length === 1 ? 'One reference or compound you changed here was' : `${kept.length} references and compounds you changed here were`} kept over ${kept.length === 1 ? 'a copy' : 'copies'} in the new folder dated later than now, which only a computer whose clock is ahead can write: ${names(kept)}. The PDFs that were there are still in the folder.`,
         missing.length > 0 && `${missing.length === 1 ? 'The PDF of one reference was' : `The PDFs of ${missing.length} references were`} already missing from the old place, so ${missing.length === 1 ? 'it was' : 'they were'} not moved: ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ` and ${missing.length - 5} more` : ''}.`,
       ].filter(Boolean).join(' ');
       try { await remember(); } catch (e) {
@@ -555,8 +559,7 @@ export class Library {
   private async moveNow(place: LibraryPlace): Promise<{ unread: string; missing: string[]; kept: string[] }> {
     // (only what this copy still holds as it wrote it: an item replaced since by another computer's
     // is that computer's now, whatever was changed here before)
-    const stamps = new Map<string, number>();
-    for (const list of [this.data.references, this.data.compounds, this.data.collections]) for (const x of list) stamps.set(x.id, x.modified);
+    const stamps = stampsOf(this.data);
     for (const [id, at] of this.changedHere) if (stamps.has(id) && stamps.get(id) !== at) this.changedHere.delete(id);
     // (a live set: what is changed here while the move runs goes with it)
     const changed = this.changedInMove = new Set(this.changedHere.keys());
@@ -603,15 +606,20 @@ export class Library {
     // however long copying the PDFs takes)
     const now = Date.now();
     const kept: string[] = [];
-    const clockAhead = (id: string, t: number | undefined): boolean => inMove.has(id) && t !== undefined && t > now;
+    const clockAhead = (id: string, t: number | undefined): boolean => inMove.has(id) && t !== undefined && datedAhead(t, now);
     for (const r of this.data.references) {
       // (one deleted there counts as older than a change made here since: the merge brings it back, so it shows this PDF;
       // one the place has no record of, whether its mark expired, the place holds PDFs of its own or its list can't be read, is kept the same way: the maintainer)
       const t = theirs.get(r.id) ?? their?.deleted[r.id];
-      // (the person is told whose copy was kept where another computer's clock decided it)
-      if (clockAhead(r.id, t) && r.modified <= t!) kept.push(r.title.trim() || r.doi || r.id);
+      // (the person is told which of theirs were kept where the date in the new place decided it)
+      if (t !== undefined && clockAhead(r.id, t) && r.modified <= t) kept.push(r.title.trim() || r.doi || r.id);
       if (isAttachmentName(r.pdf) && (t === undefined || r.modified > t || clockAhead(r.id, t))) newerHere.add(r.pdf);
       else if (isAttachmentName(r.pdf) && theirs.has(r.id) && (r.modified === t || theirRefs.get(r.id)!.pdf?.toLowerCase() === r.pdf.toLowerCase())) sameAge.add(r.pdf);
+    }
+    // (and the compounds kept the same way, by their number or name)
+    for (const c of this.data.compounds) {
+      const t = (their?.compounds ?? []).find((x) => x.id === c.id)?.modified ?? their?.deleted[c.id];
+      if (t !== undefined && clockAhead(c.id, t) && c.modified <= t) kept.push(c.label.trim() || c.name?.trim() || c.id);
     }
     // (a PDF written beside one that differs, by the name it was first kept under: the moved reference shows it)
     const renamed = new Map<string, string>();
@@ -722,8 +730,7 @@ export class Library {
     this.wasTouched = true;
     const was = this.data;
     this.data = stampedAfter(was, next);
-    const stampOf = new Map<string, number>();
-    for (const list of [this.data.references, this.data.compounds, this.data.collections]) for (const x of list) stampOf.set(x.id, x.modified);
+    const stampOf = stampsOf(this.data);
     for (const id of changedIds(was, this.data)) { this.changed.add(id); this.changedHere.set(id, stampOf.get(id) ?? Infinity); this.changedInMove?.add(id); }
     this.tell();
     this.later();
