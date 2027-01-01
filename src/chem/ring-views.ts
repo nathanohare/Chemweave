@@ -1193,8 +1193,8 @@ function moveOwnWedge(doc: Doc, c: number, bond: number, ring: number, face: Bon
   };
   const want = hand((x) => (x.id === bond ? wedgeFrom(doc, b, c) : wedgeFrom(doc, x, c)));
   if (!want) return false;
-  // (its drawn hydrogen's wedge, or another, shows it without this bond's: one more could contradict it)
-  if (hand((y) => (y.id === bond ? 0 : wedgeFrom(doc, y, c))) === want) { bonds.set(bond, { display: face, a1: ring, a2: c }); return true; }
+  // (one other wedge, its drawn hydrogen's, shows it without this bond's: one more could contradict it)
+  if (nbrs.filter((y) => y.id !== bond && wedgeFrom(doc, y, c)).length === 1 && hand((y) => (y.id === bond ? 0 : wedgeFrom(doc, y, c))) === want) { bonds.set(bond, { display: face, a1: ring, a2: c }); return true; }
   for (const x of nbrs) {
     if (x.id === bond || x.order !== 1 || x.display !== 'solid' || other(x) === ring) continue;
     for (const sign of [1, -1]) {
