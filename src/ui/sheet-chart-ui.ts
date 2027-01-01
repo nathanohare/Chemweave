@@ -2,7 +2,7 @@
 // and the panel on the right where every setting can be changed by hand, down to each series'
 // cell references, axis limits and fitted-line options.
 
-import { fitStem } from '../si/ids';
+import { fitStem, safeFilename } from '../si/ids';
 import { addInfo, withInfo } from './info-tip';
 import { askAltText } from './accessibility-pane';
 import { popupMenu } from './sheet-view';
@@ -315,7 +315,7 @@ export class SheetCharts {
       { name: `${p}min`, label: `${label}: minimum`, value: c[p]?.min?.toString() ?? '', placeholder: 'auto' },
       { name: `${p}max`, label: `${label}: maximum`, value: c[p]?.max?.toString() ?? '', placeholder: 'auto' },
       { name: `${p}step`, label: `${label}: gap between labels`, value: c[p]?.step?.toString() ?? '', placeholder: 'auto' },
-      { name: `${p}fmt`, label: `${label}: number format`, value: c[p]?.numFmt ?? '', placeholder: 'General (or 0.00, 0.0E+00…)' },
+      { name: `${p}fmt`, label: `${label}: number format`, value: c[p]?.numFmt ?? '', placeholder: 'as the cells show (or 0.00, 0.0E+00…)' },
       { name: `${p}log`, label: `${label}: log scale`, value: String(!!c[p]?.log), type: 'checkbox' },
       { name: `${p}grid`, label: `${label}: grid lines`, value: String(p === 'y' ? c.y.grid !== false : !!c[p]?.grid), type: 'checkbox' },
       { name: `${p}rev`, label: `${label}: values in reverse order`, value: String(!!c[p]?.reverse), type: 'checkbox' },
@@ -410,7 +410,7 @@ export class SheetCharts {
     if (!got) return;
     const svg = got.format === 'svg';
     const type = svg ? SVG : PICTURE;
-    const name = `${fitStem((plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Chart', `.${type.extension}`)}.${type.extension}`;
+    const name = `${fitStem(safeFilename((plainTitle(c.title) || 'Chart').replace(/[\\/:*?"<>|\s]+/g, ' ').trim() || 'Chart'), `.${type.extension}`)}.${type.extension}`;
     // (made before the file is asked for: a browser empties the file as it is chosen, and a picture that can't be made would leave it so)
     const asked = Math.max(72, Math.min(1200, Number(got.dpi) || 300));
     let data: string | Uint8Array, dpi = asked;
@@ -633,7 +633,7 @@ export class SheetCharts {
         if (numeric) {
           out.push(row('From', numberBox(a.min, (v) => set({ min: v }), 'auto'), numberBox(a.max, (v) => set({ max: v }), 'auto', 'to')));
           out.push(row('Label every', numberBox(a.step, (v) => set({ step: v }), 'auto')));
-          out.push(row('Numbers', text(a.numFmt ?? '', (v) => set({ numFmt: v || undefined }), 'General')));
+          out.push(row('Numbers', text(a.numFmt ?? '', (v) => set({ numFmt: v || undefined }), 'As the cells show')));
           if (c.kind !== 'radar') out.push(row('Log scale', check(!!a.log, (v) => set({ log: v || undefined }))));
         }
         // (the labels of a category axis: dates, percentages, TRUE as the cells show them unless a format is given here)

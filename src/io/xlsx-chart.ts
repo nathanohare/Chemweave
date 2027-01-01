@@ -220,7 +220,7 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   const dLbls = s.labels ? `<c:dLbls>${lblFmt}${showX || sticks ? v('dLblPos', below ? 'b' : 't') : ''}${v('showLegendKey', false)}${v('showVal', pie ? !!s.pieLabels : !showX)}${v('showCatName', showX)}${v('showSerName', false)}${v('showPercent', pie && s.pieLabels !== 'value')}${v('showBubbleSize', false)}${pie && s.pieLabels === 'both' ? '<c:separator>; </c:separator>' : ''}</c:dLbls>` : '';
   const trend = s.fit && !pie && !radar ? trendlineXml(s.fit, paint(color)) : '';
   const errs = sticks ? sticksXml(paint(color), s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble, d, chartInk(c)) : '';
-  const xs = d?.xs ?? [], ys = d?.ys ?? [], yFmts = scatter && s.labelX ? undefined : d?.fmts;
+  const xs = d?.xs ?? [], ys = d?.ys ?? [], yFmts = (scatter && s.labelX ? undefined : d?.fmts) ?? d?.valueFmt;
   // (numbers only where the cells hold numbers: a label typed as text, 001, has no number to cache;
   // and only where the label is that number: rows of the same label combined (groupSeries) are
   // plotted at 1, 2, ... under labels such as Pd and Ni; outside review of PR #1300)
@@ -700,7 +700,8 @@ function readAxis(ax: Element | null): ChartAxis {
     log: kid(sc, 'logBase') ? true : undefined,
     reverse: val(sc, 'orientation') === 'maxMin' || undefined,
     grid: !!kid(ax, 'majorGridlines'),
-    numFmt: code && code !== 'General' && !onOff(fmt?.getAttribute('sourceLinked')) ? code : undefined,
+    // (General of its own is no format of the cells')
+    numFmt: code && !onOff(fmt?.getAttribute('sourceLinked')) ? code : undefined,
   };
   for (const k of Object.keys(a) as (keyof ChartAxis)[]) if (a[k] === undefined) delete a[k];
   return a;
@@ -778,6 +779,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, /** Its ch
   const dl = kid(ser, 'dLbls') ?? labels;
   if (dl && (bool(dl, 'showVal') || bool(dl, 'showPercent'))) s.labels = true;
   else if (dl && kind === 'scatter' && bool(dl, 'showCatName')) { s.labels = true; s.labelX = true; }
+  if (dl && ((bool(dl, 'showCatName') && !s.labelX) || bool(dl, 'showSerName'))) lost.add('category and series names in data labels');
   const lf = kid(dl, 'numFmt');
   // (a format linked to the source is the cells', chartData; General not linked is a format of the labels' own, kept)
   if (s.labels && !/^(1|true)$/.test(lf?.getAttribute('sourceLinked') ?? '') && lf?.getAttribute('formatCode')) s.labelFmt = lf.getAttribute('formatCode')!;
@@ -940,7 +942,7 @@ export function readChartXml(doc: Document, at: Chart['at'], w: number, h: numbe
   const comboable = (g: Element) => g.localName === 'lineChart' || (g.localName === 'barChart' && val(g, 'barDir') !== 'bar');
   if (found.length > 1 && found.every(comboable) && (new Set(found.map((g) => g.localName)).size > 1 || found.some(isRight))) kind = 'combo';
   // (one group on the second pair of axes, as a combo chart saved here has it when all its series are on that one)
-  if (found.length === 1 && comboable(main) && val(groupAxis(main), 'axId') === '104' && isRight(main)) kind = 'combo';
+  if (found.length === 1 && comboable(main) && !/stacked/i.test(val(main, 'grouping') ?? '') && val(groupAxis(main), 'axId') === '104' && isRight(main)) kind = 'combo';
   const lost = new Set<string>();
   // (a combo chart's columns and lines are drawn side by side and saved unstacked: a stacked group of Excel's
   // is said on opening, not lost without a word)

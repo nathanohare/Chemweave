@@ -3654,7 +3654,26 @@ export class Sheet {
     this.applyFilter();
   }
 
-  /** The rows of the filtered table below its headers (reaching down to the last row of data, but not into a table below it). */
+  /** Whether a row has something in it in these columns (a column of formulas gives blank rows an empty text of its own). */
+  private rowFilled(row: number, c1: number, c2: number): boolean {
+    for (let c = c1; c <= c2; c++) {
+      const k = keyOf(row, c), v = this.values.get(k);
+      if (this.cells.get(k)?.structure || (v !== undefined && v !== '' && !this.defAt(row, c))) return true;
+    }
+    return false;
+  }
+
+  /** The list around a cell for a filter: its currentRegion, but only to the blank rows above and below it where formulas that show nothing join it to what lies past them. */
+  listRegion(row: number, col: number): Range {
+    const R = this.currentRegion(row, col);
+    if (this.tables.some((t) => rangesOverlap(t.range, R)) || !this.rowFilled(row, R.c1, R.c2)) return R;
+    let r1 = row, r2 = row;
+    while (r1 > R.r1 && this.rowFilled(r1 - 1, R.c1, R.c2)) r1--; // bounded: to the region's first row
+    while (r2 < R.r2 && this.rowFilled(r2 + 1, R.c1, R.c2)) r2++; // bounded: to the region's last row
+    return { ...R, r1, r2 };
+  }
+
+  /** The rows of the filtered table below its headers (reaching down over the records typed right under it, as in Excel, to the first blank row, but not into a table below it). */
   /** (`F`: the rows a filter turned on for that table would have.) */
   filterRows(F: Range | undefined = this.filter?.range): { r1: number; r2: number } | null {
     if (!F) return null;
@@ -3663,7 +3682,10 @@ export class Sheet {
     // (the Total Row under the records is not one of them: it is not sorted into them or hidden by the filter)
     if (own) return { r1: F.r1 + 1, r2: own.range.r2 - (own.totals ? 1 : 0) };
     const below = this.tables.filter((t) => t.range.r1 > F.r2 && t.range.c1 <= F.c2 && t.range.c2 >= F.c1).map((t) => t.range.r1 - 1);
-    return { r1: F.r1 + 1, r2: Math.max(F.r2, Math.min(this.lastDataRow, ...below)) };
+    const end = Math.min(this.lastDataRow, ...below);
+    let r2 = F.r2;
+    while (r2 < end && this.rowFilled(r2 + 1, F.c1, F.c2)) r2++; // bounded: to the last row of data
+    return { r1: F.r1 + 1, r2 };
   }
 
   /**
@@ -3696,6 +3718,8 @@ export class Sheet {
     if (!rows) return;
     const conds = Object.entries(this.filter!.conditions).map(([c, cond]) => [Number(c), cond] as const);
     if (!conds.length) return;
+    // (the records it reached are its own from then on, as in Excel, also when one of them is cleared)
+    if (rows.r2 > this.filter!.range.r2) this.assign('filter', { ...this.filter!, range: { ...this.filter!.range, r2: rows.r2 } });
     const limits = conds.map(() => new Map<string, number | string>());
     for (let row = rows.r1; row <= rows.r2; row++) {
       const pass = conds.every(([col, cond], i) => this.passes(row, col, cond, limits[i]) !== false);
@@ -5604,6 +5628,8 @@ export class Workbook {
       const s = c.sheet!, si = this.sheets.indexOf(s);
       if (si < 0) return false;
       const r = rowOf(c.key), col = colOf(c.key), b = g.bounds[si];
+      // (a row under a filtered list filled or blank now: the list may end further down or up, and SUBTOTAL leaves out its hidden rows)
+      if (s.filter && r > s.filter.range.r2 && col >= s.filter.range.c1 && col <= s.filter.range.c2 && !before?.input !== !after?.input && (subtotals ??= this.usesSubtotal())) return false;
       // typing where an array spills (or would) changes where it can
       if (s.spillOwner.has(c.key) || [...s.spillWanted.values()].some((R) => inRange(R, r, col))) return false;
       // a value typed into a property column takes the place of its formula
