@@ -193,8 +193,10 @@ export function strength(text: string): 'named' | 'bare' | null {
   const m = /^(\d+(?:[.,]\d+)?(?: ?[–-] ?\d+(?:[.,]\d+)?)?) ?%((?: ?\([^()]*\)){1,3})$/.exec(oneSpace(text).trim().replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)));
   if (!m) return null;
   const inside = [...m[2].matchAll(/\(([^()]*)\)/g)].map((x) => x[1].trim());
-  const named = (x: string): boolean => SOLD_AS_STRENGTH.test(x) || (/^(?:EtOH|ethanol)$/i.test(x) && /^(?:9[56]|70)$/.test(m[1]));
-  if (!inside.every((x) => STRENGTH_WORDS.test(x) || named(x))) return null;
+  const named = (x: string): boolean => SOLD_AS_STRENGTH.test(x) || (/^(?:EtOH|ethanol)$/i.test(x) && /^(?:9[56](?: ?[–-] ?9[56])?|70)$/.test(m[1]));
+  // (how much of it, 98% (H2SO4) (2 equiv), beside its name)
+  const amount = (x: string): boolean => inside.some(named) && /^\d+(?:\.\d+)? ?(?:equiv\.?|eq\.?|[mµμ]?L|m?mol|m?g)$/.test(x);
+  if (!inside.every((x) => STRENGTH_WORDS.test(x) || named(x) || amount(x))) return null;
   return inside.some(named) ? 'named' : 'bare';
 }
 

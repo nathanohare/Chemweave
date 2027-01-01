@@ -72,6 +72,9 @@ describe('a peptide’s sequence', () => {
     expect(named('H-Cys(Trt)-OH')).not.toContain('pyrrolysine');
     expect(['Ac GGG', 'DEVD NH₂', 'GGG-NH2*', 'DE\u00ADVD', 'Ala•Gly', 'Ala Gly Ser Leu Val\n 1               5', 'fpSkl'].map(named)).toEqual(['Ac-Gly-Gly-Gly-OH', 'H-Asp-Glu-Val-Asp-NH2', 'H-Gly-Gly-Gly-NH2', 'H-Asp-Glu-Val-Asp-OH', 'H-Ala-Gly-OH', 'H-Ala-Gly-Ser-Leu-Val-OH', 'H-D-Phe-D-Pro-Ser-D-Lys-D-Leu-OH']);
   });
+  it('with a raised or lowered letter, dots, or ends with no hyphen is not guessed at', () => {
+    for (const text of ['YᴰAGFL', 'Ac-Kₙ-NH₂', 'H₂N-GLY-COOH', 'Ac-ALA-NH2', 'Ac-pTEpY-NH₂', 'Ac-AlaGly-…-PheLeu-NH₂', 'AcDEVD-NH₂', 'DEVDNHMe']) expect(parsePeptide(text).problems.length, text).toBeGreaterThan(0);
+  });
   it('may have D before a code with nothing between them', () => {
     expect(['Ac-ᴰPhe-Ala-NH₂', 'Ac-DPhe-Ala-NH2', 'Ac-dPheAla-NH2', 'Ac-D-PheAla-NH2'].map(named)).toEqual(Array(4).fill('Ac-D-Phe-Ala-NH2'));
     expect(named('ᴰPhe')).toBe('H-D-Phe-OH');
@@ -113,6 +116,7 @@ describe('the text over an arrow', () => {
     expect(await rows('NaH, MW (150 W), sealed tube (100 °C)')).toEqual(['Reagent: NaH', 'Conditions: MW (150 W), sealed tube (100 °C)']);
     // (with an amount it stands for a reagent, and a strength of a compound is one)
     expect(await rows('excess (2 equiv), 95–98% (H2SO4)')).toEqual(['Reagent: excess', 'Reagent: 95–98% (H2SO4)']);
+    expect(await rows('95–96% (EtOH) (2 equiv)')).toEqual(['Reagent: 95–96% (EtOH)']);
     // (what may be a reagent is one)
     expect(await rows('N2, 1-4 M HCl')).toEqual(['Reagent: N2', 'Reagent: 1-4 M HCl']);
   });
