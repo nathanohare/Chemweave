@@ -143,7 +143,7 @@ export const CORRECTIONS = {
   9738: { bp: null }, // Mipafox: "125 °C", the same
   10342051: { bp: null }, // Esfenvalerate: "151-167 °C", the same
   135436526: { bp: null }, // N-Methyl-N'-nitro-N-nitrosoguanidine: "89-97 °C at 225 °C"
-  51556: { bp: null }, // Fomesafen: the boiling point of Reflex, its solution in water
+  51556: { mw: 438.76, bp: null }, // Fomesafen: the boiling point of Reflex, its solution in water
   31298: { bp: null }, // Tetrakis(hydroxymethyl)phosphonium chloride: its solution's; it melts at 154 °C
   6096946: { bp: null }, // Ammonium thiosulfate: its solution's; it melts at 150 °C
   25516: { bp: null }, // Ammonium fluoride: its solution's; it melts at 238 °C
