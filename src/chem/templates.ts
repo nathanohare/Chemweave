@@ -17,6 +17,8 @@ import { circledRingsThroughBond, circleRing, takesBonds } from './aromatic';
 import { bondHapto } from './hapto';
 import { atomLabelGraph } from './labels';
 import { inRing } from './engine-guard';
+import { labelBridge } from './diatomic-bridge';
+import { keepLabelEnds } from './label-ends';
 
 /**
  * x, y, element, then charge and a text label (such as CH2OH) when there is one, then the atom's
@@ -29,7 +31,7 @@ export type TemplateAtom = [number, number, string, number?, string?, TemplateAt
  * contracted label, the group it stands for (its SMILES, Atom.group), kept in a template. For a label from a ChemDraw file
  * `file` (Atom.fileLabel), 'rule' when its hydrogens are the valence rule's (Atom.hByRule too).
  */
-export interface TemplateAtomMore { iso?: number; rad?: 'singlet' | 'doublet' | 'triplet'; hd?: 'dot' | 'dash'; es?: EnhancedStereo; grp?: string; file?: 'shown' | 'rule' }
+export interface TemplateAtomMore { iso?: number; rad?: 'singlet' | 'doublet' | 'triplet'; hd?: 'dot' | 'dash'; es?: EnhancedStereo; grp?: string; file?: 'shown' | 'rule'; just?: 'left' | 'right' }
 const RADICALS = ['singlet', 'doublet', 'triplet'] as const;
 /** Whether every branch "(" and ring bond number in a SMILES is closed again. */
 function closed(smiles: string): boolean {
@@ -57,9 +59,9 @@ export function templateGroupOf(more: TemplateAtomMore | undefined): string | un
   return moreOf(more).group;
 }
 /** A template atom's extras as atom fields, leaving out anything that isn't one (a settings file edited by hand). */
-export function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad']; hDot?: 'dot' | 'dash'; enhStereo?: EnhancedStereo; group?: string; fileLabel?: boolean; hByRule?: boolean } {
+export function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMore['rad']; hDot?: 'dot' | 'dash'; enhStereo?: EnhancedStereo; group?: string; fileLabel?: boolean; hByRule?: boolean; just?: 'left' | 'right' } {
   if (!m || typeof m !== 'object') return {};
-  const { iso, rad, hd, es, grp, file } = m as TemplateAtomMore;
+  const { iso, rad, hd, es, grp, file, just } = m as TemplateAtomMore;
   const esOk = !!es && typeof es === 'object' && (es.type === 'abs' || ((es.type === 'and' || es.type === 'or') && (es.group === undefined || (Number.isInteger(es.group) && es.group > 0))));
   return {
     ...(Number.isInteger(iso) && iso! > 0 ? { isotope: iso } : {}), ...(RADICALS.includes(rad as never) ? { radical: rad } : {}),
@@ -67,6 +69,7 @@ export function moreOf(m: unknown): { isotope?: number; radical?: TemplateAtomMo
     ...(esOk ? { enhStereo: es!.type === 'abs' ? { type: 'abs' as const } : { type: es!.type, ...(es!.group !== undefined ? { group: es!.group } : {}) } } : {}),
     ...(groupReads(grp) ? { group: grp } : {}),
     ...(file === 'shown' || file === 'rule' ? { fileLabel: true } : {}), ...(file === 'rule' ? { hByRule: true } : {}),
+    ...(just === 'left' || just === 'right' ? { just } : {}),
   };
 }
 /** A template atom's enhanced stereo, when it is one Chemweave reads (a hand-edited settings file's other values are not). */
@@ -263,6 +266,8 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
       // whatever its text reads as)
       ...(a.label && a.group ? { grp: a.group } : {}),
       // (and a ChemDraw file's label's hydrogen rule: a bare N there is an amine, not an N with none)
+      // (and which way a label between two bonds is shown, which says which end each bond is at: O2C)
+      ...(a.label && (a.just === 'left' || a.just === 'right') && labelBridge(doc, a) ? { just: a.just } : {}),
       ...(a.label && a.fileLabel ? { file: a.hByRule ? 'rule' as const : 'shown' as const } : {}),
     };
     const has = Object.keys(more).length > 0;
@@ -675,6 +680,11 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     if (!b || !added.includes(b.id)) continue;
     const own = { ...(begin && !shared.has(ids[i]) ? { beginAttach: begin } : {}), ...(end && !shared.has(ids[j]) ? { endAttach: end } : {}) };
     if (Object.keys(own).length) doc.updateBond(b.id, own);
+  }
+  // (a label between two of its bonds, CONH, keeps which it meets at each end however the template is turned to fit)
+  if (t.atoms.some((m, i) => m[4] && !skip.has(i) && !shared.has(ids[i]))) {
+    const own = templatePoints(t, { origin: { x: 0, y: 0 }, scale: 1, angle: 0, mirror: false });
+    keepLabelEnds(doc, new Map(own.flatMap((p, i) => (skip.has(i) ? [] : [[`a${ids[i]}`, { ...doc.atoms.get(ids[i])!, x: p.x, y: p.y }] as const]))), (id) => !shared.has(id));
   }
   for (const [m, members, display] of t.hapto ?? []) bondHapto(doc, ids[m], members.map((i) => ids[i]), display ?? 'solid');
   // (a point numbered in the template is made once, for all its groups)

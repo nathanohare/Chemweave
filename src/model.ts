@@ -8,6 +8,7 @@ import { Vec, Rect, boundSweep, turnedCorners } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, boxOf, gluePoint, paintedBox, ELBOW_STUB, turnsIn } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
+import { keepLabelEnds } from './chem/label-ends';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { sigmaBonds } from './chem/orbital-follow';
 import { SYMBOLS, nickelBeside } from './chem/elements';
@@ -2742,6 +2743,8 @@ export class Doc {
 
   /** Whether a step is being made (between `begin` and `commit`, such as during a drag). */
   get editing(): boolean { return this.tx !== null; }
+  /** Whether a change is being made that keeps no undo step, and is not tidied as it ends (`bulk`). */
+  get inBulk(): boolean { return !!this.tx?.bulk; }
 
   /** Whether an atom ('a') or a shape ('s') was added in the edit under way (a paste being put down), or in the step it joins (amend), not there before it. */
   addedNow(kind: 'a' | 's', id: number): boolean { return !!this.tx && (this.tx.before.get(kind + id) === null || this.joins?.before.get(kind + id) === null); }
@@ -2761,6 +2764,8 @@ export class Doc {
     try {
       this.dropLoneCentres(tx.before);
       // arrow ends, lone pairs and charges stuck to atoms that moved go with them
+      // a label between two bonds whose bonds changed sides is shown turned round (before what is stuck to it follows)
+      if (tx.before.size) keepLabelEnds(this, tx.before);
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before), tx.label);
       // what still names an atom the change took away (a frame, a label, a reaction step) lets go of it
@@ -2851,6 +2856,8 @@ export class Doc {
     this.joins = last;
     try {
       fn();
+      // a label between two bonds whose bonds changed sides is shown turned round (before what is stuck to it follows)
+      if (tx.before.size) keepLabelEnds(this, tx.before);
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before), tx.label);
       if (tx.before.size) { const changed = forgetGoneAtoms(this, tx.before); if (changed.size && this.afterForget) this.afterForget(changed); }

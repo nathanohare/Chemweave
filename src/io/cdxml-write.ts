@@ -1531,13 +1531,15 @@ class CdxmlWriter {
       // told to run left, ChemDraw draws the text as written: MeO, not OMe
       let label = a.label;
       let marks: string | undefined;
-      // (only a formula turns: a name like (3,4)-MDP reads the same both ways round)
-      if (/^[A-Za-z0-9]+$/.test(a.label) && this.forcedDir(a) === 'left') {
+      // (only a formula turns, H2C(HO)HC for CH(OH)CH2: a name like (3,4)-MDP reads the same both ways round)
+      if (this.forcedDir(a) === 'left') {
         const size = this.doc.style.labelSize * (a.s ?? 1);
-        const noCharge = { ...spec, ...labelLook(a), charge: 0 };
-        const lay = layoutLabel(noCharge, labelBonds(this.doc, a), size, this.measure, a.just).runs;
+        const noCharge = { ...spec, ...labelLook(a), charge: 0 }, dirs = labelBonds(this.doc, a);
+        const lay = layoutLabel(noCharge, dirs, size, this.measure, a.just).runs;
         const drawn = lay.map((r) => r.text).join('');
-        if ([...drawn].sort().join('') === [...a.label].sort().join('')) {
+        // (one with brackets only where the reader turns it back: (t-Bu)2P, which starts with them, is never turned)
+        const back = /^[A-Za-z0-9]+$/.test(a.label) ? null : labelSpec(a.z, drawn, 0, 0, 1, 1, false, false);
+        if ((!back || layoutLabel(back, dirs, size, this.measure, 'left').runs.map((r) => r.text).join('') === a.label) && [...drawn].sort().join('') === [...a.label].sort().join('')) {
           if (!a.labelMarks) label = drawn;
           else if (!a.fileLabel && lay.every((r) => r.at !== undefined)) {
             // a label typed here with marks: turned, with each mark going with its character
