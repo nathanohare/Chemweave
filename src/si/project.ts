@@ -782,11 +782,14 @@ export class SiProject {
       cleanCompound(data, `${s.name} ▸ ${nameOf(folder)}`, this.warnings);
       compounds.set(id, { kind: 'compound', id, folder, data, sectionId: s.id, schemeId: null });
     }
-    const all = new Map<string, SiCompound | SiScheme>();
+    // (one listed whose file isn't there, in a folder that is still syncing, keeps its place in the list that is saved)
+    const read1 = new Set(compounds.keys()), all = new Map<string, SiCompound | SiScheme>();
+    const absent = (id: unknown): void => { if (typeof id === 'string' && !read1.has(id) && !this.skipped.has(id)) this.skipped.set(id, ''); };
     for (const [id, [folder, data]] of await read(SCHEME_FILE)) {
       const kids: SiCompound[] = [];
       for (const cid of Array.isArray(data.children) ? data.children : []) {
         const c = typeof cid === 'string' ? compounds.get(cid) : undefined;
+        absent(cid);
         if (!c) continue;
         compounds.delete(cid as string);
         c.schemeId = id;
@@ -798,7 +801,7 @@ export class SiProject {
     const ordered: (SiCompound | SiScheme)[] = [];
     for (const id of (Array.isArray(s.data.compound_order) ? s.data.compound_order : []) as string[]) {
       const it = all.get(id);
-      if (it) { ordered.push(it); all.delete(id); }
+      if (it) { ordered.push(it); all.delete(id); read1.add(id); } else absent(id);
     }
     pushAll(ordered, all.values());
     return ordered;
@@ -1147,8 +1150,8 @@ export class SiProject {
   }
 
   /** An order to save (compounds, or a scheme's), with the ids of items that couldn't be read put back after the one they followed. */
-  private mergeIds(items: readonly { id: string }[], old: unknown): string[] {
-    const off = this.unlisted.get(items), out = items.map((x) => x.id).filter((id) => !off?.has(id));
+  private mergeIds(items: readonly { id: string }[], old: unknown, off = this.unlisted.get(items)): string[] {
+    const out = items.map((x) => x.id).filter((id) => !off?.has(id));
     const list = Array.isArray(old) ? old : [];
     list.forEach((id, n) => {
       if (typeof id !== 'string' || out.includes(id) || !this.skipped.has(id)) return;
@@ -1450,12 +1453,12 @@ export class SiProject {
   /** The order of a section's pages as a save writes it: one that can't be read keeps its place, and one that another program took off the list stays off it. */
   orderOf(s: SiSection): string[] { return this.mergeIds(s.items, s.data.compound_order); }
 
-  /** Save the order of a section's pages, or a scheme page's compounds, with a page in it that isn't in memory yet (one just put back from the Trash: the project is read again after it). */
+  /** Save the order of a section's pages, or a scheme page's compounds, with a page in it that isn't in memory yet (one just put back from the Trash: the project is read again after it). `order`: of the items that could be read; the others keep their places. */
   async saveOrder(of: SiSection | SiScheme, order: string[]): Promise<void> {
     this.checkWritable();
     this.checkThere(of, 'items' in of ? of.name : str(of.data.name));
     const key = 'items' in of ? 'compound_order' : 'children';
-    await this.savedOr([[of.data, [key]]], () => { of.data[key] = order; }, () => this.writeJson(join(of.folder, 'items' in of ? SECTION_FILE : SCHEME_FILE), of.data));
+    await this.savedOr([[of.data, [key]]], () => { of.data[key] = this.mergeIds(order.map((id) => ({ id })), of.data[key], this.unlisted.get('items' in of ? of.items : of.children)); }, () => this.writeJson(join(of.folder, 'items' in of ? SECTION_FILE : SCHEME_FILE), of.data));
   }
 
   async saveScheme(k: SiScheme): Promise<void> {
@@ -2496,7 +2499,7 @@ export class SiProject {
     // record and file stay for the other)
     if (places.length > 1) {
       lines.splice(at, 1);
-      await this.writeSectionText(s, lines.join('\n'));
+      await this.writeSectionText(s, lines.join('\n'), [text]);
       return;
     }
     const align = /^!align\{([^}]*)\}/.exec(line)?.[1] ?? '';
@@ -2549,7 +2552,7 @@ export class SiProject {
         });
       }
       // (every placement of it: one left behind would name a figure or table that is gone)
-      if (at >= 0) { await this.writeSectionText(s, lines.filter((l) => !placesObject(l, kind, id)).join('\n')); textSaved = true; }
+      if (at >= 0) { await this.writeSectionText(s, lines.filter((l) => !placesObject(l, kind, id)).join('\n'), [text]); textSaved = true; }
       if (kind === 'figure' && Object.hasOwn(figs, id)) {
         const next = cloneJson(figs);
         delete next[id];

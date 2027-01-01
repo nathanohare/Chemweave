@@ -157,6 +157,7 @@ function fromCore(RDKit: any, input: string, core: string): HammettResult {
     // the ring atoms the stars sit on, and the six-membered ring they share
     const at = stars.map((s) => cg.nb[s][0]);
     if (at.some((a) => a === undefined || zOf(cg, a) === 0)) return { error: 'Each * in the core must be joined to a ring atom' };
+    if (stars.some((s) => cg.nb[s].length > 1)) return { error: 'Each * in the core must be at the end of one bond: Hammett constants are counted from one ring' };
     const ring = cg.rings.find((r) => r.length === 6 && at.every((a) => r.includes(a)));
     if (!ring) return { error: 'The * positions must all be on one six-membered ring of the core' };
     // Hammett constants are for groups on an aromatic (benzene) ring, not a saturated one
@@ -305,6 +306,7 @@ function fromAttachment(RDKit: any, input: string, ref: string): HammettResult {
     if (refs.length > 1) return { error: `There are ${refs.length} ${name} attachment points: Hammett constants are counted from one` };
     const start = g.nb[refs[0]][0];
     if (start === undefined) return { error: `The ${name} attachment point isn't joined to the structure` };
+    if (g.nb[refs[0]].length > 1) return { error: `The ${name} attachment point is joined to ${g.nb[refs[0]].length} atoms: Hammett constants are counted from a point at the end of one bond` };
     const ext = JSON.parse(mol.get_json()).molecules[0].extensions?.find((e: any) => e.name === 'rdkitRepresentation');
     const arom = new Set<number>(ext?.aromaticAtoms ?? []);
     const benzenes = g.rings.filter((r) => r.length === 6 && r.every((a) => arom.has(a) && zOf(g, a) === 6));

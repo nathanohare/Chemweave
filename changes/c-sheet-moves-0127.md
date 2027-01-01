@@ -1,0 +1,3 @@
+Fixed: Excel files: a table's calculated column gives new rows in Excel the right formula after the table was cut and pasted, or rows or columns were added or deleted. The formula still read the old cells.
+Fixed: Spreadsheet: Hide, Show Hidden, Row Height, Column Width, Group and Ungroup act only on the rows (or columns) selected when a whole column (or row) is selected beside them with Ctrl, as Delete does. They acted on every row in use.
+Fixed: Spreadsheet: a structure open in the drawing window is changed in the cell it was cut and pasted to on its sheet. A structure that was put where it had been was changed instead.

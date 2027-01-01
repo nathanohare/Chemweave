@@ -3100,7 +3100,7 @@ export class SiMode {
     const [r] = (() => { try { return compoundHrms(p, c, facts); } catch { return [null, '']; } })();
     if (r) {
       const mono = monoisotopic(r);
-      hrms = `${adductDisplay(hrmsAdduct((v.hrms as Json | undefined) ?? {}))} ${mono.mz.toFixed(4)}${r.ppm !== null ? ` (${ppmText(r.ppm)})` : ''}`;
+      hrms = `${adductDisplay(hrmsAdduct((v.hrms as Json | undefined) ?? {}))} ${mono.mz.toFixed(4)}${r.ppm !== null ? ` (${ppmText(r.ppm)}${r.matched && r.matched !== mono ? ` from the ${r.matched.mz.toFixed(4)} peak` : ''})` : ''}`;
     }
     return {
       tab, compoundId: c.id, project: p.title, section: (() => { try { return p.section(c.sectionId).name; } catch { return ''; } })(),

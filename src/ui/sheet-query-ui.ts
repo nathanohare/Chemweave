@@ -40,6 +40,7 @@ import { decodeCsvText, decodeText, detectFileOrigin } from '../io/sheet-files';
 import { readXlsx } from '../io/xlsx';
 import { readXls, isXls } from '../io/xls';
 import { readOds, isOds } from '../io/ods';
+import { said } from '../error-text';
 
 export interface QueryUiHost {
   readonly view: SheetView;
@@ -195,16 +196,16 @@ async function readFile(file: string, types: FileType[], wb: Workbook, queryId: 
     try {
       return await readPath(file);
     } catch {
-      throw new Error(`Could not read ${file}: has it been moved or renamed? Change Source in the Query Editor points the query at it again.`);
+      throw said`Could not read ${file}: has it been moved or renamed? Change Source in the Query Editor points the query at it again.`;
     }
   }
   const name = baseName(file);
   const have = pickedIn(wb).get(pickKey(queryId, name));
   if (have) return have;
   const ok = await ask('Find the File', [], { ok: 'Choose…', note: `This query reads ${name}. A browser can't reopen files automatically: choose the file again.` });
-  if (!ok) throw new Error(`${name} wasn't chosen.`);
+  if (!ok) throw said`${name} wasn't chosen.`;
   const got = await openBytesDialog('Data files', types);
-  if (!got) throw new Error(`${name} wasn't chosen.`);
+  if (!got) throw said`${name} wasn't chosen.`;
   pickedIn(wb).set(pickKey(queryId, name), got.bytes);
   return got.bytes;
 }
@@ -321,10 +322,10 @@ export function bookTable(wb: Workbook, item: string, maxRows?: number, maxCols?
       const heads = Array.from({ length: c2 - R.c1 + 1 }, (_, i) => (named[i] ?? null) === null ? t.header ? `Column${i + 1}` : t.columns?.[i]?.name || `Column${i + 1}` : String(named[i]));
       return { table: { cols: heads, types: heads.map(() => 'any'), rows }, headed: true };
     }
-    throw new Error(`The workbook has no table called ${name}.`);
+    throw said`The workbook has no table called ${name}.`;
   }
   const s = wb.sheetNamed(name);
-  if (!s) throw new Error(`The workbook has no sheet called ${name}.`);
+  if (!s) throw said`The workbook has no sheet called ${name}.`;
   if (s.lastRow < 0) return { table: rawTable([]), headed: false };
   const lastR = Math.max(s.lastRow, s.lastDataRow);
   const r2 = maxRows !== undefined ? Math.min(lastR, maxRows - 1) : lastR;

@@ -676,7 +676,7 @@ export class ReferencesDialog {
           button('Add Manually…', 'Type the details in', () => void this.addByHand()),
           button('Import BibTeX / RIS…', 'A file exported from Zotero, EndNote, Mendeley, or a journal\'s "Export citation"', () => void this.importFile()),
           el('details', { className: 'compact-actions' }, el('summary', { textContent: 'More Add Options' }),
-            ...(this.host.pubmed ? [button('Add by PubMed ID…', 'Enter one or more PubMed IDs (PMID); details are fetched from PubMed (requires internet)', () => void this.addByPubmed())] : []),
+            ...(this.host.pubmed ? [button('Add by PubMed ID…', 'Enter one or more PubMed IDs (PMID); details are fetched from PubMed, and article numbers it doesn\'t have from Crossref (requires internet)', () => void this.addByPubmed())] : []),
             button('Paste BibTeX / RIS…', 'Paste the text of BibTeX or RIS references', () => void this.pasteText()))),
         el('span', { className: 'refs-edit' },
           this.copyTo,
@@ -997,7 +997,7 @@ export class ReferencesDialog {
     const h = this.holder();
     if (!h || !this.host.pubmed) { this.host.flash('Open or make a document or a presentation to keep references in.'); return; }
     const got = await ask('Add by PubMed ID', [{ name: 'ids', label: 'PubMed IDs', value: '', type: 'textarea', growRows: true, enterSubmits: true }], {
-      ok: 'Look Up', note: `One or more PubMed IDs (31234567), or pubmed.ncbi.nlm.nih.gov links, separated by spaces, commas or lines. Details are fetched from PubMed (NCBI) (requires internet) and added to ${h.name}.`,
+      ok: 'Look Up', note: `One or more PubMed IDs (31234567), or pubmed.ncbi.nlm.nih.gov links, separated by spaces, commas or lines. Details are fetched from PubMed (NCBI), and article numbers PubMed doesn't have from Crossref. Both need the internet. The references are added to ${h.name}.`,
     });
     const ids = parsePmids(got?.ids ?? '');
     if (!ids.length) {

@@ -451,7 +451,8 @@ function ionCounts(info: MolInfo, a: Adduct): Counts {
   for (const [k, n] of steps) {
     let d = n, back = 0;
     // a loss takes an element's unlabeled atoms first, then its labeled ones (D and T for H): the
-    // structure's 18O when C[18OH] loses water (as the Analysis panel and the sheet do)
+    // structure's 18O when C[18OH] loses water (as the Analysis panel and the sheet do). Of several labels the same one first,
+    // however the formula was written: isotopePattern keeps a pattern by the counts alone
     const [sym, iso] = splitKey(k), both = bothWays.get(k);
     if (both) {
       const own = [...out].reduce((t, [x, c]) => t + (x === k || splitKey(x)[0] === sym ? Math.max(0, c) : 0), 0);
@@ -459,7 +460,7 @@ function ionCounts(info: MolInfo, a: Adduct): Counts {
       back = n - d;
     }
     if (d < 0 && !iso) {
-      const from = [k, ...(sym === 'H' ? ['D', 'T'] : []), ...[...out.keys()].filter((x) => { const [s2, i2] = splitKey(x); return i2 > 0 && s2 === sym; })];
+      const from = [k, ...(sym === 'H' ? ['D', 'T'] : []), ...[...out.keys()].filter((x) => { const [s2, i2] = splitKey(x); return i2 > 0 && s2 === sym; }).sort(cmp)];
       for (const x of from) {
         const have = out.get(x) ?? 0;
         if (x === k || have <= 0) continue;
