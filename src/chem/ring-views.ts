@@ -639,7 +639,7 @@ export interface RingLayout {
   dots?: Map<number, 'dot' | 'dash'>;
   /** Atoms whose H-Dot or H-Dash, like their wedges, can't be read (openSheet). */
   unread?: Set<number>;
-  /** Atoms of whole sheets opened out (openSheet). */
+  /** Atoms of whole sheets, or of a redrawn ring's groups (groupOpened), opened out. */
   opened?: Set<number>;
 }
 
@@ -673,10 +673,51 @@ function facelessThere(doc: Doc, id: number, from: number): boolean {
 const inSpace = (a: Atom): Atom => { if (!a.nudge) return a; const [x, y] = spaceOf(a); return { ...a, x, y, nudge: undefined }; };
 
 /**
- * Where everything goes to draw the ring as `view`, with ring atom i at shape place pos[i],
- * keeping each substituent on its face. The ring keeps its middle; substituents move as a piece.
+ * A flat group of a ring, seen tilted after a turn in 3-D, as it is seen from straight above the face it shows: where its atoms are, and the
+ * ring's atom. Null for one that isn't flat or is seen straight on, one with no E or Z and no wedge to keep, and one whose wedge is seen so nearly
+ * from the edge that the drawing doesn't say which face it shows.
  */
-export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[], faces: Map<number, Face>, L: number, centre: Vec, shapeKey?: ShapeKey): RingLayout | null {
+function groupOpened(doc: Doc, x: ViewRing['subs'][number], L: number): Map<number, Vec> | null {
+  const own = new Set(x.branch), bonds = [...new Set(x.branch.flatMap((id) => doc.adj.get(id)!))].map((bid) => doc.bonds.get(bid)!).filter((b) => own.has(b.a1) && own.has(b.a2));
+  const said = bonds.some((b) => stereoSense(b)) || x.branch.some((id) => doc.atoms.get(id)!.hDot);
+  if (!said && !bonds.some((b) => b.order === 2)) return null;
+  const ids = [x.at, ...x.branch];
+  if (!x.branch.some((id) => doc.atoms.get(id)!.depth !== undefined)) return null;
+  // (an atom without a depth is level with the page, as another ring of it drawn flat is)
+  const at = ids.map((id): V3 => spaceOf(doc.atoms.get(id)!)), [ring, ...group] = at, n = facingNormal(group);
+  // (one level with the page is not tilted, whatever its bond to a chair does)
+  const deep = group.map((p) => p[2]);
+  if (Math.max(...deep) - Math.min(...deep) < 0.02 * L) return null;
+  // (a group of two atoms, or all in one line, lies in the plane it makes with the ring's atom)
+  const m = n ?? facingNormal([ring, ...group]);
+  if (!m || offPlane(group, m) > 0.1 * L || m[2] > 0.999 || (said && m[2] < faceTold(sheetWidth(group)))) return null;
+  const c = centroid(group), r = Math.hypot(m[0], m[1]), u: V3 = [m[1] / r, -m[0] / r, 0], v = cross(m, u);
+  return new Map(ids.map((id, i) => { const d = sub3(at[i], c); return [id, { x: dot3(d, u), y: dot3(d, v) }]; }));
+}
+
+/** The turn in space that takes the way `from` to `to`, and then `angle` about it. */
+function turnOnto(from: V3, to: V3, angle: number): (v: V3) => V3 {
+  const unit = (v: V3): V3 => { const l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+  const a = unit(from), b = unit(to);
+  const about = (k: V3, c: number, s: number) => (v: V3): V3 => { const w = cross(k, v), d = dot3(k, v) * (1 - c); return [v[0] * c + w[0] * s + k[0] * d, v[1] * c + w[1] * s + k[1] * d, v[2] * c + w[2] * s + k[2] * d]; };
+  const k = cross(a, b), s = Math.hypot(...k);
+  // (the other way round: half a turn about any way square to it)
+  const on = about(s > 1e-9 ? unit(k) : unit(cross(a, Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), dot3(a, b), s > 1e-9 ? s : 0), round = about(b, Math.cos(angle), Math.sin(angle));
+  return (v) => round(on(v));
+}
+
+/**
+ * How a redrawn ring's groups are laid out: moved over the page as they are drawn ('as-drawn'); the flat ones that a turn in 3-D tilted laid flat again
+ * (groupOpened), as their tilt belongs to the ring as it was ('flat'); or also the others turned in space, with their bond to the ring and then by
+ * an angle about it, which keeps the shape of everything in them ({ about }, radians).
+ */
+export type GroupLayout = 'as-drawn' | 'flat' | { about: number };
+
+/**
+ * Where everything goes to draw the ring as `view`, with ring atom i at shape place pos[i],
+ * keeping each substituent on its face. The ring keeps its middle; substituents move as a piece (`groups`: how).
+ */
+export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[], faces: Map<number, Face>, L: number, centre: Vec, shapeKey?: ShapeKey, groups: GroupLayout = 'as-drawn'): RingLayout | null {
   const moves: RingLayout['moves'] = new Map();
   const bonds: RingLayout['bonds'] = new Map();
   let guessed: Set<number> | undefined;
@@ -843,7 +884,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
     });
   }
   if (view === 'flat') vr.ring.forEach((id, i) => moves.set(id, { ...ringAt[i], depth: undefined, ring: true }));
-  const dots: NonNullable<RingLayout['dots']> = new Map();
+  const dots: NonNullable<RingLayout['dots']> = new Map(), regrouped = new Set<number>();
   let turned: ReturnType<typeof mirrorRule> | null = null;
   // each substituent moves as a piece: its first atom onto the new bond, the rest turned with it
   for (const x of vr.subs) {
@@ -952,19 +993,30 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
       }
     }
     const t = subTo.get(x.first)!;
-    const old = { x: first.x - ring.x, y: first.y - ring.y };
+    const opened = groups !== 'as-drawn' ? groupOpened(doc, x, L) : null;
+    if (opened) for (const id of x.branch) regrouped.add(id);
+    const was = (a: Atom): Vec => opened?.get(a.id) ?? a;
+    const old = { x: was(first).x - was(ring).x, y: was(first).y - was(ring).y };
     const to = { x: ringAt[i].x + t.dir.x * t.len * L, y: ringAt[i].y + t.dir.y * t.len * L };
+    if (!opened && typeof groups === 'object' && x.branch.length > 1) {
+      const from = spaceOf(first), deep = t.depth ?? 0;
+      const turned = turnOnto(sub3(from, spaceOf(ring)), [to.x - ringAt[i].x, to.y - ringAt[i].y, deep - (moves.get(x.at)!.depth ?? 0)], groups.about);
+      for (const id of x.branch) { const v = turned(sub3(spaceOf(doc.atoms.get(id)!), from)); moves.set(id, { x: to.x + v[0], y: to.y + v[1], depth: deep + v[2] }); regrouped.add(id); }
+      continue;
+    }
     const turn = Math.atan2(t.dir.y, t.dir.x) - Math.atan2(old.y, old.x);
     for (const id of x.branch) {
       const a = inSpace(doc.atoms.get(id)!);
-      const r = rot({ x: a.x - first.x, y: a.y - first.y }, turn);
+      const r = rot({ x: was(a).x - was(first).x, y: was(a).y - was(first).y }, turn);
       // the whole branch moves in depth with its first atom (in the flat view the first atom has
       // none, and the rest keep their depths relative to it: another ring drawn as a chair
       // further along stays a chair)
-      const shifted = (a.depth ?? 0) + (t.depth ?? 0) - (first.depth ?? 0);
+      const shifted = (opened ? 0 : (a.depth ?? 0) - (first.depth ?? 0)) + (t.depth ?? 0);
       const depth = id === x.first ? t.depth : t.depth === undefined && Math.abs(shifted) < 1e-9 ? undefined : shifted;
       moves.set(id, { x: to.x + r.x, y: to.y + r.y, depth });
     }
+    // (on the flat ring, a group with depths of its own and a double bond has them on all its atoms: beside one without, the bond couldn't be read by them)
+    if (groups !== 'as-drawn' && t.depth === undefined && x.branch.some((id) => moves.get(id)!.depth !== undefined) && x.branch.some((id) => doc.adj.get(id)!.some((bid) => bid !== x.bond && doc.bonds.get(bid)!.order === 2))) for (const id of x.branch) { const to = moves.get(id)!; moves.set(id, { ...to, depth: to.depth ?? 0 }); }
   }
   // (a bond to another ring drawn as a chair or boat, a bicyclohexyl's: where that ring's end was put with no face given, it still says so,
   // or its place there would be read as one)
@@ -997,7 +1049,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
     const from = (at: Vec): Vec => ({ x: at.x - ringAt[i].x, y: at.y - ringAt[i].y });
     if (to && turnOf(p, q, s) * turnOf(from(ringAt[j]), from(ringAt[k]), to.dir) < 0) dots.set(id, turnedHDot(a.hDot));
   });
-  return { moves, bonds, ...(dots.size ? { dots } : {}), ...(guessed ? { guessed } : {}), ...(given ? { given } : {}), ...(marked.length ? { marked } : {}) };
+  return { moves, bonds, ...(dots.size ? { dots } : {}), ...(guessed ? { guessed } : {}), ...(given ? { given } : {}), ...(marked.length ? { marked } : {}), ...(regrouped.size ? { opened: regrouped } : {}) };
 }
 
 /**
@@ -1141,6 +1193,8 @@ function moveOwnWedge(doc: Doc, c: number, bond: number, ring: number, face: Bon
   };
   const want = hand((x) => (x.id === bond ? wedgeFrom(doc, b, c) : wedgeFrom(doc, x, c)));
   if (!want) return false;
+  // (one other wedge, its drawn hydrogen's, shows it without this bond's: one more could contradict it)
+  if (nbrs.filter((y) => y.id !== bond && wedgeFrom(doc, y, c)).length === 1 && hand((y) => (y.id === bond ? 0 : wedgeFrom(doc, y, c))) === want) { bonds.set(bond, { display: face, a1: ring, a2: c }); return true; }
   for (const x of nbrs) {
     if (x.id === bond || x.order !== 1 || x.display !== 'solid' || other(x) === ring) continue;
     for (const sign of [1, -1]) {
@@ -1530,7 +1584,8 @@ export function structuresCopy(doc: Doc, atoms: Iterable<number>): Doc {
   const keep = new Set<number>();
   for (const id of atoms) if (doc.atoms.has(id) && !keep.has(id)) for (const x of doc.fragmentOf(id)) keep.add(x);
   copy.bulk(() => {
-    for (const id of keep) { const a = doc.atoms.get(id)!; copy.addAtom(a.x, a.y, a.z, structuredClone(a)); }
+    // (in the drawing's order, which settles ties in how a ring is read)
+    for (const a of doc.atoms.values()) if (keep.has(a.id)) copy.addAtom(a.x, a.y, a.z, structuredClone(a));
     for (const b of doc.bonds.values()) if (keep.has(b.a1) && keep.has(b.a2)) copy.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
   });
   return copy;
@@ -2431,7 +2486,7 @@ export function viewNow(doc: Doc, vr: ViewRing): { view: RingView; fit: ViewFit 
  * Redraw the ring for one step, keeping every substituent on its face. Call inside an edit.
  * Returns the shape it is drawn in now.
  */
-export function stepRing(doc: Doc, vr: ViewRing, step: RingStep): RingView {
+export function stepRing(doc: Doc, vr: ViewRing, step: RingStep, groups: GroupLayout = 'flat'): RingView {
   const { view: now, fit } = viewNow(doc, vr);
   const faces = facesOf(doc, vr, fit);
   let view: RingView = now;
@@ -2459,8 +2514,30 @@ export function stepRing(doc: Doc, vr: ViewRing, step: RingStep): RingView {
   const atoms = vr.ring.map((id) => doc.atoms.get(id)!);
   const centre = { x: atoms.reduce((s, a) => s + a.x, 0) / 6, y: atoms.reduce((s, a) => s + a.y, 0) / 6 };
   const L = doc.style.bondLength * (atoms[0].s ?? 1);
-  const lay = layoutRing(doc, vr, view, pos, faces, L, centre, key);
-  if (lay) applyLayout(doc, lay);
+  const lay = layoutRing(doc, vr, view, pos, faces, L, centre, key, groups);
+  if (!lay) return view;
+  // (a group seen nearly from its edge, its bond to the ring a little out of its plane, can be read on the face that laying it flat puts behind:
+  // each of its stereocenters is drawn to read as it did)
+  const hand = (id: number): number => {
+    const b = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).find((x) => stereoAnchor(doc, x) === id), sense = b && stereoSense(b);
+    if (sense === 'up' || sense === 'down') return drawnHand(doc, id, b!.id, sense === 'up');
+    const c = doc.atoms.get(id)!, way = doc.neighbors(id).map((n) => ({ id: n.id, x: n.x - c.x, y: n.y - c.y })).sort((p, q) => p.id - q.id);
+    return c.hDot && way.length === 3 ? turnOf(way[0], way[1], way[2]) * (c.hDot === 'dot' ? 1 : -1) : 0;
+  };
+  const before = new Map([...(lay.opened ?? [])].map((id) => [id, hand(id)] as const).filter(([, h]) => h));
+  applyLayout(doc, lay);
+  let over: ReturnType<typeof mirrorRule> | null = null;
+  for (const [id, h] of before) {
+    if (hand(id) !== -h) continue;
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      if (stereoAnchor(doc, b) !== id) continue;
+      const display = (over ??= mirrorRule(doc))(b);
+      if (display !== b.display) doc.updateBond(bid, { display });
+    }
+    const dot = doc.atoms.get(id)!.hDot;
+    if (dot) doc.updateAtom(id, { hDot: turnedHDot(dot) });
+  }
   return view;
 }
 
