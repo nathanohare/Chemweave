@@ -833,7 +833,8 @@ function readGaussianJob(text: string, name: string, ended = false): QmResult {
   let root: ReturnType<typeof excitedRootOf> = { root: 1, spin: 'singlets' };
   // only the route's method is looked at, so a word elsewhere in the route (a G1, a W1, a BD) sets nothing off
   const route = routeLine.replace(ROUTE_HASH, '');
-  const method = methodApart(route, spaced)?.method ?? routeMethod(route);
+  const whole = unwrappedRoute(text);
+  const method = methodApart(whole)?.method ?? routeMethod(route);
   const comp = compositeMethod(route);
   if (comp) {
     // the composite's own energies; its frequency job's free energy is at the lower level
@@ -903,7 +904,7 @@ function readGaussianJob(text: string, name: string, ended = false): QmResult {
   const atoms = own.length || (moves && !finished && energyAt >= 0) ? own : gaussianGeometry(text);
   // (the first such line: ONIOM prints one for each layer after the whole system's)
   const cm = /Charge\s*=\s*(-?\d+)\s+Multiplicity\s*=\s*(\d+)/.exec(text);
-  let theory = routeLine && !(comp && missing) ? gaussianTheory(routeLine, spaced) : '';
+  let theory = routeLine && !(comp && missing) ? gaussianTheory(routeLine, whole) : '';
   // the level names the excited state only when its energy is the one taken (a TD double hybrid's
   // or ONIOM's energy, or a log without the excited state's, is a ground state's)
   if (excited && energyFrom?.endsWith('excited-state')) theory = excitedTheory(theory, excited);
@@ -937,8 +938,7 @@ export function gaussianRoute(text: string, sep = ''): string {
 }
 
 const pretty: Record<string, string> = {
-  b3lyp: 'B3LYP', m062x: 'M06-2X', m06: 'M06', m06l: 'M06-L', m06hf: 'M06-HF', m05: 'M05', m052x: 'M05-2X', m08hx: 'M08-HX', mn15l: 'MN15-L', mn12l: 'MN12-L', mn12sx: 'MN12-SX',
-  pbepbe: 'PBE', tpsstpss: 'TPSS', revtpss: 'revTPSS', mpw1pw91: 'mPW1PW91', mpwpw91: 'mPWPW91', hseh1pbe: 'HSE06', 'lc-wpbe': 'LC-ωPBE', 'lc-whpbe': 'LC-ωHPBE', b2plypd: 'B2PLYP-D', b2plypd3: 'B2PLYP-D3', wb97xd: 'ωB97X-D', wb97x: 'ωB97X', 'wb97x-d3': 'ωB97X-D3', 'wb97x-v': 'ωB97X-V', 'wb97m-v': 'ωB97M-V',
+  b3lyp: 'B3LYP', m062x: 'M06-2X', m06: 'M06', m06l: 'M06-L', wb97xd: 'ωB97X-D', wb97x: 'ωB97X', 'wb97x-d3': 'ωB97X-D3', 'wb97x-v': 'ωB97X-V', 'wb97m-v': 'ωB97M-V',
   pbe0: 'PBE0', pbe1pbe: 'PBE0', pbe: 'PBE', bp86: 'BP86', tpss: 'TPSS', tpssh: 'TPSSh', b97d: 'B97-D', b97d3: 'B97-D3', mn15: 'MN15', camb3lyp: 'CAM-B3LYP', 'cam-b3lyp': 'CAM-B3LYP',
   hf: 'HF', mp2: 'MP2', ccsd: 'CCSD', 'ccsd(t)': 'CCSD(T)', 'dlpno-ccsd(t)': 'DLPNO-CCSD(T)', r2scan: 'r²SCAN', 'r2scan-3c': 'r²SCAN-3c', b3lyp3c: 'B3LYP-3c', 'pbeh-3c': 'PBEh-3c', b2plyp: 'B2PLYP', revpbe: 'revPBE',
   'b3lyp-d3': 'B3LYP-D3', 'b3lyp-d3bj': 'B3LYP-D3(BJ)', 'b3lyp-d4': 'B3LYP-D4', 'pbe0-d3bj': 'PBE0-D3(BJ)', 'b97-3c': 'B97-3c', 'hf-3c': 'HF-3c', 'gfn2-xtb': 'GFN2-xTB', xtb2: 'GFN2-xTB',
@@ -958,7 +958,6 @@ function basisName(b: string): string {
   if (/^ma-def2/.test(l)) return 'ma-def2-' + l.replace(/^ma-def2-?/, '').toUpperCase();
   if (/^(aug-)?cc-p/.test(l)) return l.replace(/cc-p(c?w?c?v)(\w)z/, (_, v: string, z: string) => `cc-p${v.toUpperCase()}${z.toUpperCase()}Z`);
   if (/^\d-\d+/.test(l)) return l.replace(/g/, 'G');
-  if (/^(?:lanl2(?:dz|mb)|sdd|[sdt]zvp+)$/.test(l)) return l.toUpperCase();
   return b;
 }
 
@@ -997,25 +996,44 @@ function methodOptions(m: string): string {
 }
 
 /** A basis set as a route's own word, "6-31g(d,p)", "def2tzvpp", and no setting with "=". */
-const BASIS_WORD = /^(?:\d-\d+\+{0,2}g|sto-\dg|(?:aug-|spaug-|d?ju[nl]-)?cc-p|(?:ma-)?def2|lanl2|sdd|d95|cep-|gen(?:ecp)?$|[sdt]zvp+$)[^=]*$/i;
+const BASIS_WORD = /^(?:\d-\d+\+{0,2}g|sto-\dg|(?:aug-|spaug-|d?ju[nl]-)?cc-p|(?:ma-)?def2|lanl2|sdd|d95|cep-|(?:gen(?:ecp)?|[sdtq]zvp+|[st]z?v|midix|dgdzvp2?|dgtzvp|cbsb7|ugbs|mtsmall)$)[^=]*$/i;
+/** A correlated method or double hybrid as a route's own word: its options may hold settings, ccsd(t,maxcyc=100). */
+const POST_WORD = /^(?:r|u|ro)?(?:mp[2-5]|ccsd|qcisd|b2plyp|mpw2plyp|b2gpplyp|dsdpbep86)/i;
 /**
  * The method, and the basis set where one is named, of a route that writes them as two words: "m062x def2tzvpp opt"
- * (Gaussian 16 User's Reference, Route Section: spaces, commas and slashes all part its keywords). Only an SCF or
- * post-SCF method known here counts. Null where there is none, and for a route that has "method/basis".
+ * (Gaussian 16 User's Reference, Route Section: spaces, commas and slashes all part its keywords). The reference of a
+ * correlated method, "rohf ccsd(t) cc-pvtz", is not the method. Null where there is none or more than one, where a
+ * method not read here is named (OTHER_CORR), and for a route that has "method/basis".
  */
-function methodApart(route: string, /** The route with its wrapped lines joined by a space: "m062x" ending one line, "def2tzvpp" starting the next. */ spaced = ''): { method: string; basis: string } | null {
-  const own = apartIn(route);
-  return own?.basis || !spaced ? own : [apartIn(spaced)].find((x) => x?.basis) ?? own ?? apartIn(spaced);
-}
-function apartIn(route: string): { method: string; basis: string } | null {
+function methodApart(route: string): { method: string; basis: string } | null {
   const words = routeWords(route, true);
   if (words.some((x) => x.includes('/') && !/^iop\b/i.test(x) && !/^[^(/]*=/.test(x))) return null;
-  const method = words.find((x) => !NOT_METHOD.test(x) && (SCF_METHOD.test(x) || /^(?:r|u|ro)?(?:mp[234]|ccsd|qcisd|b2plyp\w*|mpw2plyp\w*)(?:\([^()=]*\))?$/i.test(x)));
-  return method ? { method, basis: words.find((x) => BASIS_WORD.test(x)) ?? '' } : null;
+  const found = words.filter((x) => !NOT_METHOD.test(x) && (SCF_METHOD.test(x) || POST_WORD.test(x) || (!/^[^(]*=/.test(x) && OTHER_CORR.test(x))));
+  const post = found.filter((x) => !/^(?:r|u|ro)?hf$/i.test(x));
+  const [method, ...more] = post.length ? post : found;
+  if (!method || more.length || /^[^(]*=/.test(method) || OTHER_CORR.test(method)) return null;
+  return { method, basis: words.find((x) => BASIS_WORD.test(x)) ?? '' };
+}
+
+/**
+ * A log's route with its wrapped lines put together as they were typed. Gaussian breaks a route after 70 characters, in
+ * the middle of a word too, and a line that is shorter than the dashes under it lost the space it ended with.
+ */
+function unwrappedRoute(text: string): string {
+  const at = /^[ \t]*#/m.exec(text)?.index;
+  if (at === undefined) return '';
+  const lines = text.slice(at, at + 8000).split(/\r?\n/);
+  const end = lines.findIndex((l) => /^\s*-{5,}/.test(l)), wide = end < 0 ? 0 : lines[end].trim().length;
+  let out = '';
+  for (const l of lines.slice(0, end < 0 ? 1 : end)) {
+    const own = l.replace(/^\s/, '');
+    out += own + (own.length < wide ? ' ' : '');
+  }
+  return out.trim().replace(ROUTE_HASH, '');
 }
 
 /** "#p opt freq b3lyp/6-31g(d) empiricaldispersion=gd3bj scrf=(smd,solvent=thf)" → "B3LYP-D3(BJ)/6-31G(d), SMD(THF)". */
-export function gaussianTheory(route: string, /** The route with its wrapped lines joined by a space, for words that end with a line. */ spaced = route): string {
+export function gaussianTheory(route: string, /** The same route with no word broken or joined at a line's end (unwrappedRoute). */ whole = route.replace(ROUTE_HASH, '')): string {
   const r = route.replace(ROUTE_HASH, '');
   const comp = compositeMethod(r);
   // method/basis: the first word with a '/' (words split at spaces outside brackets, so an
@@ -1024,8 +1042,8 @@ export function gaussianTheory(route: string, /** The route with its wrapped lin
   // (with '=') are left out of the name; a keyword with '=' before any bracket is no method.
   const w = comp ? undefined : routeWords(r).find((x) => x.includes('/') && !/^iop\(/i.test(x) && !/^[^(/]*=/.test(x));
   const slash = w ? w.indexOf('/') : -1;
-  const apart = comp || w ? null : methodApart(r, spaced.replace(ROUTE_HASH, ''));
-  let method = comp ?? (w ? methodName(methodOptions(w.slice(0, slash))) : apart ? methodName(apart.method) : '');
+  const apart = comp || w ? null : methodApart(whole);
+  let method = comp ?? (w ? methodName(methodOptions(w.slice(0, slash))) : apart ? methodName(methodOptions(apart.method)) : '');
   const basis = w ? basisName(routeBasis(w.slice(slash + 1).split('=')[0])) : apart?.basis ? basisName(apart.basis) : '';
   // (Gaussian takes the keyword shortened, em=gd3bj, and its option with or without '='. A route
   // wrapped over lines is joined with nothing between, so a keyword may follow the one before it
