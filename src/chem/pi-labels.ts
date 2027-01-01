@@ -9,6 +9,8 @@ import { arialWidth } from '../text-metrics';
 import { ringsAmong } from './aromatic';
 import { labelGap, labelRects, shapeCentre } from './orbitals';
 import { lobeRects, roomOf } from './lobe-room';
+import { flatten, isPathId, pathDef } from '../design/geo';
+import { SHEET_EDGES } from './pi-surface';
 
 /** The gray of the numbers. */
 export const COEF_INK = '#555555';
@@ -50,6 +52,28 @@ function textSize(doc: Doc, text: NonNullable<Shape['text']>): { w: number; h: n
   return { w, h };
 }
 
+/**
+ * Whether a shape is the outline of a blended surface that is drawn: a sheet's silhouette (its other
+ * edges are the light on it, within that outline), not hidden, and with a fill or a line of its own.
+ */
+export const showsSheet = (s: Pick<Shape, 'kind' | 'orb' | 'hidden' | 'filled' | 'lineWidth'>): boolean =>
+  s.kind === 'geo' && !s.hidden && s.orb?.pi?.sheet !== undefined && s.orb.pi.sheet % SHEET_EDGES === 0 && (!!s.filled || s.lineWidth !== 0);
+
+/**
+ * A blended surface drawn on the page, as the polygons it fills: nothing for a shape that isn’t one
+ * of several closed curves. Mirrored and turned as the shape is, as a drawing of one turned by hand.
+ */
+export function sheetOutlines(s: Pick<Shape, 'geo' | 'x1' | 'y1' | 'x2' | 'y2' | 'rot' | 'flipH' | 'flipV'>): Vec[][] {
+  const w = s.x2 - s.x1, h = s.y2 - s.y1;
+  if (!isPathId(s.geo) || !(w > 0) || !(h > 0)) return [];
+  const mid = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, a = ((s.rot ?? 0) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+  const at = (p: Vec): Vec => {
+    const x = (s.flipH ? s.x2 - p.x : s.x1 + p.x) - mid.x, y = (s.flipV ? s.y2 - p.y : s.y1 + p.y) - mid.y;
+    return a ? { x: mid.x + x * cos - y * sin, y: mid.y + x * sin + y * cos } : { x: mid.x + x, y: mid.y + y };
+  };
+  return flatten(pathDef(s.geo).draw(w, h).body, 6).filter((l) => l.length > 2).map((l) => l.map(at));
+}
+
 /** One number to place: its atom, its shape about (0, 0), and where it was from its atom, if it was there; `fixed`: put there by hand. */
 export interface CoefLabel { atom: number; shape: Pick<Shape, 'text'>; was?: Vec; fixed?: boolean }
 
@@ -68,7 +92,9 @@ export function placeCoefs(doc: Doc, labels: CoefLabel[], atoms: readonly number
   const L = doc.style.bondLength, pad = 1.2 * Math.max(1, doc.style.lineWidth), taken: Rect[] = [];
   const mid = atoms.map((id) => doc.atoms.get(id)!).reduce((t, a) => ({ x: t.x + a.x / atoms.length, y: t.y + a.y / atoms.length }), { x: 0, y: 0 });
   const label = new Map<number, Rect[]>(), labelOf = (a: Atom) => { let l = label.get(a.id); if (!l) label.set(a.id, (l = [...labelRects(doc, a, roomOf(doc, a, lobes)), ...(a.charge && !a.hideCharge && a.z === 6 && !a.label ? [signBox(carbonCharge(doc, a))] : [])])); return l; };
-  const over = surfaces.map((l) => ({ l, x1: Math.min(...l.map((p) => p.x)), y1: Math.min(...l.map((p) => p.y)), x2: Math.max(...l.map((p) => p.x)), y2: Math.max(...l.map((p) => p.y)) }));
+  // (the blended surfaces of the drawing's other orbitals count as this one's do: a number on one can't be read)
+  const theirSheets = [...doc.shapes.values()].filter((s) => s.orb && s.orb.id !== own && showsSheet(s));
+  const over = [...surfaces, ...theirSheets.flatMap(sheetOutlines)].map((l) => ({ l, x1: Math.min(...l.map((p) => p.x)), y1: Math.min(...l.map((p) => p.y)), x2: Math.max(...l.map((p) => p.x)), y2: Math.max(...l.map((p) => p.y)) }));
   const signs = [...doc.shapes.values()].filter((s) => s.kind === 'symbol').map(shapeCentre);
   const solid = lobes.flatMap((s) => { const a = (s.on === undefined ? undefined : doc.atoms.get(s.on)) ?? shapeCentre(s); return lobeRects(s, a).map((r): Rect => ({ x1: r.x1 + a.x - 1, y1: r.y1 + a.y - 1, x2: r.x2 + a.x + 1, y2: r.y2 + a.y + 1 })).reduce<{ all: Rect; parts: Rect[] }[]>((l, r, i) => { if (!i) return [{ all: { ...r }, parts: [r] }]; const { all, parts } = l[0]; all.x1 = Math.min(all.x1, r.x1); all.y1 = Math.min(all.y1, r.y1); all.x2 = Math.max(all.x2, r.x2); all.y2 = Math.max(all.y2, r.y2); parts.push(r); return l; }, []); });
   for (const s of others) if (s.orb!.pi?.mark && markText(s)) { const c = shapeCentre(s), { w, h } = textSize(doc, s.text!); taken.push({ x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2 }); }
@@ -84,6 +110,7 @@ export function placeCoefs(doc: Doc, labels: CoefLabel[], atoms: readonly number
       for (const [p, q] of lines) if (crosses(p, q, b, pad)) n++;
       const hits = (r: Rect) => r.x1 < b.x2 && r.x2 > b.x1 && r.y1 < b.y2 && r.y2 > b.y1;
       for (const s of round) if (hits(s.all) && s.parts.some(hits)) n++;
+      // (a shaded surface counts as a lobe does, its own orbital's and another's alike: a number on one is hard to read)
       for (const s of over) if (s.x1 < b.x2 && s.x2 > b.x1 && s.y1 < b.y2 && s.y2 > b.y1 && [b.x1, (b.x1 + b.x2) / 2, b.x2].some((x) => [b.y1, b.y2].some((y) => inside({ x, y }, s.l)))) { n++; break; }
       return n;
     } };
