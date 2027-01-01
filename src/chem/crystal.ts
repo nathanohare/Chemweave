@@ -82,7 +82,25 @@ export const COVALENT: Record<string, number> = {
   Nd: 2.01, Sm: 1.98, Eu: 1.98, Gd: 1.96, Tb: 1.94, Dy: 1.92, Ho: 1.92, Er: 1.89, Tm: 1.90, Yb: 1.87, Lu: 1.87, Hf: 1.75, Ta: 1.70, W: 1.62,
   Re: 1.51, Os: 1.44, Ir: 1.41, Pt: 1.36, Au: 1.36, Hg: 1.32, Tl: 1.45, Pb: 1.46, Bi: 1.48, U: 1.96, D: 0.31,
 };
+/** The same table's other radii, apart from COVALENT because elementOf reads any label with letters in that one as the element: PA1, CM1 and PO1 are a P, a C and a P unless the formula has Pa, Cm or Po. */
+const RARE: Record<string, number> = { Pm: 1.99, Po: 1.40, At: 1.50, Rn: 1.50, Fr: 2.60, Ra: 2.21, Ac: 2.15, Th: 2.06, Pa: 2.00, Np: 1.90, Pu: 1.87, Am: 1.80, Cm: 1.69 };
+/** (U too, which has its radius in COVALENT) */
+const ACTINIDES = new Set(['Ac', 'Th', 'Pa', 'U', 'Np', 'Pu', 'Am', 'Cm', 'Bk', 'Cf']);
+/** An element's covalent radius (Å), 1.5 for one with none. */
+export const covalent = (el: string): number => (Object.hasOwn(COVALENT, el) ? COVALENT[el] : Object.hasOwn(RARE, el) ? RARE[el] : 1.5);
 const BOND_TOLERANCE = 0.45;
+/**
+ * How far apart (Å) an actinide and an atom bonded to it are at most; undefined for any other pair, and for uranium and an atom
+ * other than H and N, which go by the usual room over their radii. An actinide's sum of radii is the length of its longest bonds,
+ * a cyclopentadienyl's carbons (Th–C 2.70 to 2.9 Å), so it has less room: the nitrogen of a nitrate bound by two oxygens is about
+ * 3 Å off, which is no bond. A hydride is at about 2.1 Å; a tetrahydroborate's hydrogens, farther off, are the boron's alone.
+ */
+export function actinideReach(a: string, b: string): number | undefined {
+  const [metal, other] = ACTINIDES.has(a) ? [a, b] : [b, a];
+  if (!ACTINIDES.has(metal)) return undefined;
+  if (other === 'H' || other === 'D') return 2.26;
+  return metal !== 'U' || other === 'N' ? covalent(metal) + covalent(other) + 0.15 : undefined;
+}
 /** Growing stops here (a polymer or a network). */
 export const MAX_ATOMS = 2000;
 
@@ -202,7 +220,7 @@ function isP1(name: string): boolean {
 }
 
 const TWO_LETTER_UNLIKELY = new Set(['Cs', 'Ca', 'Co', 'Cu', 'Cd', 'Ce', 'Hf', 'Os', 'Np', 'Nb', 'Sc', 'Sn', 'In', 'Ho', 'Pb']);
-/** Whether a symbol is an element's (any, also one with no radius in COVALENT: Pu, Np, Th…). */
+/** Whether a symbol is an element's (any, also one not in COVALENT: Pu, Np, Th…). */
 const isElement = (sym: string): boolean => sym === 'D' || (sym !== 'T' && elementNumber(sym) !== undefined);
 
 /**
@@ -227,7 +245,9 @@ export function elementOf(label: string, typeSymbol: string | null | undefined, 
     // (a label in capitals, CM1, keeps its old reading: only a type symbol is compared without case)
     const asWritten = (el: string) => source.startsWith(el) || (source === typeSymbol && el.length === 2 && !FORMULA_PAIRS.has(el.toUpperCase()));
     // (and never one past curium, which no crystal structure here holds: CF3 stays C, HS H, OG O)
-    const known = (el: string) => el in COVALENT || (isElement(el) && (elementNumber(el) ?? 0) <= 96 && exact(el) && asWritten(el) && (source === typeSymbol || (el.length === 2 && /^\d/.test(rest) && !TWO_LETTER_UNLIKELY.has(el))));
+    // (and in a label where the file's formula has it: Np1, Pu, or Cf1 of "Cf4 C24 O24")
+    const inFormula = (el: string) => el.length === 2 && !!formula?.has(el) && source.startsWith(el) && !/^[A-Za-z]/.test(rest);
+    const known = (el: string) => el in COVALENT || (isElement(el) && inFormula(el)) || (isElement(el) && (elementNumber(el) ?? 0) <= 96 && exact(el) && asWritten(el) && (source === typeSymbol || (el.length === 2 && /^\d/.test(rest) && !TWO_LETTER_UNLIKELY.has(el))));
     // (in capitals CA1 and CU1 are carbons more often than calcium or copper; written Cu1, a capital, a small letter and a number, it is copper;
     // Cu or Cu(1) where the formula has copper. Ho1, with no formula to ask, is a hydrogen on oxygen)
     const spelled = letters === two && (formula ? formula.has(two) && !/^[A-Za-z]/.test(rest) : /^\d/.test(rest) && two[0] !== 'H');
@@ -337,13 +357,11 @@ function oneAtomPerSite(atoms: XAtomSite[]): { kept: XAtomSite[]; shared: Shared
   return { kept: drop.size ? atoms.filter((a) => !drop.has(a)) : atoms, shared };
 }
 
-const covalent = (el: string): number => (Object.hasOwn(COVALENT, el) ? COVALENT[el] : 1.5);
-
 function bonded(a: XAtomSite, b: XAtomSite, distance: number): boolean {
   if (distance < 0.1) return false;
   if (a.part && b.part && a.part !== b.part && a.part !== '0' && b.part !== '0') return false;
   if ((a.element === 'H' || a.element === 'D') && (b.element === 'H' || b.element === 'D')) return false;
-  return distance <= covalent(a.element) + covalent(b.element) + BOND_TOLERANCE;
+  return distance <= (actinideReach(a.element, b.element) ?? covalent(a.element) + covalent(b.element) + BOND_TOLERANCE);
 }
 
 /** A disorder part disordered about a special position (SHELXL's PART -1): it lies on top of its own symmetry copies, and bonds none of them. */
@@ -571,14 +589,17 @@ function formulaMarked(text: string): string {
   return out.join('') || cifMarked(text);
 }
 
-/** A Hermann–Mauguin symbol as printed: "P 21/c" → "*P*2_{1}/*c*", "P -1" → "*P*1̄"; a monoclinic full symbol in its short form ("P 1 21/c 1" → *P*2_{1}/*c*). */
+/** A Hermann–Mauguin symbol as printed: "P 21/c" and "P2(1)/c" → "*P*2_{1}/*c*", "P -1" → "*P*1̄"; a monoclinic full symbol in its short form ("P 1 21/c 1" → *P*2_{1}/*c*). */
 export function spaceGroupMarked(text: string): string {
   // (a screw axis written with an underscore, "P 2_1/c", is 2₁ as "P 21/c" writes it: never split
   // into 2 and 1; one straight after it, "P2_12_12_1", is the next part. An underscore between two
   // numbers that is not a screw axis n_m, m less than n ("P_21_21_21"), is a space as any other;
   // so is every underscore of a symbol written with them for spaces from its lattice letter on,
   // "P_4_2_2" or "P_43_21_2")
-  const plain = cifPlain(text);
+  // (SHELXL writes a screw axis in brackets, "P2(1)/c", "Pna2(1)")
+  // (a full symbol with no spaces, "P121/c1", "C12/c1", in its short form too; the setting of an R lattice after a colon, "R -3 c H")
+  const plain = cifPlain(text).trim().replace(/([2346])\(([1-5])\)/g, (all, n: string, m: string) => (Number(m) < Number(n) ? `${n}_${m}` : all)).replace(/^([A-Z])1((?:2(?:_?1)?)?(?:\/?[a-z])?)1$/, (all, l: string, axis: string) => (axis ? `${l} ${axis}` : all))
+    .replace(/^(R.*\S)\s+:?([HR])$/i, (_all, symbol: string, setting: string) => `${symbol}:${setting.toUpperCase()}`);
   const screws = /^[A-Za-z]_/.test(plain) ? plain : plain.replace(/(\d)_(\d)(?=(\d)?)/g, (all, n: string, m: string, more?: string) => (Number(m) < Number(n) ? `${n}\u2060${m}` + (more ? ' ' : '') : all));
   let parts = screws.replace(/_/g, ' ').split(/\s+/).filter(Boolean);
   if (parts.length === 4 && parts.filter((p) => p === '1').length === 2) parts = [parts[0], ...parts.slice(1).filter((p) => p !== '1')];
@@ -602,7 +623,9 @@ export function spaceGroupMarked(text: string): string {
  */
 export function thresholdMarked(expression: string | null): string {
   if (expression === null || ['', '?', '.'].includes(expression.trim())) return '*I* ≥ 2σ(*I*)';
-  const m = /^\s*(I|F(?:o|~o~)?(?:\^?2\^?)?)\s*(>=|≥|>)\s*(\d+(?:\.\d+)?)\s*\*?\s*(σ|sigma|sig|s|u)\s*\(\s*(I|F(?:o|~o~)?(?:\^?2\^?)?)\s*\)\s*$/i.exec(cifPlain(expression));
+  // (SHELXL-97's ">2sigma(I)" leaves the quantity out)
+  const said = cifPlain(expression).trim(), of = /^[>≥].*\(\s*([^()\s]{1,6})\s*\)$/.exec(said)?.[1] ?? '';
+  const m = /^\s*(I|F(?:o|~o~)?(?:\^?2\^?)?)\s*(>=|≥|>)\s*(\d+(?:\.\d+)?)\s*\*?\s*(σ|sigma|sig|s|u)\s*\(\s*(I|F(?:o|~o~)?(?:\^?2\^?)?)\s*\)\s*$/i.exec(of + said);
   if (!m || m[1].toLowerCase() !== m[5].toLowerCase()) return cifMarked(expression.trim());
   // (F², however it is written, as the table writes it; Fo as F with the subscript o)
   const q = (t: string) => { const sq = /2\^?$/.test(t), o = /o~?$/i.test(t.replace(/\^?2\^?$/, '')); return `*F*${o ? '_{o}' : ''}${sq ? '^{2}' : ''}`; };
