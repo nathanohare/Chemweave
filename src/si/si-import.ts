@@ -142,9 +142,14 @@ const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id
 // Words that make a heading a sentence rather than a compound's name.
 const NOT_NAME = rx('\\b(?:was|were|is|are|the|to|from|with|by|using|according|following|prepared|obtained|afforded|gave|yield|synthesis|general|procedure|see|table|scheme|figure)\\b', 'i');
 // ("GPC Analysis", "GPC-MALS" and "GPC – Molecular Weight Data" are gel permeation chromatography: "GPC" is Procedure C only as a label, "GPC: Amide coupling")
-const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+)\\.?\\s+)?(?P<head>(?i:general|typical|representative)\\s+(?i:experimental\\s+)?(?i:procedures?)|GP(?!(?![IVX]{1,4}\\b)[A-Za-z]{2}|C(?!\\s*[:.]|\\s+[–—-]\\s)|C[\\s:.–—-]+(?i:analys[ie]s|chromato|instrument|molecular\\s+weight|(?:data|traces?|curves?|measurements?|conditions?|mals|sec|ri|uv)\\b)))(?P<rest>.*)$', 's');
-const GP_LABEL = rx('^\\s*[-–—]?\\s*\\(?(?P<label>[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\)?(?=[\\s:.,)–—-]|$)');
-const GP_LABEL_INSIDE = rx('\\((?:GP|General\\s+Procedure)\\s*[-–]?\\s*(?P<label>[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\)', 'i');
+/** What a general procedure is called after "general": not "General methods", the instruments and the solvents. */
+const GP_NAME = '(?:(?:experimental|synthetic|catalytic|reaction)\\s+)?(?:procedures?|(?:method|protocol)(?!s))(?![A-Za-z])';
+const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+|(?P<letter>[A-Z]))\\.?\\s+)?(?P<head>(?i:general|typical|representative|standard)\\s+(?i:' + GP_NAME + ')|GP(?!(?![IVX]{1,4}\\b)[A-Za-z]{2}|C(?!\\s*[:.]|\\s+[–—-]\\s)|C[\\s:.–—-]+(?i:analys[ie]s|chromato|instrument|molecular\\s+weight|(?:data|traces?|curves?|measurements?|conditions?|mals|sec|ri|uv)\\b)))(?P<rest>.*)$', 's');
+/** A general procedure's label, A, 2, IV, and with a second part, A1, 2b, IIa. */
+const GP_LABELS = '[A-Z]\\d{1,2}|\\d{1,2}[a-z]?|[IVX]{1,4}[a-d]?|[A-Z]{1,2}';
+// (not an amount: "Representative procedure (1.0 mmol scale)")
+const GP_LABEL = rx(`^\\s*[-–—]?\\s*(?:(?:No\\.?|#)\\s*)?[([]?(?P<label>${GP_LABELS})[)\\]]?(?=[\\s:.,)\\]–—-]|$)(?!\\.\\d|\\s?(?:[mkµμ]?g|[mµμ]?mol)(?![A-Za-z]))`);
+const GP_LABEL_INSIDE = rx('\\((?:GP|General\\s+Procedure)\\s*[-–]?\\s*(?P<label>' + GP_LABELS + ')\\)', 'i');
 const LEADERS = rx('(?:\\.\\s?){5,}|…{2,}');   // a table of contents' dot leaders
 export { goesOnAsSentence };
 const CAPTION = rx('^(?:Scheme|Figure|Fig\\.|Table|Chart)\\s+S?\\d+[A-Za-z]?\\b', '', (m, t) => !goesOnAsSentence(t.slice(m.index + m[0].length)), false);
@@ -225,9 +230,11 @@ export function gpHeading(textIn: string): [string, string] | null {
   }
   const inside = search(GP_LABEL_INSIDE, rest);
   if (inside) {
-    label = label || inside.group('label')!.toUpperCase();
+    label ||= sub(rx('^\\d*[a-z]{1,2}$'), (x) => (/^\d/.test(x[0]) ? x[0] : x[0].toUpperCase()), inside.group('label')!);
     rest = rest.slice(0, inside.index) + rest.slice(inside.end);
   }
+  // ("A. General procedure for the synthesis of amides")
+  label ||= m.group('letter') ?? '';
   let title = strip(rest, ' :.,–—-');
   title = sub(rx('^(?:for|of)\\s+(?:the\\s+)?', 'i'), '', title);
   if (title) title = title[0].toUpperCase() + title.slice(1);
@@ -2329,7 +2336,8 @@ const ONLY_ID = rx(`${STEREO}(?P<id>${HEAD_ID})${STEREO_AFTER}\\s*[.:]`);
 /** A paragraph that starts a block: [kind, head, heading runs, the rest as a paragraph or null]; ["", [], [], null] if it starts none. `series`: as for compoundHeading. */
 export function splitRunIn(p: Para, series?: ReadonlySet<string>): [string, string[], Run[], Para | null] {
   const text = paraText(p);
-  const wholeGp = text.length <= 200 && !rstrip(text, '.').includes('. ') ? gpHeading(text) : null;
+  // (the points of "2.1. General Procedure", "A. General procedure" and "No. 1" end no sentence)
+  const wholeGp = text.length <= 200 && !rstrip(text, '.').replace(/^[\dA-Z.]{1,8}\.\s|\bNo\.\s/g, '').includes('. ') ? gpHeading(text) : null;
   const [headRuns, restRuns] = boldPrefix(p.runs);
   const headText = plainOf(headRuns);
   let restPara: Para | null = null;
@@ -2531,11 +2539,11 @@ export function sentences(markup: string): string[] {
 
 export function citesGp(sentence: string, gp: ImportedGP, onlyOne: boolean): boolean {
   const plain = sentence.replace(/[*^_{}\\]/g, '');
-  for (const m of finditer(rx('\\b(?:general\\s+(?:experimental\\s+)?procedure|GP)\\s*[-–]?\\s*\\(?(?P<label>[A-Z]{1,2}\\b|\\d{1,2}\\b|[IVX]{1,4}\\b)?', 'i'), plain)) {
+  for (const m of finditer(rx(`\\b(?:(?P<general>general\\s+${GP_NAME}|GP)|procedure|protocol)\\s*[-–]?\\s*(?:(?:No\\.?|#)\\s*)?[([]?(?P<label>(?:${GP_LABELS})\\b)?`, 'i'), plain)) {
     if (m[0] === 'GPC' && !gp.glued) continue;      // (gel permeation chromatography)
     const label = m.group('label') ?? '';
     if (gp.label && label.toUpperCase() === gp.label.toUpperCase()) return true;
-    if (onlyOne && (!label || ['a', 'an', 'the'].includes(label.toLowerCase()))) return true;
+    if (onlyOne && m.group('general') && (!label || ['a', 'an', 'the'].includes(label.toLowerCase()))) return true;
   }
   return false;
 }
@@ -2789,7 +2797,7 @@ export function purificationFromText(c: ImportedCompound): void {
 /** The GP's own name in its compound sentence becomes {GP}. ("GPC" names one only when its heading does.) */
 function gpPlaceholder(sentence: string, gp: ImportedGP): string {
   if (!gp.label) return sentence;
-  const pattern = rx(`\\b(?:general\\s+(?:experimental\\s+)?procedure|GP)\\s*[-–]?\\s*(?:\\*\\*)?\\(?${escapeRe(gp.label)}\\)?(?:\\*\\*)?(?![\\w])`, 'i');
+  const pattern = rx(`\\b(?:general\\s+${GP_NAME}|GP|procedure|protocol)\\s*[-–]?\\s*(?:(?:No\\.?|#)\\s*)?(?:\\*\\*)?[([]?${escapeRe(gp.label)}[)\\]]?(?:\\*\\*)?(?![\\w])`, 'i');
   let done = false;
   return sub(pattern, (m) => { if (done || (m[0] === 'GPC' && !gp.glued)) return m[0]; done = true; return '{GP}'; }, sentence);
 }
