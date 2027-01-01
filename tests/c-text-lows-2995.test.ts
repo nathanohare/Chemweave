@@ -20,15 +20,17 @@ describe('Spelling and chemistry check ▸ the article before a word', () => {
     expect(kinds('We ran a X-ray study.')).toEqual(['article: “an” before a vowel sound']);
   });
 
-  it('still leaves a label after a number alone', () => {
-    expect(kinds(`Figure 1${NB}A shows the shift.`)).toEqual([]);
+  it('still leaves a label written with such a hyphen alone', () => {
+    // (the "a" of "2‑a" is part of the peak's name, not the article before "apple")
+    expect(kinds(`The 2${NB}a apple smell was faint.`)).toEqual([]);
   });
 });
 
 describe('Spelling and chemistry check ▸ a sentence starting with a small letter', () => {
   it('leaves a letter with a bar over it, which stands for a mean', () => {
     expect(kinds(`Then the mean. x${BAR} was 5.`)).toEqual([]);
-    expect(kinds(`The shift was 7.2. δ${BAR} is the mean shift.`)).toEqual([]);
+    // (the same letter and bar written as one character, as text that has been put together gives it)
+    expect(kinds('Then the mean. ȳ was 5.')).toEqual([]);
   });
 
   it('still asks for a capital where the word is a word', () => {

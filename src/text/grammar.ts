@@ -99,8 +99,9 @@ export function grammarIssues(text: string): GrammarIssue[] {
     const upper = first.toUpperCase();
     if (upper === first) continue;
     const start = m.index! + m[1].length + m[2].length;
-    // (a letter with a bar over it stands for a mean value, not a word: "x̄ was 5", "δ̄ is the mean shift")
-    if (/^[\u0304\u0305]/.test(text.slice(start + word.length))) continue;
+    // (a letter with a bar over it stands for a mean value, not a word: "x̄ was 5", "ȳ is the mean")
+    // (the bar is its own character after the letter, or part of it where the text is written that way)
+    if (/[\u0304\u0305]/.test(first.normalize('NFD')) || /^[\u0304\u0305]/.test(text.slice(start + first.length))) continue;
     out.push({ start, end: start + first.length, kind: 'small-letter', message: 'A sentence starting with a small letter', fix: upper });
   }
   return out.sort((a, b) => a.start - b.start);
