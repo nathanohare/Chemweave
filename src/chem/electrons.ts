@@ -1837,7 +1837,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   const capping = (id: number): boolean => {
     const a = doc.atoms.get(id)!;
     return (a.z === 7 || !!a.label) && new Set(doc.neighbors(id).filter((n) => isMetalId.has(n.id)).map((n) => n.id)).size >= 3
-      && (/^(?:NO|N=O)$/.test(a.label ?? '') || (!a.label && doc.neighbors(id).some((n) => n.z === 8 && doc.bondBetween(id, n.id)?.order === 2)));
+      // (drawn N=O or N≡O, and typed either way: a capping nitrosyl is the same ligand however its bond is drawn)
+      && (/^(?:NO|N[=≡]O)$/.test(a.label ?? '') || (!a.label && doc.neighbors(id).some((n) => n.z === 8 && (doc.bondBetween(id, n.id)?.order ?? 0) >= 2)));
   };
   const nonMetals = [...frag].filter((id) => !isMetalId.has(id)).sort((a, b) => a - b), caps = new Set(nonMetals.filter(capping));
   // (and after the bridges settled with a carboxylate: an O in the middle of Zn4O(OAc)6 makes up what those leave)
@@ -2069,7 +2070,23 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       continue;
     }
     const off = all.filter((b) => !toMetal.includes(b)), end = off.length === 1 ? doc.atoms.get(off[0].a1 === id ? off[0].a2 : off[0].a1)! : null;
-    if (a.z === 7 && !a.charge && off[0]?.order === 2 && end?.z === 8 && !end.label && capsMetals('N')) continue;
+    // (drawn N=O or N≡O: a capping nitrosyl is the same ligand whichever bond the drawing gives it)
+    if (a.z === 7 && !a.charge && (off[0]?.order === 2 || off[0]?.order === 3) && end?.z === 8 && !end.label && capsMetals('N')) continue;
+    // (one drawn M–N≡O on its own is the linear nitrosyl, LX, three electrons: that drawing leaves no
+    // doubt, where N=O on a single bond is the bent one. Crabtree, The Organometallic Chemistry of the
+    // Transition Metals, 6th ed., ch. 4)
+    if (a.z === 7 && !a.charge && !a.radical && off.length === 1 && off[0].order === 3 && end?.z === 8 && !end.label
+      && (doc.adj.get(end.id)?.length ?? 0) === 1 && plain.length === 1 && plain[0].order === 1) {
+      const m = metalOf(plain[0]);
+      const row = add(m, { name: 'N\u2261O', l: 1, x: 1, z: 0 });
+      xSoFar.set(m, xSoFar.get(m)! + 1);
+      credit(id, 1);
+      ownCounted.add(id);
+      xRows.set(id, [...(xRows.get(id) ?? []), row]);
+      xMetals.set(id, [...(xMetals.get(id) ?? []), m]);
+      notes.get(m)!.push('N\u2261O is counted as linear, LX, giving three electrons. For a bent one, draw it N=O on a single bond.');
+      continue;
+    }
     const bent = a.z === 7 && !a.charge && !a.radical && off[0]?.order === 2 && end?.z === 8 && !end.label && (doc.adj.get(end.id)?.length ?? 0) === 1 && plain.length === 1 && plain[0].order === 1;
     // as many bonds as the atom has room for are X (shared), the rest L (a lone pair given)
     let own = 0;
