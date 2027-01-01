@@ -41,6 +41,8 @@ describe('the properties table', () => {
     expect(row('Isophthalonitrile').density).toBeNull();
     // (no source needed: no solid boils below the temperature it melts at, 188 °C)
     expect(row('2,4-Dinitroaniline').bp).toBeNull();
+    // NIOSH Pocket Guide, Methyl ethyl ketone peroxide: BP 244 °F (Decomposes)
+    expect([row('Methyl ethyl ketone peroxide').bp, row('Methyl ethyl ketone peroxide').bpNote]).toEqual([null, 'Decomposes']);
     // NIOSH Pocket Guide, Cyanogen chloride: FL.P NA
     expect(row('Cyanogen Chloride').flash).toBeNull();
   });
@@ -63,7 +65,7 @@ describe('the pKa values in water', () => {
     for (const [name, smiles] of [
       ['4-(Dimethylamino)benzonitrile', 'CN(C)c1ccc(cc1)C#N'], // PubChem CID 70967
       ['3-(Dimethylamino)benzonitrile', 'CN(C)c1cccc(c1)C#N'], // (no source needed: the name's own structure, its 3- isomer)
-      ['(Biphenyl-2-yl)phosphonic acid', 'OP(=O)(O)c1ccccc1-c1ccccc1'], // (no source needed: the name's own structure)
+      ['(Biphenyl-2-yl)phosphonic acid (monoanion)', 'OP(=O)([O-])c1ccccc1-c1ccccc1'], // (no source needed: the name's own structure; 8.13 is the second step)
     ]) {
       const [r] = named(name);
       expect(canon(r[1]), name).toBe(canon(smiles));
@@ -74,6 +76,12 @@ describe('the pKa values in water', () => {
       const at = (PICS as any)[r[1]].atoms as [number, number, string][];
       expect(Math.min(...at.flatMap((a, i) => at.slice(i + 1).map((b) => Math.hypot(a[0] - b[0], a[1] - b[1])))), name).toBeGreaterThan(0.9);
     }
+  });
+  it('draw the monoanion where only the second step of a phosphonic acid was measured', () => {
+    // (no source needed: the note of each row says that the acid was not soluble enough for the first step)
+    const second = rows.filter((r) => /not soluble enough for the first step/.test(String(r[6])));
+    expect(second).toHaveLength(3);
+    for (const r of second) expect([r[0].endsWith('(monoanion)'), /P\((?:=O\)\()?\[O-\]\)/.test(r[1])], r[0]).toEqual([true, true]);
   });
   it('stand in the series of their own kind, and no series holds a structure the tables don\'t', () => {
     const at = SERIES.rows as Record<string, number>, kind = (smiles: string) => Object.entries(at).find(([k]) => k.startsWith(`${smiles}|`))?.[1];
