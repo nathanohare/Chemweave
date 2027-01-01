@@ -5692,9 +5692,6 @@ class DocxReader {
           // Word's: a file saved before that kept it only here)
           const fill = shades[ri]?.[ci];
           if (fill) out.fill = fill; else if (mine.shd) delete out.fill;
-          // (cells merged or split in Word, empty ones too, whose text is the same)
-          if (printed && (theirs.span ?? 1) !== (c.span ?? 1)) { if (theirs.span) out.span = theirs.span; else delete out.span; }
-          if (printed && (theirs.rowSpan ?? 1) !== (c.rowSpan ?? 1)) { if (theirs.rowSpan) out.rowSpan = theirs.rowSpan; else delete out.rowSpan; }
           return out;
         }));
         final.size = table.size;

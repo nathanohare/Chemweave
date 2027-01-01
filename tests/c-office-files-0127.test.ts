@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // Word files: a field whose result goes over a table (ECMA-376 Part 1, 17.16.18: its marks may stand in different paragraphs, with
-// block content between them), and cells merged in Word in a table that was drawn here.
+// block content between them).
 import { describe, expect, it } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
@@ -63,18 +63,5 @@ describe('a field in a Word file', () => {
     expect((await read(p(t('See ') + starts('DATE') + t('1') + mark('end') + t(' and on')) + table)).kinds.sort()).toEqual(['field', 'table']);
     const toc = (end: string, after: string): string => `<w:sdt><w:sdtContent>${p(starts('TOC \\o "1-3"') + t('One'))}${p(t('Two') + end)}</w:sdtContent></w:sdt>${p(after + t('Last'))}`;
     for (const body of [toc(mark('end'), ''), toc('', mark('end'))]) expect((await read(body)).kinds).toEqual(['toc']);
-  });
-});
-
-describe('a table drawn here and edited in Word', () => {
-  it('has the cells merged there, empty ones too', async () => {
-    const T: TableData = { cols: [60, 60, 60], head: 1, lines: 'grid', rows: [[{ runs: [{ text: 'A' }] }, { runs: [] }, { runs: [] }], [{ runs: [{ text: '1' }] }, { runs: [{ text: '95%' }] }, { runs: [{ text: 'x' }] }]] };
-    const doc = docOf({ kind: 'drawing', contents: { atoms: [], bonds: [], captions: [], arrows: [], shapes: [{ id: 1, kind: 'table', x1: 0, y1: 0, x2: 180, y2: 40, table: T }] } });
-    const { doc: back } = await readDocx(await edited(doc, (x) => {
-      const cells = [...x.matchAll(/<w:tc>.*?<\/w:tc>/gs)].map((m) => m[0]);
-      return x.replace(cells[1] + cells[2], cells[1].replace(/<w:tcW w:w="\d+" w:type="dxa"\/>/, '<w:tcW w:w="2400" w:type="dxa"/><w:gridSpan w:val="2"/>'));
-    }));
-    const drawn = Object.values(back.objects).flatMap((o) => (o.kind === 'drawing' ? o.contents.shapes.flatMap((s) => (s.table ? [s.table] : [])) : []));
-    expect(drawn.map((d) => [words(d), d.rows[0][1].span])).toEqual([[[['A', '', ''], ['1', '95%', 'x']], 2]]);
   });
 });
