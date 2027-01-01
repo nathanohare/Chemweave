@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { nameRuns } from '../src/chem/namer';
 import { chemRuns, findIssues, nameFormats, stereoLetters, typingFormats, type CharLook } from '../src/text/chemtext';
+import { labelGraph } from '../src/chem/labels';
 import { groupLabel, type NewmanMol } from '../src/chem/newman';
 
 const plain = (): CharLook => ({ pos: 'base', italic: false, bold: false }) as CharLook;
@@ -55,11 +56,13 @@ describe('the small numbers of formulas', () => {
   });
 });
 
-it('a Newman projection writes PPh3+, SO2H and SO3H', () => {
+it('a Newman projection writes PPh3+, S(=O)OH and SO3H', () => {
   // (no source needed: each label counts the atoms of the group drawn)
   const group = (atoms: NewmanMol['atoms'], bonds: [number, number, number][]): string => groupLabel({ atoms: [{ z: 6 }, ...atoms], bonds: bonds.map(([a, b, order]) => ({ a, b, order })) } as NewmanMol, 1, 0);
   const ring = (at: number): [number, number, number][] => [0, 1, 2, 3, 4, 5].map((i) => [at + i, at + ((i + 1) % 6), 1.5]);
   expect(group([{ z: 15, charge: 1 }, ...Array(18).fill({ z: 6 })], [[0, 1, 1], ...[2, 8, 14].flatMap((at): [number, number, number][] => [[1, at, 1], ...ring(at)])])).toBe('PPh3+');
-  expect(group([{ z: 16 }, { z: 8 }, { z: 8 }, { z: 1 }], [[0, 1, 1], [1, 2, 2], [1, 3, 1], [3, 4, 1]])).toBe('SO2H');
+  expect(group([{ z: 16 }, { z: 8 }, { z: 8 }, { z: 1 }], [[0, 1, 1], [1, 2, 2], [1, 3, 1], [3, 4, 1]])).toBe('S(=O)OH');
+  // (and it is read back as the acid: one double-bonded O, one O with the H)
+  expect(labelGraph('S(=O)OH')!.bonds.map((b) => b.order).sort()).toEqual([1, 2]);
   expect(group([{ z: 16 }, { z: 8 }, { z: 8 }, { z: 8 }, { z: 1 }], [[0, 1, 1], [1, 2, 2], [1, 3, 2], [1, 4, 1], [4, 5, 1]])).toBe('SO3H');
 });
