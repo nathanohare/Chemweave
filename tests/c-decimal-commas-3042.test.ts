@@ -22,11 +22,12 @@ describe('Import SI reads decimal commas', () => {
     expect(read('Colorless oil (49,5 mg, 81,5%).').values.yield).toMatchObject({ mass: '49.5', mass_unit: 'mg', percent: '81.5' });
     expect(read('White solid (49,52 mg, 81,55% yield).').values.yield).toMatchObject({ mass: '49.52', percent: '81.55' });
     expect(read('Yield: 1,25 g (64%) as a pale-yellow solid.').values.yield).toMatchObject({ mass: '1.25', mass_unit: 'g', percent: '64' });
-    for (const [text, mp] of [['Mp: 120,5–121,5 °C.', '120.5–121.5'], ['mp 120,5-121 °C', '120.5–121'], ['mp 120–121,5 °C', '120–121.5']]) expect(read(text).values.mp.value, text).toBe(mp);
+    for (const [text, mp] of [['Mp: 120,5–121,5 °C.', '120.5–121.5'], ['mp 120,5-121 °C', '120.5–121'], ['mp 120–121,5 °C', '120–121.5'], ['mp 120,5–121,5 ºC.', '120.5–121.5'], ['mp 120,5 to 121,5 °C', '120.5–121.5'], ['mp 120,5–121,5.', '120.5–121.5']]) expect(read(text).values.mp.value, text).toBe(mp);
     expect(read('HPLC: 92,5:7,5 er, 85,5% ee.').values.ee.value).toBe('85.5% ee');
     expect(read('94,5% ee (Chiralpak AD-H, hexanes/iPrOH 90:10, 1,0 mL/min, 254 nm): tR = 7,5 min (major), 9,1 min (minor).').values.ee)
       .toMatchObject({ value: '94.5% ee', flow: '1.0', t_major: '7.5', t_minor: '9.1' });
     expect(read('Rf = 0,35 (hexanes/EtOAc 4:1).').values.rf).toMatchObject({ value: '0.35', eluent: 'hexanes/EtOAc 4:1' });
+    // (123.0801 and 145.0621: no source needed: made-up found masses, read as printed)
     const hrms = read('HRMS (ESI) m/z calcd for C8H11O [M+H]+ 123,0804, found 123,0801.');
     expect([hrms.values.hrms.found, hrms.calcd]).toEqual(['123.0801', '123.0804']);
     expect(read('Anal. Calcd for C8H10O: C, 78,65; H, 8,25. Found: C, 78,50; H, 8,30.').values.ea).toMatchObject({ calcd: 'C, 78.65; H, 8.25', found: 'C, 78.50; H, 8.30' });
@@ -36,17 +37,22 @@ describe('Import SI reads decimal commas', () => {
       `**4-Methylanisole (1a).** Prepared according to General Procedure A from *p*-cresol (${a} mmol).`, 'Colorless oil (49,5 mg, 81,5%).',
       `**4-Ethylanisole (1b).** Prepared according to General Procedure A from *p*-cresol (${b} mmol).`, 'Colorless oil (52,5 mg, 83,5%).')
       .compounds.map((c) => c.values.scale?.value ?? Object.values(c.gp_values).find((v) => /^\d/.test(v)));
-    for (const [a, b] of [['1,5', '2,5'], ['1,5', '1,6'], ['0,5', '0,25'], ['1.5', '2.5'], ['1.5', '1.6']]) expect(read2(a, b), a + b).toEqual([a, b]);
+    for (const [a, b] of [['0,500', '0,250'], ['1,000', '2,000'], ['1,5', '2,5'], ['1,5', '1,6'], ['0,5', '0,25'], ['1.5', '2.5'], ['1.5', '1.6']]) expect(read2(a, b), a + b).toEqual([a, b]);
     expect(read2('0,5', '0,5')).toEqual(['0.5', '0.5']);
   });
   it('but not a number that may be read two ways, which stays as text', () => {
     const { values, left } = read('White solid (1,250 mg, 81%).');
     expect(values.yield).toEqual({ percent: '81' });
     expect(left).toEqual(['1,250 mg']);
+    const two = read('White solid (45 mg, 81,55%).');
+    expect([two.values.yield, two.left]).toEqual([{ mass: '45', mass_unit: 'mg' }, ['81,55%']]);
   });
   it('and leaves names, lists and NMR reports as they are printed', () => {
     const nmr = '1H NMR (400 MHz, CDCl3) δ 7,26 (d, J = 8,0 Hz, 2H), 2,10 (s, 3H).';
     expect(read(nmr).values.nmr[0].text).toBe(nmr);
+    const warm = '1H NMR (500 MHz, DMSO-d6, 80,5 °C) δ 7,26 (d, J = 8,0 Hz, 2H).';
+    expect(read(warm).values.nmr[0].text).toBe(warm);
+    expect(read('[α]D20 = +12,5 (c 1,95% EtOH), mp 20,5 °C.').values.rotation).toMatchObject({ c: '1', solvent: '95% EtOH' });
     expect(read('Colorless oil (45 mg, 94%). Made from 1,2-dichlorobenzene at 20,5 °C.').left.join(' ')).toContain('1,2-dichlorobenzene at 20,5 °C');
     expect(read('Colorless oil (45 mg,94%).').values.yield).toMatchObject({ mass: '45', percent: '94' });
   });

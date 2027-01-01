@@ -338,10 +338,10 @@ const YIELD_WORD = rx('^(?:Yield|Isolated\\s+yield)\\b\\s*[:=]?\\s*(?P<inside>[\
 // (digits counted: a run of tens of thousands of them was read again from each)
 // ("1,250 mg" can be 1250 or 1.25: not read, and never as 250)
 const MASS = rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>mg|g|µg|μg|kg)\\b', '', (m, t) => !/\d,\d{0,3}$/.test(t.slice(Math.max(0, m.index - 5), m.index)));
-const UNCLEAR_MASS = /\d{1,3},\d{3}\s?(?:mg|g|µg|μg|kg)\b/;
+const UNCLEAR_MASS = /\d{1,3},\d{3}\s?(?:mg|g|µg|μg|kg)\b/, UNCLEAR_PERCENT = /\d{1,3},\d{1,3}\s?%(?!\s?(?:ee|de|e\.\s?e\.))/;
 const PERCENT = rx('(?P<sign>[<>≤≥]\\s*)?(?P<v>\\d+(?:\\.\\d+)?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))', '',
-  // (nor one after its own "ee", "ee 97%", or the end of such a number)
-  (m, t) => !/(?:(?:^|[^A-Za-z])(?:ee|de|e\.\s?e\.|excess)\s?[=:]?\s?[<>≤≥]?\s?(?:[-−–]\s?)?|[\d.])$/.test(t.slice(Math.max(0, m.index - 12), m.index)));
+  // (nor one that may be two values or one with a decimal comma, "81,55%"; nor one after its own "ee", "ee 97%", or the end of such a number)
+  (m, t) => !/(?:(?:^|[^A-Za-z])(?:ee|de|e\.\s?e\.|excess)\s?[=:]?\s?[<>≤≥]?\s?(?:[-−–]\s?)?|[\d.]|\d,\d{0,3})$/.test(t.slice(Math.max(0, m.index - 12), m.index)));
 const LABEL_BEFORE = rx("(?:^|[.;]\\s+)(?P<label>[A-Za-z][A-Za-z ,'′-]{1,40}):\\s*$");
 const unitOf = (u: string): string => (u === 'μg' ? 'µg' : u);
 
@@ -1940,6 +1940,8 @@ export function parseData(textIn: string, into: ImportedCompound): void {
 function keepUnread(into: ImportedCompound, inside: string): void {
   const mass = into.values.yield?.mass ? null : UNCLEAR_MASS.exec(inside);
   if (mass) into.unrecognised.push(mass[0]);
+  const percent = into.values.yield?.percent ? null : UNCLEAR_PERCENT.exec(inside);
+  if (percent) into.unrecognised.push(percent[0]);
   if (into.values.ee && eeDiffer(withoutAnother(inside).text)) into.unrecognised.push(strip(inside));
   else pushAll(into.unrecognised, unreadSelectivity(inside, into.values, true));
 }
@@ -2533,7 +2535,7 @@ export function citesGp(sentence: string, gp: ImportedGP, onlyOne: boolean): boo
 }
 
 // Words (with their digits and hyphens: "4-methylphenol", "4a", "CH2Cl2" are one each), numbers ("54.1", "88%"), markup marks, spaces, single characters.
-const TOKEN = /\*\*|\^\{|_\{|\}|[\p{L}\p{N}_′'-]*[\p{L}\p{Nl}\p{No}][\p{L}\p{N}_′'-]*|\p{Nd}+(?:\.\p{Nd}+|,\p{Nd}{1,2}(?=\s?(?:%|(?:[mkµμ]?g|[mµμ]?mol|[mµμ]L|equiv|h|min)(?![\p{L}\p{N}]))))?%?|\s+|./gu;
+const TOKEN = /\*\*|\^\{|_\{|\}|[\p{L}\p{N}_′'-]*[\p{L}\p{Nl}\p{No}][\p{L}\p{N}_′'-]*|\p{Nd}+(?:\.\p{Nd}+|,\p{Nd}{1,3}(?=\s?(?:%|(?:[mkµμ]?g|[mµμ]?mol|[mµμ]L|equiv|h|min)(?![\p{L}\p{N}]))))?%?|\s+|./gu;
 
 export const tokens = (text: string): string[] => text.match(TOKEN) ?? [];
 
