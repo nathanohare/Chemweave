@@ -34,7 +34,7 @@ const NOT_RETRIED: { file: string; match: RegExp; why: string }[] = [
   { file: 'staging-checks.yml', match: /curl -sf http:\/\/localhost/, why: 'as in ci.yml' },
   { file: 'staging-checks.yml', match: /staging-checks\.yml\/dispatches"/, why: 'only starts the batch on staging: a failure shows as a red run on main, and the next night covers what it left (the job checks nothing out, so no retry.mjs)' },
   { file: 'staging-checks.yml', match: /gh api "repos\/\$GITHUB_REPOSITORY\/issues(\/\$open\/comments)?" /, why: 'an issue or comment written twice would be noise; when it fails, the batch is not recorded and the next one reports it' },
-  { file: 'main-from-staging.yml', match: /gh api\b/, why: 'moving a pull request opened into main, and its comment: a failure leaves the check red on the pull request at once, and most failures (a fork\'s read-only token, a pull request into staging that already exists) would only fail again' },
+  { file: 'main-from-staging.yml', match: /gh api\b/, why: 'moving a pull request opened into main, and its comment: a failure leaves the check red on the pull request at once, and most failures (a fork\'s read-only token, a pull request into staging that already exists) would only fail again. Likewise the read of the release keys\' last run: re-run that job (it has no checkout, so no retry.mjs)' },
   { file: 'release-keys.yml', match: /git push --dry-run\b/, why: 'the deploy key check sends nothing and tries three times by itself (the job has no checkout, so no retry.mjs)' },
   { file: 'ci.yml', match: /gh api\b/, why: 'pull-request checks: a failure shows on the pull request at once and is re-run there (the first call runs before the checkout)' },
 ];
@@ -387,8 +387,23 @@ function stepScript(src: string, name: string): string {
   return body.join('\n');
 }
 
-describe.skipIf(process.platform === 'win32')('a release key left as a secret of the whole repository (release-keys.yml)', () => {
-  it('fails and names it', () => {
+describe.skipIf(process.platform === 'win32')('the release keys are for main only (release-keys.yml)', () => {
+  it('fails unless the environment has one rule, the branch main', () => {
+    const script = stepScript(text('release-keys.yml'), 'The environment is for main only').replaceAll('node scripts/retry.mjs -- ', '');
+    const look = (custom: string, rules = '') => {
+      const dir = mkdtempSync(join(tmpdir(), 'environment-'));
+      writeFileSync(join(dir, 'gh'), `#!/bin/sh\ncase "$2" in *deployment-branch-policies*) echo "${rules}";; *) echo "${custom}";; esac\n`, { mode: 0o755 });
+      const r = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/app' } });
+      rmSync(dir, { recursive: true, force: true });
+      return r.status;
+    };
+    expect(look('true', 'branch main')).toBe(0);
+    for (const rules of ['', 'branch main, branch staging', 'branch *', 'tag main']) expect(look('true', rules), rules).toBe(1);
+    // (no limit, or "Protected branches only")
+    expect(look('false')).toBe(1);
+  });
+
+  it('fails while a key is a secret of the whole repository, and names it', () => {
     const script = stepScript(text('release-keys.yml'), 'Neither key is a secret of the whole repository');
     const look = (SIGNING: string, CHANGELOG: string) => {
       const r = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { PATH: process.env.PATH, SIGNING, CHANGELOG } });
@@ -462,7 +477,7 @@ describe.skipIf(process.platform === 'win32')('the deploy key is tried on main w
   const KEY = '-----BEGIN OPENSSH PRIVATE KEY-----\r\nabc\r\n-----END OPENSSH PRIVATE KEY-----';
 
   it('each key is read only on main, by a job of the release environment, and nothing else reads the deploy key', () => {
-    expect(jobOf(src, 'no-copies')).not.toMatch(/^    environment:/m);
+    expect(jobOf(src, 'only-main')).not.toMatch(/^    environment:/m);
     for (const [name, key] of [['signing-key', 'TAURI_SIGNING_PRIVATE_KEY'], ['deploy-key', 'CHANGELOG_DEPLOY_KEY']]) {
       expect(jobOf(src, name), name).toMatch(/\n    if: github\.ref == 'refs\/heads\/main'\n/);
       expect(jobOf(src, name), name).toContain('\n    environment: release\n');

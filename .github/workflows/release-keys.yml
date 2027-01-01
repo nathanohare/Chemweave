@@ -49,15 +49,33 @@ jobs:
           fi
           node scripts/release.mjs try-key
 
-  # A secret of the whole repository can be read from any branch, and takes the place of one that is
-  # missing from the environment. This job names no environment, so such a copy is all it can see.
-  no-copies:
-    name: no copies outside the environment
+  # Neither key is safe if another branch can use the environment, or if a copy is a secret of the
+  # whole repository, which any branch can read and which takes the place of one missing from the
+  # environment. This job names no environment, so such a copy is all it can see.
+  only-main:
+    name: only main can use the keys
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # to read which branches may use the environment
     steps:
+      - uses: actions/checkout@v7
+      - name: The environment is for main only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          allowed=$(node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/environments/release" --jq '.deployment_branch_policy.custom_branch_policies // false')
+          if [ "$allowed" = "true" ]; then
+            allowed=$(node scripts/retry.mjs -- gh api "repos/$GITHUB_REPOSITORY/environments/release/deployment-branch-policies?per_page=100" --jq '[.branch_policies[] | "\(.type // "branch") \(.name)"] | join(", ")')
+          fi
+          if [ "$allowed" != "branch main" ]; then
+            echo "::error::The release environment is not for main only (found: $allowed). Under Settings > Environments > release > Deployment branches and tags, choose Selected branches and tags and keep one rule, the branch main. Then run this workflow again."
+            exit 1
+          fi
       - name: Neither key is a secret of the whole repository
+        if: ${{ !cancelled() }}
         env:
           SIGNING: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
           CHANGELOG: ${{ secrets.CHANGELOG_DEPLOY_KEY != '' }}
