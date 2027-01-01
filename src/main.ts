@@ -146,7 +146,6 @@ import { saveCopy, setOpenFiles } from './io/save-copy';
 import { rawBytes } from './io/raw-bytes';
 import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, sameFile, readStamped, readRef, realPath, saveFileDialog, writeFile, fileThereAlready, showError, baseName, extensionOf as fileExtension, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, SLIDES_PICK, WORD_PICK, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
 import { slideLabels } from './deck/behind';
-import { fitStem } from './si/ids';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
@@ -14608,7 +14607,7 @@ async function saveSiWithoutHistory(p: SiProjectT): Promise<void> {
   if (siWebStates.has(p)) { flash('Save a Copy Without History works in the desktop app only.', 7000); return; }
   // (one that is open by itself, a .zip of a shared one too, which has no file yet, has its history, if there is one, in its own folder)
   if (!tab || !st || (!isLive && !(await p.folder.entries('', { hidden: true })).some((e) => isHistory(e.name)))) { flash('This project file keeps no history to leave out. File ▸ Save As saves a copy.', 7000); return; }
-  const target = await saveFileDialog(`${fitStem((p.file ? baseName(p.file) : tab.name).replace(/\.(?:chemsi|zip)$/i, ''), ' (no history).chemsi')} (no history).chemsi`, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
+  const target = await saveFileDialog(`${(p.file ? baseName(p.file) : tab.name).replace(/\.(?:chemsi|zip)$/i, '')} (no history).chemsi`, CHEMSI).catch(async (e) => { await showError(String(e)); return null; });
   if (!target || target.ref.kind !== 'path') return;
   // (what is there as it is chosen: something saved there since, also while a question stands open, is not written over)
   const over = (await siThere(target.ref.path)) ?? null;
@@ -14730,7 +14729,7 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
     if (create) {
       const got = await ask('New SI Project', [{ name: 'title', label: 'Title', value: '', placeholder: 'e.g. NaBH4 Reduction SI' }], { ok: 'Create', note: `The project is one file (.chemsi) you can share or move like any other. ${canSaveBack() ? 'Save (Ctrl+S) chooses where to keep it.' : 'Save (Ctrl+S) downloads it.'}` });
       if (!got?.title.trim()) return null;
-      const { safeFilename } = await import('./si/ids');
+      const { fitStem, safeFilename } = await import('./si/ids');
       return openSiWeb(null, `${fitStem(safeFilename(got.title.trim()), '.chemsi')}.chemsi`, { kind: 'none' }, got.title.trim());
     }
     // (nothing awaited before the file picker: a browser shows it only straight after the click)
@@ -14738,7 +14737,7 @@ async function openSiProject(create: boolean, at?: string, o: { behind?: boolean
     return got ? openSiWeb(got.bytes, got.name, got.ref, undefined, false, undefined, got.stamp) : null;
   }
   finishTab();
-  const [{ safeFilename }, packed] = await Promise.all([import('./si/ids'), import('./si/packed')]);
+  const [{ fitStem, safeFilename }, packed] = await Promise.all([import('./si/ids'), import('./si/packed')]);
   const files = await siFiles();
   if (create) {
     const got = await ask('New SI Project', [{ name: 'title', label: 'Title', value: '', placeholder: 'e.g. NaBH4 Reduction SI' }], { ok: 'Choose Where to Save…', note: 'The project is one file (.chemsi) you can share or move like any other. Next, choose where to save it.' });
