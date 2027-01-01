@@ -1447,6 +1447,9 @@ export class SiProject {
     return this.savedOr([[this.settings, keys]], change, () => this.saveSettings());
   }
 
+  /** The order of a section's pages as a save writes it: one that can't be read keeps its place, and one that another program took off the list stays off it. */
+  orderOf(s: SiSection): string[] { return this.mergeIds(s.items, s.data.compound_order); }
+
   /** Save the order of a section's pages, or a scheme page's compounds, with a page in it that isn't in memory yet (one just put back from the Trash: the project is read again after it). */
   async saveOrder(of: SiSection | SiScheme, order: string[]): Promise<void> {
     this.checkWritable();
@@ -2350,7 +2353,9 @@ export class SiProject {
    * The fields new Data sections start with; `everySection`: every Data section gets the list now
    * as well (each still keeps its own list from then on). When one can't be saved, those saved before it are put back.
    */
-  async setProjectDefaultFields(entries: FieldEntry[], everySection: boolean, spare?: FieldEntry[]): Promise<void> {
+  setProjectDefaultFields(entries: FieldEntry[], everySection: boolean, spare?: FieldEntry[]): Promise<void> { return this.exclusive(() => this.setProjectDefaultFieldsNow(entries, everySection, spare)); }
+
+  private async setProjectDefaultFieldsNow(entries: FieldEntry[], everySection: boolean, spare?: FieldEntry[]): Promise<void> {
     this.checkWritable();
     const done: { s: SiSection; was: Json[string] | undefined }[] = [], list = JSON.stringify(entries);
     try {

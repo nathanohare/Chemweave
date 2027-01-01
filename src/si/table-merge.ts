@@ -426,6 +426,8 @@ export function mergeTables(base: Json, mine: Json, theirs: Json, room = MAX_EDI
     const [b, m, h] = [base, mine, theirs].map((v) => listOf(v, k)), one = (l: unknown[], i: number | null): unknown => (i === null ? none : l[i] ?? none);
     cols.forEach((c, i) => {
       if (c.there === null || isSame(one(h, c.there), one(b, c.was)) && c.was !== null) return;
+      // (a column both added: nothing was chosen for it there)
+      if (c.was === null && c.mine !== null && isSame(one(h, c.there), none)) return;
       if (c.mine !== null && !isSame(one(m, c.mine), one(b, c.was))) { if (!isSame(one(m, c.mine), one(h, c.there))) replaced.push('formatting'); return; }
       if (!Array.isArray(t[k])) { if (one(h, c.there) === none) return; t[k] = []; }
       const l = t[k] as unknown[];
@@ -439,12 +441,12 @@ export function mergeTables(base: Json, mine: Json, theirs: Json, room = MAX_EDI
     const m = r.mine !== null && r.mine < hm, h = r.there !== null && r.there < ht;
     return r.there === null ? m : r.was === null ? h || m : m !== r.was < hb ? m : h;
   };
-  let n = rows.findIndex((r) => !isHead(r));
-  if (n < 0) n = rows.length;
+  const headsBy = (is: (r: Line) => boolean): number => { const i = rows.findIndex((r) => !is(r)); return i < 0 ? rows.length : i; };
+  let n = headsBy(isHead);
+  // (headings are the first rows: one after a row that is none here can't be one; changed here and there, the number entered here stays)
+  if (rows.slice(n).some(isHead)) { replaced.push(HEADS); if (hm !== hb && ht !== hb) n = headsBy((r) => (r.mine !== null ? r.mine < hm : r.there !== null && r.there < ht)); }
   if (Object.hasOwn(mine, 'header_rows')) t.header_rows = mine.header_rows; else delete t.header_rows;
   if (heads(t) !== n) t.header_rows = n;
-  // (headings are the first rows: one after a row that is none here can't be one)
-  if (rows.slice(n).some(isHead)) replaced.push(HEADS);
   return { table: t, replaced, isBoth: false };
 }
 
