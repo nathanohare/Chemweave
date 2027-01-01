@@ -301,7 +301,7 @@ export class SiFrontPage {
       q.waiting--;
       const asked = q.asked;
       q.asked = null;
-      let going: [string, Json[string][]][] = [], sent = new Set(q.typed.values()), over: string[] = [], refused: { prior: Json; mine: Json } | null = null;
+      let going: [string, Json[string][]][] = [], sent = new Set(q.typed.values()), over: string[] = [], refused: { prior: Json; mine: Json } | null = null, isIn = false;
       let sentRows = new Map(q.rows);
       // (what is changed since is for the next save)
       const rest = (): void => {
@@ -317,6 +317,7 @@ export class SiFrontPage {
           refused = { prior: values((k) => q.stored.get(k)!.was), mine: values((k) => (Object.hasOwn(s, k) ? [s[k]] : [])) };
           const pages = q.pages.map((x) => x.taking()), had = new Map([...q.stored.keys()].map((k) => [k, now(k)]));
           return (theirs, file) => {
+            isIn = true;
             for (const k of LISTS) {
               const now = this.seen(k);
               sentRows.set(k, numbered(q, k, rows(theirs[k]), sentRows.get(k), now));
@@ -333,6 +334,7 @@ export class SiFrontPage {
             }
           };
         }));
+        if (isIn) this.p.outsideSaid();
         redraw ||= q.redraw;
         if (!q.waiting) clear(); else { rest(); q.redraw = false; }
         for (const x of over) this.p.leftUndone.push(x);

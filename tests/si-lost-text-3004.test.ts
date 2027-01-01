@@ -576,6 +576,18 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
     paused(w); await settle();
     expect([isInFile(w, 'Theirs'), isInFile(w, TYPED), flashes.some((m) => m.includes('Another program changed the same thing'))]).toEqual([true, false, true]);
   });
+  it('a figure’s label typed over another program’s that the page shows goes in', async () => {
+    const w = await world(), [, page, label] = box('a figure’s label');
+    await w.go(page(w));
+    label(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    changed(w, 'As first saved');
+    await (w.inside.figures[0] as unknown as { setWidth(cm: number): Promise<void> }).setWidth(5); await settle();
+    await vi.waitFor(() => { if ((w.inside.figures[0] as unknown as { labelBox: HTMLInputElement } | undefined)?.labelBox.value !== 'Theirs') throw new Error('not drawn yet'); });
+    label(w, TYPED);
+    await w.mode.saved(w.p); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, TYPED)]).toEqual([false, true]);
+  });
   it('a caption typed on in after another program’s comes in, which its box does not show, does not go over it', async () => {
     const w = await world(), [, page, type] = box('a crystal structure’s caption');
     await w.go(page(w));

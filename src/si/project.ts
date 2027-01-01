@@ -972,6 +972,8 @@ export class SiProject {
   /** Whether something another program changed was put in memory since this was last asked (the page may show it otherwise). */
   private outside = false;
   tookOutside(): boolean { const was = this.outside; this.outside = false; return was; }
+  /** Whoever was typing over what came in with the last save of the settings is told of it, and that theirs is kept (the Cover Page). */
+  outsideSaid(): void { this.cameIn.get(PROJECT_FILE)?.pop(); }
   /** The page is drawn with what is in memory now: what is typed from here on was typed with that program's changes in view. */
   outsideShown(): void { for (const l of this.cameIn.values()) for (const c of l) if (c.at === Infinity) c.at = tick(); }
 

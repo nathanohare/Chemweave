@@ -37,6 +37,8 @@ export interface SiFigureHost extends SiPictureHost {
   whose?(e: ChangedOutsideError, box: SiRichBox): void;
   /** What is typed in the page's boxes, as its save starts: given back to the person when it can't be saved and its box is gone. */
   saveTyped?: SaveTyped;
+  /** A save of its own ended: what another program changed, and came in with it, is shown. */
+  saved?(): void;
   /** Its caption was typed. */
   captionChanged?(id: string, caption: string): void;
   /** Its label was typed and saved. */
@@ -206,6 +208,7 @@ export class SiFigureEditor {
     const guarded = refusalsOf(this.host.project).guard('label' in change ? [this.field('label')] : [], () => write(), undefined, asked);
     const done = this.pending.then(() => this.saveNow(change, '', '', (f) => { write = f; return guarded(); }));
     this.pending = done.then(() => {}, () => {});
+    void this.pending.then(() => this.host.saved?.());
     return done.catch(() => false);
   }
 

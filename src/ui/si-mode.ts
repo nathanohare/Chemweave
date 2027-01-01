@@ -4236,8 +4236,10 @@ export class SiMode {
   }
 
   private figureHost(s: SiSection): ConstructorParameters<typeof SiFigureEditor>[0] {
+    const p = this.project!;
     return {
       ...this.tableHost(s),
+      saved: () => { if (p.tookOutside()) this.showOutside(p); },
       chosen: (f) => { this.tableChosen(null); this.figureChosen(f); },
       isChosen: (f) => this.activeFigure === f,
       remove: (f) => this.removeObject(s, 'figure', f.id),
