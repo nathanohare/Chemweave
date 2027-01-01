@@ -78,7 +78,7 @@ describe('sending through the relay', () => {
     expect(relayReport(f, 'private', '   ').email).toBeUndefined();
   });
   it('takes PNG and JPEG pictures, not other data', () => {
-    expect(pictureFromDataUrl('data:image/png;base64,iVBORw0KGgo=', 'page.png')).toEqual({ name: 'page.png', type: 'image/png', data: 'iVBORw0KGgo=' });
+    expect(pictureFromDataUrl('data:image/png;base64,iVBORw0KGgo=', 'page.png')).toEqual({ name: 'page.png', type: 'image/png', data: 'iVBORw0KGgo=', drawn: true });
     expect(pictureFromDataUrl('data:text/html;base64,PGI+', 'x')).toBeNull();
     expect(pictureFromDataUrl(`data:image/png;base64,${'A'.repeat(4_100_000)}`, 'big')).toBeNull();
   });

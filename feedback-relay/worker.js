@@ -23,6 +23,8 @@ const KINDS = new Set(['idea', 'problem', 'comment']);
 const PICTURE_TYPES = new Map([['image/png', 'png'], ['image/jpeg', 'jpg'], ['image/gif', 'gif'], ['image/webp', 'webp']]);
 /** The most a request may carry: a picture (as base64), the text, and some room for the rest. */
 const MAX_REQUEST = LIMITS.picture * 1.4 + LIMITS.body * 4 + 10_000;
+/** A picture file as it was on the sender's computer is not made public: it can hold more than it shows. */
+const AS_IT_IS = 'This version of Chemweave sends a picture file as it is, with any details hidden in it, so the file can’t go on a public report. Update Chemweave, leave the picture out, or choose Only the Chemweave team.';
 const CUT_NOTE = `\n\n[The rest of this report was cut: it was longer than ${LIMITS.body.toLocaleString('en-US')} characters.]`;
 
 const CORS_HEADERS = {
@@ -89,6 +91,8 @@ async function feedback(request, env) {
   if (typeof v === 'string') return refuse(request, env, 400, v);
   if (v.trap) return reply(request, env, 200, { number: 0, visibility: v.visibility }); // filled-in hidden field: quietly drop it
 
+  if (v.picture && !v.picture.drawn && v.visibility === 'public') return refuse(request, env, 400, AS_IT_IS);
+
   // a few reports per computer per hour
   const perHour = Number(env.PER_HOUR ?? 5);
   if (!(await takeTurn(env.FEEDBACK_KV, request.headers.get('CF-Connecting-IP') ?? 'unknown', perHour))) {
@@ -104,7 +108,7 @@ async function feedback(request, env) {
   if (v.picture) {
     const link = isPublic ? await keepPublicPicture(env, id, v.picture, new URL(request.url).origin)
       : await commitPicture(gh, env.PRIVATE_REPO, id, v.picture);
-    body += `\n\n**Picture**\n\n![${v.picture.name.replace(/[[\]]/g, '')}](${link})`;
+    body += `\n\n**Picture**\n\n![Picture](${link})`;
   }
   if (!isPublic && v.email) body += `\n\n**Reply to:** ${v.email}`;
 
@@ -213,7 +217,9 @@ export function check(r) {
     // (size first: a long string is not tested; then whole base64, groups of four with the last padded, by a check that takes time in step with the length; else atob throws after the report counted against the hour's limit)
     if (data.length * 0.75 > LIMITS.picture) return 'The picture is too large (3 MB at most).';
     if (!data || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return 'The picture couldn’t be read.';
-    picture = { type, data, name: str(r.picture.name).slice(0, 80) || 'picture' };
+    // (drawn by the app, so it holds nothing but what it shows; copies from before the app said so drew only the page,
+    // page.png. The name is used for nothing else: it can say whose the picture is)
+    picture = { type, data, drawn: r.picture.drawn === true || r.picture.name === 'page.png' };
   }
   return { kind, visibility, title: title || 'Feedback from the app', body, email, picture, cut, trap: !!str(r.website) };
 }
