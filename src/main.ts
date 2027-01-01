@@ -206,7 +206,7 @@ import { chooseRefsToInsert, type RefGroup } from './ui/insert-ref-dialog';
 import { deckFormat, lookChanges, refLook, referenceRuns, slideCiteNumbers, slideRefBlock } from './deck/slide-refs';
 import { RefsBox } from './ui/refs-box';
 import { citeSuper, citeText } from './document/references';
-import { fetchDoi, type Reference } from './document/references';
+import { fetchDoi, fetchPages, type Reference } from './document/references';
 import { citeFormat as citeFormatOf, preferredStyle as preferredCiteStyle } from './document/cite-styles';
 import { defaultShow, showOrder } from './deck/show-setup';
 import type { PresenterView } from './ui/presenter-view';
@@ -10883,7 +10883,7 @@ const referencesWindow = new ReferencesDialog({
   currentKind: () => (ws.active.mode === 'sheet' ? 'A spreadsheet' : 'A canvas'),
   flash,
   pickFile: () => pickReferenceFile(),
-  pubmed: (ids) => fetchPubmed(ids, webText, (doi) => fetchDoi(doi, undefined, 6000)),
+  pubmed: (ids) => fetchPubmed(ids, webText, fetchPages),
   preferredChanged: () => storeSettings(),
 });
 

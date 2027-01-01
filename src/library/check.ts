@@ -75,6 +75,7 @@ function sameDrawing(a: readonly Place[], b: readonly Place[]): boolean {
 /** A structure in a file that an entry may be: older versions read it as the entry's compound. */
 interface Candidate { path: string; of: Found; now: string; same: boolean }
 
+const PARTLY_READ = 'not all of its files could be read in full';
 const NO_FILE_ANSWER = 'the chemistry engine gave no answer for its file';
 
 /** Looks through the library's compounds for those older versions saved as another compound. Changes nothing. Null when stopped. */
@@ -199,7 +200,7 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
       : lost ? 'its stereochemistry is marked in the library and not in the file'
       : silentFor.has(id) ? 'the chemistry engine gave no answer for its drawing in the library, so its own stereochemistry may be marked otherwise'
       : refused.has(id) ? 'its drawing in the library can\'t be read, so its own stereochemistry may be marked otherwise'
-      : partly.has(id) ? 'not all of its files could be read in full'
+      : partly.has(id) ? PARTLY_READ
       : c.cas || [c.name, ...c.synonyms].some((n) => (kind === 'repeat' ? n : ONE_FORM.test(n))) ? `its ${c.cas ? 'CAS number' : 'name'} may be the compound's it is saved as`
       : c.drawing?.shapes.some((x) => isChiralFlag(x)) ? 'it has a chiral flag of its own'
       : c.drawing?.atoms.some((a) => a.enhStereo?.type === 'abs') ? 'atoms of it are marked absolute' : undefined;
@@ -209,8 +210,8 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
   }
   // (one offered by the marks on its atoms, whose file's structures the engine said nothing of: a repeat group there would make it another compound)
   for (const p of problems) if (silentFile.has(p.id)) { p.doubt ??= NO_FILE_ANSWER; silentFor.add(p.id); }
-  // (the same for one with a file that couldn't be read at all)
-  for (const p of problems) if (partly.has(p.id)) p.doubt ??= 'not all of its files could be read';
+  // (the same for one with a file that couldn't be read at all: a repeat group shows only there)
+  for (const p of problems) if (partly.has(p.id)) p.doubt ??= PARTLY_READ;
   for (const p of problems) if (!silentFor.has(p.id)) unanswered.delete(p.id);
   return { problems, unread, unsure, damaged, ...(unanswered.size ? { unanswered: [...unanswered] } : {}) };
 }

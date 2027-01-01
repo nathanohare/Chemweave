@@ -74,7 +74,7 @@ describe('Check Library ▸ a repeat group in the file of a compound marked race
     for (const call of [3, 4]) expect(await check(true, false, call)).toEqual([['stereo', 'C4H10O', expect.stringContaining('gave no answer for its file')]]);
   });
   it('is listed with a doubt where its file can\'t be read, as the repeat group shows only there', async () => {
-    expect(await check(true, false, 0, true)).toEqual([['stereo', 'C4H10O', 'not all of its files could be read']]);
+    expect(await check(true, false, 0, true)).toEqual([['stereo', 'C4H10O', 'not all of its files could be read in full']]);
   });
   it('is listed with a doubt where its mark is on two stereocenters and the file\'s on one of them', async () => {
     expect(await check(true, true)).toEqual([['repeat', 'C7H16O2', 'its stereochemistry is marked in the library and not in the file']]);
