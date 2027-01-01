@@ -68,6 +68,9 @@ describe('the checker', () => {
     expect(rules('Untick what you don’t want')).toEqual(['S26:Untick']);
     expect(rules('the reference is ticked on the slide')).toEqual(['S26:ticked']);
     expect(rules('Copy the look of the text')).toEqual(['S70:the look']);
+    expect(rules('Set the table’s look')).toEqual(['S70:table’s look']);
+    expect(rules("Keep the table's look")).toEqual(["S70:table's look"]);
+    expect(rules('Let’s look at the table')).toEqual([]);
     expect(rules('Delete it for good')).toEqual(['S70:for good']);
     expect(rules('Type my own text')).toEqual(['S70:my own']);
     expect(rules('Toggling the grid')).toEqual(['S64:Toggling']);

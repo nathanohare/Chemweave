@@ -26,7 +26,7 @@ export const BANNED = [
   { re: /\byour own\b|\bmy own\b/i, rule: 'S70', use: 'custom' },
   // the separate SI Assistant program is archived: text describes what Chemweave does (S81)
   { re: /\bSI Assistant\b/i, rule: 'S81', use: 'what Chemweave does, without naming the archived SI Assistant' },
-  { re: /\b(?:the|its|their|new|same|default) (?:plain )?looks?\b(?! (?:up|for|at|in|like|right|wrong|broken|different|the same)\b)|\b(?:number format|format|style|colors?|fonts?) and looks?\b|\band look of\b|\blooks? of (?:the|a|its|their|each|every)\b/i, rule: 'S70', use: 'style or formatting, not look' },
+  { re: /\b(?:the|its|their|new|same|default) (?:plain )?looks?\b(?! (?:up|for|at|in|like|right|wrong|broken|different|the same)\b)|\b(?:number format|format|style|colors?|fonts?) and looks?\b|\band look of\b|\b[a-z]+['’]s looks?\b(?! (?:up|for|at|in|like|right|wrong|broken|different|the same)\b)|\blooks? of (?:the|a|its|their|each|every)\b/i, rule: 'S70', use: 'style or formatting, not look' },
   { re: /\btoggl(?:e|es|ed|ing)\b/i, rule: 'S64', use: 'a checkable command named for what it turns on (Snap to Objects)' },
   { re: /\bwork(?:s|ed|ing)? out\b/i, rule: 'S26', use: 'calculate' },
   { re: /\bby itself\b/i, rule: 'S26', use: 'automatically' },
