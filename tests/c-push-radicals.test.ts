@@ -124,8 +124,15 @@ it('a labeled methoxide keeps its mass number on the atom that had it', () => {
     const doc = new Doc(), [x, c] = doc.edit('build', () => [doc.addAtom(100, 100, z, { label: 'CH3O−', isotope }).id, doc.addAtom(140, 100, 6, { charge: 1 }).id]), m = plainMeasure(doc);
     fishhook(doc, { kind: 'atom', id: x }, { kind: 'atom', id: c }, 'full');
     const a = productDrawing(doc, readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys())))!.atoms.get(x)!;
-    expect([a.label, a.z, a.isotope]).toEqual(['OCH3', z, isotope]);
+    // (the mass number is drawn on the C of H3CO, as for a label typed so)
+    expect([a.label, a.z, a.isotope]).toEqual([z === 6 ? 'H3CO' : 'OCH3', z, isotope]);
   }
+});
+
+it('a label that can’t be turned safely is joined by its charged atom and written as it was typed', () => {
+  // (no source needed: the group stays the same one, no peroxide and no reversed ester)
+  for (const [nu, label] of [['CH3O(CH2)2O−', 'H3CO(CH2)2O'], ['CH3CH2CO2CH2CH2O−', 'H3CCH2CO2CH2CH2O'], ['PhOCOC6H4O−', 'PhOCOC6H4O'], ['CH3OCH2CH2O−', 'OCH2CH2OCH3']]) expect(moved(nu, 'Br', [[0, 1], ['bond', 2]]), nu).toEqual([label, 0, 'C', 0, 'Br', -1]);
+  expect(added('TEMPO•').label).toMatch(/^TEMPO/);
 });
 
 it('a radical label with a bond already keeps it where it is', () => {

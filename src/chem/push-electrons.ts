@@ -147,37 +147,20 @@ const dioxide = (bare: string): string => bare.replace(/^O([2₂])C$/, 'CO$1');
 /** A label that starts with CH3 written to be joined by its other end: H3CO for CH3O. */
 const turned = (label: string): string => label.replace(/^CH([3₃])(?=[A-Z])/, 'H$1C');
 
+/** A small group at the start of a label, a chain and the atom at its end, CH3CH2O, NCCH2 and PhCO2; or groups alike on one atom, Me2N and (CH3)3CO. */
+const CHAIN = /^(CH3|H3C|C[2-9]H\d{1,2}|CF3|CCl3|F3C|NC|O2N|HO|Me|Et|[in]?-?Pr|[nt]?-?Bu|Ph|Bn|Ac|Ts|R|Ar)((?:O?CH2){0,9}|C6H4)(O|S|Se|NH|CH2|CO2|)$/;
+const BRANCHED = /^(\(CH3\)[23]|(?:Me|Et|[in]?-?Pr|[nt]?-?Bu|Ph|Bn|R)[23])(N|P|Si|C|CH)(O|S|)$/;
+/** How a group is written from its other end. */
+const OTHER_WAY: Readonly<Record<string, string>> = { H3C: 'CH3', F3C: 'CF3', NC: 'CN', O2N: 'NO2', HO: 'OH', CO2: 'O2C' };
+
 /**
  * A label written from its last atom, as it is drawn on either side of a bond to that atom: MeO as OMe, CH3CH2O as OCH2CH3, O2NCH2 as
- * CH2NO2, NC as CN. Null where the letters aren't read so, or the group isn't the same one.
+ * CH2NO2, NC as CN. Null for any but the plain shapes of CHAIN and BRANCHED, which can be read one way only.
  */
 function fromItsEnd(label: string): string | null {
-  const units: string[] = [];
-  let lead = '', depth = 0;
-  for (const t of tokenize(label)) {
-    const text = t.text + (t.count > 1 ? t.count : ''), last = units.length - 1;
-    if (t.charge || (t.kind === 'other' && !/^[()]$/.test(t.text))) return null;
-    if (depth || t.text === '(') {
-      depth += t.text === '(' ? 1 : t.text === ')' ? -1 : 0;
-      // (a group in brackets is on the atom before it, or on the next one at the start)
-      if (last < 0) lead += text; else units[last] += text;
-    } else if (t.text === 'H' || (t.count > 1 && t.text !== 'C')) { if (last < 0) lead += text; else units[last] += text; }
-    // (the hydrogens of H3C and HO come right after the atom, the O2 of O2N too)
-    else { units.push(text + lead); lead = ''; }
-  }
-  if (!units.length || lead || depth) return null;
-  // (a carboxylate's C is between its O and the rest: O2CPh)
-  const back = units.reverse().join('').replace(/^CO2(?=.)/, 'O2C'), a = labelGraph(label, 1), b = labelGraph(back, 1);
-  /** Each atom with its hydrogens and what it is bonded to: the same in both where they are one group. */
-  const atoms = (g: NonNullable<typeof a>) => {
-    const beside = g.atoms.map((): string[] => []);
-    for (const x of g.bonds) { beside[x.a].push(`${x.order}${g.atoms[x.b].z}`); beside[x.b].push(`${x.order}${g.atoms[x.a].z}`); }
-    return g.atoms.map((x, i) => `${x.z} ${x.dummy ? 1 : 0} ${x.hCount ?? 0} ${beside[i].sort().join('.')}`).sort().join();
-  };
-  if (!a || !b || labelOverValent(back, 1, 0).length) return null;
-  // (read from its first atom, C2H5O has a bond too many: there only the atoms and hydrogens can be compared)
-  const count = (g: NonNullable<typeof a>) => g.atoms.map((x) => `${x.z} ${x.dummy ? 1 : 0} ${x.hCount ?? 0}`).sort().join();
-  return (labelOverValent(label, 1, 0).length ? count(a) === count(b) : atoms(a) === atoms(b) && a.atoms[0].z === b.atoms[0].z) ? back : null;
+  const m = CHAIN.exec(label), b = m ? null : BRANCHED.exec(label), way = (x: string) => OTHER_WAY[x] ?? x;
+  const back = m ? way(m[3]) + (m[2].match(/CH2|C6H4|O/g) ?? []).reverse().join('') + way(m[1]) : b ? b[3] + b[2] + b[1] : null;
+  return back && labelGraph(back, 1) && !labelOverValent(back, 1, 0).length ? back : null;
 }
 
 /**
@@ -187,8 +170,9 @@ function fromItsEnd(label: string): string | null {
 function joined(a: Atom, label: string, order: number, before: number): { label: string; z?: number } {
   const head = labelGraph(label, Math.max(1, order))?.atoms[0], [first, next] = tokenize(label);
   const wrong = !before && order > 0 && (labelOverValent(label, order, 0).length > 0 || (!!head && (first?.text !== SYMBOLS[head.z] || (first.count > 1 && next?.text === 'N'))));
-  const l = (wrong && fromItsEnd(label)) || label, z = labelGraph(l, Math.max(1, order))?.atoms[0];
-  // (a mass number is the atom's element's: the ¹³C of ¹³CH3O stays a carbon)
+  // (a mass number is the atom's element's, and is drawn on the C of H3CO, not of OCH3)
+  const heavy = !!a.isotope && !!fromItsEnd(label) && labelGraph(fromItsEnd(label)!, 1)?.atoms[0].z !== a.z, other = turned(label);
+  const l = (wrong && ((!heavy && fromItsEnd(label)) || (labelOverValent(other, order, 0).length ? null : other))) || label, z = labelGraph(l, Math.max(1, order))?.atoms[0];
   return { label: l, ...(z && !z.dummy && z.z && !a.isotope ? { z: z.z } : {}) };
 }
 
