@@ -334,6 +334,14 @@ export class Library {
   private changed = new Set<string>();
   /** While the library is being moved, the ids changed here since the move began, also those a save to the old place has written meanwhile. */
   private changedInMove: Set<string> | null = null;
+  /**
+   * Every id changed here since the library was opened, saved or not. A move merges with a library
+   * this copy has never merged with, whose stamps come from another computer's clock and so say
+   * nothing about what happened here first: what was changed here wins there, not only what was
+   * changed while the move ran. (A save, which merges with the same file this copy was read from,
+   * keeps to `changed`: there the stamps do share a history.)
+   */
+  private changedHere = new Set<string>();
   private failedAt = -Infinity;
   /** Something was changed here. */
   private wasTouched = false;
@@ -540,7 +548,7 @@ export class Library {
 
   /** The move itself. Gives why the library's file at the old place couldn't be read any more, or '', and the PDFs that were gone from there. */
   private async moveNow(place: LibraryPlace): Promise<{ unread: string; missing: string[] }> {
-    const changed = (this.changedInMove = new Set(this.changed));
+    const changed = (this.changedInMove = new Set(this.changedHere));
     try { return await this.moveIn(place, changed); } finally { this.changedInMove = null; }
   }
 
@@ -693,7 +701,7 @@ export class Library {
     this.wasTouched = true;
     const was = this.data;
     this.data = stampedAfter(was, next);
-    for (const id of changedIds(was, this.data)) { this.changed.add(id); this.changedInMove?.add(id); }
+    for (const id of changedIds(was, this.data)) { this.changed.add(id); this.changedHere.add(id); this.changedInMove?.add(id); }
     this.tell();
     this.later();
   }

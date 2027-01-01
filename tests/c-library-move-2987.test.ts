@@ -1,0 +1,98 @@
+// Moving the Compound Library to a folder that already holds one (coordinators #2987,
+// `library-move-saved-before`): the library there was never merged with this copy, so its stamps
+// come from another computer's clock and say nothing about what happened here first. A reference
+// changed here keeps its change, whether it was saved before the move or changed while it ran.
+// (No chemistry values: what is tested is which copy of a reference and which PDF is kept.)
+import { describe, expect, it } from 'vitest';
+import { emptyLibrary, libraryText, parseLibrary, type LibReference, type LibraryData } from '../src/library/library';
+import { Library, type LibraryPlace } from '../src/library/library-store';
+import { blankRef } from '../src/document/references';
+
+const HOUR = 3600_000;
+const ref = (id: string, title: string, modified: number, pdf?: string): LibReference =>
+  ({ ...blankRef('article', id), title, doi: `10.1/${id}`, added: 1, modified, ...(pdf ? { pdf } : {}) }) as LibReference;
+
+/** A library place held in memory: its file and its attachments. */
+function place(name: string, text: string | null, files: Record<string, string> = {}): LibraryPlace & { text: string | null; files: Map<string, Uint8Array> } {
+  const f = new Map<string, Uint8Array>(Object.entries(files).map(([k, v]) => [k, new TextEncoder().encode(v)]));
+  const p = {
+    text,
+    files: f,
+    read: async () => p.text,
+    write: async (t: string) => { p.text = t; },
+    readFile: async (n: string) => f.get(n) ?? null,
+    findFile: async (n: string) => f.get(n) ?? null,
+    writeFile: async (n: string, d: Uint8Array) => { f.set(n, d); },
+    removeFile: async (n: string) => { f.delete(n); },
+    where: async () => name,
+    filePath: async () => null,
+  };
+  return p as never;
+}
+const shown = (p: { text: string | null }) => parseLibrary(p.text).references.map((r) => [r.title, r.pdf]);
+const held = (p: { files: Map<string, Uint8Array> }) => [...p.files].map(([k, v]) => [k, new TextDecoder().decode(v)]).sort();
+
+describe('moving the library to a folder that holds one', () => {
+  it('keeps a reference changed and saved here before the move, over a copy stamped by a clock that is ahead', async () => {
+    const now = Date.now();
+    const here = place('here', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'First', now - HOUR, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'mine' });
+    const lib = new Library(here, 0);
+    await lib.load();
+    lib.change((l) => ({ ...l, references: l.references.map((r) => ({ ...r, title: 'Mine, saved before the move', modified: Date.now() })) }));
+    await lib.saveNow();
+    await lib.flush();
+    const there = place('there', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, clock ahead', now + HOUR, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'theirs' });
+    await lib.moveTo(there);
+    expect(lib.data.references.map((r) => r.title)).toEqual(['Mine, saved before the move']);
+    // (its PDF goes beside the one there, which stays for whoever refers to it)
+    expect(shown(there)).toEqual([['Mine, saved before the move', 'r-1-2.pdf']]);
+    expect(held(there)).toEqual([['r-1-2.pdf', 'mine'], ['r-1.pdf', 'theirs']]);
+  });
+
+  it('keeps the copy in the new place where nothing was changed here', async () => {
+    const now = Date.now();
+    const here = place('here', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Mine, untouched', now - HOUR)] } as LibraryData));
+    const lib = new Library(here, 0);
+    await lib.load();
+    const there = place('there', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, newer', now)] } as LibraryData));
+    await lib.moveTo(there);
+    expect(lib.data.references.map((r) => r.title)).toEqual(['Theirs, newer']);
+  });
+
+  it('keeps a reference changed while the PDFs are being copied, and its own PDF', async () => {
+    const now = Date.now();
+    const here = place('here', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Mine', now, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'mine' });
+    const lib = new Library(here, 0);
+    await lib.load();
+    const there = place('there', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs', now - HOUR, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'theirs' });
+    const write = there.writeFile.bind(there);
+    let edited = false;
+    (there as { writeFile: (n: string, d: Uint8Array) => Promise<void> }).writeFile = async (n: string, d: Uint8Array) => {
+      if (!edited) { edited = true; lib.change((l) => ({ ...l, references: l.references.map((r) => ({ ...r, title: 'Edited while copying', modified: Date.now() })) })); }
+      return write(n, d);
+    };
+    await lib.moveTo(there);
+    await lib.flush();
+    expect(shown(there)).toEqual([['Edited while copying', 'r-1-2.pdf']]);
+    expect(held(there)).toEqual([['r-1-2.pdf', 'mine'], ['r-1.pdf', 'theirs']]);
+  });
+});
+
+describe('two changes made here in one millisecond', () => {
+  it('keeps the later one, and keeps it over a copy stamped a millisecond ahead', async () => {
+    const now = Date.now(), real = Date.now;
+    Date.now = () => now;
+    try {
+      const here = place('here', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'First', now - 1000)] } as LibraryData));
+      const lib = new Library(here, 0);
+      await lib.load();
+      lib.change((l) => ({ ...l, references: l.references.map((r) => ({ ...r, title: 'Mine 1', modified: Date.now() })) }));
+      lib.change((l) => ({ ...l, references: l.references.map((r) => ({ ...r, title: 'Mine 2', modified: Date.now() })) }));
+      expect(lib.data.references.map((r) => r.title)).toEqual(['Mine 2']);
+      here.text = libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, a millisecond ahead', now + 1)] } as LibraryData);
+      await lib.saveNow();
+      await lib.flush();
+      expect(parseLibrary(here.text).references.map((r) => r.title)).toEqual(['Mine 2']);
+    } finally { Date.now = real; }
+  });
+});

@@ -1,0 +1,1 @@
+Fixed: Libraries and References: moving your library to a folder that already holds one keeps the references you changed here, whether you saved them before the move or changed them while it ran. A copy there stamped by a computer whose clock is ahead no longer takes their place, and the PDF of a reference kept this way is copied beside the one there.
