@@ -30,7 +30,7 @@ describe('an m/z in a "Found At Mass" column', () => {
     }
     // (no source needed: made-up measured values, read back)
     // (a retention time in seconds before a mass: which numbers are the masses can't be told)
-    for (const [head, row] of [['Precursor Mass RT (s) Found At Mass', '195.0877 612.345 195.0880'], ['RT (s) Precursor Mass Found At Mass Area', '612.345 195.0877 195.0880 250000']]) {
+    for (const [head, row] of [['Precursor Mass RT (s) Found At Mass', '195.0877 612.345 195.0880'], ['RT (s) Precursor Mass Found At Mass Area', '612.345 195.0877 195.0880 250000'], ['Conc RT (s) Precursor Mass Found At Mass', '0.50 612.345 195.0877 195.0880']]) {
       const got = parseReportText(`Component Name ${head}\nCaffeine ${row}`);
       expect([[...got.measured], got.calculated]).toEqual([[], []]);
     }

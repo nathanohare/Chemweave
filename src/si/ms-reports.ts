@@ -1214,11 +1214,12 @@ function headerKinds(line: string, mass: string[]): (string | null)[] | null {
   return kinds.length > mass.length ? kinds : null;
 }
 
-/** Whether a header set apart by single spaces has a retention time's column before one of its masses'. */
-function timeBefore(line: string): boolean {
-  if (line.length > 300) return false;
+/** Whether a header set apart by single spaces has a retention time's column before one of its masses', 'alone' where it is the only other one there. */
+function timeBefore(line: string): '' | 'alone' | 'beside' {
+  if (line.length > 300 || wideCells(line).length > 1) return '';
   const names = headerNames(line), last = names[names.length - 1]?.[0] ?? 0;
-  return wideCells(line).length < 2 && [...line.matchAll(/\brt\b|\bretention\b|\btime\b/gi)].some((m) => m.index < last && !names.some(([a, b]) => m.index >= a && m.index < b));
+  const others = [...line.slice(0, last).matchAll(/[A-Za-z]+/g)].filter((m) => !names.some(([a, b]) => m.index >= a && m.index < b)).map((m) => m[0].toLowerCase());
+  return !others.some((w) => /^(?:rt|retention|time)$/.test(w)) ? '' : others.every((w) => /^(?:rt|retention|time|min|s|sec|da|component|compound|sample|name|no|id|formula|adduct|species|precursor|parent|extraction|ion)$/.test(w)) ? 'alone' : 'beside';
 }
 
 /** The cells of a line set apart by tabs or two or more spaces. */
@@ -1312,7 +1313,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
   const measured: number[] = [], calculated: number[] = [], plain: number[] = [];
   let columns: string[] | null = null;
   let kinds: (string | null)[] | null = null;
-  let header = null as { line: string; columns: string[]; isTimed: boolean; kinds: (string | null)[] | null; /** It names two masses, or an "Exp. m/z" that may be the expected one: intensities beside them don't say that they were measured. */ told: boolean; /** Which of its cells and of its mass columns surely hold a measured mass (provenColumns). */ cells: boolean[]; order: boolean[] } | null;
+  let header = null as { line: string; columns: string[]; isTimed: '' | 'alone' | 'beside'; kinds: (string | null)[] | null; /** It names two masses, or an "Exp. m/z" that may be the expected one: intensities beside them don't say that they were measured. */ told: boolean; /** Which of its cells and of its mass columns surely hold a measured mass (provenColumns). */ cells: boolean[]; order: boolean[] } | null;
   let idle = 0;
   let under: { kind: 'calc' | 'meas'; /** It surely says which. */ sure: boolean; got: boolean } | null = null;
   const unnamed = new Map<number, Unnamed>(), unsure = new Set<number>(), named = new Set<number>(), simulated = SIMULATED.test(text), lines = text.split(/\r\n?|\n/);
@@ -1418,9 +1419,9 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
       continue;
     }
     // (a retention time's column before a mass's, "Calcd Mass RT (s) Found Mass", and a number too many: which are the masses can't be told)
-    // ("5.12" before the last mass is that time: the masses are then the first ones)
+    // ("5.12" before the last mass is that time where no other column is there, such as a concentration: the masses are then the first ones)
     const isTimeSeen = (upTo: number): boolean => [...line.slice(0, upTo).matchAll(/(?:^|\s)(\d+\.\d+)(?=\s)/g)].some((m) => !numbers.some(([at]) => at === m.index + m[0].length - m[1].length));
-    if (columns && header!.isTimed && !labels.some(Boolean) && numbers.length > columns.length && !isTimeSeen(numbers[columns.length - 1][0])) {
+    if (columns && header!.isTimed && !labels.some(Boolean) && numbers.length > columns.length && !(header!.isTimed === 'alone' && isTimeSeen(numbers[columns.length - 1][0]))) {
       for (const [, v] of numbers) { plain.push(v); unsure.add(r6(v)); }
       continue;
     }
