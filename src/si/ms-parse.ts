@@ -731,14 +731,18 @@ const COMPOUND_HEADER = /^(?:compounds?|compd|cmpd|cpd)\.?(?:\s(?:no\.?|number|#
  */
 const PLAIN_TITLE = /^(?:entry|run|no\.?|#|R(?:\d|[′'])?|R\s?group|Ar\d?|X|Y|Z|n|aryl group|substituents?|(?:isolated |nmr |gc |hplc |1H nmr )?yields?|ee|e\.\s?e\.|enantiomeric excess|enantiomeric ratio|er|e\.\s?r\.|dr|d\.\s?r\.|conv(?:\.|ersion)?|time|t|temp(?:\.|erature)?|T|solvent|cat(?:\.|alyst)|ligand|base|additive|method|conditions?|m\.?\s?p\.?|melting point|state|colou?r|appearance|emission|absorption|(?:fluorescence )?quantum yield|\[α\]D)(?:\s?[([/,]\s?(?:%|h|min|°C|K|nm|mg|g|mmol|mol\s?%|equiv|isolated|nmr|gc|hplc|ee|e\.\s?e\.|er|ee\s?\(?%\)?|%\s?ee)\s?[)\]]?|\s?[([]?%[)\]]?){0,3}$/i;
 
+/** A cell with one compound: its number alone, "3a", "(S)-3a", or a name that ends with it, "4-methylbiphenyl (3a)". */
+const ONE_ID = /^(?:(?:\([RSEZ±,\d]{1,8}\)|rac|trans|cis)-)?\d{1,3}[a-z]{0,2}['′]?$|^(?!of\b)\S[^()]{3,80}\s\(\d{1,3}[a-z]{0,2}\)$/;
+
 /**
  * A table's column titles with a plain "Compound" as the products' column. Only where every other title is plain:
  * beside a column of products or substrates, or a yield "of 3", the compounds may be starting materials.
  */
-export function productTitles(titles: readonly string[], /** Whether a title is one line of a heading over two. */ wrapped: readonly boolean[] = []): string[] {
+export function productTitles(titles: readonly string[], /** The cells of the row under them: none where the heading has words over it. */ under: readonly string[]): string[] {
   const own = titles.map((t) => headerText(normalize(t)).replace(/\s+/g, ' '));
   const plain = own.filter((h) => COMPOUND_HEADER.test(h)).length;
-  if (!plain || own.some((h) => !COMPOUND_HEADER.test(h) && !PLAIN_TITLE.test(h)) || own.some((h, k) => wrapped[k] && COMPOUND_HEADER.test(h))) return [...titles];
+  // (the cell under it is a compound, and not the heading's second line, "(ketone)" beside "of 3 (%)")
+  if (!plain || own.some((h, k) => (COMPOUND_HEADER.test(h) ? !ONE_ID.test(normalize(under[k] ?? '').trim()) : !PLAIN_TITLE.test(h)))) return [...titles];
   const out = titles.map((t, k) => (COMPOUND_HEADER.test(own[k]) ? 'Product' : t));
   // (two of them are the two halves' of a table, or else starting materials and products)
   return plain === 1 || columnBlocks(out).length === plain ? out : [...titles];
@@ -810,9 +814,10 @@ export function findTables(lines: Line[]): Table[] {
   ys.forEach((hdr, i) => {
     if (usedRows.has(i)) return;
     const cells = hdr.lines.filter((L) => !markerLetters(L.text).length).sort((a, b) => a.bbox[0] - b.bbox[0]);
-    // (the row under it has something under each title, or else it is the heading's second line: "Yield" over "of 3 (%)")
-    const next = ys[i + 1]?.lines ?? [], below = (k: number): boolean => next.some((L) => L.bbox[0] >= cells[k].bbox[0] - 10 && (k + 1 >= cells.length || L.bbox[0] < cells[k + 1].bbox[0] - 4));
-    const names = productTitles(cells.map((c) => withWordsOver(lineOver(ys[i - 1], c), c.text)), cells.map((c, k) => !!lineOver(ys[i - 1], c) || !below(k)));
+    const over = cells.map((c) => lineOver(ys[i - 1], c)), plain = cells.map((c) => c.text);
+    const under = cells.map((_, k) => ys[i + 1]?.lines.find((L) => L.bbox[0] >= cells[k].bbox[0] - 10 && (k + 1 >= cells.length || L.bbox[0] < cells[k + 1].bbox[0] - 4))?.text ?? '');
+    // (not in a table of two halves, which are told by their titles)
+    const names = productTitles(columnBlocks(plain).length > 1 ? plain : plain.map((t, k) => withWordsOver(over[k], t)), over.some(Boolean) ? [] : under);
     if (cells.length < 3 || names.filter((t) => HEADER_KW.test(splitFootnotes(t)[0])).length < 2) return;
     if (!names.some((t) => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion', 'entry'].includes(headerField(t)))) return;
     const xStarts = cells.map((c) => c.bbox[0]);

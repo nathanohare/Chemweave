@@ -56,6 +56,18 @@ describe('a table’s column of compounds', () => {
   });
   it('is not the first line of a heading over two', () => {
     for (const h of ['of 3 (%)', 'of 3a']) expect(wrapped(['Entry', 'Compound', 'Yield (%)'], ['', '', h], ['1', '1a', '85']).flatMap((r) => r.ids), h).not.toContain('1a');
+    expect(wrapped(['Entry', 'Compound', 'Yield'], ['', '(ketone)', 'of 3 (%)'], ['1', '1a', '85']).flatMap((r) => r.ids)).not.toContain('1a');
+    // (columns with their middles in line, where the second line starts further left)
+    const at = (text: string, x: number, y: number): Line => ({ text, bbox: [x, y, x + 5 * text.length, y + 10], size: 10, bold_parts: [], starts_with_marker: false });
+    expect(records(findTables([at('Entry', 20, 100), at('Compound', 120, 100), at('Yield', 420, 100), at('of 3 (%)', 414, 112), at('1', 30, 130), at('1a', 130, 130), at('85', 425, 130)])[0]).flatMap((r) => r.ids)).not.toContain('1a');
+  });
+  it('is nobody’s under a group’s title', () => {
+    expect(wrapped(['', 'Starting material', '', ''], ['Entry', 'R', 'Compound', 'Yield (%)'], ['1', 'Ph', '1a', '85'])).toEqual([]);
+  });
+  it('keeps the two halves of a table under a short line', () => {
+    const at = (text: string, c: number, y: number): Line => ({ text, bbox: [20 + 150 * c, y, 30 + 150 * c + 4 * text.length, y + 10], size: 10, bold_parts: [], starts_with_marker: false });
+    const rows = [['Product', 'Yield (%)', 'Product', 'Yield (%)'], ['3a', '85', '3f', '60']];
+    expect(records(findTables([at('Starting material 1', 1, 88), ...rows.flatMap((row, r) => row.map((t, c) => at(t, c, 100 + 15 * r)))])[0])).toEqual([{ ids: ['3a'], yield: '85' }, { ids: ['3f'], yield: '60' }]);
   });
   it('has the results under a group’s title and after recrystallization', () => {
     expect(records(wordTable([['', '', 'Conversion and yield', ''], ['Entry', 'Product', 'Conv. (%)', 'ee (%)'], ['1', '3a', '51', '97']]))).toEqual([{ ids: ['3a'], conversion: '51', ee: '97' }]);
