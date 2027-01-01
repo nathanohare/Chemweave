@@ -1,4 +1,1 @@
-Fixed: SI Project: Import SI takes a general procedure's whole label, "General Procedure 2b", "A1", "IIa" or "[A]", so compounds that cite it go to it. The 1 of "Representative procedure (1.0 mmol scale)" is no label.
 Fixed: SI Project: Import SI leaves a compound's text as it is where a general procedure is cited after a step, "The ketone was reduced. The alcohol was treated according to General Procedure A", and says so. It used to print the later step first.
-Fixed: SI Project: Import SI no longer takes the number of a literature reference, "[1,2]", for a general procedure of the document.
-Fixed: SI Project: Import SI no longer puts a compound's number in place of the 1 in "1.0 mmol", "Table 1" or "General Procedure 1", or of the 2 in "2-methylbiphenyl".
