@@ -104,18 +104,18 @@ const same = (p: object, q: object): boolean => { const a = p as Record<string, 
 
 /**
  * Say which end of each label its two bonds are at, where the step gave it them, and show each label turned round whose bonds have changed sides since
- * `before` (the step's atoms and bonds as they were, by key), so that the page says the same. A label typed over, or turned round by hand, is what it says
- * on the page now. Call inside the step. `of`: the labels looked at, all of them if not given.
+ * `before` (the step's atoms and bonds as they were, by key), so that the page says the same. A label typed over is what it says on
+ * the page now. Call inside the step. `of`: the labels looked at, all of them if not given.
  */
 export function keepLabelEnds(doc: Doc, before: ReadonlyMap<string, unknown>, of = (_id: number): boolean => true): void {
-  const look = new Set<number>(), moved = new Set<number>(), gone = new Map<number, Bond[]>();
+  const look = new Set<number>(), gone = new Map<number, Bond[]>();
   const see = (id: number) => { if (doc.atoms.get(id)?.label && of(id)) look.add(id); };
   for (const [key, was] of before) {
     if (key[0] === 'b') {
       // (a bond gone, made or changed at the label: its atom joined to another, which puts that one's place at the end)
       const now = doc.bonds.get(Number(key.slice(1)));
       if (was && now && same(was, now)) continue;
-      for (const b of [was as Bond | null, now]) if (b) for (const id of [b.a1, b.a2]) { see(id); moved.add(id); }
+      for (const b of [was as Bond | null, now]) if (b) for (const id of [b.a1, b.a2]) see(id);
       if (was && !now) for (const end of [(was as Bond).a1, (was as Bond).a2]) gone.set(end, [...(gone.get(end) ?? []), was as Bond]);
     }
     if (key[0] !== 'a') continue;
@@ -124,7 +124,7 @@ export function keepLabelEnds(doc: Doc, before: ReadonlyMap<string, unknown>, of
     // (centered or stacked, or no longer, or set to run another way, it is shown the other way round too)
     if (!a || now.label !== a.label || now.just !== a.just || !now.centred !== !a.centred || now.stacked !== a.stacked) see(id);
     if (a && now.x === a.x && now.y === a.y) continue;
-    for (const x of [id, ...doc.neighbors(id).map((n) => n.id)]) { see(x); moved.add(x); }
+    for (const x of [id, ...doc.neighbors(id).map((n) => n.id)]) see(x);
   }
   for (const id of look) {
     const now = doc.atoms.get(id)!, was = before.has(`a${id}`) ? before.get(`a${id}`) as Atom | null : now;
@@ -134,9 +134,8 @@ export function keepLabelEnds(doc: Doc, before: ReadonlyMap<string, unknown>, of
       continue;
     }
     const kept = was?.label === now.label, old = (bid: number) => before.get(`b${bid}`) as Bond | null | undefined;
-    // (Label Alignment ▸ Left or Right, and a bond drawn to another character, say themselves which end each is at)
-    const byHand = kept && ((!moved.has(id) && now.just !== was.just && now.just !== 'auto')
-      || bondsOf(doc, id).some((b) => { const o = old(b.id), ch = charOf(b, id); return !!o && ch !== undefined && ch !== charOf(o, id); }));
+    // (a bond drawn to another character says itself which end it is at)
+    const byHand = kept && bondsOf(doc, id).some((b) => { const o = old(b.id), ch = charOf(b, id); return !!o && ch !== undefined && ch !== charOf(o, id); });
     const page = leftOnPage(doc, now), other = (bid: number) => { const e = endsOf(doc, id)!; return bid === e.left ? e.right : e.left; };
     if (byHand && page !== undefined) say(doc, now, page, other(page));
     else if (kept && !bondsOf(doc, id).some((b) => (b.a1 === id ? b.beginEnd : b.endEnd))) {

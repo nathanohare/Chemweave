@@ -9,9 +9,9 @@ import { describe, expect, it } from 'vitest';
 import { drawingOfMany, structures } from '../src/cli/ops';
 import { Editor } from '../src/editor/editor';
 import { mirrorX, snapshot, transform } from '../src/editor/arrange';
-import { Doc, type Contents } from '../src/model';
+import { Doc, type Atom, type Contents } from '../src/model';
 import { placeTemplate, templateFromAtoms } from '../src/chem/templates';
-import { groupText, labelBridge } from '../src/chem/diatomic-bridge';
+import { endLetters, groupText, labelBridge, leftOnPage } from '../src/chem/diatomic-bridge';
 import { arrowStart } from '../src/chem/label-sides';
 import { mergeAtom } from '../src/chem/join';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
@@ -28,7 +28,7 @@ import { withGroups } from '../src/chem/rgroup';
 import { buildVariant, genericSites } from '../src/chem/markush';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 import { pushArrow, pushPins } from '../src/chem/mechanism';
-import { labelAlignPatch } from '../src/chem/label-align';
+import { alignLabels, labelAlignPatch } from '../src/chem/label-align';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { plainMeasure } from '../src/chem/reaction';
@@ -58,6 +58,11 @@ async function made(label: string, smiles = CHAIN): Promise<{ doc: Doc; id: numb
   const { doc } = await drawingOfMany([{ text: smiles, kind: 'smiles' }]), id = [...doc.atoms.keys()][smiles === RING ? 3 : 2];
   doc.edit('Label', () => doc.updateAtom(id, { label }));
   return { doc, id };
+}
+
+/** A label set to run to the left, and read so, as the released version's Label Alignment had it: each bond at the end it is then on the side of. */
+function runLeft(doc: Doc, id: number, more: Partial<Atom> = {}): void {
+  doc.bulk(() => { doc.updateAtom(id, { just: 'left', ...more }); for (const bid of doc.adj.get(id)!) doc.updateBond(bid, { beginEnd: undefined, endEnd: undefined }); });
 }
 
 // (the last ones are typed from their other end, as they read the same turned round or are never shown so)
@@ -157,18 +162,36 @@ describe('a label between two bonds through the commands that move atoms', () =>
   it('opens a label with brackets, saved running to the left, as it was typed', async () => {
     for (const label of ['CH(OH)CH2', 'C(O)NH', 'CH(CH3)O', 'P(t-Bu)2']) {
       const { doc, id } = await made(label);
-      doc.edit('Label Alignment', () => doc.updateAtom(id, { just: 'left' }));
+      runLeft(doc, id);
       const again = readCdxml(writeCdxml(doc)).doc;
       expect([...again.atoms.values()].map((a) => a.label).filter(Boolean)).toContain(label);
       expect(await inchi(again), label).toBe(await inchi(doc));
     }
   });
 
-  it('leaves alone a label turned round or typed over by hand, and one between two bonds that stay', async () => {
-    const { doc, id } = await made('CO2'), was = await inchi(doc);
-    // (Label Alignment says which way the person wants it read)
-    doc.edit('Label Alignment', () => doc.updateAtom(id, { just: 'left' }));
-    expect(await inchi(doc)).not.toBe(was);
+  it('stays the same molecule whichever way Label Alignment lines it up, and says so where it can not', async () => {
+    for (const label of LABELS) for (const flip of [false, true]) {
+      const { doc, id } = await made(label), was = await inchi(doc);
+      if (flip) editorOf(doc).flip('h');
+      for (const v of ['left', 'right', 'center', 'right', 'auto', 'left'] as const) {
+        doc.edit('Label Alignment', () => alignLabels(doc, [doc.atoms.get(id)!], v));
+        expect(await inchi(doc), `${label} ${v}`).toBe(was);
+      }
+      // (and where the change comes some other way, with no look at the label)
+      for (const just of ['left', 'right'] as const) { doc.edit('Label Alignment', () => doc.updateAtom(id, { just })); expect(await inchi(doc), `${label} ${just}`).toBe(was); }
+    }
+    const { doc, id } = await made('CONH'), ed = editorOf(doc), said: string[] = [];
+    ed.say = (m) => said.push(m);
+    ed.clearSelection(); ed.sel.atoms.add(id);
+    ed.formatText({ kind: 'align', j: 'right' });
+    expect(said.join()).toContain('CONH keeps its alignment');
+    // (one at the end of a chain is lined up as it always was)
+    const end = await made('CO2Me', 'CCC');
+    expect(end.doc.edit('Label Alignment', () => alignLabels(end.doc, [end.doc.atoms.get(end.id)!], 'right'))).toBeNull();
+    expect(end.doc.atoms.get(end.id)!.just).toBe('left');
+  });
+
+  it('leaves alone a label typed over by hand', async () => {
     const { doc: typed, id: at } = await made('CO2');
     typed.edit('Label', () => { typed.updateAtom(at, { label: 'CONH' }); for (const a of [...typed.atoms.values()]) typed.updateAtom(a.id, { x: -a.x }); });
     expect([typed.atoms.get(at)!.label, typed.atoms.get(at)!.just]).toEqual(['CONH', 'auto']);
@@ -453,7 +476,9 @@ describe('a label between two bonds, saved and opened again', () => {
       const { doc, id } = await made(label), drawn = innerEnds(writeCdxml(doc)), file = readCdxml(writeCdxml(doc)).doc, at = [...file.atoms.values()].find((a) => a.label)!.id;
       editorOf(file).rotateBy(180);
       expect(innerEnds(writeCdxml(file)), `${label} rotated`).toEqual(drawn);
-      file.edit('Label Alignment', () => file.updateAtom(at, { just: file.atoms.get(at)!.just === 'left' ? 'right' : 'left' }));
+      // (each bond drawn to the other end's letter by hand)
+      const [first, last] = endLetters(file.atoms.get(at)!.label!), now = [...file.adj.get(at)!], onLeft = leftOnPage(file, file.atoms.get(at)!);
+      file.edit('Bond', () => { for (const bid of now) file.updateBond(bid, { [file.bonds.get(bid)!.a1 === at ? 'beginAttach' : 'endAttach']: bid === onLeft ? last : first }); });
       const turned = innerEnds(writeCdxml(file));
       expect(turned, `${label} turned`).toEqual([...drawn].reverse());
       // (as in the same drawing written afresh, which has nothing of the old file)
@@ -486,7 +511,7 @@ describe('a label between two bonds, saved and opened again', () => {
   it('opens a label with brackets that an earlier version saved as typed, its neighbor moved since, and says so', async () => {
     for (const label of ['CH(OH)CH2', 'C(O)NH']) {
       const { doc, id } = await made(label);
-      doc.edit('Label Alignment', () => doc.updateAtom(id, { just: 'left' }));
+      runLeft(doc, id);
       const was = await inchi(doc), b = doc.bonds.get(doc.adj.get(id)![0])!, n = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
       // (the atoms inside the label say where the neighbor was)
       const moved = earlier(doc, label).replace(new RegExp(`(<n id="${n.id}" p=")[^"]*`), `$1${n.x + 1} ${n.y + 4}`), read = readCdxml(moved);
@@ -505,7 +530,7 @@ describe('a label between two bonds, saved and opened again', () => {
     for (const label of ['OC(O)Me', 'CO2Me', 'C(O)OMe', 'NHC(O)Me']) {
       const { doc } = await drawingOfMany([{ text: 'CCC', kind: 'smiles' }]), id = [...doc.atoms.values()].sort((p, q) => q.x - p.x)[0].id;
       // (told to run back over the chain it is at the end of)
-      doc.edit('Label', () => doc.updateAtom(id, { label, just: 'left', labelMarks: '/'.repeat(label.length) }));
+      runLeft(doc, id, { label, labelMarks: '/'.repeat(label.length) });
       const was = await inchi(doc);
       expect(await inchi(readCdxml(earlier(doc, label, 2)).doc), label).toBe(was);
       expect(await inchi(readCdxml(writeCdxml(doc)).doc), label).toBe(was);
@@ -533,7 +558,7 @@ describe('a label between two bonds, saved and opened again', () => {
   it('opens a label with like ends that an earlier version saved as typed as it was shown', async () => {
     for (const label of ['CH2CH(OH)CH2CH2', 'CH2C(O)CH2CH2']) {
       const { doc, id } = await made(label);
-      doc.edit('Label Alignment', () => doc.updateAtom(id, { just: 'left' }));
+      runLeft(doc, id);
       const file = writeCdxml(doc).replace(/<objecttag[^>]*label direction[^>]*?(?:\/>|>\s*<\/objecttag>)/g, ''), t = /(<fragment[^>]*>(?:(?!<\/fragment>)[\s\S])*<\/fragment>\s*<t [^>]*>)([\s\S]*?)(<\/t>)/.exec(file)!;
       const old = file.replace(t[0], `${t[1]}<s font="3" size="10" face="96">${label}</s>${t[3]}`);
       expect(old).not.toBe(file);
@@ -590,7 +615,7 @@ describe('a label between two bonds, saved and opened again', () => {
   it('opens a label with brackets that an earlier version saved as typed, and not as drawn, as it was shown', async () => {
     for (const label of ['CH(OH)CH2', 'C(O)NH']) {
       const { doc, id } = await made(label);
-      doc.edit('Label Alignment', () => doc.updateAtom(id, { just: 'left' }));
+      runLeft(doc, id);
       const file = writeCdxml(doc), t = /(<fragment[^>]*>(?:(?!<\/fragment>)[\s\S])*<\/fragment>\s*<t [^>]*>)([\s\S]*?)(<\/t>)/.exec(file)!;
       const old = file.replace(t[0], `${t[1]}<s font="3" size="10" face="96">${label}</s>${t[3]}`);
       expect(old).not.toBe(file);

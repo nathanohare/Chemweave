@@ -48,7 +48,7 @@ import { canShowGuides, guidesOn } from '../chem/arrow-text';
 import { RIBBON_ICONS } from './ribbon-icons';
 import { attachedAtoms } from '../editor/attached';
 import { lookPatch } from '../editor/tied-look';
-import { labelAlignment, labelAlignPatch, type LabelAlign } from '../chem/label-align';
+import { alignLabels, labelAlignment, type LabelAlign } from '../chem/label-align';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize } from '../editor/label-font';
 import { BOND_STYLES, bondStylesFor, displayForOrder, dropSecondLine } from '../editor/bond-styles';
 import { clearFocal, focalKind } from '../chem/focal';
@@ -226,6 +226,9 @@ export class StylePanel {
 
   /** The first heading of this redraw has gone into the section's title. */
   private titled = false;
+
+  /** Tells the person something in passing, at the foot of the window. */
+  say: (msg: string) => void = () => {};
 
   constructor(private section: HTMLElement, private body: HTMLElement, private doc: Doc, private sel: () => Selection, private changed: () => void) {}
 
@@ -1850,7 +1853,7 @@ export class StylePanel {
     this.highlightControls([a], []);
     if (a.label || a.z !== 6 || a.showCarbon) this.labelFontControls([a]);
     if (a.label || a.z !== 6 || a.showCarbon) {
-      this.select('Label alignment', LABEL_ALIGNS, labelAlignment(a), (v) => this.edit('Label Alignment', () => this.doc.updateAtom(a.id, labelAlignPatch(this.doc, a, v))));
+      this.select('Label alignment', LABEL_ALIGNS, labelAlignment(a), (v) => this.edit('Label Alignment', () => { const note = alignLabels(this.doc, [a], v); if (note) this.say(note); }));
     } else if (a.z === 6 && (a.hDot || canMarkH(this.doc, a.id))) {
       // a carbon with three single bonds and one hydrogen (not one with a double bond, as naphthalene's C4a): its H
       // shown as a dot (toward the viewer) or a hashed dot (away); one already shown can still be set back to None

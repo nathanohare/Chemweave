@@ -30,7 +30,7 @@ import { coefLeader } from '../chem/pi-labels';
 import { angleOfDir, labelGap, lobeLine, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook, type OrbitalStyle } from '../chem/orbitals';
 import { bondsBrought, OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut, templateOrders } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
-import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
+import { alignLabels, type LabelAlign } from '../chem/label-align';
 import { bondHapto, haptoEnd, joinHapto, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
 import { drawOut, drawsOut } from '../chem/draw-out';
 import { styleFromFace, plainText } from '../richtext';
@@ -11062,7 +11062,8 @@ export class Editor {
     if (f.kind === 'align' && f.j !== 'justify') {
       const labelled = [...this.sel.atoms].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && (!!a.label || a.z !== 6 || !!a.showCarbon) && !a.multi);
       if (labelled.length && !caps.length && !shapes.length) {
-        doc.edit('Label Alignment', () => { for (const a of labelled) doc.updateAtom(a.id, labelAlignPatch(doc, a, f.j as LabelAlign)); });
+        const note = doc.edit('Label Alignment', () => alignLabels(doc, labelled, f.j as LabelAlign));
+        if (note) this.say(note);
         this.requestScene(); this.changed(); return true;
       }
     }
@@ -11071,7 +11072,7 @@ export class Editor {
     // (with text picked too, the labels line up in the same step, so one Undo takes back the click)
     const labels = f.kind === 'align' && f.j !== 'justify' ? [...this.sel.atoms].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && (!!a.label || a.z !== 6 || !!a.showCarbon) && !a.multi) : [];
     doc.edit('Format Text', () => {
-      for (const a of labels) doc.updateAtom(a.id, labelAlignPatch(doc, a, (f as { j: LabelAlign }).j));
+      if (labels.length) { const note = alignLabels(doc, labels, (f as { j: LabelAlign }).j); if (note) this.say(note); }
       for (const c of caps) {
         const base = c.ph ? doc.textStyles?.[c.ph] : undefined;
         const defaults = base ? { ...base } : { ...styleFromFace(st.captionFace), size: st.captionSize };
