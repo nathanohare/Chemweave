@@ -102,6 +102,9 @@ export interface Series {
   labelFmt?: string;
   /** The format of the cells the labels show as a Word or PowerPoint chart's file keeps it (c:formatCode), for labels linked to their source: used where the cells here have none. */
   sourceFmt?: string;
+  /** The same for its values and for its x values or categories, which the axes show. */
+  sourceY?: string;
+  sourceX?: string;
   /** Pie charts: what the labels hold, the numbers themselves or both (unset: each slice's percentage). */
   pieLabels?: 'value' | 'both';
   /**
@@ -575,6 +578,8 @@ export interface SeriesData {
   looks?: Map<string, Piece[]>;
   /** The number format of the cell each label shows, for labels with none of their own (unset: the cells have none). */
   fmts?: (string | undefined)[];
+  /** The number format of its first value's cell, which an axis with no format of its own shows (c:numFmt's sourceLinked, ECMA-376 Part 1, 21.2.2). */
+  valueFmt?: string;
 }
 
 /** Whether a point of a series is drawn as far as its bubble goes: true in other charts, and in a bubble chart for one with a size above 0 and an x. */
@@ -841,7 +846,7 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
   };
   // (the characters of the labels drawn in a format: past as many, categories are drawn as they are)
   let drawn = 0;
-  const catsOf = (f: string, each?: (s: Sheet, row: number, col: number) => void): Cats => {
+  const catsOf = (f: string, source: string | undefined, each?: (s: Sheet, row: number, col: number) => void): Cats => {
     const known = each ? undefined : shared.get(f);
     // (each series' use of them counts, as each is drawn and saved with its own)
     if (known) { take(look, known.cats.length); return known; }
@@ -851,9 +856,9 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
     let catFmt: string | undefined, long = 0;
     const xv = refRead(wb, f, home, !!chart.showHidden, leaveOut, (v, at, row, col) => {
       each?.(at, row, col);
+      if (catFmt === undefined && typeof v === 'number') catFmt = at.styleAt(row, col)?.numFmt ?? source ?? '';
       if (texts && drawn + long <= MAX_LEVEL_CHARS) {
-        if (catFmt === undefined && typeof v === 'number') catFmt = at.styleAt(row, col)?.numFmt ?? '';
-        const t = cellText(at, row, col, v, axisFmt);
+        const t = cellText(at, row, col, v, axisFmt ?? (source && !at.styleAt(row, col)?.numFmt ? source : undefined));
         if (typeof v !== 'string') long += t.length;
         texts.push(t);
       }
@@ -863,6 +868,7 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
     // (x values that are words, with no number among them, count 1, 2, 3, as in Excel)
     if (isXY(chart.kind) && xv.some((v) => typeof v === 'string' && v.trim()) && !c.xs.some(Number.isFinite)) { c.xs = c.xs.map((_, j) => j + 1); c.words = true; }
     if (look.over) return c;
+    if (catFmt && isXY(chart.kind)) c.catFmt = catFmt;
     if (texts && xv.some((v) => typeof v === 'number' || typeof v === 'boolean')) {
       drawn += long;
       if (catFmt) c.catFmt = catFmt;
@@ -886,11 +892,13 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
     const linked = !!s.labels && !s.labelFmt;
     let fmts: (string | undefined)[] = [];
     const fmtOf = (sh: Sheet, row: number, col: number): void => { fmts.push(sh.styleAt(row, col)?.numFmt); };
+    let valueFmt: string | undefined;
+    const firstFmt = (sh: Sheet, row: number, col: number): void => { valueFmt ??= sh.styleAt(row, col)?.numFmt ?? s.sourceY ?? ''; };
     const ofX = chart.kind === 'scatter' && !!s.labelX;
     look.over = false;
-    let ys = (refValues(wb, s.y, home, chart.showHidden, leaveOut, linked && !ofX ? fmtOf : undefined, as, look) ?? []).map(toNum);
+    let ys = (refValues(wb, s.y, home, chart.showHidden, leaveOut, linked && !ofX ? (sh, row, col) => { firstFmt(sh, row, col); fmtOf(sh, row, col); } : firstFmt, as, look) ?? []).map(toNum);
     // (not shared where each series notes the formats of its own x cells)
-    let c = s.x && !look.over ? catsOf(s.x, linked && ofX ? fmtOf : undefined) : null;
+    let c = s.x && !look.over ? catsOf(s.x, s.sourceX, linked && ofX ? fmtOf : undefined) : null;
     let sizes = chart.kind === 'bubble' && s.size && !look.over ? (refValues(wb, s.size, home, chart.showHidden, leaveOut, undefined, as, look) ?? []).map(toNum) : [];
     const e = s.errors, byCells = e?.kind === 'cells' && !look.over;
     let plus = byCells ? (refValues(wb, e.plus, home, chart.showHidden, leaveOut, undefined, undefined, look) ?? []).map(toNum) : [];
@@ -915,13 +923,13 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, mask?: RowMas
         // (one error amount given for every point is no point's own)
         const bars = (list: number[], own: boolean[]): number[] => { if (own.length < 2) return list; let j = 0; return own.flatMap((hid, k) => { const v = hid ? NaN : list[j++] ?? NaN; return all.some((l) => l[k]) ? [] : [v]; }); };
         ys = kept(ys, y0);
-        c = { xs: kept(c.xs, x0), cats: kept(c.cats, x0), ...(c.words ? { words: true } : {}) };
+        c = { xs: kept(c.xs, x0), cats: kept(c.cats, x0), ...(c.words ? { words: true } : {}), ...(c.catFmt ? { catFmt: c.catFmt } : {}) };
         fmts = kept(fmts, ofX ? x0 : y0);
         sizes = kept(sizes, size0);
         [plus, minus] = [bars(plus, plus0), bars(minus, minus0)];
       }
     }
-    const d: SeriesData = { name: nameTexts[i], ...(c ?? countOf(ys.length)), ys, color: s.color ?? s.themeColor ?? palette[i % palette.length], index: i, ...(cut ? { cut } : {}) };
+    const d: SeriesData = { name: nameTexts[i], ...(c ?? countOf(ys.length)), ys, color: s.color ?? s.themeColor ?? palette[i % palette.length], index: i, ...(cut ? { cut } : {}), ...(valueFmt ? { valueFmt } : {}) };
     const xv = !!c, { cats } = d;
     // (no more levels than leave MAX_LEVEL_LABELS labels in all: a block as wide as the sheet over
     // many categories would take up all memory; counted by the cells each level reads, every row,
