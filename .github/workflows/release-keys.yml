@@ -67,7 +67,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # (each try into a file of its own: what GitHub says to a failed one must not stay in the answer)
-          ask() { node scripts/retry.mjs -- bash -c 'gh api "$0" > "$1"' "repos/$GITHUB_REPOSITORY/environments/release$1" "$RUNNER_TEMP/said.json"; }
+          ask() { node scripts/retry.mjs -- bash -c "gh api 'repos/$GITHUB_REPOSITORY/environments/release$1' > '$RUNNER_TEMP/said.json'"; }
           ask ""
           allowed=$(jq -r '.deployment_branch_policy.custom_branch_policies // false' "$RUNNER_TEMP/said.json")
           if [ "$allowed" = "true" ]; then
