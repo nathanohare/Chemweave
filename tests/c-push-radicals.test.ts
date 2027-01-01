@@ -6,7 +6,14 @@ import { expect, it } from 'vitest';
 import { pushArrow, pushPins, type PushEnd } from '../src/chem/mechanism';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 import { plainMeasure } from '../src/chem/reaction';
+import { makePin } from '../src/chem/pins';
 import { Doc } from '../src/model';
+
+/** An arrow added to a drawing, a fishhook unless `headStyle` says otherwise. */
+function fishhook(doc: Doc, from: PushEnd, to: PushEnd, headStyle = 'halfLeft'): void {
+  const p = pushArrow(doc, plainMeasure(doc), from, to)!;
+  doc.edit('arrow', () => doc.addArrow({ tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p), headStyle, tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6 } as never));
+}
 
 /** A radical written as this label adds to ethylene (three fishhooks): its label and the unpaired electrons of it and of the far carbon after. */
 function added(label: string): { label?: string | null; radical?: string; far?: string } {
@@ -73,4 +80,38 @@ it('a radical typed with its dot has one electron to give, not a pair', () => {
   const p = pushArrow(doc, m, { kind: 'atom', id: a }, { kind: 'atom', id: b })!;
   doc.edit('arrow', () => doc.addArrow({ tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p), headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 }));
   expect(readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys())).issues.map((i) => i.text).join()).toContain('one unpaired electron, not a pair');
+});
+
+it('a label that starts with CH3 is joined by the atom that had the dot or the charge, and a dot typed first says which element it is', () => {
+  // (methoxide and ethoxide give ethers, and a thiolate a sulfide, by SN2: Clayden, Organic Chemistry, 2nd ed., chapters 15 and 17)
+  for (const [nu, label] of [['CH3O−', 'H3CO'], ['CH3CH2O−', 'H3CCH2O'], ['CH3S−', 'H3CS']]) expect(moved(nu, 'Br', [[0, 1], ['bond', 2]]), nu).toEqual([label, 0, 'C', 0, 'Br', -1]);
+  // (an alkoxyl radical bonds by its oxygen: Clayden, 2nd ed., chapter 37)
+  expect([added('CH3O•').label, added('CH3S•').label]).toEqual(['H3CO', 'H3CS']);
+  const doc = new Doc(), [x, c] = doc.edit('build', () => [doc.addAtom(100, 100, 6, { label: '•Br' }).id, doc.addAtom(140, 100, 6, { label: 'CH3•' }).id]), m = plainMeasure(doc);
+  for (const id of [x, c]) fishhook(doc, { kind: 'atom', id }, { kind: 'gap', a1: x, a2: c });
+  const out = productDrawing(doc, readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys())))!;
+  // (no source needed: 35 is bromine)
+  expect([out.atoms.get(x)!.label, out.atoms.get(x)!.z]).toEqual(['Br', 35]);
+});
+
+it('a phosphonium or sulfonium CH2 that loses a proton is the ylide, with both charges', () => {
+  // (phosphonium and sulfonium ylides: Clayden, 2nd ed., chapter 27)
+  for (const on of ['CH2PPh3+', 'CH2SMe2+']) {
+    const doc = new Doc(), [b, h, c] = doc.edit('build', () => { const at = [doc.addAtom(60, 100, 8, { label: 'RO−' }).id, doc.addAtom(100, 100, 1, { label: 'H' }).id, doc.addAtom(115, 100, 6, { label: on }).id]; doc.addBond(at[1], at[2], 1); return at; }), m = plainMeasure(doc);
+    fishhook(doc, { kind: 'atom', id: b }, { kind: 'atom', id: h }, 'full');
+    fishhook(doc, { kind: 'bond', id: doc.bondBetween(h, c)!.id }, { kind: 'atom', id: c }, 'full');
+    const a = productDrawing(doc, readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys())))!.atoms.get(c)!;
+    expect([a.label, a.charge]).toEqual([on, -1]);
+  }
+});
+
+it('a bromine radical typed with its dot keeps its three lone pairs once bonded', () => {
+  const doc = new Doc(), [x, c] = doc.edit('build', () => {
+    const at = [doc.addAtom(100, 100, 35, { label: 'Br•' }).id, doc.addAtom(140, 100, 6, { label: 'CH3•' }).id];
+    for (const [dx, dy] of [[-9, 0], [0, -9], [0, 9]]) doc.addShape({ kind: 'symbol', symbol: 'LonePair', x1: 99 + dx, y1: 100 + dy, x2: 101 + dx, y2: 100 + dy, pin: makePin(doc, 'atom', [at[0]], { x: 100 + dx, y: 100 + dy })! } as never);
+    return at;
+  }), m = plainMeasure(doc);
+  for (const id of [x, c]) fishhook(doc, { kind: 'atom', id }, { kind: 'gap', a1: x, a2: c });
+  const out = productDrawing(doc, readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys())))!;
+  expect([...out.shapes.values()].filter((s) => s.symbol === 'LonePair')).toHaveLength(3);
 });

@@ -135,14 +135,36 @@ function typedIon(doc: Doc, id: number): { typed: number; bare: string; own: boo
   // on the atom too is counted once)
   const own = !(POLYHALIDE.test(bare) && /\d|[A-Z].*[A-Z]/.test(bare)) && ((Math.abs(typed) === 2 && /^(?:O2|C2|Hg2|Se?\d)$/.test(bare)) || labelHydrogens(bare, a.z) !== null
     // (one on its own, RO−, is read as it is once bonded too: the group comes first otherwise)
-    || [Math.round(doc.valenceSum(id)), 1].some((n) => Math.sign(labelGraph(spaced ? `${bare}${typed > 0 ? '+' : '-'}` : t, n)?.atoms[0]?.charge ?? 0) === Math.sign(typed)));
+    || [Math.round(doc.valenceSum(id)), 1].some((n) => [t, turned(t)].some((l) => Math.sign(labelGraph(spaced ? `${bare}${typed > 0 ? '+' : '-'}` : l, n)?.atoms[0]?.charge ?? 0) === Math.sign(typed))));
   return { typed, bare, own, spaced: !!spaced };
 }
 
-/** Whether the charge typed in a label is on an atom next to the one it joins by, and goes as the two share a pair: in OPPh3+ and CO2−, not in CH2NH3+ (a nitrogen with five bonds) or OCH2CH2NMe3+. */
-function besideTyped(label: string, ion: { typed: number; bare: string }): boolean {
-  const g = labelGraph(chargeAsUsual(label.trim()), 1), at = g?.atoms.findIndex((x) => Math.sign(x.charge) === Math.sign(ion.typed)) ?? -1;
-  return at > 0 && g!.bonds.some((b) => (b.a === 0 && b.b === at) || (b.b === 0 && b.a === at)) && !labelOverValent(ion.bare, 0, 0).length;
+/** Carbon dioxide's label, also where the carboxylate was written from its oxygens, O2C−. */
+const dioxide = (bare: string): string => bare.replace(/^O([2₂])C$/, 'CO$1');
+
+/** A label that starts with CH3 written to be joined by its other end: H3CO for CH3O. */
+const turned = (label: string): string => label.replace(/^CH([3₃])(?=[A-Z])/, 'H$1C');
+
+/** A label whose dot or charge an arrow used, as it is written with `order` bonds, and its element: CH3O− and CH3O• join by their oxygen, so H3CO, not a carbon with five bonds. */
+function joined(label: string, order: number): { label: string; z?: number } {
+  const other = turned(label), l = order > 0 && other !== label && labelOverValent(label, order, 0).length && !labelOverValent(other, order, 0).length ? other : label;
+  const head = labelGraph(l, Math.max(1, order))?.atoms[0];
+  return { label: l, ...(head && !head.dummy && head.z ? { z: head.z } : {}) };
+}
+
+/**
+ * Whether the charge typed in a label is on an atom next to the one it joins by, and goes as the two share a pair: the label without it, with the
+ * `order` bonds left, has one double bond more between them. So in OPPh3+ and CO2− that leave, and not in the ylide CH2PPh3+ gives, which has both charges.
+ */
+function besideTyped(label: string, ion: { typed: number; bare: string }, order: number): boolean {
+  const g = labelGraph(chargeAsUsual(label.trim()), 1), after = labelGraph(ion.bare, order), at = g?.atoms.findIndex((x) => Math.sign(x.charge) === Math.sign(ion.typed)) ?? -1;
+  if (at < 1 || !after || !g!.bonds.some((b) => (b.a === 0 && b.b === at) || (b.b === 0 && b.a === at))) return false;
+  const first = g!.atoms[0].z, other = g!.atoms[at].z;
+  /** The bonds of this order from the first atom to one of this element. */
+  const count = (x: NonNullable<typeof g>, z: number, n: number) => x.bonds.filter((b) => b.order === n && (b.a === 0 || b.b === 0) && x.atoms[b.a || b.b].z === z).length;
+  // (NC− and HC≡C−, bonded now by the carbon that had the charge)
+  if (order > 0 && after.atoms[0].z === other && count(after, first, 3)) return true;
+  return after.atoms[0].z === first && count(after, other, 2) === count(g!, other, 2) + 1;
 }
 
 /**
@@ -796,13 +818,14 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       if (copy.hybrid) { delete copy.hybrid; copy.dpos = 'auto'; }
       out.addBond(b.a1, b.a2, b.order, b.display, copy);
     }
+    const bondsAfter = (id: number): number => Math.max(0, Math.round(doc.valenceSum(id) + [...reading.de].reduce((n, [kk, d]) => n + (unkey(kk).includes(id) ? d / 2 : 0), 0)));
     const rebonded = new Set([...reading.de].flatMap(([kk, d]) => (d ? unkey(kk) : [])));
     for (const [id, x] of reading.after) {
       const a = out.atoms.get(id)!;
       const patch: Partial<Atom> = { charge: x.charge, radical: x.radical };
       // (the dot typed in a radical's label goes with its electron)
       const was = (reading.dn.get(id) ?? 0) % 2 ? typedRadical(doc, doc.atoms.get(id)!) : null;
-      if (was !== null && was !== a.label!.trim()) { patch.label = was; patch.fileLabel = false; }
+      if (was !== null) { const now = joined(was, bondsAfter(id)); if (now.label !== a.label!.trim()) Object.assign(patch, now, { fileLabel: false }); }
       // a circled charge stays circled only while there is still a charge of one to circle; one shown by
       // a plain sign or a radical ion's goes back into the label
       if (a.hideCharge && (Math.abs(x.charge) !== 1 || !symbols.get(id)?.some((s) => CIRCLED.has(s.symbol ?? '')))) patch.hideCharge = undefined;
@@ -812,9 +835,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const ion = x.charge === a.charge ? null : typedIon(doc, id);
       // (acetylide keeps its triple bond and the minus of its other carbon)
       if (ion?.bare === 'C2' && ion.typed === -2) { patch.label = 'C≡C−'; patch.charge = x.charge + (a.charge ? 1 : ion.typed + 1); patch.fileLabel = false; }
-      else if (ion?.own && ion.bare !== a.label!.trim()) { patch.label = ion.bare; patch.charge = x.charge + (a.charge ? 0 : ion.typed); patch.fileLabel = false; }
+      else if (ion?.own && ion.bare !== a.label!.trim()) Object.assign(patch, joined(ion.bare, bondsAfter(id)), { charge: x.charge + (a.charge ? 0 : ion.typed), fileLabel: false });
       // (the other charge on the atom beside it, the + on phosphorus as OPPh3+ leaves with a pair, or the − of CO2− as it gives its bond's pair: none is left)
-      else if (ion && !a.charge && ion.typed + x.charge === 0 && besideTyped(a.label!, ion)) { patch.label = ion.bare; patch.charge = 0; patch.fileLabel = false; }
+      else if (ion && !a.charge && ion.typed + x.charge === 0 && besideTyped(a.label!, { ...ion, bare: dioxide(ion.bare) }, bondsAfter(id))) Object.assign(patch, joined(dioxide(ion.bare), bondsAfter(id)), { charge: 0, fileLabel: false });
       out.updateAtom(id, patch);
     }
     for (const [kk, d] of reading.de) {
@@ -972,7 +995,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       // dots): the pair nearest where an arrow from this atom starts is counted last, and goes first
       const ownPairs = list.filter(isLonePair);
       const used = new Set<number>();
-      let unpaired = unpairedOn(doc, id);
+      // (the electron of a dot typed in the label, Br•, is counted as a drawn one is)
+      const typed = (reading.dn.get(id) ?? 0) % 2 !== 0 && typedRadical(doc, doc.atoms.get(id)!) !== null;
+      let unpaired = unpairedOn(doc, id) || (typed ? 1 : 0);
       for (const st of reading.steps) {
         const tail = st.from.kind === 'atom' && st.from.id === id ? doc.arrows.get(st.arrow)?.tail : undefined;
         if (!tail) continue;
@@ -994,7 +1019,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       // less the dot it has after. A fishhook from a lone pair leaves one pair fewer and a dot;
       // one electron onto a radical makes its dot a pair.
       const nDots = x.radical === 'doublet' ? 1 : 0;
-      const drawn = 2 * pairLooks.length + (was.radical === 'doublet' ? 1 : 0) + dnA - nDots;
+      const drawn = 2 * pairLooks.length + (was.radical === 'doublet' || typed ? 1 : 0) + dnA - nDots;
       // (a pair an arrow brings is shown only where the whole structure's are: a leaving group gets its charge alone)
       const nPairs = Math.max(0, Math.min(Math.floor(drawn / 2), showsAll(id) ? Infinity : pairLooks.length - used.size));
       const taken: Vec[] = [];
