@@ -13,6 +13,7 @@ import { angleOfDir, belongsOver, coversLabel, labelGap, offLabels, orbitalAtom,
 import { apply, type M3, type V3 } from './perspective';
 import { asHybrid } from './hybrid';
 import { atomsKey, clearCoefs, clearNodes, isMark, isPiPart, keepPlace, pageAngle, refitPi, seeThroughNow, shows, stackOf } from './pi-orbitals';
+import { inFrontOf, placeUnder } from './lobe-side';
 import { pinHeld, shapeAxis } from './pins';
 
 type Before = ReadonlyMap<string, Entity | null>;
@@ -297,9 +298,9 @@ function draw(doc: Doc, parts: Shape[], spec: OrbitalSpec, at: { x: number; y: n
   if (atom !== undefined) for (const s of all) s.orb = offLabels(doc, atom, s).orb;
   const byPart = new Map(parts.map((p) => [p.orb!.part, p]));
   // (a part deleted by hand stays deleted)
-  const slots = [...parts].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.id - b.id), base = atom !== undefined && slots.some((s) => s.stack !== undefined) ? stackOf(doc, atom) : undefined;
+  const slots = [...parts].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.id - b.id), base = atom !== undefined && slots.some((s) => s.stack !== undefined) ? placeUnder(doc.atoms.get(atom), stackOf(doc, atom)) : undefined;
   // (those behind the structure in the places behind it, also one put on that side by hand)
-  const above = (i: number) => { const at = byPart.get(i)!.stack; return base !== undefined && at !== undefined && at > base ? 1 : 0; };
+  const above = (i: number) => { const s = byPart.get(i)!; return base !== undefined && s.stack !== undefined && inFrontOf(s.stack, base, s.orb) ? 1 : 0; };
   const order = [...all.keys()].filter((i) => byPart.has(i)).sort((a, b) => above(a) - above(b) || depth[a] - depth[b] || a - b);
   if (order.length !== slots.length) return;
   // (a lobe that comes to the other side of the structure leaves the place in the stack it had, as a file gives every object one)

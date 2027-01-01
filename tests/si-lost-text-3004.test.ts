@@ -444,4 +444,34 @@ describe('text typed on a page with saves of its own, that can’t be saved as t
     for (const x of document.querySelectorAll<HTMLElement>('.si-front .si-card')) x.dispatchEvent(new Event('pointerdown', { bubbles: true }));
     expect([first > 0, n()]).toEqual([true, first]);
   });
+  for (const name of ['a scheme’s name', 'a crystal structure’s value', 'an attachment’s heading', 'a spectrum’s header line']) it(`refused, is not saved over another program’s change by its page drawn again with the keys still in the box: ${name}`, async () => {
+    const w = await world(), [, page, type] = box(name);
+    await w.go(page(w));
+    type(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    await w.go(page(w));
+    type(w, TYPED); changed(w, 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    await w.go(page(w));
+    await w.mode.saved(w.p); await settle();
+    show(w.mode, w.tabs[1]); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, TYPED), alerts.filter((m) => m.includes(`“${TYPED}” was not saved`)).length]).toEqual([true, false, 1]);
+  });
+  it('a crystal structure opened again with a refused value on its way does not save it with the next change', async () => {
+    const w = await world(), [, page] = box('a crystal structure’s value'), caption = box('a crystal structure’s caption')[2];
+    await w.go(page(w));
+    plain('.si-xray-value', 'As first saved');
+    await w.mode.saved(w.p); await settle();
+    await w.go(page(w));
+    changed(w, 'As first saved');
+    const release = held(w); await tick();
+    plain('.si-xray-value', 'Second one'); paused(w);
+    await w.go({ kind: 'references' });
+    await w.go(page(w));
+    const other = document.querySelectorAll<HTMLInputElement>('.si-xray-value')[1];
+    keyed(other, 'Another value'); other.dispatchEvent(new Event('change', { bubbles: true }));
+    release(); await settle();
+    caption(w, 'A caption'); await w.mode.saved(w.p); await settle();
+    expect([isInFile(w, 'Theirs'), isInFile(w, 'Second one'), isInFile(w, 'A caption')]).toEqual([true, false, true]);
+  });
 });
