@@ -849,14 +849,19 @@ function ionCharges(textIn: string, adduct: string): string {
 
 /**
  * The measured mass of an HRMS line that prints it before its word, "169.1010 found", "93.0697 obs., 93.0699 calcd", or before the calculated one with no
- * word, "m/z = 169.1010 [M+H]+ (calcd 169.1012)"; '' where the line has not one mass on each side.
+ * word, "m/z = 169.1010 [M+H]+ (calcd 169.1012)"; '' where the line has not one mass on each side; 'none' where its words say that no mass can be told.
  */
 function foundBefore(text: string): string {
   const masses = [...text.matchAll(/\d[\d.,]*\d/g)].filter((m) => /^\d+\.\d{3,}$/.test(m[0])), word = /\b(?:found|obs(?:d|erved)?|meas(?:ured)?|exp(?!ected)[a-z]*)(?![A-Za-z])/i.exec(text), calc = text.search(/\bcalc/i);
+  if (!masses.length) return '';
+  const after = (k: number): string => text.slice(masses[k].index + masses[k][0].length);
+  // ("calcd/found 169.1012/169.1010": in the order of the words)
+  const both = /\bcalc[a-z]*\.?\s?(?:\/|and|,)\s?(?:found|obs[a-z]*)(?![a-z])\D{0,40}$/i.test(text.slice(0, masses[0].index));
+  if (both) return masses.length > 1 && /^\s?(?:[/,;]|and)\s?$/.test(text.slice(masses[0].index + masses[0][0].length, masses[1].index)) ? masses[1][0] : 'none';
+  // ("123.0802 found, 123.0804 calcd": where no word comes before the first mass and "found" comes right after it, with a new part or the calculated mass after that, it is that one's)
+  const own0 = /^\s?(?:\[\d?M[^\]]{0,20}\]\d?[+⁺\-−⁻]?\s?)?\(?(?:found|obs[a-z]*|meas[a-z]*)(?![a-z])\.?(.*)$/is.exec(after(0));
+  if (own0 && !/\b(?:calc|found|obs|meas|theor|req)/i.test(text.slice(0, masses[0].index)) && /^\s?(?:$|[),;]|and\b|(?:for\b|calc|theor|req|expected)|\d+\.\d{3,}\s?\(?(?:calc|theor|req|expected))/i.test(own0[1])) return masses[0][0];
   if (masses.length !== 2 || calc < 0) return '';
-  // ("123.0802 found, 123.0804 calcd": where no word comes before the first mass and "found" comes right after it, it is that one's)
-  const start = text.slice(0, masses[0].index), next = text.slice(masses[0].index + masses[0][0].length);
-  if (word && word.index > masses[0].index && calc > masses[0].index && !/\bcalc/i.test(start) && /^\s?(?:\[\d?M[^\]]{0,20}\]\d?[+⁺\-−⁻]?\s?)?\(?(?:found|obs|meas)/i.test(next)) return masses[0][0];
   // (the first mass after "calcd" is the calculated one, whatever follows it: "calcd 169.1012 (obs. 169.1010)")
   const calculated = masses.find((m) => m.index > calc);
   const own = word && masses.find((m) => m !== calculated && m.index < word.index && /^\s?\(?$/.test(text.slice(m.index + m[0].length, word.index)));
@@ -928,7 +933,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   // (M• with no charge written is the ion the ionization says: negative EI gives the radical anion)
   if (a) value.adduct = /^(?:M|[[(]\s*M\s*[\])])\s*[•·]$/.test(a[0]) && eiIonization(value.ionization ?? '') ? (negativeIonization(value.ionization ?? '') ? '[M]−•' : '[M]+•') : adductIn(a[0]);
   const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s?[,:]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:]?\\s?)?(?:m\\s?/\\s?z)?\\s?[:=]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:=]?\\s?)?(?P<v>\\d+\\.\\d+)(?!,?\\d|\\s?ppm)', 'i'), text);
-  const before = foundBefore(text), measured = before || found?.group('v');
+  const before = foundBefore(text), measured = before === 'none' ? '' : before || found?.group('v');
   if (measured) value.found = measured;
   let calcd = '', formula = '';
   // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+", and with
@@ -1445,9 +1450,11 @@ const ADDITIVE = '\\d+(?:\\.\\d+)?\\s?%\\s?(?:aq\\.?\\s)?[A-Za-z]\\w*(?:\\sacid)
 const ELUENT_RATIO = rx(`${MIXED}(?:\\s?\\(v[/:]v\\))?(?:\\s?\\(\\s?${PARTS}(?:,?\\s?v[/:]v(?:[/:]v)?)?\\s?\\)|\\s?[=:]?\\s?${PARTS})(?:\\s?(?:\\+|with|containing)\\s?${ADDITIVE}|\\s?\\(\\s?${ADDITIVE}\\s?\\))?|${PARTS}\\s${MIXED}`, '',
   (m, t) => !/(?:[\w.,:/]|(?:^|[^A-Za-z])(?:[ed]r|[ed]\.\s?r\.)\s?[=:]?\s?)$/.test(t.slice(Math.max(0, m.index - 10), m.index)));
 /** Where a purification, a TLC or the sample's preparation starts in a text about an ee: its eluent is not the chromatogram's. */
-const PURIFYING = /\b(?:purif|flash|silica|SiO|(?:re)?crystalli[sz]|column\schromatogr|eluent\sfor|TLC|R_?f\b|sample|dissol|tritur)/i;
-/** An eluent that changes during the run, "5% to 60% i-PrOH", "95:5 (0–5 min), 60:40": no one composition. */
-const GRADIENT = /\bgradient\b|[→⟶]|\d\s?%\s?(?:to|[–—−-])\s?\d|\d\s?(?:to|[–—−-])\s?\d{1,3}(?:\.\d+)?\s?%(?!\s?(?:[ed][er]|yield)(?![A-Za-z]))|\(\s?\d+\s?[–—−-]\s?\d+\s?min/i;
+const PURIFYING = /\b(?:purif|flash|silica|SiO|alumina|(?:re)?crystalli[sz]|chromatograph|eluent\sfor|(?:P|prep\.?\s)?TLC|FC\b|prep(?:arative|\.)|isolated\sby|R_?f\b|UV\s?\(|sample|dissol|tritur)/i;
+/** An eluent that changes during the run, "5% to 60% i-PrOH", "95:5 (0–5 min), 60:40", "95:5 for 10 min, then 80:20": no one composition. */
+const GRADIENT = /\b(?:gradient|ramp|increas|decreas|then\b|until\b|afterwards|step)|[→⟶~]\s?\d|\d\s?%(?:\s[\w-]{1,12})?\s?(?:to|[–—−-])\s?\d|\d\s?(?:to|[–—−-])\s?\d{1,3}(?:\.\d+)?\s?%(?!\s?(?:[ed][er]|yield)(?![A-Za-z]))|\b\d+\s?[–—−-]\s?\d+\s?min|\bfor\s\d+\s?min|\(\s?\d+\s?min\s?\)/i;
+/** What stands between a ratio of solvents and the additive printed after it, "90:10, 0.1% DEA", "90:10 v/v with 0.1% TFA". */
+const ADDITIVE_GAP = /^\s?(?:\(?v\s?[/:]\s?v\)?)?\s?(?:,|\+|plus|and|with|containing)?\s?$/i;
 
 /** A whole printed number, whatever its points and commas: a pattern that stops at the comma of "10,876" reads 10. `plainNumber` says what it is. */
 const NUMBER = '\\d+(?:[.,]\\d+)*';
@@ -1457,25 +1464,34 @@ const startsNumber = (m: RegExpExecArray, t: string): boolean => !/\d[.,]?$/.tes
 const plainNumber = (v: string): string => (/^\d+(?:[.,]\d+)?$/.test(v) ? v.replace(',', '.') : '');
 /** A unit of seconds after a retention time, not the S of a stereocenter or a compound's "3s". */
 const SECONDS = '(?:s|secs?|seconds)(?![A-Za-z-])';
-/** A peak's retention time in the text and its unit ('' for none): "tR (major) = 10.9 min", "10.9 min (major)", "tmajor = 10.9 min", "tR (min) = 10.9 (major)". */
-function peakTime(text: string, peak: 'major' | 'minor'): { v: string; unit: string } | null {
+/** What may stand after "(major" for it to be one peak's label: not "(major/minor)", "(major, minor)", which name two. */
+const ONE_PEAK = '(?:or)?\\.?(?![a-z])(?!\\s?(?:[,/:&]|and)\\s?(?:maj|min))';
+/** A peak's retention time in the text and its unit ('' for none): "tR (major) = 10.9 min", "10.9 min (major)", "tmajor = 10.9 min". */
+function peakTime(text: string, peak: 'maj' | 'min'): { v: string; unit: string } | null {
   // ("t (min) =" gives the unit, unless the text has "t (maj) =" too)
-  const isShort = peak === 'major' || /\bt\s?_?\{?R?\}?\s?[({]?\s?maj(?![a-z])/i.test(text);
-  const which = isShort ? `${peak.slice(0, 3)}(?:or)?` : peak, value = `(?P<v>${NUMBER})(?:\\s?(?P<u>min|${SECONDS}))?`;
-  const header = /\bt\s?_?\{?R?\}?\s?[([]?\s?(min|s|sec)?\s?[)\]]?\s?[=:]\s?\d/i.exec(text);
+  const isShort = peak === 'maj' || /\bt\s?_?\{?R?\}?\s?[({]?\s?maj(?![a-z])/i.test(text);
+  const which = `${peak}${isShort ? '(?:or)?' : 'or'}`, value = `(?P<v>${NUMBER})(?:\\s?(?P<u>min|${SECONDS}))?`;
   const m = search(rx(`t\\s?_?\\{?R\\}?\\s*\\(?\\s*${which}\\s*\\)?\\s*[=:]?\\s*${value}`, 'i'), text)
-    ?? search(rx(`(?P<v>${NUMBER})(?:\\s*(?=min)|\\s(?=s))(?P<u>min|${SECONDS})\\s*\\(\\s*${peak.slice(0, 3)}`, 'i', (x, t) => startsNumber(x, t) && !/\d\s{1,3}S\s?\(/.test(x[0])), text)
-    ?? search(rx(`\\bt\\s?_?[({]?${which}[)}]?\\s*[=:]\\s*${value}`, 'i'), text)
-    ?? (header ? search(rx(`(?P<v>${NUMBER})(?:\\s?(?P<u>min|${SECONDS}))?\\s*\\(\\s*${peak.slice(0, 3)}`, 'i', startsNumber), text.slice(header.index)) : null);
+    ?? search(rx(`(?P<v>${NUMBER})(?:\\s*(?=min)|\\s(?=s))(?P<u>min|${SECONDS})\\s*\\(\\s*${peak}${ONE_PEAK}`, 'i', (x, t) => startsNumber(x, t) && !/\d\s{1,3}S\s?\(/.test(x[0])), text)
+    ?? search(rx(`\\bt\\s?_?[({]?${which}[)}]?\\s*[=:]\\s*${value}`, 'i'), text);
   const v = plainNumber(m?.group('v') ?? '');
-  return v ? { v, unit: m!.group('u') ?? header?.[1] ?? '' } : null;
+  return v ? { v, unit: m!.group('u') ?? '' } : null;
 }
+/** Two times each with its peak after them and the unit before or after, "t (min) = 9.1 (major), 12.0 (minor)". */
+const LABELLED_TIMES = rx(`\\bt\\s?_?\\{?R?\\}?\\s?(?:[([]\\s?(?P<h>min|s|sec)\\s?[)\\]])?\\s?[=:]\\s?(?P<a>${NUMBER})(?:\\s?(?P<u>min|${SECONDS}))?\\s?\\(\\s?(?P<p>maj|min)(?:or)?\\.?\\s?\\)\\s?(?:[,;/]|and|,\\s?and)?\\s?(?P<b>${NUMBER})(?:\\s?(?P<w>min|${SECONDS}))?\\s?\\(\\s?(?P<q>maj|min)(?:or)?\\.?\\s?\\)`, 'i');
 /** Both peaks' retention times in minutes: those printed in seconds are worked out, "84 s" as 1.4, and a unit printed once is both's, "tmajor = 84, tminor = 100 s". */
-function retention(text: string): { major: string; minor: string } {
-  const major = peakTime(text, 'major'), minor = peakTime(text, 'minor');
+function retention(textIn: string): { major: string; minor: string } {
+  // ("9 min 30 s" is 9.5 min; "9:30" stays unread)
+  const text = textIn.replace(/(\d{1,3})\s?min\s?(\d{1,2})\s?s(?:ec)?(?![A-Za-z])/g, (_m, min: string, sec: string) => `${Number((Number(min) + Number(sec) / 60).toFixed(2))} min`)
+    .replace(/(\bt\s?_?\{?R?\}?[^=\d]{0,14}=\s?)\d{1,3}:\d{2}(?!\d)/gi, '$1');
+  const pair = search(LABELLED_TIMES, text), a = plainNumber(pair?.group('a') ?? ''), b = plainNumber(pair?.group('b') ?? '');
+  const isMajorFirst = /^maj/i.test(pair?.group('p') ?? ''), isPair = !!a && !!b && pair!.group('p')!.toLowerCase() !== pair!.group('q')!.toLowerCase();
+  const header = pair?.group('h') ?? '', first = { v: a, unit: pair?.group('u') ?? header }, second = { v: b, unit: pair?.group('w') ?? header };
+  const major = isPair ? (isMajorFirst ? first : second) : peakTime(text, 'maj'), minor = isPair ? (isMajorFirst ? second : first) : peakTime(text, 'min');
   const minutes = (own: typeof major, other: typeof major): string => (!own ? '' : /^s/.test(own.unit || other?.unit || '') ? String(Number((Number(own.v) / 60).toFixed(2))) : own.v);
   return { major: minutes(major, minor), minor: minutes(minor, major) };
 }
+
 /** An er written after its ratio: "97:3 er", "97:3 e.r.". */
 const RATIO_ER = rx('(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?)\\s?(?:er\\b|e\\.\\s?r\\.)', '', ownEr, false);
 
@@ -1532,7 +1548,7 @@ function eeOfAnother(text: string, at: number): boolean {
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   // (two values with no space after the comma are two: "95:5,1 mL/min", "9.1,12.0 min")
-  const text = selectivityText(oneSpace(textIn)).replace(/([:/]\d{1,3}),(?=\d{1,2}(?:\.\d{1,3})?\s?mL)|(\d\.\d{1,4}),(?=\d{1,3}\.\d)/g, '$1$2, '), said = methodAside(text);
+  const text = selectivityText(oneSpace(textIn)).replace(/([:/]\d{1,3}),(?=(?!0+\s?mL)\d{1,2}(?:\.\d{1,3})?\s?mL)|(\d\.\d{1,4}),(?=\d{1,3}\.\d)/g, '$1$2, '), said = methodAside(text);
   const value: Values = {};
   let m = search(rx('(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*(?:ee\\b|e\\.\\s?e\\.)'), said);
   // (a label with its value before that one has it: "ee = 99% (starting material 95% ee)")
@@ -1571,8 +1587,13 @@ export function parseEe(textIn: string): Values {
     .find((m) => !/\d\s?(?:\+|with|containing)\s?$/.test(t.slice(Math.max(0, m.index - 14), m.index)))?.[0] ?? '');
   if (!GRADIENT.test(own)) {
     const elu = percents(own) || (col || from === Infinity ? '' : percents(run(text.slice(0, from)))), mixed = from < Infinity ? search(ELUENT_RATIO, own)?.[0] ?? '' : '';
-    if (mixed && (!elu || mixed.includes(elu))) value.eluent = strip(mixed).replace(/(\d),(\d)/g, '$1.$2');
-    else if (elu) value.eluent = elu;
+    const at = mixed ? own.indexOf(mixed) : -1, end = at + mixed.length, next = elu ? own.indexOf(elu, end) : -1;
+    const share = parseFloat(elu);
+    if (mixed && (!elu || mixed.includes(elu))) value.eluent = mixed;
+    else if (mixed) { if (share <= 2 && next >= 0 && ADDITIVE_GAP.test(own.slice(end, next))) value.eluent = own.slice(at, next + elu.length); }
+    // (less than one percent of one thing is an additive, and the eluent isn't read)
+    else if (elu && (share >= 1 || /[/,&]|\b(?:in|and)\b/.test(elu))) value.eluent = elu;
+    if (value.eluent) value.eluent = strip(value.eluent).replace(/([:/]\s?\d+),(\d)/g, '$1.$2');
   }
   const flow = plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`, '', startsNumber), text)?.group(1) || '');
   if (flow) value.flow = flow;
