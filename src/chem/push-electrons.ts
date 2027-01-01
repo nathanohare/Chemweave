@@ -30,7 +30,7 @@ import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
 import { aromaticBondInRing } from './aromatic';
 import { formulaCounts } from './analysis';
-import { atomLabelGraph, labelGraph, labelOverValent } from './labels';
+import { atomLabelGraph, labelGraph, labelOverValent, tokenize } from './labels';
 import { oneBondSmiles } from './expand';
 import { labelElectrons } from './resonance';
 import { labelCharge } from '../label-charge';
@@ -135,7 +135,9 @@ function typedIon(doc: Doc, id: number): { typed: number; bare: string; own: boo
   // on the atom too is counted once)
   const own = !(POLYHALIDE.test(bare) && /\d|[A-Z].*[A-Z]/.test(bare)) && ((Math.abs(typed) === 2 && /^(?:O2|C2|Hg2|Se?\d)$/.test(bare)) || labelHydrogens(bare, a.z) !== null
     // (one on its own, RO−, is read as it is once bonded too: the group comes first otherwise)
-    || [Math.round(doc.valenceSum(id)), 1].some((n) => [t, turned(t)].some((l) => Math.sign(labelGraph(spaced ? `${bare}${typed > 0 ? '+' : '-'}` : l, n)?.atoms[0]?.charge ?? 0) === Math.sign(typed))));
+    || [Math.round(doc.valenceSum(id)), 1].some((n) => [t, turned(t)].some((l) => Math.sign(labelGraph(spaced ? `${bare}${typed > 0 ? '+' : '-'}` : l, n)?.atoms[0]?.charge ?? 0) === Math.sign(typed)))
+    // (C2H5O−, whose carbon has no room for a bond: its last atom has the charge)
+    || (!doc.degree(id) && labelOverValent(bare, 1, 0).length > 0 && fromItsEnd(bare) !== null));
   return { typed, bare, own, spaced: !!spaced };
 }
 
@@ -145,11 +147,49 @@ const dioxide = (bare: string): string => bare.replace(/^O([2₂])C$/, 'CO$1');
 /** A label that starts with CH3 written to be joined by its other end: H3CO for CH3O. */
 const turned = (label: string): string => label.replace(/^CH([3₃])(?=[A-Z])/, 'H$1C');
 
-/** A label whose dot or charge an arrow used, as it is written with `order` bonds, and its element: CH3O− and CH3O• join by their oxygen, so H3CO, not a carbon with five bonds. */
-function joined(label: string, order: number): { label: string; z?: number } {
-  const other = turned(label), l = order > 0 && other !== label && labelOverValent(label, order, 0).length && !labelOverValent(other, order, 0).length ? other : label;
-  const head = labelGraph(l, Math.max(1, order))?.atoms[0];
-  return { label: l, ...(head && !head.dummy && head.z ? { z: head.z } : {}) };
+/**
+ * A label written from its last atom, as it is drawn on either side of a bond to that atom: MeO as OMe, CH3CH2O as OCH2CH3, O2NCH2 as
+ * CH2NO2, NC as CN. Null where the letters aren't read so, or the group isn't the same one.
+ */
+function fromItsEnd(label: string): string | null {
+  const units: string[] = [];
+  let lead = '', depth = 0;
+  for (const t of tokenize(label)) {
+    const text = t.text + (t.count > 1 ? t.count : ''), last = units.length - 1;
+    if (t.charge || (t.kind === 'other' && !/^[()]$/.test(t.text))) return null;
+    if (depth || t.text === '(') {
+      depth += t.text === '(' ? 1 : t.text === ')' ? -1 : 0;
+      // (a group in brackets is on the atom before it, or on the next one at the start)
+      if (last < 0) lead += text; else units[last] += text;
+    } else if (t.text === 'H' || (t.count > 1 && t.text !== 'C')) { if (last < 0) lead += text; else units[last] += text; }
+    // (the hydrogens of H3C and HO come right after the atom, the O2 of O2N too)
+    else { units.push(text + lead); lead = ''; }
+  }
+  if (!units.length || lead || depth) return null;
+  // (a carboxylate's C is between its O and the rest: O2CPh)
+  const back = units.reverse().join('').replace(/^CO2(?=.)/, 'O2C'), a = labelGraph(label, 1), b = labelGraph(back, 1);
+  /** Each atom with its hydrogens and what it is bonded to: the same in both where they are one group. */
+  const atoms = (g: NonNullable<typeof a>) => {
+    const beside = g.atoms.map((): string[] => []);
+    for (const x of g.bonds) { beside[x.a].push(`${x.order}${g.atoms[x.b].z}`); beside[x.b].push(`${x.order}${g.atoms[x.a].z}`); }
+    return g.atoms.map((x, i) => `${x.z} ${x.dummy ? 1 : 0} ${x.hCount ?? 0} ${beside[i].sort().join('.')}`).sort().join();
+  };
+  if (!a || !b || labelOverValent(back, 1, 0).length) return null;
+  // (read from its first atom, C2H5O has a bond too many: there only the atoms and hydrogens can be compared)
+  const count = (g: NonNullable<typeof a>) => g.atoms.map((x) => `${x.z} ${x.dummy ? 1 : 0} ${x.hCount ?? 0}`).sort().join();
+  return (labelOverValent(label, 1, 0).length ? count(a) === count(b) : atoms(a) === atoms(b) && a.atoms[0].z === b.atoms[0].z) ? back : null;
+}
+
+/**
+ * A label whose dot or charge an arrow used, as it is written with `order` bonds, and its element. One with no bond `before` is written
+ * from the atom that has the new one: OCH3 for CH3O− and CH3O•, where the C would have five, and CN for NC−.
+ */
+function joined(a: Atom, label: string, order: number, before: number): { label: string; z?: number } {
+  const head = labelGraph(label, Math.max(1, order))?.atoms[0], [first, next] = tokenize(label);
+  const wrong = !before && order > 0 && (labelOverValent(label, order, 0).length > 0 || (!!head && (first?.text !== SYMBOLS[head.z] || (first.count > 1 && next?.text === 'N'))));
+  const l = (wrong && fromItsEnd(label)) || label, z = labelGraph(l, Math.max(1, order))?.atoms[0];
+  // (a mass number is the atom's element's: the ¹³C of ¹³CH3O stays a carbon)
+  return { label: l, ...(z && !z.dummy && z.z && !a.isotope ? { z: z.z } : {}) };
 }
 
 /**
@@ -826,7 +866,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const patch: Partial<Atom> = { charge: x.charge, radical: x.radical };
       // (the dot typed in a radical's label goes with its electron)
       const was = (reading.dn.get(id) ?? 0) % 2 ? typedRadical(doc, doc.atoms.get(id)!) : null;
-      if (was !== null) { const now = joined(was, bondsAfter(id)); if (now.label !== a.label!.trim()) Object.assign(patch, now, { fileLabel: false }); }
+      if (was !== null) { const now = joined(a, was, bondsAfter(id), Math.round(doc.valenceSum(id))); if (now.label !== a.label!.trim()) Object.assign(patch, now, { fileLabel: false }); }
       // a circled charge stays circled only while there is still a charge of one to circle; one shown by
       // a plain sign or a radical ion's goes back into the label
       if (a.hideCharge && (Math.abs(x.charge) !== 1 || !symbols.get(id)?.some((s) => CIRCLED.has(s.symbol ?? '')))) patch.hideCharge = undefined;
@@ -836,9 +876,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const ion = x.charge === a.charge ? null : typedIon(doc, id);
       // (acetylide keeps its triple bond and the minus of its other carbon)
       if (ion?.bare === 'C2' && ion.typed === -2) { patch.label = 'C≡C−'; patch.charge = x.charge + (a.charge ? 1 : ion.typed + 1); patch.fileLabel = false; }
-      else if (ion?.own && ion.bare !== a.label!.trim()) Object.assign(patch, joined(ion.bare, bondsAfter(id)), { charge: x.charge + (a.charge ? 0 : ion.typed), fileLabel: false });
+      else if (ion?.own && ion.bare !== a.label!.trim()) Object.assign(patch, joined(a, ion.bare, bondsAfter(id), Math.round(doc.valenceSum(id))), { charge: x.charge + (a.charge ? 0 : ion.typed), fileLabel: false });
       // (the other charge on the atom beside it, the + on phosphorus as OPPh3+ leaves with a pair, or the − of CO2− as it gives its bond's pair: none is left)
-      else if (ion && !a.charge && ion.typed + x.charge === 0 && besideTyped(a.label!, { ...ion, bare: dioxide(ion.bare) }, bondsAfter(id), Math.round(doc.valenceSum(id)))) Object.assign(patch, joined(dioxide(ion.bare), bondsAfter(id)), { charge: 0, fileLabel: false });
+      else if (ion && !a.charge && ion.typed + x.charge === 0 && besideTyped(a.label!, { ...ion, bare: dioxide(ion.bare) }, bondsAfter(id), Math.round(doc.valenceSum(id)))) Object.assign(patch, joined(a, dioxide(ion.bare), bondsAfter(id), Math.round(doc.valenceSum(id))), { charge: 0, fileLabel: false });
       out.updateAtom(id, patch);
     }
     for (const [kk, d] of reading.de) {

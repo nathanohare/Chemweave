@@ -37,7 +37,7 @@ function added(label: string): { label?: string | null; radical?: string; far?: 
 
 it('a radical typed with its dot, or as the formula of one, has none once it is bonded', () => {
   // (Br• and HO• add to an alkene to give a carbon radical: Clayden, Organic Chemistry, 2nd ed., chapter 37)
-  for (const [label, after] of [['Br•', 'Br'], ['•Br', 'Br'], ['Cl·', 'Cl'], ['HO•', 'HO'], ['tBuO•', 'tBuO'], ['R•', 'R'], ['Br', 'Br'], ['HO', 'HO'], ['CF3', 'CF3'], ['CH3', 'CH3']]) {
+  for (const [label, after] of [['Br•', 'Br'], ['•Br', 'Br'], ['Cl·', 'Cl'], ['HO•', 'OH'], ['tBuO•', 'OtBu'], ['R•', 'R'], ['Br', 'Br'], ['HO', 'OH'], ['CF3', 'CF3'], ['CH3', 'CH3']]) {
     expect(added(label), label).toEqual({ label: after, radical: undefined, far: 'doublet' });
   }
 });
@@ -66,13 +66,13 @@ function moved(nu: string, on: string, arrows: [number | 'bond', number][]): (st
 
 it('the charge typed in a label is gone once an arrow has used it', () => {
   // (an alkoxide RO− and cyanide NC− each give a neutral ether and nitrile by SN2: Clayden, 2nd ed., chapter 15)
-  for (const nu of ['RO−', 'NC−']) expect(moved(nu, 'Br', [[0, 1], ['bond', 2]]), nu).toEqual([nu.slice(0, 2), 0, 'C', 0, 'Br', -1]);
+  for (const [nu, label] of [['RO−', 'OR'], ['NC−', 'CN']]) expect(moved(nu, 'Br', [[0, 1], ['bond', 2]]), nu).toEqual([label, 0, 'C', 0, 'Br', -1]);
   // (triphenylphosphine oxide leaves in a Mitsunobu reaction: Clayden, 2nd ed., chapter 15)
-  expect(moved('RO−', 'OPPh3+', [[0, 1], ['bond', 2]])).toEqual(['RO', 0, 'C', 0, 'OPPh3', 0]);
+  expect(moved('RO−', 'OPPh3+', [[0, 1], ['bond', 2]])).toEqual(['OR', 0, 'C', 0, 'OPPh3', 0]);
   // (a carboxylate loses carbon dioxide; no source needed: the charges add up)
   expect(moved('RO−', 'CO2−', [['bond', 1]]).slice(-4)).toEqual(['C', -1, 'CO2', 0]);
   // (a charge elsewhere in the group stays: choline leaves as its zwitterion, and an ylide of nitrogen has both)
-  for (const on of ['OCH2CH2NMe3+', 'CH2NMe3+', 'OCH2CH2NH3+']) expect(moved('RO−', on, [[0, 1], ['bond', 2]]), on).toEqual(['RO', 0, 'C', 0, on, -1]);
+  for (const on of ['OCH2CH2NMe3+', 'CH2NMe3+', 'OCH2CH2NH3+']) expect(moved('RO−', on, [[0, 1], ['bond', 2]]), on).toEqual(['OR', 0, 'C', 0, on, -1]);
 });
 
 it('a radical typed with its dot has one electron to give, not a pair', () => {
@@ -82,13 +82,13 @@ it('a radical typed with its dot has one electron to give, not a pair', () => {
   expect(readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys())).issues.map((i) => i.text).join()).toContain('one unpaired electron, not a pair');
 });
 
-it('a label that starts with CH3 is joined by the atom that had the dot or the charge, and a dot typed first says which element it is', () => {
+it('a label that starts with CH3 is written from the atom that had the dot or the charge, and a dot typed first says which element it is', () => {
   // (methoxide and ethoxide give ethers, and a thiolate a sulfide, by SN2: Clayden, Organic Chemistry, 2nd ed., chapters 15 and 17)
-  for (const [nu, label] of [['CH3O−', 'H3CO'], ['CH3CH2O−', 'H3CCH2O'], ['CH3S−', 'H3CS']]) expect(moved(nu, 'Br', [[0, 1], ['bond', 2]]), nu).toEqual([label, 0, 'C', 0, 'Br', -1]);
+  for (const [nu, label] of [['CH3O−', 'OCH3'], ['CH3CH2O−', 'OCH2CH3'], ['CH3S−', 'SCH3'], ['PhCO2−', 'O2CPh']]) expect(moved(nu, 'Br', [[0, 1], ['bond', 2]]), nu).toEqual([label, 0, 'C', 0, 'Br', -1]);
   // (no source needed: a carbanion or phenoxide with a nitrile or nitro group is joined by the atom with its minus)
-  for (const nu of ['NCCH2−', 'O2NCH2−', 'O2NC6H4O−', 'O2NC6H4S−', 'HC≡C−']) expect(moved(nu, 'Br', [[0, 1], ['bond', 2]]), nu).toEqual([nu.slice(0, -1), 0, 'C', 0, 'Br', -1]);
+  for (const [nu, label] of [['NCCH2−', 'CH2CN'], ['O2NCH2−', 'CH2NO2'], ['O2NC6H4O−', 'OC6H4NO2'], ['O2NC6H4S−', 'SC6H4NO2'], ['HC≡C−', 'HC≡C']]) expect(moved(nu, 'Br', [[0, 1], ['bond', 2]]), nu).toEqual([label, 0, 'C', 0, 'Br', -1]);
   // (an alkoxyl radical bonds by its oxygen: Clayden, 2nd ed., chapter 37)
-  expect([added('CH3O•').label, added('CH3S•').label]).toEqual(['H3CO', 'H3CS']);
+  expect([added('CH3O•').label, added('CH3S•').label, added('C2H5O•').label]).toEqual(['OCH3', 'SCH3', 'OC2H5']);
   const doc = new Doc(), [x, c] = doc.edit('build', () => [doc.addAtom(100, 100, 6, { label: '•Br' }).id, doc.addAtom(140, 100, 6, { label: 'CH3•' }).id]), m = plainMeasure(doc);
   for (const id of [x, c]) fishhook(doc, { kind: 'atom', id }, { kind: 'gap', a1: x, a2: c });
   const out = productDrawing(doc, readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys())))!;
@@ -116,4 +116,22 @@ it('a bromine radical typed with its dot keeps its three lone pairs once bonded'
   for (const id of [x, c]) fishhook(doc, { kind: 'atom', id }, { kind: 'gap', a1: x, a2: c });
   const out = productDrawing(doc, readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys())))!;
   expect([...out.shapes.values()].filter((s) => s.symbol === 'LonePair')).toHaveLength(3);
+});
+
+it('a labeled methoxide keeps its mass number on the atom that had it', () => {
+  // (no source needed: an arrow moves electrons, not nuclei)
+  for (const [z, isotope] of [[6, 13], [8, 18]]) {
+    const doc = new Doc(), [x, c] = doc.edit('build', () => [doc.addAtom(100, 100, z, { label: 'CH3O−', isotope }).id, doc.addAtom(140, 100, 6, { charge: 1 }).id]), m = plainMeasure(doc);
+    fishhook(doc, { kind: 'atom', id: x }, { kind: 'atom', id: c }, 'full');
+    const a = productDrawing(doc, readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys())))!.atoms.get(x)!;
+    expect([a.label, a.z, a.isotope]).toEqual(['OCH3', z, isotope]);
+  }
+});
+
+it('a radical label with a bond already keeps it where it is', () => {
+  // (an ethoxyl radical and a bromine atom: no source needed, each gives one electron)
+  const doc = new Doc(), [me, x, br] = doc.edit('build', () => { const at = [doc.addAtom(60, 100, 6).id, doc.addAtom(100, 100, 6, { label: 'CH2O•' }).id, doc.addAtom(160, 100, 35, { label: 'Br•' }).id]; doc.addBond(at[0], at[1], 1); return at; }), m = plainMeasure(doc);
+  for (const id of [x, br]) fishhook(doc, { kind: 'atom', id }, { kind: 'gap', a1: x, a2: br });
+  const out = productDrawing(doc, readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys())))!;
+  expect([out.atoms.get(x)!.label, out.atoms.get(x)!.z, !!out.bondBetween(me, x), !!out.bondBetween(x, br)]).toEqual(['CH2O', 6, true, true]);
 });
