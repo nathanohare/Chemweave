@@ -22,7 +22,7 @@
 import { putChar } from './si-insert';
 import { cssLook, lookAround } from './si-look';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
-import { leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
+import { leaveAsWritten, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, typingFormats, type CharLook, type FixEdit, type Issue } from '../text/chemtext';
 import { formatRules, slipTypeShown, SPELLING } from '../warnings/text';
 import { dismissPopupMenu, popupMenu } from './popup-menu';
@@ -738,7 +738,7 @@ export function spellingMenu(box: HTMLElement, e: MouseEvent, at?: { x: number; 
     if (all > 1) items.push([`Fix All ${all} Formatting Problems in This Text`, () => void fixAll(box)]);
     items.push(null);
     if (f.issue.kind === 'formula' || f.issue.kind === 'solvent') items.push([`Leave “${word}” as Written in This Project`, () => void addToProject(word), !!project && !project.readOnly]);
-    items.push([`Ignore “${word}” Until Chemweave Closes`, () => { ignored.add(word.toLowerCase()); recheckAll(); }]);
+    items.push([`Ignore “${word}” Until Chemweave Closes`, () => { leaveAsWritten(word); recheckAll(); }]);
   } else {
     if (!speller) return false;
     const r = (misspelled.get(box) ?? []).find((m) => hit(m, x, y));
@@ -750,7 +750,7 @@ export function spellingMenu(box: HTMLElement, e: MouseEvent, at?: { x: number; 
     items.push(null);
     items.push([`Add “${word}” to This Project’s Dictionary`, () => void addToProject(word), !!project && !project.readOnly]);
     items.push([`Add “${word}” to My Dictionary (All Projects)`, () => { setTypingPrefs({ dictionary: [...typingPrefs.dictionary, word] }); personalSeen = null; recheckAll(); }]);
-    items.push([`Ignore “${word}” Until Chemweave Closes`, () => { ignored.add(word.toLowerCase()); speller?.ignore(word); recheckAll(); }]);
+    items.push([`Ignore “${word}” Until Chemweave Closes`, () => { leaveAsWritten(word); speller?.ignore(word); recheckAll(); }]);
   }
   e.preventDefault();
   keptOf(box).menu = popupMenu(at?.x ?? x, at?.y ?? y, items);

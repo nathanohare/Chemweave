@@ -21003,7 +21003,7 @@ onTypingPrefs(() => { storeSettings(); editor.requestOverlay(); wordsChanged(); 
 let wordsTimer = 0;
 function wordsChanged(): void {
   clearTimeout(wordsTimer);
-  wordsTimer = window.setTimeout(() => { siMode?.wordsChanged(); wordsVersion++; refreshWarnings(); }, 200);
+  wordsTimer = window.setTimeout(() => { siMode?.wordsChanged(); docMode?.wordsChanged(); wordsVersion++; refreshWarnings(); }, 200);
 }
 
 const typingDialog = new TypingDialog({

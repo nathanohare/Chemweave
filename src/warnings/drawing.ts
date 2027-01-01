@@ -7,6 +7,7 @@ import { captionSpecies, chargeSign } from '../chem/species';
 import type { Measure } from '../editor/arrange';
 import { isIgnored, withIgnored, type Finding, type Ignored, type Ignores } from './control';
 import { factsCode } from './facts';
+import { bondWidths } from '../style';
 
 /** What a warning can be on. */
 export type OnKind = 'atom' | 'bond' | 'caption' | 'shape';
@@ -88,7 +89,13 @@ export function fixWarning(doc: Doc, { kind, id, f }: Found, m: Measure): { shap
   else if (f.fix === 'line') {
     const b = doc.bonds.get(id), p = b && doc.atoms.get(b.a1), q = b && doc.atoms.get(b.a2);
     if (!p || !q) return null;
-    const line = { kind: 'line' as const, x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...(b.color ? { color: b.color } : {}) };
+    // (drawn as the bond was: a bold bond's width, and the structure's own line width where it has one)
+    const w = bondWidths(doc.style, b);
+    const width = b.display === 'bold' ? w.boldWidth : w.lineWidth;
+    const line = {
+      kind: 'line' as const, x1: p.x, y1: p.y, x2: q.x, y2: q.y,
+      ...(b.color ? { color: b.color } : {}), ...(width === doc.style.lineWidth ? {} : { lineWidth: width }),
+    };
     doc.removeAtom(p.id);
     doc.removeAtom(q.id);
     return { shape: doc.addShape(line).id };
