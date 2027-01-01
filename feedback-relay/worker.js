@@ -89,10 +89,6 @@ async function feedback(request, env) {
   if (typeof v === 'string') return refuse(request, env, 400, v);
   if (v.trap) return reply(request, env, 200, { number: 0, visibility: v.visibility }); // filled-in hidden field: quietly drop it
 
-  // (a public picture keeps only what it shows; one that can't be read is refused before it counts)
-  const shown = v.picture && v.visibility === 'public' ? pixelsOnly(Uint8Array.from(atob(v.picture.data), (c) => c.charCodeAt(0))) : null;
-  if (v.picture && v.visibility === 'public' && !shown) return refuse(request, env, 400, 'The picture couldn’t be read.');
-
   // a few reports per computer per hour
   const perHour = Number(env.PER_HOUR ?? 5);
   if (!(await takeTurn(env.FEEDBACK_KV, request.headers.get('CF-Connecting-IP') ?? 'unknown', perHour))) {
@@ -101,6 +97,9 @@ async function feedback(request, env) {
 
   const gh = github(env.GITHUB_TOKEN);
   const isPublic = v.visibility === 'public';
+  // (a public picture keeps only what it shows)
+  const shown = v.picture && isPublic ? pixelsOnly(fromBase64(v.picture.data)) : null;
+  if (v.picture && isPublic && !shown) return refuse(request, env, 400, 'The picture couldn’t be read.');
   const repo = isPublic ? env.PUBLIC_REPO : env.PRIVATE_REPO;
   const id = crypto.randomUUID();
 
@@ -268,60 +267,83 @@ async function keepPublicPicture(env, id, type, bytes, origin) {
   return `${origin}/img/${id}`;
 }
 
+function fromBase64(data) {
+  const text = atob(data), out = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
+  return out;
+}
+
 /** The chunks of a PNG that say how it looks: all others (text, dates, Exif) are left out. */
-const PNG_KEPT = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'sBIT', 'bKGD', 'pHYs', 'acTL', 'fcTL', 'fdAT']);
+const PNG_KEPT = new Set(['IHDR', 'PLTE', 'IDAT', 'tRNS', 'gAMA', 'cHRM', 'sRGB', 'sBIT', 'bKGD', 'pHYs', 'acTL', 'fcTL', 'fdAT']);
+const PNG_END = [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
+/** The most pieces a picture may be in (a file made of tiny ones would only cost time). */
+const MAX_PIECES = 20_000;
+const named = (b, at, name) => [...name].every((c, i) => b[at + i] === c.charCodeAt(0));
+
+/** How a photo was held (1 to 8), from the Exif between two places of a JPEG; 1 (upright) when it doesn't say. */
+function heldAs(b, from, to) {
+  const tiff = from + 10;
+  if (!named(b, from + 4, 'Exif') || tiff + 8 > to) return 1;
+  const v = new DataView(b.buffer, b.byteOffset + tiff, to - tiff), little = b[tiff] === 0x49;
+  const list = v.getUint32(4, little);
+  if (list + 2 > v.byteLength) return 1;
+  for (let i = 0, at = list + 2; i < v.getUint16(list, little) && at + 12 <= v.byteLength; i++, at += 12) {
+    if (v.getUint16(at, little) === 0x0112) { const n = v.getUint16(at + 8, little); return n >= 1 && n <= 8 ? n : 1; }
+  }
+  return 1;
+}
 
 /**
- * A JPEG or PNG without what it holds besides the picture (Exif, comments, anything after its end), or null
- * when it can't be followed to its end. The app draws a picture again before sending it; this is for copies
- * of the app from before it did. (A photo of theirs may show on its side: how it was held is in the Exif
- * too.) A GIF or WebP is kept as it is.
+ * A JPEG or PNG with only what it takes to show it, written anew: no Exif (but for how a photo was held), text,
+ * comment, small copy of itself or anything after its end. Null when it is no picture. The app draws a picture again
+ * before sending it; this is for copies of the app from before it did. A GIF or WebP is kept as it is.
  */
 export function pixelsOnly(b) {
-  const parts = [];
-  let size = 0;
-  const keep = (from, to) => { parts.push(b.subarray(from, to)); size += to - from; };
-  const joined = () => {
-    const out = new Uint8Array(size);
-    let at = 0;
-    for (const p of parts) { out.set(p, at); at += p.length; }
-    return out;
-  };
+  // (never longer than it was, but for an end it lacked and the 36 bytes of how it was held)
+  const out = new Uint8Array(b.length + 64);
+  let size = 0, pieces = 0;
+  const write = (bytes) => { out.set(bytes, size); size += bytes.length; };
   const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
-  if (b.length > 8 && view.getUint32(0) === 0x89504e47) {
-    keep(0, 8);
+  if (b.length >= 8 && view.getUint32(0) === 0x89504e47) {
+    write(b.subarray(0, 8));
     for (let at = 8; at + 12 <= b.length;) {
       const end = at + 12 + view.getUint32(at), name = String.fromCharCode(...b.subarray(at + 4, at + 8));
-      if (end > b.length) return null;
-      if (PNG_KEPT.has(name)) keep(at, end);
-      if (name === 'IEND') return joined();
+      if (end > b.length || name === 'IEND') break;
+      if (++pieces > MAX_PIECES) return null;
+      if (PNG_KEPT.has(name)) write(b.subarray(at, end));
       at = end;
     }
-    return null;
+    write(PNG_END);
+    return out.slice(0, size);
   }
   if (b[0] === 0xff && b[1] === 0xd8) {
-    keep(0, 2);
-    for (let at = 2; at + 2 <= b.length;) {
-      if (b[at] !== 0xff) return null;
+    write([0xff, 0xd8]);
+    let held = 1;
+    for (let at = b.indexOf(0xff, 2); at >= 0 && at + 4 <= b.length;) {
       const m = b[at + 1];
-      if (m === 0xff) { at++; continue; } // (padding)
-      if (m === 0xd9) { keep(at, at + 2); return joined(); }
-      if (at + 4 > b.length) return null;
-      let end = at + 2 + view.getUint16(at + 2);
+      if (m === 0xd9) break;
+      // (padding, and marks with nothing after them)
+      if (m === 0xff || m <= 1 || (m >= 0xd0 && m <= 0xd8)) { at = b.indexOf(0xff, at + 1); continue; }
+      const after = at + 2 + view.getUint16(at + 2);
+      if (after > b.length) break;
+      if (++pieces > MAX_PIECES) return null;
+      let end = after;
       // (the picture's data follows the start of a scan, up to the next marker)
       if (m === 0xda) {
-        do end = b.indexOf(0xff, end) + 1; while (end && (b[end] === 0 || (b[end] >= 0xd0 && b[end] <= 0xd7)));
-        if (!end) return null;
-        end--;
+        for (end = b.indexOf(0xff, after); end >= 0 && (b[end + 1] === 0 || b[end + 1] === 0xff || (b[end + 1] >= 0xd0 && b[end + 1] <= 0xd7)); end = b.indexOf(0xff, end + 1));
+        if (end < 0) end = b.length;
       }
-      if (end > b.length) return null;
-      // (APP0 and APP14 say how its colors are written; the other APPn and the comment don't belong to the picture)
-      if (!((m >= 0xe1 && m <= 0xef && m !== 0xee) || m === 0xfe)) keep(at, end);
-      at = end;
+      if (m === 0xe0 && named(b, at + 4, 'JFIF') && after >= at + 18) write([0xff, 0xe0, 0, 16, ...b.subarray(at + 4, at + 16), 0, 0]);
+      else if (m === 0xe1 && held === 1) {
+        held = heldAs(b, at, after);
+        if (held !== 1) write([0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, held, 0, 0, 0, 0, 0, 0]);
+      } else if ((m >= 0xc0 && m <= 0xcf) || (m >= 0xda && m <= 0xdd) || (m === 0xee && named(b, at + 4, 'Adobe'))) write(b.subarray(at, end));
+      at = b.indexOf(0xff, end);
     }
-    return null;
+    write([0xff, 0xd9]);
+    return out.slice(0, size);
   }
-  return String.fromCharCode(...b.subarray(0, 4)) === 'GIF8' || String.fromCharCode(...b.subarray(8, 12)) === 'WEBP' ? b : null;
+  return named(b, 0, 'GIF8') || named(b, 8, 'WEBP') ? b : null;
 }
 
 async function picture(id, env) {

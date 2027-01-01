@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The Send Feedback window: Send goes through the relay with who can read it, the email and a
 // picture; a failure keeps the text; without a relay it opens GitHub as before.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { FeedbackDialog } from '../src/ui/feedback-dialog';
 import type { Picture, RelayReport } from '../src/feedback';
 
@@ -234,17 +234,33 @@ describe('a picture file attached to a report', () => {
     d.close();
   });
   it('isn’t attached, and the window says so, when it can’t be drawn', async () => {
-    // (the page made for tests draws nothing, so the program's own way of drawing it gives nothing)
-    URL.createObjectURL = () => 'blob:x';
-    URL.revokeObjectURL = () => {};
-    const broken = vi.spyOn(HTMLImageElement.prototype, 'src', 'set').mockImplementation(function (this: HTMLImageElement) { queueMicrotask(() => this.onerror?.(new Event('error'))); });
-    expect(await (await import('../src/ui/redrawn-picture')).redrawnPicture(photo())).toBeNull();
-    broken.mockRestore();
     const { d, q, sent } = setup(async (r) => ({ number: 1, visibility: r.visibility }), undefined, async () => null);
     q<HTMLInputElement>('input[type=text]').value = 'x';
     choose(q, photo());
     await flush();
     expect(q('.name-status').textContent).toContain('isn’t attached');
+    q<HTMLFormElement>('form').requestSubmit();
+    await flush();
+    expect(sent[0].picture).toBeUndefined();
+    d.close();
+  });
+  it('is the last one chosen, whichever is read first, and one that can’t be read takes the one before it off', async () => {
+    const reads: ((p: Picture | null) => void)[] = [];
+    const { d, q, sent } = setup(async (r) => ({ number: 1, visibility: r.visibility }), undefined, () => new Promise((done) => { reads.push(done); }));
+    const pic = (data: string): Picture => ({ name: 'picture.jpg', type: 'image/jpeg', data });
+    q<HTMLInputElement>('input[type=text]').value = 'x';
+    choose(q, photo());
+    choose(q, photo());
+    reads[1](pic('BBBB'));
+    await flush();
+    reads[0](pic('AAAA'));
+    await flush();
+    expect(q<HTMLImageElement>('.feedback-picture img').src).toContain('BBBB');
+    choose(q, photo());
+    q<HTMLFormElement>('form').requestSubmit();
+    expect(sent).toHaveLength(0);
+    reads[2](null);
+    await flush();
     q<HTMLFormElement>('form').requestSubmit();
     await flush();
     expect(sent[0].picture).toBeUndefined();

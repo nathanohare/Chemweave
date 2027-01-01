@@ -14,6 +14,7 @@ import {
 } from '../feedback';
 
 const EMAIL_KEY = 'chemweave.feedback-email';
+const READING = 'Reading the picture…';
 const VIS_TIP: Record<Visibility, string> = {
   private: 'Only the Chemweave team can read it.',
   public: 'Shown on the public Chemweave issues page on GitHub, where anyone can read it. Your email is never shown; only the team sees it.',
@@ -198,6 +199,8 @@ export class FeedbackDialog {
     picLab.htmlFor = picBox.id;
     const thumb = document.createElement('img');
     thumb.alt = 'The picture to attach';
+    /** The picture file chosen last (each has a number), and whether it is still being read. */
+    let picked = 0, reading = false;
     const pick = document.createElement('input');
     pick.type = 'file';
     pick.accept = 'image/png,image/jpeg,image/gif,image/webp';
@@ -214,18 +217,25 @@ export class FeedbackDialog {
       const f = pick.files?.[0];
       pick.value = '';
       if (!f) return;
-      if (f.size > PICTURE_LIMIT) { say('The picture is too large (3 MB maximum).', true); return; }
+      const pickedNow = ++picked;
+      /** Not attached, and nor is what was before it: what is sent is what the window last said. */
+      const none = (why: string): void => { this.file = null; this.withPicture = false; show(); say(why, true); };
+      if (f.size > PICTURE_LIMIT) { reading = false; send.disabled = sending; none('The picture is too large (3 MB maximum), so it isn’t attached.'); return; }
       // (only what the picture shows is sent: never the file itself, nor its name)
-      say('Reading the picture…');
+      reading = true;
       send.disabled = true;
+      say(READING);
       void (this.host.redraw ?? redrawnPicture)(f).catch(() => null).then((p) => {
+        // (another was chosen since)
+        if (pickedNow !== picked) return;
+        reading = false;
         send.disabled = sending;
-        // (closed or sent meanwhile)
-        if (!d.open || gone || swapped) return;
-        if (!p) { say('This picture couldn’t be read, so it isn’t attached. Try a PNG or JPEG picture.', true); return; }
+        // (the draft is another window's now; closed without that, the draft keeps the picture)
+        if (swapped || late()) return;
+        if (!p) { none('This picture couldn’t be read, so it isn’t attached. Try a PNG or JPEG picture.'); return; }
         this.file = p;
         this.withPicture = true;
-        say(f.type === 'image/gif' ? 'A GIF is sent as a still picture.' : '');
+        if (status.textContent === READING) say(f.type === 'image/gif' ? 'A GIF is sent as a still picture.' : '');
         show();
       });
     });
@@ -418,7 +428,7 @@ export class FeedbackDialog {
     let sending = false, extraSent = '';
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      if (sending) return;
+      if (sending || reading) return;
       const f = read();
       if (empty(f)) { say('Write a title or a few words first.', true); details.focus(); return; }
       if (!relay) { openOnGitHub(f); return; }
@@ -431,7 +441,7 @@ export class FeedbackDialog {
       const report = relayReport(f, this.visibility, email.value, picture());
       void (this.host.send ?? sendReport)(report, relay).then((r) => done(r, f), (err: unknown) => {
         sending = false;
-        send.disabled = false;
+        send.disabled = reading;
         send.textContent = 'Try Again';
         say(err instanceof Error ? err.message : String(err), true);
       });

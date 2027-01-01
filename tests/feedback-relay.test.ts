@@ -31,7 +31,7 @@ beforeEach(() => {
 const post = (report: unknown, headers: Record<string, string> = { 'X-Chemweave': '1' }) =>
   worker.fetch(new Request('https://relay.example/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '1.2.3.4', ...headers }, body: JSON.stringify(report) }), env);
 
-const png = { name: 'page.png', type: 'image/png', data: 'iVBORw0KGgoAAAAASUVORAAAAAA=' };
+const png = { name: 'page.png', type: 'image/png', data: 'iVBORw0KGgo=' };
 
 describe('the relay', () => {
   it('rejects a browser origin outside the Chemweave sites', async () => {
@@ -155,16 +155,29 @@ describe('a public picture', () => {
   const text = (s: string) => [...s].map((c) => c.charCodeAt(0));
   const part = (m: number, data: number[]) => [0xff, m, 0, data.length + 2, ...data];
   const chunk = (name: string, data: number[]) => [0, 0, 0, data.length, ...text(name), ...data, 0, 0, 0, 0];
-  const scan = [...part(0xda, [1, 2]), 5, 0xff, 0, 6, 0xff, 0xd0, 7];
-  const jpeg = (extra: number[], after: number[] = []) => new Uint8Array([0xff, 0xd8, ...part(0xe0, text('JFIF')), ...extra, ...part(0xdb, [9]), ...scan, ...part(0xc4, [3]), ...scan, 0xff, 0xd9, ...after]);
-  const signature = [0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10];
-  const picture = (extra: number[], after: number[] = []) => new Uint8Array([...signature, ...chunk('IHDR', [1]), ...extra, ...chunk('IDAT', [2, 3]), ...chunk('IEND', []), ...after]);
+  const scan = [...part(0xda, [1, 2]), 5, 0xff, 0, 6, 0xff, 0xff, 0xd0, 7];
+  const end = [0xff, 0xd9], jfif = [...text('JFIF'), 0, 1, 1, 0, 0, 72, 0, 72];
+  const jpeg = (extra: number[] = [], after: number[] = end, small: number[] = [0, 0]) => new Uint8Array([0xff, 0xd8, ...part(0xe0, [...jfif, ...small]), ...extra, ...part(0xdb, [9]), ...scan, ...part(0xc4, [3]), ...scan, ...after]);
+  /** Exif that says how a photo was held (JEITA CP-3451, tag 0x0112) after another tag. */
+  const held = (n: number, before: number[] = []) => part(0xe1, [...text('Exif'), 0, 0, ...text('MM'), 0, 42, 0, 0, 0, 8, 0, before.length / 12 + 1, ...before, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, n, 0, 0, 0, 0, 0, 0]);
+  const png = (extra: number[] = [], after: number[] = []) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, ...chunk('IHDR', [1]), ...extra, ...chunk('IDAT', [2, 3]), 0, 0, 0, 0, ...text('IEND'), 0xae, 0x42, 0x60, 0x82, ...after]);
 
-  it('keeps only what it shows: no Exif, text, comment or anything after its end', () => {
-    expect(pixelsOnly(jpeg([...part(0xe1, text('Exif Example Lab')), ...part(0xfe, text('J Doe'))], jpeg(part(0xe1, text('Exif'))) as unknown as number[]))).toEqual(jpeg([]));
-    expect(pixelsOnly(picture([...chunk('tEXt', text('Author J Doe')), ...chunk('eXIf', [1]), ...chunk('iTXt', [1])], text('J Doe')))).toEqual(picture([]));
-    expect(pixelsOnly(jpeg([]).subarray(0, 30))).toBeNull();
+  it('keeps only what it shows: no text, comment, small copy or anything after its end', () => {
+    expect(pixelsOnly(jpeg([...part(0xe1, text('Exif Example Lab')), ...part(0xe0, text('J Doe')), ...part(0xfe, text('J Doe'))], [...end, ...jpeg(part(0xe1, text('Exif')))], [1, 1, 7, 7, 7]))).toEqual(jpeg());
+    expect(pixelsOnly(png([...chunk('tEXt', text('Author J Doe')), ...chunk('eXIf', [1]), ...chunk('iTXt', [1])], text('J Doe')))).toEqual(png());
     expect(pixelsOnly(new Uint8Array(text('<html>')))).toBeNull();
+  });
+  it('still shows when its end is missing or there are stray bytes in it, and a photo stays turned as it was held', () => {
+    expect(pixelsOnly(jpeg([], []))).toEqual(jpeg());
+    expect(pixelsOnly(jpeg([1, 2, 3]))).toEqual(jpeg());
+    expect(pixelsOnly(jpeg(held(6, [0x01, 0x3b, 0, 2, 0, 0, 0, 4, ...text('Doe'), 0])))).toEqual(jpeg(held(6)));
+    expect(pixelsOnly(jpeg(held(1)))).toEqual(jpeg());
+  });
+  it('made of very many tiny pieces is refused', () => {
+    const b = new Uint8Array(400_000);
+    b.set([0xff, 0xd8]);
+    for (let i = 2; i + 4 <= b.length; i += 4) b.set([0xff, 0xdb, 0, 2], i);
+    expect(pixelsOnly(b)).toBeNull();
   });
   it('is stored and served that way, one kept before too, and its name is never posted', async () => {
     const bytes = jpeg(part(0xe1, text('Exif Example Lab')));
@@ -172,9 +185,9 @@ describe('a public picture', () => {
     expect(res.status).toBe(200);
     expect(JSON.stringify(calls)).not.toContain('Doe');
     const kv = env.FEEDBACK_KV as Kv, [key, kept] = [...kv.m].find(([k]) => k.startsWith('img:'))!;
-    expect(kept.v).toEqual(jpeg([]));
+    expect(kept.v).toEqual(jpeg());
     await kv.put(key, bytes.buffer, { metadata: { type: 'image/jpeg' } });
     const img = await worker.fetch(new Request(`https://relay.example/img/${key.slice(4)}`), env);
-    expect(new Uint8Array(await img.arrayBuffer())).toEqual(jpeg([]));
+    expect(new Uint8Array(await img.arrayBuffer())).toEqual(jpeg());
   });
 });
