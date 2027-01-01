@@ -195,6 +195,11 @@ describe('file origin check', () => {
     for (const of of [hex, deflateSync(emf).toString('hex')]) expect(made(strToU8(`<CDXML><page><embeddedobject EnhancedMetafile="${of}"/></page></CDXML>`), 'a.cdxml')).toHaveLength(1);
     const data = Buffer.from(emf).toString('base64').replace(/(.{76})/g, '$1&#10;');
     for (const q of ['"', "'"]) expect(made(strToU8(`<svg><image href=${q}data:image/emf;base64,${data}${q}/></svg>`), 'a.svg')).toHaveLength(1);
+    // a picture of some MB, and an object
+    const large = Buffer.concat([Buffer.from(hex, 'hex'), Buffer.alloc(4 << 20)]).toString('hex');
+    expect(made(rtf('emfblip', large), 'a.rtf')).toHaveLength(1);
+    const ole = Buffer.concat([Buffer.from([1, 5, 0, 0, 2, 0, 0, 0]), Buffer.alloc(40), cdx(DRAW)]).toString('hex');
+    expect(made(strToU8(`{\\rtf1{\\object\\objemb{\\*\\objdata ${ole}}}}`), 'a.rtf')).toHaveLength(1);
     // one of ours, and digits that are no picture
     const ours = withDrawing(itemsToEmf([], { x1: 0, y1: 0, x2: 20, y2: 20 }), cdxml('Chemweave'));
     expect(made(rtf('emfblip', Buffer.from(ours).toString('hex')), 'a.rtf')).toEqual([]);
@@ -209,6 +214,8 @@ describe('file origin check', () => {
     // a length kept in another object, or a wrong one
     for (const length of ['7 0 R', 3, 999999]) expect(made(pdf(strToU8(cdxml(by)), length), 'a.pdf')).toHaveLength(1);
     expect(made(gzipSync(strToU8(cdxml(by))), 'a.cdxml.gz')).toHaveLength(1);
+    // an attached file too large to read is said
+    expect(made(pdf(deflateSync(Buffer.alloc(65 << 20))), 'a.pdf')[0]).toContain('too large to be read');
   });
 
   it('stops at a limit in a file made to unpack without end, and reads a long run of backslashes soon', () => {

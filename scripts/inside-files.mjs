@@ -7,7 +7,7 @@ import { inflateRawSync, inflateSync } from 'node:zlib';
 /** The text chunks of a PNG (tEXt, iTXt, zTXt keys and uncompressed values). */
 export function pngText(bytes) {
   const out = [];
-  if (bytes.length < 8 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) return out;
+  if (bytes.length < 8 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) return '';
   let p = 8;
   while (p + 8 <= bytes.length) {
     const len = (bytes[p] << 24 | bytes[p + 1] << 16 | bytes[p + 2] << 8 | bytes[p + 3]) >>> 0;
@@ -46,21 +46,24 @@ function* packedInPng(b) {
   }
 }
 
-/** The length a PDF stream's dictionary gives it, where it is a number there: an attached file that stands as it is can have the word endstream in it. */
-function lengthSaid(b, at) {
+/**
+ * What the dictionary of the PDF stream at `at` says: whether it is an attached file, and its length where
+ * that is a number there (an attached file that stands as it is can have the word endstream in it).
+ */
+function streamSays(b, at) {
   const before = b.toString('latin1', Math.max(0, at - 1000), at), dictionary = before.slice(before.lastIndexOf('obj') + 1);
   const all = [...dictionary.matchAll(/\/Length\s{1,5}(\d{1,10})(?!\d|\s{1,5}\d{1,5}\s{1,5}R)/g)];
-  return all.length ? Number(all[all.length - 1][1]) : null;
+  return { attached: dictionary.includes('/EmbeddedFile'), said: all.length ? Number(all[all.length - 1][1]) : null };
 }
 
-/** The streams of a PDF, as they stand: an attached file need not say that it is one. */
+/** The streams of a PDF, as they stand, each with whether it says that it is an attached file (one need not). */
 function* pdfStreams(b) {
   for (let at = b.indexOf('stream', 0, 'latin1'); at >= 0; at = b.indexOf('stream', at + 6, 'latin1')) {
     // (the keyword, after its dictionary and before a line end; not a word in a name or a text)
     if (!/>>\s{0,20}$/.test(b.toString('latin1', Math.max(0, at - 24), at)) || (b[at + 6] !== 10 && b[at + 6] !== 13)) continue;
-    const start = at + (b[at + 6] === 13 && b[at + 7] === 10 ? 8 : 7), said = lengthSaid(b, at);
+    const start = at + (b[at + 6] === 13 && b[at + 7] === 10 ? 8 : 7), { attached, said } = streamSays(b, at);
     const end = said !== null && /^\s{0,2}endstream/.test(b.toString('latin1', start + said, start + said + 12)) ? start + said : b.indexOf('endstream', start, 'latin1');
-    yield b.subarray(start, end < 0 ? b.length : end);
+    yield [b.subarray(start, end < 0 ? b.length : end), attached];
     if (end < 0) return;
     at = end + 3;
   }
@@ -94,26 +97,28 @@ export function kindOf(b) {
   if (start.startsWith('%PDF')) return '.pdf';
   if (start.startsWith('\x89PNG')) return '.png';
   if (start.startsWith('\x1f\x8b')) return '.gz';
-  if (start.startsWith('\xd0\xcf\x11\xe0')) return '.bin';
+  // (an old Office file, and an object as Rich Text writes it)
+  if (/^(?:\xd0\xcf\x11\xe0|\x01\x05\0\0[\x01\x02]\0\0\0)/.test(start)) return '.bin';
   if (b.toString('latin1', 40, 44) === ' EMF') return '.emf';
   if (/^(?:\xd7\xcd\xc6\x9a|[\x01\x02]\0\t\0\0[\x01\x03])/.test(start)) return '.wmf';
   if (start.startsWith('{\\rtf')) return '.rtf';
   if (/^(?:%!|\xc5\xd0\xd3\xc6)/.test(start)) return '.ps';
   const text = textOf(b.subarray(0, 4000));
-  if (/^[\s\ufeff]*</.test(text)) return '.cdxml';
+  if (/^[\s\ufeff]*<[?!a-z]/i.test(text)) return '.cdxml';
   return /^\$RXN|^.{0,60}V[23]000\s*$/m.test(text) ? '.sdf' : '';
 }
 
 /** The pictures written out in a text file: as hex in Rich Text and CDXML files (a Rich Text command and its number stand before the digits), as a data: address in an SVG. */
 function* writtenOut(b) {
+  // (a count with no end, {127,}, runs out of room on a picture of a few MB)
   const text = textOf(b);
-  for (const m of text.matchAll(/\\[a-z]{1,32}-?\d{0,10}|([\da-f][\da-f\s]{127,})/gi)) if (m[1]) yield Buffer.from(m[1].replace(/\s/g, ''), 'hex');
-  for (const m of text.matchAll(/\bdata:[\w/+.;=-]{1,100};base64,([^"'<>)\\]{40,})/g)) yield Buffer.from(m[1].replace(/&#(?:10|13|xa|xd);/gi, ''), 'base64');
+  for (const m of text.matchAll(/\\[a-z]{1,32}-?\d{0,10}|([\da-f][\da-f\s]{127}[\da-f\s]*)/gi)) if (m[1]) yield Buffer.from(m[1].replace(/\s/g, ''), 'hex');
+  for (const m of text.matchAll(/\bdata:[\w/+.;=-]{1,100};base64,([^"'<>)\\]{40}[^"'<>)\\]*)/g)) yield Buffer.from(m[1].replace(/&#(?:10|13|xa|xd);/gi, ''), 'base64');
 }
 
 /** The most one packed part may come to, unpacked (an app's own drawing is at most 32 MB), and all those of one file together. */
 const MOST_UNPACKED = 64 << 20, MOST_TOGETHER = 512 << 20;
-/** How much is left to unpack for one file and everything inside it. */
+/** How much is left to unpack for one file and everything inside it (the parts of a zip are not counted). */
 export const unpackingLimit = () => ({ left: MOST_TOGETHER });
 
 /** `packed` unpacked with `inflate`: null when it is damaged or not packed, 'large' when it is over the limit. */
@@ -133,19 +138,20 @@ export function unpack(packed, inflate, limit, most = MOST_UNPACKED) {
 
 /**
  * The files and texts inside `b`, a file of the kind 'png', 'page' (PDF), 'binary' (metafile or object)
- * or 'text', each as its data and its kind (see kindOf); data 'large' says that one is over the limit.
+ * or 'text', each as its data, its kind (see kindOf) and whether it is attached to a PDF; data 'large' says that one is over the limit.
  */
 export function* insideOf(b, kind, limit) {
   const parts = kind === 'png' ? packedInPng(b) : kind === 'page' ? pdfStreams(b) : kind === 'binary' ? packedInEmf(b) : packedInSvg(b);
-  for (const packed of parts) {
+  for (const part of parts) {
+    const [packed, attached] = kind === 'page' ? part : [part, false];
     let data = unpack(packed, kind === 'binary' ? inflateRawSync : inflateSync, limit);
-    // (a PDF's own pages and pictures may be any size)
-    if (data === 'large' && kind === 'page' && limit.left > 0) continue;
-    if (data === 'large') { yield { data, kind: '' }; return; }
+    // (a PDF's own pages and pictures may be any size; they are passed over)
+    if (data === 'large' && kind === 'page' && !attached && limit.left > 0) continue;
+    if (data === 'large') { yield { data, kind: '', attached }; return; }
     // (a file attached to a PDF may stand as it is; other data that can't be unpacked is damaged)
     if (data === null && kind !== 'page') continue;
     data ??= packed;
-    yield { data, kind: kindOf(data) };
+    yield { data, kind: kindOf(data), attached };
   }
   if (kind !== 'text') return;
   for (const data of writtenOut(b)) {

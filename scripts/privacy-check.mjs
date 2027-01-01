@@ -98,19 +98,22 @@ export function textProblems(text, where, extra = new Set()) {
       if (PRIVATE_HASHES.has(h)) out.push(`${at}: a word on the private list ("${w.slice(0, 2)}…", hash ${h})`);
       else if (extra.has(h)) out.push(`${at}: a word from PRIVACY_TERMS (hash ${h})`);
     }
-    if (!EMAIL_OK_FILES.test(where)) for (const m of line.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/g)) {
-      if (!ALLOWED_EMAIL.test(m[0]) && !/\.(png|jpe?g|gif|svg|webp|ico)$/i.test(m[0])) out.push(`${at}: an email address (${m[0]})`);
+    if (!EMAIL_OK_FILES.test(where)) for (const m of line.matchAll(/[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/g)) {
+      if (!ALLOWED_EMAIL.test(m[0]) && !/\.(png|jpe?g|gif|svg|webp|ico)$/i.test(m[0])) out.push(`${at}: an email address (${shown(m[0], extra)})`);
     }
-    for (const m of line.matchAll(/[A-Za-z]:\\{1,2}Users\\{1,2}([^\\/"'`<>|\r\n]+?)(?=\\|$|["'`<>|\s:])/gi)) check(m[1], at, out);
-    for (const m of line.matchAll(/(?:^|[\s"'`(=:])(?:file:\/\/)?\/(?:Users|home)\/([^/\s"'`<>)]+)(?=\/)/g)) check(m[1], at, out);
+    for (const m of line.matchAll(/[A-Za-z]:\\{1,2}Users\\{1,2}([^\\/"'`<>|\r\n]+?)(?=\\|$|["'`<>|\s:])/gi)) check(m[1], at, out, extra);
+    for (const m of line.matchAll(/(?:^|[\s"'`(=:])(?:file:\/\/)?\/(?:Users|home)\/([^/\s"'`<>)]+)(?=\/)/g)) check(m[1], at, out, extra);
   });
   return out;
 }
 
-function check(user, at, out) {
+/** What was found, as it is printed: not when it has a private word in it (CI logs are public). */
+const shown = (found, extra) => (words(found).some((w) => PRIVATE_HASHES.has(hashWord(w)) || extra.has(hashWord(w))) ? 'it has a private word in it' : found);
+
+function check(user, at, out, extra) {
   const u = user.trim().toLowerCase();
   if (u.length <= 2 || PLACEHOLDER_USERS.has(u) || /^[$%<{]/.test(u)) return;
-  out.push(`${at}: someone's own folder (…${user}…); use a placeholder such as "you" or "jdoe"`);
+  out.push(`${at}: someone's own folder (…${shown(user, extra)}…); use a placeholder such as "you" or "jdoe"`);
 }
 
 /** Files that can have a drawing, picture or other file kept inside them. */
@@ -127,7 +130,9 @@ export function pictureProblems(bytes, where, extra = new Set(), depth = 4, limi
     return data ? insideProblems(data, kindOf(data), where, extra, depth, limit) : [];
   }
   const out = is === '.png' ? textProblems(pngText(b), where, extra) : [];
-  if (INSIDE[is]) for (const { data, kind } of insideOf(b, INSIDE[is], limit)) {
+  if (INSIDE[is]) for (const { data, kind, attached } of insideOf(b, INSIDE[is], limit)) {
+    // (a PDF's own pages, fonts and pixels are no text to read)
+    if (is === '.pdf' && !kind && !attached) continue;
     if (data === 'large') out.push(`${where}: what is packed inside is too large to be read`);
     else out.push(...insideProblems(data, kind, `${where}!inside${kind}`, extra, depth - 1, limit));
   }
@@ -150,6 +155,7 @@ export function officeProblems(bytes, where, extra = new Set(), depth = 4, limit
   const out = [];
   for (const [name, data] of Object.entries(files)) {
     if (PICTURE.test(name)) out.push(...insideProblems(data, kindOf(Buffer.from(data.buffer, data.byteOffset, data.byteLength)), `${where}!${name}`, extra, depth - 1, limit));
+    if (OFFICE.test(name) && depth > 0) out.push(...officeProblems(data, `${where}!${name}`, extra, depth - 1, limit));
     if (!/\.(xml|rels)$/i.test(name)) continue;
     const xml = strFromU8(data);
     out.push(...textProblems(xml.replace(/></g, '>\n<'), `${where}!${name}`, extra));
