@@ -7,6 +7,7 @@
 
 import { groupKeys, ringInfo, type EnvGraph } from './env';
 import { elementNumber } from '../elements';
+import { equivalentCH2 } from './topicity';
 
 export interface JAtom { el: string; arom: boolean; h: number; q?: number; /** set on stereocentres */ legacy?: string | null; /** mass number when one is set (0 or none: natural) */ iso?: number }
 export interface JBond { u: number; v: number; o: number; ez?: 'E' | 'Z' | null }
@@ -68,11 +69,12 @@ export function predictCouplings(g: JGraph): Coupling[] {
   // geminal: sp2 =CH2 (1-2 Hz); sp3 CH2 only shows its geminal coupling when its two protons are
   // diastereotopic: in a chiral molecule (any stereocentre), within the ring or next to the centre
   const chiral = at.some((a) => a.legacy);
+  let alike: ((c: number) => boolean) | null = null;
   at.forEach((a, i) => {
     if (a.el === 'C' && a.h === 2 && hyb(i) === 2 && !a.arom) add(i, i, 1.5, 'gem-sp2');
     else if (DIASTEREOTOPIC && chiral && a.el === 'C' && a.h === 2 && hyb(i) === 3) {
       const near = ring.atom[i] > 0 || nbs[i].some((x) => at[x.n].legacy || nbs[x.n].some((y) => at[y.n].legacy));
-      if (near) add(i, i, gemRing3(g, i) ?? (nbs[i].some((x) => x.o === 2 || at[x.n].arom || hyb(x.n) === 2) ? -14.5 : -12.8), 'gem-sp3');
+      if (near && !(alike ??= equivalentCH2(g))(i)) add(i, i, gemRing3(g, i) ?? (nbs[i].some((x) => x.o === 2 || at[x.n].arom || hyb(x.n) === 2) ? -14.5 : -12.8), 'gem-sp3');
     }
   });
 

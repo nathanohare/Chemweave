@@ -24,7 +24,7 @@ function parity(from: number[], to: number[]): 1 | -1 {
  * homotopic or enantiotopic and have one shift; otherwise they are diastereotopic (Mislow & Raban,
  * Top. Stereochem. 1967, 1, 1; Eliel & Wilen, Stereochemistry of Organic Compounds, 1994, ch. 8).
  * Single bonds turn and rings flip, so only the arrangement round each tetrahedral atom counts.
- * It answers false where that can't be told: a metal complex, an allene, a crowded biaryl, a trans pair on a ring
+ * It answers false where that can't be told: a metal complex, an allene, a crowded biaryl or anilide, a trans double bond in a ring, a trans pair on a ring
  * that has no R or S (1,3-dimethylcyclobutane).
  */
 export function equivalentCH2(g: JGraph): (c: number) => boolean {
@@ -40,10 +40,23 @@ export function equivalentCH2(g: JGraph): (c: number) => boolean {
   const doubles = at.map(() => 0);
   for (const b of g.bonds) if (b.o === 2) { doubles[b.u]++; doubles[b.v]++; }
   const ortho = (x: number, y: number) => nb[x].filter((z) => z !== y && !at[z].h).length;
+  /** Whether a bond is in a ring of any size (`ring` knows those of up to eight atoms). */
+  const inRing = (u: number, v: number): boolean => {
+    const seen = new Set([u]), todo = nb[u].filter((x) => x !== v);
+    for (const x of todo) { if (x === v) return true; if (!seen.has(x)) { seen.add(x); todo.push(...nb[x]); } }
+    return false;
+  };
   // (the d- and f-block alone: a tin, zinc or magnesium alkyl is like any other group)
   const transition = (el: string) => { const z = elementNumber(el) ?? 0; return (z >= 21 && z <= 29) || (z >= 39 && z <= 47) || (z >= 57 && z <= 79) || z >= 89; };
+  // (an acyl N next to an aromatic ring is an axis too: a hindered anilide or N-aryl lactam)
+  const acylN = (x: number) => at[x].el === 'N' && !at[x].arom && !at[x].h && nb[x].length === 3 && nb[x].some((y) => doubles[y] > 0 && !at[y].arom);
+  const axis = (x: number, y: number) => at[x].arom && (at[y].arom ? ortho(x, y) + ortho(y, x) > 2 : acylN(y) && ortho(x, y) > 0);
+  // (the axis may be in a ring of seven or more, a binaphthol's phosphoramidite or diazepam; a ring of five or six is flat)
+  const loose = (k: number) => !ring.bond[k] || ring.bond[k] > 6;
   const unsure = at.length > MOST || at.some((a, i) => nb[i].length > 0 && transition(a.el)) || at.some((a, i) => a.el === 'C' && doubles[i] === 2 && nb[i].every((x) => at[x].el === 'C'))
-    || g.bonds.some((b, k) => b.o === 1 && at[b.u].arom && at[b.v].arom && !ring.bond[k] && ortho(b.u, b.v) + ortho(b.v, b.u) > 2);
+    || g.bonds.some((b, k) => b.o === 1 && (axis(b.u, b.v) || axis(b.v, b.u)) && loose(k))
+    // (a trans double bond in a ring has a face of its own: trans-cyclooctene is handed)
+    || g.bonds.some((b) => b.o === 2 && b.ez === 'E' && inRing(b.u, b.v));
   if (unsure) return () => false;
 
   // atoms that can be changed for one another: refined until no class splits

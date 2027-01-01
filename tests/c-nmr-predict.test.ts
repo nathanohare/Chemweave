@@ -62,6 +62,20 @@ describe('the two H of a CH2', () => {
     // (no source needed: both are left as they were)
     expect(apart('CCOc1ccc2ccccc2c1-c1c(OC)ccc2ccccc12')).toEqual([1]);
     expect(apart('CC[Pt](Cl)(C)Br')).toEqual([1]);
+    // the same axis in a ring, as in a binaphthol's phosphoramidite, and an anilide's and diazepam's N-aryl one (two doublets each:
+    // Shvo et al., J. Am. Chem. Soc. 1967, 89, 4910; Linscheid and Lehn, Bull. Soc. Chim. Fr. 1967, 992)
+    expect(apart('C1CCCCN1P1Oc2ccc3ccccc3c2-c2c(ccc3ccccc23)O1')).toEqual(expect.arrayContaining([0, 4]));
+    expect(apart('CC(=O)N(Cc1ccccc1)c1ccccc1C')).toEqual([4]);
+    expect(apart('CN1C(=O)CN=C(c2ccccc2)c2cc(Cl)ccc12')).toEqual([4]);
+    // trans-cyclooctene, whose chain can't swing round its double bond (Cope et al., J. Am. Chem. Soc. 1963, 85, 3276), and the cis one
+    expect(apart('C1CCC/C=C/CC1')).toHaveLength(6);
+    expect(apart('C1CCC/C=C\\CC1')).toEqual([]);
+  });
+  it('have no coupling to each other where they are one signal, also in a chiral structure', () => {
+    // (a C2 axis goes through the OCH2O of trans-4,5-dimethyl-1,3-dioxolane, and none through the cis one's; Mislow & Raban, as above)
+    const g = graphOf('C1O[C@H](C)[C@@H](C)O1');
+    expect(predictCouplings(g).filter((c) => c.a === c.b)).toEqual([]);
+    expect(predictCouplings(graphOf('C1O[C@H](C)[C@H](C)O1')).filter((c) => c.a === c.b)).toHaveLength(1);
   });
 });
 
