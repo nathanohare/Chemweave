@@ -987,6 +987,16 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
     const a = doc.atoms.get(w.ring)!;
     if (a.z === 6 && !a.label && !a.charge && !a.radical && doc.degree(w.ring) === 3) dots.set(w.ring, w.display === 'wedge' ? 'dash' : 'dot');
   }
+  // (an H-Dot or H-Dash that stays is read by the way the atom's three bonds run round it on the page: turned over where a ring
+  // drawn in perspective, its outline turned inward there, has them run the other way)
+  vr.ring.forEach((id, i) => {
+    const a = doc.atoms.get(id)!, here = vr.subs.filter((x) => x.at === id), n = vr.ring.length;
+    if (!a.hDot || dots.has(id) || marked.includes(id) || here.length !== 1 || doc.degree(id) !== 3) return;
+    const c = inSpace(a), [j, k] = [(i + 1) % n, (i + n - 1) % n], to = subTo.get(here[0].first);
+    const [p, q, s] = [vr.ring[j], vr.ring[k], here[0].first].map((o): Vec => { const at = inSpace(doc.atoms.get(o)!); return { x: at.x - c.x, y: at.y - c.y }; });
+    const from = (at: Vec): Vec => ({ x: at.x - ringAt[i].x, y: at.y - ringAt[i].y });
+    if (to && turnOf(p, q, s) * turnOf(from(ringAt[j]), from(ringAt[k]), to.dir) < 0) dots.set(id, turnedHDot(a.hDot));
+  });
   return { moves, bonds, ...(dots.size ? { dots } : {}), ...(guessed ? { guessed } : {}), ...(given ? { given } : {}), ...(marked.length ? { marked } : {}) };
 }
 

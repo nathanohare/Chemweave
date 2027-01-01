@@ -147,6 +147,31 @@ describe('a chair that says nothing of a center', () => {
   });
 });
 
+describe('an H-Dot or H-Dash on a chair or boat turned in 3-D', () => {
+  for (const smiles of ['C=CC1CCCCC1=O', 'C=CC1CCCC(=O)C1', 'O=CC1CCCCC1']) {
+    it(`says the same of ${smiles} with its hydrogens drawn, hidden, and the ring drawn flat`, async () => {
+      for (const view of ['chair', 'boat'] as const) for (const turn of [[0, -60], [60, 0], [0, 120]]) for (const hDot of ['dot', 'dash'] as const) {
+        const doc = await drawn(smiles), ed = editorOf(doc), at = `${view} ${turn} ${hDot}`;
+        ed.ringStep(view);
+        ed.selectAll();
+        await ed.turnSelectionBy(turn[0], turn[1], 0, true);
+        const marked = [...doc.atoms.values()].filter((a) => canMarkH(doc, a.id));
+        doc.edit('Marks', () => marked.forEach((a) => doc.updateAtom(a.id, { hDot })));
+        const said = await inchi(doc);
+        showHydrogens(ed);
+        expect(await inchi(doc), `${at} drawn`).toBe(said);
+        showHydrogens(ed);
+        expect(await inchi(doc), `${at} hidden`).toBe(said);
+        doc.undo();
+        doc.undo();
+        ed.selectAll();
+        ed.ringStep('flat');
+        expect(await inchi(doc), `${at} flat`).toBe(said);
+      }
+    });
+  }
+});
+
 it('a ring with its hydrogens drawn, tilted in 3-D and then made a chair, keeps its centers', async () => {
   for (const turn of [[20, 0], [-30, 20], [0, 200]]) {
     const doc = await drawn('C[C@@H](O)[C@H]1CC[C@@H](/C=C/C)CC1'), before = await inchi(doc), ed = editorOf(doc);
