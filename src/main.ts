@@ -303,11 +303,12 @@ import { addNicknames, removeNickname, chargePrefs, isBuiltInNickname, isReserve
 import { restyleAlkyl } from './text/alkyl-restyle';
 import { groupStereoLoss, selectedGroup } from './chem/group-smiles';
 import { templateIcon } from './ui/template-icons';
-import { ignoresBracket, onlyPlace, partAromatic, StructureChecks } from './chem/warnings';
+import { onlyPlace, partAromatic, StructureChecks } from './chem/warnings';
 import { hasText, readySpeller, textListed } from './warnings/text';
 import { setWarningSwitches, typeShown, typesOff, warningPrefs, withOffEverywhere, type FileChoices, type Finding } from './warnings/control';
 import { warningGroups } from './warnings/types';
 import { captionIgnores, type Found as FoundWarning } from './warnings/drawing';
+import { ignoresBracket } from './warnings/repeat-bracket';
 import { askedConflicts, labelClashes, newIds, parseIdStart, partsKey, saltParts, startText, pastedLabelClashes, structureKeys as structureKeysOf, wholeKey, type AnalyzeMols, type IdStyle } from './chem/compound-numbers';
 import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type Item as SchemeItem, type Role } from './chem/reaction';
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
@@ -348,7 +349,7 @@ import { arrowGaps, autoArrowGap, ARROW_GAP_MAX, arrowRules } from './chem/mecha
 import { HotkeysDialog } from './ui/hotkeys-dialog';
 import { TypingDialog } from './ui/typing-dialog';
 import { ModeColours, DEFAULT_MODE_COLOURS, applyModeColours as applyModeColoursOnly, modeColour } from './ui/mode-colours';
-import { typingPrefs, setTypingPrefs, onTypingPrefs } from './text/typing';
+import { typingPrefs, setTypingPrefs, onLeftAsWritten, onTypingPrefs } from './text/typing';
 import { NicknameChooser } from './ui/nickname-chooser';
 import { ask, askChoice, type AskWindow, type Field } from './ui/ask';
 import { markDialogChanged } from './ui/outside-click';
@@ -20999,11 +21000,13 @@ function refreshKeys(): void {
 
 keymap.onChange(() => { refreshKeys(); storeSettings(); });
 onTypingPrefs(() => { storeSettings(); editor.requestOverlay(); wordsChanged(); });
+onLeftAsWritten(wordsChanged);
 /** The dictionary, or which text checks are on, changed: the warnings again in a moment (each letter typed in the dictionary's box is a change). */
 let wordsTimer = 0;
 function wordsChanged(): void {
   clearTimeout(wordsTimer);
-  wordsTimer = window.setTimeout(() => { siMode?.wordsChanged(); wordsVersion++; refreshWarnings(); }, 200);
+  // (the document too, once its mode has loaded: a word added from the Warnings list leaves its underline there)
+  wordsTimer = window.setTimeout(() => { siMode?.wordsChanged(); docMode?.redraw(); wordsVersion++; refreshWarnings(); }, 200);
 }
 
 const typingDialog = new TypingDialog({
