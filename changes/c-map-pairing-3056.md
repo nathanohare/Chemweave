@@ -1,2 +1,2 @@
-Fixed: Schemes and Diagrams ▸ Map Atoms: a molecule taken apart at two or three of its esters at once, such as a diester that becomes a diacid or a fat that gives back glycerol, breaks each acyl group's own bond, instead of the bond on the other side of the oxygen or a C–C bond.
-Fixed: Schemes and Diagrams ▸ Animate Reaction: an epoxide opened by an alcohol keeps the ring's C–C bond and the alcohol keeps its own oxygen, as Map Atoms already had it.
+Fixed: Schemes and Diagrams ▸ Map Atoms: where two or three esters of one molecule react at once, such as a diester that becomes a diacid or a triglyceride that gives glycerol and three methyl esters, each ester is shown breaking between its C=O carbon and the oxygen, and no C–C bond is marked broken.
+Fixed: Schemes and Diagrams ▸ Animate Reaction: an epoxide opened by an alcohol keeps the ring's C–C bond, as Map Atoms already showed it.

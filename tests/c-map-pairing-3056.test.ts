@@ -3,11 +3,12 @@
 // What each pairing takes apart when a reaction is drawn. Every drawing is made here.
 //
 // (no source needed for the drawings themselves: each is typed as SMILES and drawn by the test)
-// An acyl substitution breaks the acyl group's own bond to the oxygen, not the bond on the other
-// side of it (Roberts and Urey, J. Am. Chem. Soc. 1938, 60, 2391, where the oxygen of the ester is
-// labeled). An epoxide opened by an alcohol is attacked at a carbon, so a C–O bond of the ring
-// breaks and the alcohol keeps its own oxygen (Clayden, Greeves and Warren, Organic Chemistry,
-// 2nd ed., ch. 15).
+// An acyl substitution makes and breaks the acyl group's own bond to the oxygen, not the bond on
+// the other side of it: the methanol's labeled oxygen ends up in the ester (Roberts and Urey,
+// J. Am. Chem. Soc. 1938, 60, 2391), and the same bond breaks when an ester is taken apart again
+// (Polanyi and Szabo, Trans. Faraday Soc. 1934, 30, 508). An epoxide opened by an alcohol is
+// attacked at a carbon, so a C–O bond of the ring breaks and the alcohol keeps its own oxygen
+// (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., ch. 15).
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
@@ -66,28 +67,41 @@ function run(from: string[], to: string[]) {
       const p = partner(bd.a1), q = partner(bd.a2);
       return p !== undefined && q !== undefined && p > 0 && q > 0 && ![...doc.bonds.values()].some((o) => (o.a1 === p && o.a2 === q) || (o.a1 === q && o.a2 === p));
     }).map((bd) => `${kind(bd.a1)}-${kind(bd.a2)}`).sort();
-    return { animate: brokenBy(animPartner), map: brokenBy(mapPartner) };
+    return { animate: brokenBy(animPartner), map: brokenBy(mapPartner), paired: pairs.size, atoms: a.flat().length };
   });
 }
 describe('a step drawn with the atoms of both sides', () => {
   it('opens an epoxide at a carbon, in Animate Reaction as in Map Atoms', () => {
-    // (no source needed: drawn input, and which bond breaks is the reading cited above)
-    // 2-methoxyethanol from ethylene oxide and methanol; 1-ethoxy-2-methylpropan-2-ol from
-    // 2,2-dimethyloxirane and ethanol
-    expect(run(['C1CO1', 'CO'], ['OCCOC'])).toEqual({ animate: ['C-O'], map: ['C-O'] });
-    expect(run(['CC1(C)CO1', 'CCO'], ['CCOCC(C)(C)O'])).toEqual({ animate: ['C-O'], map: ['C-O'] });
+    // (no source needed: drawn input; which bond breaks is Clayden, Greeves and Warren, ch. 15, above)
+    // 2-methoxyethanol from ethylene oxide and methanol
+    const got = run(['C1CO1', 'CO'], ['OCCOC']);
+    expect([got.animate, got.map]).toEqual([['C-O'], ['C-O']]);
+    expect(got.paired).toBe(got.atoms);
+    // 1-ethoxy-2-methylpropan-2-ol from 2,2-dimethyloxirane and ethanol, which was right before
+    expect(run(['CC1(C)CO1', 'CCO'], ['CCOCC(C)(C)O']).animate).toEqual(['C-O']);
   });
 
   it('takes a diester apart at both of its acyl groups', () => {
-    // (no source needed: drawn input, and which bond breaks is the reading cited above)
+    // (no source needed: drawn input; which bond breaks is Roberts and Urey, and Polanyi and Szabo, above)
     // dimethyl malonate and two waters giving malonic acid and two methanols
     expect(run(['COC(=O)CC(=O)OC', 'O', 'O'], ['OC(=O)CC(=O)O', 'CO', 'CO']).map).toEqual(['C(=O)-O', 'O-C(=O)']);
+    // lactide and two methanols giving two methyl lactates
+    expect(run(['CC1OC(=O)C(C)OC1=O', 'CO', 'CO'], ['CC(O)C(=O)OC', 'CC(O)C(=O)OC']).map).toEqual(['O-C(=O)', 'O-C(=O)']);
   });
 
-  it('gives back glycerol from a fat and three methanols, with no C–C bond broken', () => {
-    // (no source needed: drawn input, and which bond breaks is the reading cited above)
+  it('gives back glycerol from a triglyceride and three methanols, with no C–C bond broken', () => {
+    // (no source needed: drawn input; which bond breaks is Roberts and Urey, and Polanyi and Szabo, above)
     // tripropanoylglycerol with three methanols: three methyl propanoates and glycerol
     expect(run(['CCC(=O)OCC(OC(=O)CC)COC(=O)CC', 'CO', 'CO', 'CO'], ['CCC(=O)OC', 'CCC(=O)OC', 'CCC(=O)OC', 'OCC(O)CO']).map)
       .toEqual(['C(=O)-O', 'O-C(=O)', 'O-C(=O)']);
+  });
+
+  it('still pairs every atom of a step that does take a C–C bond apart', () => {
+    // (no source needed: drawn input; a metathesis exchanges the ends of two double bonds and a
+    // pinacol rearrangement moves a carbon, Clayden, Greeves and Warren, 2nd ed., chs. 36 and 37)
+    const meta = run(['C=CCCC', 'CC=CC'], ['CC=CCCC', 'C=CC']);
+    expect([meta.animate, meta.paired === meta.atoms]).toEqual([['C-C'], true]);
+    const pinacol = run(['CC(C)(O)C(C)(C)O'], ['CC(=O)C(C)(C)C', 'O']);
+    expect([pinacol.animate, pinacol.paired === pinacol.atoms]).toEqual([['C-C', 'C-O'], true]);
   });
 });

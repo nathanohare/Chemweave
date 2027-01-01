@@ -236,8 +236,8 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
       all: bonds + [...m].filter(([a, b]) => !held(a, b)).length,
       // (the carbons among them: an acid's or alcohol's hydrogen moves far more easily than one on carbon)
       ch: [...m].filter(([a, b]) => !held(a, b) && doc.atoms.get(Number(a))?.z === 6).length,
-      // (broken on the far side of an ester's oxygen: of its two bonds the acyl group's own is the one
-      // that breaks, whatever else the step does)
+      // (broken on the far side of an ester's oxygen: of its two bonds the acyl group's own is the
+      // one that breaks, unless the drawing shows otherwise)
       alkyl: broken.filter(([, b]) => alkylOfAnEster(A, b)).length,
       // (of a part left out as a whole nothing is known)
       several: broken.filter(([, b]) => m.has(b.b) || m.has(b.e)).length > 1 && broken.some(([, b]) => carbons(b) && (m.has(b.b) || m.has(b.e)))
@@ -329,38 +329,37 @@ function byHowMade(doc: Doc, A: MScene, B: MScene, own: NodeMap, made: NodeMap):
   if (kept.size < mine.size) return own;
   // (nor a C–C bond that the other pairing keeps: the rule reads one acyl transfer, so where a fat
   // is taken apart at all three of its esters at once it would make glycerol of three methanols)
-  const carbons = (k: string) => { const b = A.bonds.get(k)!; return [b.b, b.e].every((x) => doc.atoms.get(Number(x))?.z === 6); };
-  const cc = (by: ReadonlyMap<string, string>) => [...A.bonds.keys()].filter((k) => !by.has(k) && carbons(k)).length;
+  const cc = (by: ReadonlyMap<string, string>) => [...A.bonds].filter(([k, b]) => !by.has(k) && [b.b, b.e].every((x) => elOf(A, x) === 6)).length;
   if (cc(kept) > cc(mine)) return own;
   return [...A.bonds.keys()].some((k) => !kept.has(k) && oxoBond(doc, k)) ? own : made;
 }
 
+/** An atom's element, as its number. */
+const elOf = (sc: MScene, k: string) => Number(sc.nodes.get(k)?.el.split(/[^\d]/)[0] ?? 0);
+/** Whether an atom is an acyl carbon: a carbon with a double bond to an oxygen or a sulfur. */
+const isAcyl = (sc: MScene, k: string) => elOf(sc, k) === 6 && (sc.nbr.get(k) ?? []).some((n) => orderOf(sc, k, n) === 2 && [8, 16].includes(elOf(sc, n)));
+
 /**
  * Whether a bond is the one an ester's, amide's or anhydride's oxygen, nitrogen or sulfur makes on the side away from
  * the acyl group: the bond of CH3–O–C(=O)R to the methyl. The acyl group's own bond is the one that breaks in an acyl
- * substitution, whichever of the two is asked about (Roberts and Urey, J. Am. Chem. Soc. 1938, 60, 2391).
+ * substitution, unless the drawing says otherwise (a tertiary ester loses its alkyl group instead, and that step is
+ * paired by its own rule or by hand): Roberts and Urey, J. Am. Chem. Soc. 1938, 60, 2391.
  */
 function alkylOfAnEster(sc: MScene, b: { b: string; e: string }): boolean {
-  const z = (k: string) => Number(sc.nodes.get(k)?.el.split(/[^\d]/)[0] ?? 0);
-  const acyl = (k: string) => z(k) === 6 && (sc.nbr.get(k) ?? []).some((n) => orderOf(sc, k, n) === 2 && (z(n) === 8 || z(n) === 16));
-  return [[b.b, b.e], [b.e, b.b]].some(([x, c]) => [7, 8, 16].includes(z(x)) && z(c) === 6 && !acyl(c)
-    && (sc.nbr.get(x) ?? []).some((n) => n !== c && acyl(n)));
+  return [[b.b, b.e], [b.e, b.b]].some(([x, c]) => [7, 8, 16].includes(elOf(sc, x)) && elOf(sc, c) === 6 && !isAcyl(sc, c)
+    && (sc.nbr.get(x) ?? []).some((n) => n !== c && isAcyl(sc, n)));
 }
 
 /** Whether a bond is an acyl group's own: from a carbon with a double bond to O or S, to a single-bonded O, N or S. */
 function acylBond(sc: MScene, b: { b: string; e: string }): boolean {
-  const z = (k: string) => Number(sc.nodes.get(k)?.el.split(/[^\d]/)[0] ?? 0);
-  const acyl = (k: string) => z(k) === 6 && (sc.nbr.get(k) ?? []).some((n) => orderOf(sc, k, n) === 2 && (z(n) === 8 || z(n) === 16));
-  return orderOf(sc, b.b, b.e) === 1 && [[b.b, b.e], [b.e, b.b]].some(([c, x]) => acyl(c) && [7, 8, 16].includes(z(x)) && (sc.nbr.get(x) ?? []).length > 1);
+  return orderOf(sc, b.b, b.e) === 1 && [[b.b, b.e], [b.e, b.b]].some(([c, x]) => isAcyl(sc, c) && [7, 8, 16].includes(elOf(sc, x)) && (sc.nbr.get(x) ?? []).length > 1);
 }
 
 /** The acyl group's own bond at the oxygen, nitrogen or sulfur of a bond that is an ester's alkyl side, or nothing. */
 function acylOfAnEster(sc: MScene, b: { b: string; e: string }): string[] {
   if (!alkylOfAnEster(sc, b)) return [];
-  const z = (k: string) => Number(sc.nodes.get(k)?.el.split(/[^\d]/)[0] ?? 0);
-  const acyl = (k: string) => z(k) === 6 && (sc.nbr.get(k) ?? []).some((n) => orderOf(sc, k, n) === 2 && (z(n) === 8 || z(n) === 16));
-  return [[b.b, b.e], [b.e, b.b]].flatMap(([x, c]) => (z(c) === 6 && !acyl(c)
-    ? (sc.nbr.get(x) ?? []).filter((n) => n !== c && acyl(n)).map((n) => sc.bondBetween(x, n)!)
+  return [[b.b, b.e], [b.e, b.b]].flatMap(([x, c]) => (elOf(sc, c) === 6 && !isAcyl(sc, c)
+    ? (sc.nbr.get(x) ?? []).filter((n) => n !== c && isAcyl(sc, n)).map((n) => sc.bondBetween(x, n)!)
     : []));
 }
 

@@ -39,6 +39,17 @@ export interface Mapping {
 
 export class MappingError extends Error {}
 
+/** How many bonds between two carbons a pairing takes apart: those of A whose two atoms are paired but are not bonded in B. */
+function taken(A: MScene, B: MScene, m: NodeMap): number {
+  const carbon = (k: string) => /^6(?!\d)/.test(A.nodes.get(k)?.el ?? '');
+  let n = 0;
+  for (const b of A.bonds.values()) {
+    const p = m.get(b.b), q = m.get(b.e);
+    if (p !== undefined && q !== undefined && carbon(b.b) && carbon(b.e) && B.bondBetween(p, q) === undefined) n++;
+  }
+  return n;
+}
+
 /**
  * The pairing that carries the most bonds; of those that carry as many, the one that changes the fewest atoms of the two
  * structures: those that lose or gain a neighbor (changedAt) and those with no partner. The new group goes where the old one
@@ -48,17 +59,6 @@ export class MappingError extends Error {}
  * places loses, whatever it changes. No end atom becomes one of another element (ofOneElement). An atom or ion with no bonds says nothing about
  * which way round a molecule goes, wherever it is drawn, so those are left out (but for pairs chosen by hand) and paired after (withLone).
  */
-/** How many bonds between two carbons a pairing takes apart: those of A whose two atoms are paired but are not bonded in B. */
-function carbonsApart(A: MScene, B: MScene, m: NodeMap): number {
-  const carbon = (sc: MScene, k: string) => /^6(?!\d)/.test(sc.nodes.get(k)?.el ?? '');
-  let n = 0;
-  for (const b of A.bonds.values()) {
-    const p = m.get(b.b), q = m.get(b.e);
-    if (p !== undefined && q !== undefined && carbon(A, b.b) && carbon(A, b.e) && B.bondBetween(p, q) === undefined) n++;
-  }
-  return n;
-}
-
 export function bestPairing(A: MScene, B: MScene, found: NodeMap[], forced: NodeMap = new Map()): NodeMap {
   let pick: NodeMap = new Map();
   let best = -1, bestAll = Infinity, bestAt = Infinity, bestMove = Infinity, bestRms = 0, bestCc = Infinity;
@@ -74,8 +74,11 @@ export function bestPairing(A: MScene, B: MScene, found: NodeMap[], forced: Node
     const farther = c.size === pick.size ? 0 : rms > bestRms + comparable ? 1 : bestRms > rms + comparable ? -1 : 0;
     // (of two pairings that carry as many bonds, the one that takes fewer C–C bonds apart: a
     // methanol that opens an epoxide makes its bond to a carbon, and the ring's C–C bond stays)
-    const cc = carbonsApart(A, B, c);
-    const take = n > best || (farther || cc - bestCc || all - bestAll || at - bestAt || move - bestMove + 1e-6) < 0;
+    // (of two pairings of the same atoms that carry as many bonds, the one that takes fewer C–C bonds
+    // apart: a methanol that opens an epoxide makes its bond to a carbon, and the ring's C–C bond stays.
+    // Only where both pair as many atoms, since a pairing that leaves a carbon out takes none of its bonds apart.)
+    const cc = taken(A, B, c);
+    const take = n > best || (farther || (c.size === pick.size ? cc - bestCc : 0) || all - bestAll || at - bestAt || move - bestMove + 1e-6) < 0;
     if (take) { best = n; pick = c; bestAll = all; bestAt = at; bestMove = move; bestRms = rms; bestCc = cc; }
   }
   return pick;
