@@ -1,0 +1,2 @@
+Fixed: Canvas: Map Atoms pairs the atoms of a reaction that breaks a bond in the middle of a molecule, such as the Cope rearrangement and the Biginelli reaction, with the fewest bonds made and broken; ring-closing metathesis is mapped with both its products.
+Fixed: Canvas: Map Atoms no longer marks every bond of a part the products leave out as broken, such as a Boc group that is removed or a base drawn as a starting material; only the bond that held the part is marked.

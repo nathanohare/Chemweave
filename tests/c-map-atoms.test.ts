@@ -1,0 +1,76 @@
+// @vitest-environment jsdom
+// Map Atoms on textbook reactions: which bonds it says are made and broken. What each reaction makes and breaks is from
+// Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., Oxford, 2012: the Cope rearrangement (ch. 35), the carbamate
+// and silyl protecting groups (ch. 23), ring-closing metathesis (ch. 38), the Wittig reaction (ch. 27), Stille coupling
+// (ch. 40); and for the Biginelli reaction Kappe, J. Org. Chem. 1997, 62, 7201.
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import { Doc } from '../src/model';
+import { addMolfile } from '../src/io/chem-formats';
+import { Renderer, withMeasure } from '../src/render/renderer';
+import { arialWidth } from '../src/text-metrics';
+import { mapAtoms } from '../src/morph/atom-map';
+
+const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+let RDKit: { get_mol(s: string): { set_new_coords(): void; get_molblock(): string; delete(): void } };
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+
+const SYMBOL: Record<number, string> = { 5: 'B', 6: 'C', 7: 'N', 8: 'O', 15: 'P', 17: 'Cl', 35: 'Br', 50: 'Sn', 53: 'I' };
+
+/** What Map Atoms says of a step: the bonds made and broken by their elements, and the product atoms with no partner. */
+function mapped(starting: string[], products: string[]): { made: string; broken: string; unmatched: number } {
+  const doc = new Doc(), bl = doc.style.bondLength;
+  doc.edit('Draw', () => {
+    let x = 0;
+    const put = (smiles: string, i: number) => {
+      if (i) doc.addCaption({ x: x - bl * 1.1, y: 4, runs: [{ text: '+' }], justify: 'left' });
+      const m = RDKit.get_mol(smiles);
+      m.set_new_coords();
+      const got = addMolfile(doc, m.get_molblock(), 0, 0);
+      m.delete();
+      const xs = got.map((id) => doc.atoms.get(id)!.x), ys = got.map((id) => doc.atoms.get(id)!.y);
+      doc.moveAtoms(got, x - Math.min(...xs), -(Math.min(...ys) + Math.max(...ys)) / 2);
+      x += Math.max(...xs) - Math.min(...xs) + bl * 2;
+    };
+    starting.forEach(put);
+    doc.addArrow({ tail: { x, y: 0 }, head: { x: x + bl * 4, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 });
+    x += bl * 6;
+    products.forEach(put);
+  });
+  const m = mapAtoms(doc, new Renderer(noCanvas, noCanvas));
+  const named = (ids: number[]) => ids.map((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2].map((a) => SYMBOL[doc.atoms.get(a)!.z]).sort().join('–'); }).sort().join(' ');
+  return { made: named(m.made), broken: named(m.broken), unmatched: m.unmatched };
+}
+const arial = (fn: () => void) => () => withMeasure((t, s) => arialWidth(t, s), fn);
+
+describe('Map Atoms where a structure comes apart in its middle', () => {
+  it('maps the Cope rearrangement as one C–C bond broken and one made', arial(() => {
+    expect(mapped(['C=CC(C)C(C)C=C'], ['CC=CCCC=CC'])).toEqual({ made: 'C–C', broken: 'C–C', unmatched: 0 });
+  }));
+
+  it('maps the Biginelli reaction with the bonds it makes', arial(() => {
+    expect(mapped(['O=Cc1ccccc1', 'CC(=O)CC(=O)OCC', 'NC(N)=O'], ['CCOC(=O)C1=C(C)NC(=O)NC1c1ccccc1']))
+      .toEqual({ made: 'C–C C–N C–N', broken: 'C–O C–O', unmatched: 0 });
+  }));
+
+  it('maps a ring-closing metathesis as its two C=C bonds broken, not one C–C bond', arial(() => {
+    expect(mapped(['C=CCN(CC=C)C(C)=O'], ['CC(=O)N1CC=CC1', 'C=C'])).toEqual({ made: 'C–C C–C', broken: 'C–C C–C', unmatched: 0 });
+  }));
+
+  it('leaves a Wittig reaction and a Diels–Alder reaction as they were', arial(() => {
+    expect(mapped(['O=Cc1ccccc1', 'C=P(c1ccccc1)(c1ccccc1)c1ccccc1'], ['C=Cc1ccccc1', 'O=P(c1ccccc1)(c1ccccc1)c1ccccc1']))
+      .toEqual({ made: 'C–C O–P', broken: 'C–O C–P', unmatched: 0 });
+    expect(mapped(['C=CC=C', 'C=CC(=O)OC'], ['COC(=O)C1CCC=CC1'])).toEqual({ made: 'C–C C–C', broken: '', unmatched: 0 });
+  }));
+});
+
+describe('a part that the products leave out', () => {
+  it('has only the bond that held it marked as broken', arial(() => {
+    expect(mapped(['CC(C)(C)OC(=O)NCc1ccccc1'], ['NCc1ccccc1']).broken, 'Boc').toBe('C–N');
+    expect(mapped(['C=C[Sn](C)(C)C', 'Ic1ccccc1'], ['C=Cc1ccccc1']).broken, 'Stille').toBe('C–I C–Sn');
+  }));
+
+  it('has no bond marked when nothing of it is in the products, as of a base', arial(() => {
+    expect(mapped(['CCCCBr', 'Oc1ccccc1', 'CCN(CC)CC'], ['CCCCOc1ccccc1'])).toEqual({ made: 'C–O', broken: 'Br–C', unmatched: 0 });
+  }));
+});
