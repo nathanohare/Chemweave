@@ -60,6 +60,9 @@ const ION_CHARGE: Record<string, number> = {
   BF4: -1, PF6: -1, SbF6: -1, AsF6: -1, ClO4: -1, NO3: -1,
 };
 
+/** What a group lost by name takes from the charge the other parts bring: one, as a hydrogen added takes its place, [M−Boc+2H]⁺. */
+export const takenByLoss = (sign: string, count: number, formula: string): number => (sign === '-' && LOST_GROUPS.has(formula) ? -count : 0);
+
 /** The charge a part of an adduct brings when it is added: its formula as written (an isotope's mass number, plain in brackets or raised, left out). */
 export const partCharge = (formula: string): number => { const bare = formula.replace(/\[\d+([A-Z][a-z]?)\]/g, '$1').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, ''); return Object.hasOwn(ION_CHARGE, bare) ? ION_CHARGE[bare] : 0; };
 
@@ -167,10 +170,12 @@ export function parseAdduct(text: string): Adduct {
   const parts: Adduct['parts'] = [];
   let ionCharge = 0;
   const written = m[4] ? (m[3] ? Number(m[3]) : 1) * (m[4] === '+' ? 1 : -1) : null, lost = { count: 0, others: 0 };
+  let taken = 0;
   const pieces = [...m[2].matchAll(/([+-])(\d*)((?:\[\d+[A-Z][a-z]?\]|[A-Za-z])(?:\[\d+[A-Z][a-z]?\]|[A-Za-z0-9])*)/g)];
   for (const p of pieces) {
     const n = p[2] ? Number(p[2]) : 1;
-    if (p[1] === '-' && p[3] === 'TFA') lost.count += n; else lost.others += (p[1] === '+' ? n : -n) * partCharge(p[3]);
+    if (p[1] === '-' && p[3] === 'TFA') lost.count += n; else lost.others += (p[1] === '+' ? n : -n) * partCharge(p[3]) + takenByLoss(p[1], n, p[3]);
+    taken += takenByLoss(p[1], n, p[3]);
   }
   for (const p of pieces) {
     const sign = p[1] === '+' ? 1 : -1;
@@ -186,7 +191,7 @@ export function parseAdduct(text: string): Adduct {
   let z: number;
   if (written !== null) z = written;
   else if (m[3]) throw new Error(`Add + or − after the charge in ${text}.`);
-  else z = ionCharge;
+  else z = taken ? Math.max(0, ionCharge + taken) : ionCharge;
   if (z === 0) throw new Error(`“${text}” has no charge. Write the charge after it, like “[M+H]+”.`);
   // (an isotope written back raised: [M+⁷Li]+)
   const up = (d: string) => d.replace(/\d/g, (c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(c)]);
@@ -209,5 +214,5 @@ export function ionMz(exactMass: number, adduct: Adduct | string): number {
 }
 
 /** The adducts offered in lists, most used first. */
-export const COMMON_ADDUCTS = ['[M+H]+', '[M+Na]+', '[M+K]+', '[M+NH4]+', '[M]+', '[M+2H]2+', '[2M+H]+', '[2M+Na]+', '[M+H-H2O]+', '[M-H]+',
+export const COMMON_ADDUCTS = ['[M+H]+', '[M+Na]+', '[M+K]+', '[M+NH4]+', '[M]+', '[M+2H]2+', '[2M+H]+', '[2M+Na]+', '[M+H-H2O]+', '[M-Boc+2H]+', '[M-tBu+2H]+', '[M-H]+',
   '[M-Cl]+', '[M-Br]+', '[M-I]+', '[M-BF4]+', '[M-PF6]+', '[M-OTf]+', '[M-OTs]+', '[M-NTf2]+', '[M-H]-', '[M+Cl]-', '[M+HCOO]-'];

@@ -14,7 +14,7 @@
 // has them through RDKit); the electron mass is CODATA 2018 (chem/hrms.ts).
 
 import { ISOTOPES, hydrogenLabelKey, tooManyForPattern } from '../chem/analysis';
-import { countedSigns, LOST_GROUPS, plainGroupNames, ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, partCharge, raisedMassNumbers } from '../chem/hrms';
+import { countedSigns, LOST_GROUPS, plainGroupNames, takenByLoss, ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, partCharge, raisedMassNumbers } from '../chem/hrms';
 import { elementNumber, SYMBOLS } from '../chem/elements';
 import { symmetryClasses } from '../chem/symmetry-classes';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
@@ -365,7 +365,7 @@ const oddBonds = (counts: Counts): number | null => {
 /** What to say of an adduct that loses a group by name and leaves a radical of this M by a hydrogen too few, [M−Boc+H]+; '' for any other. */
 export function radicalByLoss(info: MolInfo, adduct: string): string {
   const lost = /[-−–](?:\d?)([A-Za-z]+)/g, a = parseAdduct(adduct);
-  const group = [...plainGroupNames(adduct).matchAll(lost)].map((m) => m[1]).find((g) => LOST_GROUPS.has(g));
+  const group = [...plainGroupNames(adduct.replace(/\s+/g, '')).matchAll(lost)].map((m) => m[1]).find((g) => LOST_GROUPS.has(g));
   const m = oddBonds(info.counts), d = oddBonds(a.delta);
   if (!group || a.radical || m === null || d === null || (m - info.charge) % 2 || (d - a.charge + a.multimer * info.charge) % 2 === 0) return '';
   return `The ion ${adductDisplay(adduct)} would be a radical. Where a hydrogen takes the place of the ${group} group, add one more H, as in ${adductDisplay(`[M-${group}+2H]+`)}.`;
@@ -413,7 +413,7 @@ export function parseAdduct(label: string): Adduct {
   let lost = 0, others = 0;
   for (const p of pieces) {
     const n = p[2] ? Number(p[2]) : 1;
-    if (p[1] === '-' && p[3] === 'TFA') lost += n; else others += (p[1] === '+' ? n : -n) * partCharge(p[3]);
+    if (p[1] === '-' && p[3] === 'TFA') lost += n; else others += (p[1] === '+' ? n : -n) * partCharge(p[3]) + takenByLoss(p[1], n, p[3]);
   }
   const acid = lostTfaIsAcid(lost, others, (m[4] ? Number(m[4]) : 1) * (m[6] === '+' ? 1 : -1));
   for (const p of pieces) {

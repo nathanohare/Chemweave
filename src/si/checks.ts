@@ -928,8 +928,9 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       const expected = ((mass * toMg) / (scale * toMmol * info.mw)) * 100;
       // (beside 1%, what the mass was rounded to, 1.4 mg can be 1.35 to 1.45, up to a twentieth of it; and "1,426 mg" can be a thousand or 1.426)
       const typedMass = partText(y.mass).trim(), decimals = /[.,](\d+)$/.exec(typedMass)?.[1].length ?? 0;
+      const inThousands = /^[1-9]\d{0,2},\d{3}$/.test(typedMass), shown = inThousands && Math.abs(expected * 1000 - pct) < Math.abs(expected - pct) ? expected * 1000 : expected;
       const within = Math.abs(expected - pct) <= 1 + expected * Math.min(0.05, (0.5 * 10 ** -decimals) / mass);
-      if (!within && !(/^[1-9]\d{0,2},\d{3}$/.test(typedMass) && Math.abs(expected * 1000 - pct) <= 1)) out.push(w('yield', 'yield', `${partText(y.mass)} ${massUnit} of this compound (MW ${info.mw.toFixed(2)}) from ${partText(s.value)} ${scaleUnit} is ${expected.toFixed(1)}%, not ${pyG(pct)}%.`, 'yield', later(y, s, smiles)));
+      if (!within && !(inThousands && Math.abs(shown - pct) <= 1)) out.push(w('yield', 'yield', `${partText(y.mass)} ${massUnit} of this compound (MW ${info.mw.toFixed(2)}) from ${partText(s.value)} ${scaleUnit} is ${shown.toFixed(1)}%, not ${pyG(pct)}%.`, 'yield', later(y, s, smiles)));
     }
   }
 
