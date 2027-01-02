@@ -21,7 +21,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   { term: 'CAMEO', full: 'CAMEO Chemicals (NOAA)', meaning: 'The US NOAA database of reactivity and response information.', kind: 'Source' },
   // NMR
   { term: 'NMR', full: 'Nuclear magnetic resonance', meaning: '', kind: 'NMR' },
-  { term: 'ppm', full: 'Parts per million', meaning: 'The unit of chemical shift (δ).', kind: 'NMR' },
+  { term: 'ppm', full: 'Parts per million', meaning: 'One part in a million: the unit of chemical shift (δ), and how much of a gas or vapor is in the air, by volume.', kind: 'NMR' },
   { term: 'J', full: 'Coupling constant', meaning: 'Splitting between lines of a multiplet, in Hz.', kind: 'NMR' },
   { term: 'HDO', full: 'Partly deuterated water', meaning: 'The water peak seen in deuterated solvents.', kind: 'NMR' },
   { term: 's', full: 'Singlet', meaning: '', kind: 'NMR' },
@@ -120,7 +120,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   { term: 'HFIP', full: '1,1,1,3,3,3-Hexafluoro-2-propanol', meaning: '', kind: 'Solvent' },
   { term: 'TFE', full: '2,2,2-Trifluoroethanol', meaning: '', kind: 'Solvent' },
   { term: 'TLV', full: 'Threshold Limit Value', meaning: 'ACGIH\'s advised workplace limit for breathing a substance, as an 8-hour average.', kind: 'Property' },
-  { term: 'VP', full: 'Vapor pressure', meaning: 'How readily a liquid evaporates, in mmHg at about 25 °C. 760 mmHg is the boiling point.', kind: 'Property' },
+  { term: 'VP', full: 'Vapor pressure', meaning: 'The pressure of the vapor a liquid or a solid stands under: higher evaporates faster and puts more in the air. The unit is in the column heading, and the temperature it was measured at is in that heading\'s tip or in the column beside it; a liquid boils where its vapor pressure reaches the pressure around it, 1 atm (760 mmHg, 1013 hPa) at sea level.', kind: 'Property' },
   { term: 'EROS', full: 'Encyclopedia of Reagents for Organic Synthesis', meaning: 'Wiley\'s reagent encyclopedia; its short summary for each reagent is free to read.', kind: 'Reagent' },
 ];
 

@@ -10,7 +10,7 @@
 // warnings, never refused.
 
 import { MOST_UNPACKED } from './inflate-capped';
-import { drawingInSvg, mergeDrawing, oleIdsBack, olePrint, picturePrint, readOleIds, type KeptOle, type KeptPicture, type MergedIds } from './ole-kept';
+import { drawingInSvg, svgWithoutDrawing, mergeDrawing, oleIdsBack, olePrint, picturePrint, readOleIds, type KeptOle, type KeptPicture, type MergedIds } from './ole-kept';
 import type { Measure, Selection } from '../editor/arrange';
 import { fillFrameMembers, frameMembers, isFigureFrame } from '../editor/frames';
 import { followIds, READING_IDS, remapField, remapKept, REF_FIELDS, wellFormedField, type RefKind } from './remap-refs';
@@ -230,6 +230,8 @@ const TURNED_SHAPE_WARNING = 'Text turned a quarter in a shape (PowerPoint\'s Ro
  */
 const ROTATED_VERTS = new Set(['vert', 'eaVert', 'mongolianVert']);
 const BOX_WARNING = 'Some slide items had a position or size that could not be read, so a default was used.';
+/** A structure, crystal structure or equation whose picture another program put something else in the place of. */
+const PICTURE_CHANGED_NOTE = 'Structures whose picture was changed in PowerPoint came in as that picture.';
 
 /**
  * The most levels of groups inside groups read with their own place and size (a real slide has a
@@ -3508,7 +3510,7 @@ class Reader {
           else this.keepPicture(s.path, el, doc, mark, box);
           return;
         }
-      } else this.warnings.add('Structures whose picture was changed in PowerPoint came in as that picture.');
+      } else this.warnings.add(PICTURE_CHANGED_NOTE);
     } else {
       // a structure whose tags another program's save dropped (LibreOffice's): the drawing rides inside its SVG too
       const svg = this.svgPart(s.path, el);
@@ -3532,6 +3534,19 @@ class Reader {
     if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'emf', emf!)) { this.poseDrawing(doc, pasted, box); this.noteMirror(doc, pasted, box); return; }
     const img = this.image(s.path, el);
     if (!img) return;
+    // A structure, crystal or equation whose picture was changed in PowerPoint comes in as that
+    // picture: it is said once, since nothing else shows that the structure is no longer there.
+    const ours = !!(tags[TAG.cdxml] || tags[TAG.plate] || tags[TAG.math]);
+    const changedOurs = ours && !this.showsOurPicture(s.path, el, tags[TAG.picPrint]);
+    if (changedOurs) {
+      this.warnings.add(PICTURE_CHANGED_NOTE);
+      // (the drawing that rode inside the SVG goes with the old picture: a save from here writes this
+      // picture with none of the tags, and opening that file would read the old structure back)
+      const part = img.mime === 'image/svg+xml' ? this.svgPart(s.path, el) : undefined;
+      const bytes = part ? this.r.bytes(part) : null;
+      const plain = bytes ? svgWithoutDrawing(bytes) : null;
+      if (plain) img.src = pictureDataUrl(plain, 'image/svg+xml', undefined);
+    }
     const placed = placedSrc(img.src, turn(box).rot);
     if (placed) { img.src = placed; img.px = Math.abs((turn(box).rot ?? 0) % 180) > 45 ? { w: img.px.h, h: img.px.w } : img.px; }
     const look = this.pictureLook(kid(el, 'spPr'));
@@ -3550,7 +3565,10 @@ class Reader {
     } else if (this.zoomBack !== null && click) zoom = { ...(this.zoomBack ? { back: true } : {}), ...(this.zoomSummary ? { summary: true } : {}) };
     // (the thin light gray line round every zoom, PowerPoint's own and ours, is not a border of the picture's)
     if (zoom && look?.line === 0.25 && look.lineColor?.toLowerCase() === '#d3d3d3') { delete look.line; delete look.lineColor; }
-    const alt = kid(el, 'nvPicPr', 'cNvPr')?.getAttribute('descr')?.trim();
+    const descr = kid(el, 'nvPicPr', 'cNvPr')?.getAttribute('descr')?.trim();
+    // (the alt text this program wrote for the structure describes what is no longer there: a
+    // person's own words are kept, whatever the picture now shows)
+    const alt = changedOurs && descr && isMadeAlt(descr) ? undefined : descr;
     const at = inBox(box, img.inset);
     // a crystal structure: drawn again from its data, at the size it has on the slide (the whole of it, where a part is cropped off)
     let plate: PlateData | undefined;
@@ -3738,17 +3756,24 @@ class Reader {
     this.picPending.push({ sel: { atoms: ids(doc.atoms), bonds: ids(doc.bonds), captions: ids(doc.captions), arrows: ids(doc.arrows), shapes: ids(doc.shapes) }, svg, png, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 } });
   }
 
+  /**
+   * Whether the picture the file shows here is still the one saved with the structure (or crystal
+   * structure or equation): its print is one of those saved with it. PowerPoint shows the SVG and
+   * keeps a picture beside it for older versions and some printers, so the SVG is what is looked
+   * at; a fallback picture written again by another program, recompressed or not, is kept as the
+   * file has it (keepPicture) and says nothing about what is shown. With no SVG, the picture
+   * itself is what is shown.
+   */
   private showsOurPicture(from: string, pic: Element, print: string | undefined): boolean {
     if (!print) return true;
     const prints = new Set(print.split(' '));
     const blip = kid(pic, 'blipFill', 'blip');
     if (!blip) return false;
-    const rels = this.r.rels(from);
     const svg = blip.getElementsByTagNameNS('http://schemas.microsoft.com/office/drawing/2016/SVG/main', 'svgBlip')[0];
-    return [svg ? rAttr(svg, 'embed') : null, rAttr(blip, 'embed')].some((id) => {
-      const target = id ? rels.get(id)?.target : undefined, now = target ? this.r.hash(target) : null;
-      return now !== null && prints.has(now);
-    });
+    const shown = (svg ? rAttr(svg, 'embed') : null) ?? rAttr(blip, 'embed');
+    if (!shown) return false;
+    const target = this.r.rels(from).get(shown)?.target, now = target ? this.r.hash(target) : null;
+    return now !== null && prints.has(now);
   }
 
   private mergeIndependentDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec): MergedIds {

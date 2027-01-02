@@ -1,0 +1,3 @@
+Fixed: Analysis: every value a PubChem page lists under Melting Point, Boiling Point or Density is read, not only its first twenty, so a value listed by a later source can be shown.
+Fixed: Libraries and References: Check Library no longer doubts every entry seen in a file because the chemistry engine gave no answer for one structure in it: an entry whose own compound was read in that file is left out of the doubt.
+Changed: Knowledge Base: a search shows its results sooner in a table with many structures the chemistry engine can't read, which are asked about again once it has read one of them, and otherwise every half minute.

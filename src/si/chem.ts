@@ -355,6 +355,8 @@ export interface Adduct {
   radical: boolean;
   /** The groups it loses by name, Boc. */
   groups: string[];
+  /** What those are, each less the hydrogen that takes its place: with this given back, [M−TFA−Boc+2H]+ is [M−TFA+H]+. */
+  swapped: Counts;
 }
 
 /** The atoms that make an odd number of bonds, and those that make an even one: with only these in it, a formula tells whether its electrons are paired. */
@@ -412,6 +414,7 @@ export function parseAdduct(label: string): Adduct {
   const multimer = m[1] ? Number(m[1]) : 1;
   if (multimer === 0) throw new ChemError(`“${label}”: the number of M can't be 0 (use “[M+H]+” or “[2M+Na]+”).`);
   const delta: Counts = new Map(), away: Counts = new Map(), said: { n: number; counts: Counts }[] = [];
+  const swapped: Counts = new Map();
   let lost = 0, others = 0;
   for (const p of pieces) {
     const n = p[2] ? Number(p[2]) : 1;
@@ -433,6 +436,7 @@ export function parseAdduct(label: string): Adduct {
     });
     const counts = labeledFormula(formula);
     for (const [k, c] of counts) delta.set(k, (delta.get(k) ?? 0) + n * c);
+    if (n < 0 && LOST_GROUPS.has(p[3])) for (const [k, c] of counts) swapped.set(k, (swapped.get(k) ?? 0) - n * (c - (k === 'H' ? 1 : 0)));
     said.push({ n, counts });
   }
   // (what is taken away but is only what another part brings without a proton, the NH3 of [M+NH4−NH3]+, is that part's own: no atom of
@@ -441,7 +445,7 @@ export function parseAdduct(label: string): Adduct {
   for (const { n, counts } of said) if (n < 0 && !passed(n, counts)) for (const [k, c] of counts) away.set(k, (away.get(k) ?? 0) - n * c);
   const z = (m[4] ? Number(m[4]) : 1) * (m[6] === '+' ? 1 : -1);
   if (z === 0) throw new ChemError(`“${label}”: the ion's charge can't be 0. Use e.g. “[M+H]+”, “[M-H]-” or “[M+2H]2+”.`);
-  return { label: raisedMassNumbers(label), multimer, delta, lost: away, charge: z, radical: !!(m[3] || m[5] || m[7]), groups: pieces.flatMap((p) => (p[1] === '-' && LOST_GROUPS.has(p[3]) ? [p[3]] : [])) };
+  return { label: raisedMassNumbers(label), multimer, delta, lost: away, charge: z, radical: !!(m[3] || m[5] || m[7]), groups: pieces.flatMap((p) => (p[1] === '-' && LOST_GROUPS.has(p[3]) ? [p[3]] : [])), swapped };
 }
 
 /** "[M+NH4]+" → "[M+NH4]⁺" (the charge as superscript, minus signs as −). */

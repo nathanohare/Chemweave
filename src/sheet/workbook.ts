@@ -456,8 +456,8 @@ function patchStyleWith(s: CellStyle | undefined, patch: Partial<CellStyle>): Ce
 
 type MapField = 'cells' | 'colWidths' | 'rowHeights' | 'fittedRows' | 'colDefs' | 'colStyles' | 'rowStyles' | 'hiddenRows' | 'hiddenCols' | 'notes' | 'rowLevels' | 'colLevels' | 'rowFolded' | 'colFolded';
 type ValueField = 'merges' | 'extracts' | 'filter' | 'frozen' | 'split' | 'name' | 'condFormats' | 'tables' | 'charts' | 'dashboard' | 'validations' | 'objects' | 'pageSetup' | 'dataTables' | 'pivots'
-  | 'sparklines' | 'viewOpts' | 'outline' | 'ole' | 'excel' | 'rangeStyles' | 'lastSort';
-const VALUE_FIELDS = new Set<string>(['merges', 'extracts', 'filter', 'frozen', 'split', 'name', 'condFormats', 'tables', 'charts', 'dashboard', 'validations', 'objects', 'pageSetup', 'dataTables', 'pivots', 'sparklines', 'viewOpts', 'outline', 'ole', 'excel', 'rangeStyles', 'lastSort']);
+  | 'sparklines' | 'viewOpts' | 'outline' | 'ole' | 'excel' | 'rangeStyles' | 'lastSort' | 'fileRowHeight';
+const VALUE_FIELDS = new Set<string>(['merges', 'extracts', 'filter', 'frozen', 'split', 'name', 'condFormats', 'tables', 'charts', 'dashboard', 'validations', 'objects', 'pageSetup', 'dataTables', 'pivots', 'sparklines', 'viewOpts', 'outline', 'ole', 'excel', 'rangeStyles', 'lastSort', 'fileRowHeight']);
 
 /** A sort made: its block and the sort before it. */
 export interface SortMade extends Range { /** The rows (columns, sorted left to right) that moved, all within the range. */ lines: ReadonlySet<number>; across: boolean; id: number; /** The id of the sort before it (0: none). */ before: number }
@@ -650,7 +650,9 @@ export class Sheet {
    * saved back with it; `zero`: rows the file doesn't list are hidden (Excel's zeroHeight, for a sheet
    * with everything below its table hidden).
    */
-  fileRowHeight?: { pt: number; custom?: true; zero?: true };
+  // (`shownTo`: with `zero`, the last row the file listed, so rows shown there but holding nothing
+  // are listed again when the sheet is saved and don't come back hidden)
+  fileRowHeight?: { pt: number; custom?: true; zero?: true; shownTo?: number };
   cells = new Map<number, Cell>();
   /** Column widths and row heights set by hand, in pixels at 100% zoom. */
   colWidths = new Map<number, number>();
@@ -3165,6 +3167,10 @@ export class Sheet {
       return range === x.range && sort === x.sortState ? x : range ? { ...x, ...(untotaled ? { totals: false } : {}), range, sortState: sort } : null;
     }, (l) => this.setTables(l));
     if (this.excel) this.assign('excel', moveSheetKept(this.excel, block));
+    // (the last row the file showed moves with its rows, so those rows are still listed when this is saved;
+    // taken out itself, it is the last one above that stays: the rows that come up are hidden ones)
+    const shownTo = this.fileRowHeight?.shownTo;
+    if (shownTo !== undefined) { const to = m.span(0, shownTo)?.[1] ?? -1; if (to !== shownTo) this.assign('fileRowHeight', { ...this.fileRowHeight!, shownTo: to }); }
     change(this.charts, cornerOf, (l) => this.setCharts(l));
     change(this.objects, (o) => (o.placement === 'absolute' ? o : cornerOf(o)), (l) => this.setObjects(l));
     change(this.dataTables, (x) => { const ref = block(x.ref); return ref === x.ref ? x : ref ? movedDataTable(x, ref, place) : null; }, (l) => this.setDataTables(l));
@@ -3341,6 +3347,9 @@ export class Sheet {
     }
     // the addresses in what is kept for Excel alone (Allow Edit Ranges, the last sort, ignored errors)
     if (this.excel) this.assign('excel', moveSheetKept(this.excel, moveRange));
+    // (the last row the file showed moves with its rows, as in moveRows)
+    const shownRow = axis === 'row' ? this.fileRowHeight?.shownTo : undefined;
+    if (shownRow !== undefined) { const to = count < 0 && shownRow >= at && shownRow < at - count ? at - 1 : corner(shownRow); if (to !== shownRow) this.assign('fileRowHeight', { ...this.fileRowHeight!, shownTo: to }); }
     if (this.validations.length) {
       const vs = this.validations.flatMap((v) => adjustRule(VALIDATION, v, this.name, ch, moveRange) ?? []);
       if (JSON.stringify(vs) !== JSON.stringify(this.validations)) this.setValidations(vs);
