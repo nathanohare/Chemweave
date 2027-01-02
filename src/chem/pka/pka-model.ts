@@ -369,7 +369,13 @@ function carboxamideNs(json: string): Set<number> {
  * A row's values, lowest first. Left out: a row that prints a later step without the first
  * ("--, 5.57", "strong"), and a value its notes put in a solvent mixture.
  */
-const usable = (v: PkaValue) => !/--|strong|%|ethanol|dioxane|acetone|cellosolve/i.test(v.notes);
+/**
+ * Rows whose values other sources dispute, left out until a citable value settles them (the outside
+ * reviewers, 2027-01-02): threonine's 2.63 and 10.43 (Dawson et al.), against about 2.1 and 9.1 in
+ * most tables, and 10.43 some 1.4 from every other simple amino acid's ammonium.
+ */
+const DISPUTED = new Set(['Threonine|2.63, 10.43']);
+const usable = (v: PkaValue) => !/--|strong|%|ethanol|dioxane|acetone|cellosolve/i.test(v.notes) && !DISPUTED.has(`${v.name}|${v.pka}`);
 const valuesOf = (v: PkaValue): number[] => v.pka.replace(/~/g, '').replace(/−/g, '-').split(',').map((x) => Number.parseFloat(x)).filter(Number.isFinite);
 
 /** The rows the tables have for one piece of the drawing, as drawn or as its neutral parent. */

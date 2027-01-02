@@ -442,6 +442,14 @@ describe('pKa values of a drawn molecule', () => {
     }
   });
 
+  it('leaves out a row other sources dispute', () => {
+    // threonine's 2.63, 10.43 (Dawson et al., Data for Biochemical Research, 1959) is left out until a
+    // citable value settles it, so its sites keep their predictions and no compound value is listed
+    const thr = answer('CC(O)C(N)C(=O)O');
+    expect(thr.compound.some((c) => c.name === 'Threonine' && c.solvent === 'water')).toBe(false);
+    expect(thr.sites.some((x) => x.solvent === 'water' && x.from.how === 'measured')).toBe(false);
+  });
+
   it('never calls a charged atom and an uncharged one alike', () => {
     for (const smi of ['OC([O-])=O', '[O-]C(=O)C(=O)O', 'CC(=O)[O-].c1cc[nH+]cc1', '[NH3+]CC([O-])=O']) {
       const m = RDKit.get_mol(smi), atoms = JSON.parse(m.get_json()).molecules[0].atoms; m.delete();
