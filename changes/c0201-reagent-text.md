@@ -1,0 +1,2 @@
+Fixed: Stoichiometry Table: reagents whose names begin with a small letter, such as iPrMgCl, i-Pr2NH, t-BuNH2, nBu3SnH and tBuOMe, are read from the text over an arrow or in a text box, with their formula and molar mass. Before, only a few of them were.
+Added: Stoichiometry Table: twenty more reagent names typed as text are known, among them dioxane, DAST, NMM, MVK, PIFA, TCCA, HMDS, Me3NO and KHF2.

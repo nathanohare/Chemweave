@@ -436,7 +436,8 @@ function readFormula(body: string, written: number, complex = false): Species | 
   if (written && !NICKNAMES[body] && leadingMetal(body) !== null) body = countedInBrackets(body, 0, written);
   // (4-MeC6H4SO3H, its parts counted without the ring position written in it)
   const plain = withoutRingPlace(body);
-  if (NOT_FORMULAS.test(body) || !/^[A-Z(\[]/.test(plain)) return null;
+  // (an alkyl group's small letter starts one too, iPrMgCl, t-BuNH2, nBu3SnH)
+  if (NOT_FORMULAS.test(body) || !/^(?:[A-Z(\[]|(?:[nist]-?Bu|[ni]-?Pr)(?![a-z]))/.test(plain)) return null;
   // (a count of 0, or one written starting with 0, is no count: Na0Cl0 is not sodium chloride)
   if (/[A-Za-z)\]]0/.test(body)) return null;
   const toks = tokenize(plain);
@@ -759,8 +760,8 @@ function plainYlidene(text: string): string {
  */
 export function readSpecies(text: string, opts: ReadOptions = {}): Species | null {
   // (a trade name's ® or ™ says nothing about the compound: Oxone®)
-  // (a ketone with its double bond typed, Me2C=O: as Me2CO)
-  const own = plainYlidene(text.trim().replace(/[®™]$/, '')).replace(/^((?:H|D|Me|Et|Ph|[in]?Pr|[int]?Bu|Cy|Bn|Ar|\(C[HDF][3₃]\)|\(C6H5\))[2₂]C)=O$/, '$1O');
+  // (a ketone or a phosphine oxide with its double bond typed, Me2C=O or Ph3P=O: as Me2CO and Ph3PO)
+  const own = plainYlidene(text.trim().replace(/[®™]$/, '')).replace(/^((?:H|D|Me|Et|Ph|[in]?Pr|[int]?Bu|Cy|Bn|Ar|\(C[HDF][3₃]\)|\(C6H5\))[2₂]C)=O$/, '$1O').replace(/^((?:Ph|Me|Et|Cy|nBu|n-Bu|Bu)[3₃]P)=O$/, '$1O');
   // (its charge typed first, ⁻NO3)
   const read = signLast(own) ?? own;
   // (only its sign raised after the bracket's digit or one set apart, [S2]2⁻ and Fe(CN)6 3⁻: the same as [S2]2− and Fe(CN)6 3−)

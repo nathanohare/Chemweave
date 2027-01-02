@@ -1,0 +1,28 @@
+import { describe, expect, it } from 'vitest';
+import { readReagent, readSpecies, speciesFormula } from '../src/chem/species';
+
+const plain = (t: string): string => t.replace(/[₀-₉]/g, (c) => String('₀₁₂₃₄₅₆₇₈₉'.indexOf(c)));
+const formula = (text: string): string | null => { const s = readReagent(text); return s && plain(speciesFormula(s)); };
+
+// The formulas of condensed names are counted from the text as it is written: iPr C3H7, Bu C4H9 (IUPAC Recommendations 2013, P-29.6).
+describe('reagents typed as text', () => {
+  it('are read where they begin with an alkyl group’s small letter', () => {
+    const counted = { iPrMgCl: 'C3H7ClMg', 'i-PrMgCl·LiCl': 'C3H7Cl2LiMg', 'n-BuMgCl': 'C4H9ClMg', iPr2NH: 'C6H15N', 'i-Pr2NH': 'C6H15N', tBuNH2: 'C4H11N', 't-BuNH2': 'C4H11N', nBu3SnH: 'C12H28Sn', 'n-Bu3SnH': 'C12H28Sn', tBuOMe: 'C5H12O', iPrI: 'C3H7I', iPr2O: 'C6H14O',
+      nBuOH: 'C4H10O', sBuOH: 'C4H10O', iPrOAc: 'C5H10O2', iBu3Al: 'C12H27Al', iPr3SiH: 'C9H22Si', tBuCOCl: 'C5H9ClO', tBuCN: 'C5H9N', 't-BuONO': 'C4H9NO2', tBu3P: 'C12H27P', nBu4NBr: 'C16H36BrN' };
+    for (const [text, want] of Object.entries(counted)) expect([text, formula(text)]).toEqual([text, want]);
+  });
+  it('stay text where they are a group on its own or a word', () => {
+    for (const text of ['iPr', 'i-Pr', 'nBu', 'tBu', 't-Bu', 'iPrO', 'tBuO', 'iPr2N', 'nBu3Sn', 'tBuild', 'nProp', 'iPrep', 'in', 'to']) expect([text, readSpecies(text)]).toEqual([text, null]);
+  });
+  // The formulas are PubChem's, by CID, as the Knowledge Base cites them (src/kb/compounds-data.json and compounds-extra.json).
+  it('are read by more of their usual abbreviations', () => {
+    const cited = { dioxane: 'C4H8O2' /* 31275 */, hexane: 'C6H14' /* 8058 */, DMS: 'C2H6S' /* 1068 */, DMDS: 'C2H6S2' /* 12232 */, Me2SO4: 'C2H6O4S' /* 6497 */, DTT: 'C4H10O2S2' /* 439196 */, MVK: 'C4H6O' /* 6570 */, NMM: 'C5H11NO' /* 7972 */, NMI: 'C4H6N2' /* 1390 */,
+      HMDS: 'C6H19NSi2' /* 13838 */, HMDSO: 'C6H18OSi2' /* 24764 */, DAST: 'C4H10F3NS' /* 123472 */, TCCA: 'C3Cl3N3O3' /* 6909 */, DCDMH: 'C5H6Cl2N2O2' /* 8360 */, P4S10: 'P4S10' /* 14817 */ };
+    for (const [text, want] of Object.entries(cited)) expect([text, formula(text)]).toEqual([text, want]);
+    // (counted from the formula in the name or the text: PhI(OAc)2, PhI(O2CCF3)2)
+    for (const [text, want] of Object.entries({ PIDA: 'C10H11IO4', PIFA: 'C10H5F6IO4', 'PhI(TFA)2': 'C10H5F6IO4', Me3NO: 'C3H9NO', 'Me3NO·2H2O': 'C3H13NO3', 'Ph3P=O': 'C18H15OP', 'P(o-tol)3': 'C21H21P', KHF2: 'F2HK', P2S5: 'P2S5' })) expect([text, formula(text)]).toEqual([text, want]);
+    // (the ion and its salts stay as they were)
+    expect(readSpecies('HMDS−')?.charge).toBe(-1);
+    expect(formula('LiHMDS')).toBe('C6H18LiNSi2');
+  });
+});
