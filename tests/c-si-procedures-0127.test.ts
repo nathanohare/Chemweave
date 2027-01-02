@@ -69,12 +69,19 @@ describe('a general procedure’s label and the numbers in its sentence', () => 
       ['1', (n) => `Following General Procedure A with 1 mmol bromide to give ${n} as a white solid.`],
       ['2', (n) => `General Procedure A with 2-bromotoluene (2 equiv) and water (2 × 5 mL) to give 2-methylbiphenyl (${n}).`],
       ['2', () => 'General Procedure A was followed to give 2-methylbiphenyl as an oil.'],
+      ['4', (n) => `Following General Procedure A, ${n} (52 mg, 65%) was isolated.`],
+      ['1', (n) => `General Procedure A was followed with hexanes/EtOAc 1 : 1 to give *syn*-**${n}**.`],
       ['1', () => 'General Procedure A was followed on a 1 mmol scale.^{1}'],
     ];
     for (const [id, text] of cases) {
       const plan = linked('**General Procedure A**', BODY, `**Toluene (${id})**`, text(id), DATA), [c] = plan.compounds;
-      expect([plain(c, plan, id), plain(c, plan, '97')], text(id)).toEqual([id, '97'].map((n) => text(n).replace(/\*\*|\^\{|\}/g, '')));
+      expect([plain(c, plan, id), plain(c, plan, '97')], text(id)).toEqual([id, '97'].map((n) => text(n).replace(/\*+|\^\{|\}/g, '')));
     }
+  });
+  it('also right after a procedure’s number', () => {
+    const text = (n: string) => `According to General Procedure 1, ${n} was obtained.`;
+    const plan = linked('**General Procedure 1**', BODY, '**Toluene (2)**', text('2'), DATA);
+    expect(plain(plan.compounds[0], plan, '97')).toBe(text('97'));
   });
   it('the same for a sentence that several compounds share', () => {
     const text = (n: string, k: string) => `General Procedure A was followed on a ${k} mmol scale to give **${n}**.`;
