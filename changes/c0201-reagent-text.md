@@ -1,0 +1,4 @@
+Fixed: Stoichiometry Table: reagents whose names begin with a small letter, such as iPrMgCl, i-Pr2NH, t-BuNH2, nBu3SnH and tBuOMe, are read from the text over an arrow or in a text box, with their formula and molar mass. Before, only a few of them were.
+Added: Stoichiometry Table: more reagent abbreviations typed as text are known, among them dioxane, DAST, NMM, MVK, PIFA, TCCA, HMDS, Me3NO and KHF2.
+Fixed: Stoichiometry Table: equivalents and mol % written before a reagent, "5 mol% Pd2(dba)3" or "1.2 equiv NaH", or after it with no brackets, are put in its row. Before, such a reagent had no formula and was counted as 1 equivalent.
+Fixed: Stoichiometry Table: equivalents written over the arrow are kept where the starting material, "1a", can't be read: it is the row of 1 equivalent, with its mass to type in. Before, the first reagent, "DMAP (5 mol%)", was made 1 equivalent.
