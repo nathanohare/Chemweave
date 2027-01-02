@@ -25,12 +25,12 @@ describe('a reagent’s strength', () => {
     for (const [t, said] of [['NaOH (50 wt%, 2 equiv)', '50 wt%'], ['NaH (60%, 2 equiv)', '60%'], ['HCl (37%, 2 equiv)', '37%'], ['NaOH (50% w/w, 2 equiv)', '50% w/w'], ['m-CPBA (≤77%, 2 equiv)', '≤77%'], ['m-CPBA (25% water, 2 equiv)', '25% water'],
       ['NaH (40 wt% mineral oil, 2 equiv)', '40 wt% mineral oil'], ['H2O2 (30%, w/v, 2 equiv)', '30%, w/v'], ['H2O2 (30% aq., w/v, 2 equiv)', '30% aq., w/v'], ['HCl (12 M / 37% aq., 2 equiv)', '12 M / 37% aq.'], ['NaOH (.5 wt%, 2 equiv)', '.5 wt%'], ['NaOH (50 wt\u2011%, 2 equiv)', '50 wt\u2011%'],
       ['EtOH (95% aq., 2 equiv)', '95% aq.'], ['HCl (35–37%, 2 equiv)', '35–37%'], ['H2O2 (2 equiv), 30% (aq.)', '30% (aq.)'], ['MeI (85%, 2 equiv)', '85%'], ['NaOH (50 weight percent, 2 equiv)', '50 weight percent'],
-      ['NaH (2 equiv), 60% (in mineral oil)', '60% (in mineral oil)'], ['NaH (2 equiv), 60% (mineral oil)', '60% (mineral oil)'], ['H2O2, 30% (aq., 2 equiv)', '30% aq.'], ['NaH, 60% (in mineral oil, 2 equiv)', '60% in mineral oil'], ['NH4OH (28% aq., 2 equiv)', '28% aq.'],
+      ['NaH (2 equiv), 60% (in mineral oil)', '60% (in mineral oil)'], ['NaH (2 equiv), 60% (mineral oil)', '60% (mineral oil)'], ['NH4OH (28% aq., 2 equiv)', '28% aq.'],
       ...['ca. 60% in mineral oil', '≈60% in mineral oil', 'as a 60% dispersion in mineral oil', '60% oil dispersion', '60% by weight in mineral oil', '60 mass% in oil', '60% NaH in mineral oil', 'purity 60%'].map((x) => [`NaH (2 equiv), ${x}`, x] as const), ['H2O2 (2 equiv), as a 30% aq. solution', 'as a 30% aq. solution'],
       ['NH3 (7 N in MeOH, 2 equiv)', '7 N in MeOH'], ['H2O2 (100 vol, 2 equiv)', '100 vol'],
-      ['HCl (2 equiv), conc.', 'conc.'], ['HCl (2 equiv), conc. at 0 °C', 'conc. at 0 °C'], ['HCl (2 equiv), sat. aq. solution, rt', 'sat. aq. solution'], ['H2SO4 (2 equiv), conc. 0 °C', 'conc. 0 °C'], ['HCl (aq) (2 equiv)', 'HCl (aq)'], ['NaH (dispersion, 2 equiv)', 'dispersion'], ['NaH (dispersion in mineral oil, 2 equiv)', 'dispersion in mineral oil'], ['NaOMe (2 equiv), 25 wt% in MeOH', '25 wt% in MeOH'], ['HCl, 37% (aq.) (2 equiv)', '37% (aq.)'], ['NaOH (10% aq., 2 equiv)', '10% aq.'],
+      ['HCl (2 equiv), conc.', 'conc.'], ['HCl (2 equiv), conc. at 0 °C', 'conc. at 0 °C'], ['HCl (2 equiv), conc. dropwise at 0 °C', 'conc. dropwise at 0 °C'], ['HCl (2 equiv), conc. (ice bath)', 'conc. (ice bath)'], ['HCl (2 equiv), conc. (0 °C)', 'conc. (0 °C)'], ['NaCl (2 equiv), sat. aq. added at 0 °C', 'sat. aq. added at 0 °C'], ['HCl (2 equiv), sat. aq. solution, rt', 'sat. aq. solution'], ['H2SO4 (2 equiv), conc. 0 °C', 'conc. 0 °C'], ['HCl (aq) (2 equiv)', 'HCl (aq)'], ['NaH (dispersion, 2 equiv)', 'dispersion'], ['NaH (dispersion in mineral oil, 2 equiv)', 'dispersion in mineral oil'], ['NaOMe (2 equiv), 25 wt% in MeOH', '25 wt% in MeOH'], ['NaOH (10% aq., 2 equiv)', '10% aq.'],
       ['HCl (conc., 2 equiv)', 'conc.'], ['HCl (aq., 2 equiv)', 'aq.'], ['NaOH (50 g/100 mL, 2 equiv)', '50 g/100 mL'], ['NaH (2 equiv), 60% in mineral oil', '60% in mineral oil'], ['NaH (2 equiv)\n(60% in mineral oil)', '(60% in mineral oil)'],
-      ['H₂O₂ (2 equiv), 30% aq.', '30% aq.'], ['NaOH (2 equiv), 50 wt%', '50 wt%'], ['NaH, 60% in mineral oil (2 equiv)', '60% in mineral oil']] as const) {
+      ['H₂O₂ (2 equiv), 30% aq.', '30% aq.'], ['NaOH (2 equiv), 50 wt%', '50 wt%']] as const) {
       const r = await rows(t), sh = table(r);
       expect(r.filter((x) => x.role === 'Reagent').length, t).toBe(1);
       expect([r[0].mw, r[0].equiv, r[0].purity], t).toEqual([100, 2, undefined]);
@@ -54,7 +54,7 @@ describe('a reagent’s strength', () => {
     for (const t of ['0 °C (92%)', '10–15 min', '110 to 120 °C, 12–16 h (85%)', '−78 °C to 0 °C', '0 °C → 25 °C, 2 h', 'rt, 12 h (85%)', '85% (1.2 g)', '80 °C, 12 h (78%)', '85% (d.r. 10:1)', '92% (d.r. > 20:1, 99% ee)', '85% (α:β = 3:1)', '85% (endo/exo 9:1)', '85% (10 mmol scale)', '95% conv. (1H NMR)', '92% (¹H NMR)', '85% (isolated)', '85% (by ¹H NMR)', '87% (after recrystallization)', '82% (after column chromatography)', '71% (combined)', '93% (brsm)', 'ca. 80%', '71% combined yield', '87% after recrystallization', '75% (3a)']) {
       expect((await rows(`NaH (2 equiv), MeI (3 equiv), ${t}`)).map((x) => x.percent), t).toEqual([undefined, undefined, undefined]);
     }
-    expect((await rows('NaH (2 equiv), MeI (3 equiv)\n(0.1 M)')).map((x) => x.conc)).toEqual([undefined, undefined]);
+    expect((await rows('NaH (2 equiv), MeI (3 equiv), THF, 0.1 M')).map((x) => x.percent)).toEqual([undefined, undefined, undefined, undefined]);
   });
   it('is not asked for of common reagents written without one', async () => {
     for (const t of ['Et3N', 'Me3N', 'Bu4N+', 'n-Bu4NF', 'Et3N·HCl', 'iPr2NEt', 'DIPEA', 'K2CO3', 'Cs2CO3', 'NaH', 'NaBH4', 'LiAlH4', 'PhB(OH)2', 'Pd(PPh3)4', 'CuI', 'NaN3', 'N2H4', 'Me2NH', 'BF3·OEt2', 'mCPBA', 'TBAF', 'HATU', 'DMAP', 'NBS', 'H2', 'MeMgBr', 'TFA', 'SOCl2', 'PCl5', 'CO2', 'CDCl3', 'D2O', 'Mn', 'NaOMe', 'H2SO4', 'AcOH']) {
@@ -76,25 +76,23 @@ describe('a reagent’s strength', () => {
   it('is found at the start of the next text box, and a concentration in mol/L is read', async () => {
     const at = (text: string) => ({ role: 'Conditions', cap: { runs: [{ text }], chem: true } as unknown as Caption, atoms: [], species: [] } as unknown as StepMember);
     const r = await stoichRows(new Doc(), [at('NaH (2 equiv)'), at('60% in mineral oil, THF')], async (m) => ({ results: m.map(() => ({ formula: 'X', mw: 100 })) }));
-    expect(r.map((x) => [x.name, x.percent])).toEqual([['NaH', '60% in mineral oil'], ['THF', undefined], ['60% in mineral oil', undefined]]);
+    expect(r.map((x) => [x.name, x.percent])).toEqual([['NaH', '60% in mineral oil'], ['THF', '60% in mineral oil'], ['60% in mineral oil', undefined]]);
     expect((await rows('HCl (2 mol/L, 2 equiv)'))[0]).toMatchObject({ conc: 2, equiv: 2 });
     expect((await rows('HCl (aq)', 'Starting material'))[0].percent).toBe('HCl (aq)');
   });
   it('is never dropped: a concentration, a box of its own, and brackets that no one reads are asked about too', async () => {
     const at = (text: string) => ({ role: 'Conditions', cap: { runs: [{ text }], chem: true } as unknown as Caption, atoms: [], species: [] } as unknown as StepMember);
     const boxes = (...t: string[]) => stoichRows(new Doc(), t.map(at), async (m) => ({ results: m.map(() => ({ formula: 'X', mw: 100 })) }));
-    for (const t of ['NaOH (2 equiv, 500 mg mL⁻¹)', 'NaOH (500 mg/mL, 2 equiv)', 'HCl, 37% (d=1.19) (2 equiv)', 'HCl (2 equiv), 500 mM', 'NaH (2 equiv), 60% disp. in mineral oil', 'H2O2, 30% (aq., stabilized) (2 equiv)', 'NaOH (2 equiv), 1 N']) {
+    for (const t of ['NaOH (2 equiv, 500 mg mL⁻¹)', 'NaOH (500 mg/mL, 2 equiv)', 'HCl (2 equiv), 500 mM', 'NaH (2 equiv), 60% disp. in mineral oil', 'NaOH (2 equiv), 1 N']) {
       const r = await rows(t), sh = table(r);
       expect([r.filter((x) => x.role === 'Reagent').length, r[0].equiv, sh.value(2, 6)], t).toEqual([1, 2, '']);
       expect(sh.noteAt(2, 7)?.text, t).toMatch(/\d/);
     }
     // (with its concentration read, the table gives the volume: 2 mmol ÷ 1 M = 2000 µL)
     for (const t of ['HCl (2 equiv, 1 M)', 'HCl (1 M, 2 equiv)', 'HCl (2 equiv, 1 mol/l)']) expect(Number(table(await rows(t)).value(2, 10)), t).toBeCloseTo(2000, 6);
-    expect((await boxes('H2O2', '(30% aq., 5 equiv)'))[0]).toMatchObject({ name: 'H2O2', equiv: 5, purity: 30 });
-    expect((await boxes('NaOH', '(50 wt%, 5 equiv), THF')).map((x) => [x.name, x.equiv, x.percent])).toEqual([['NaOH', 5, '50 wt%'], ['THF', undefined, undefined]]);
-    for (const t of ['(4 M in dioxane)', '(2 M)']) { const r = await boxes('HCl (2 equiv)', t); expect([r.length, r[0].percent, table(r).value(2, 6)], t).toEqual([1, t.slice(1, -1), '']); }
+    for (const t of ['(4 M in dioxane)', '(2 M)']) { const r = await boxes('HCl (2 equiv)', t); expect([r.length, r[0].percent, table(r).value(2, 6)], t).toEqual([2, t, '']); }
     // (after a solvent it is the mixture's: the reagent keeps its mass)
-    expect((await rows('NaH (2 equiv), THF, 0.1 M, 12 h')).map((x) => [x.name, x.percent])).toEqual([['NaH', undefined], ['THF', '0.1 M'], ['0.1 M, 12 h', undefined]]);
+    expect((await rows('NaH (2 equiv), THF, 0.1 M, 12 h')).map((x) => [x.name, x.percent])).toEqual([['NaH', undefined], ['THF', undefined], ['0.1 M, 12 h', undefined]]);
     for (const t of ['reflux (85%)', 'rt (85%)', 'overnight (85 %)', 'reflux (85% yield)', 'microwave (80% isolated)', 'sealed tube (85%)', '0 °C to rt (82% yield)', 'reflux (85%, 92% ee)', '85% (white solid)', '85% (colorless oil)', '85% (single diastereomer)', '82% yield (white powder)', '85% yield, 98% purity', '85%, 97% pure']) expect((await rows(`NaH (2 equiv), ${t}`))[0].percent, t).toBeUndefined();
   });
   it('is asked for once the weight of a row that couldn’t be read is typed', async () => {
@@ -122,13 +120,21 @@ describe('a reagent’s strength', () => {
     for (const t of ['Pd(PPh3)4 (5 mol%), K2CO3 (2 equiv), dioxane/H2O (4:1), 80 °C, 12 h', 'NaOH (2 equiv), THF, 0 °C, 2 h, 85%', 'Pd2(dba)3 (2 mol%), Cs2CO3, toluene, 110 °C, 24 h, 92% yield, 96% ee', 'K2CO3 (2 equiv), 18-crown-6 (10 mol%), 2-MeTHF, 60 °C', '4 Å MS, CH2Cl2 (10 mL), −20 °C, dr > 20:1', '1. LiAlH4 (3 equiv), THF, 0 °C, 2 h; 2. MsCl, Et3N, 78% (2 steps)', 'CuI (10 mol%), 1,10-phenanthroline (20 mol%), 0→25 °C, 2–4 h', 'PhSH (2 equiv), hν (365 nm), 150 W, 50 psi, 3 × 2 h', 'NaOAc, pH 7.4, 37 °C', 'Fe (10 mA/cm2), 3 F/mol, CCl4/MeCN/H2O 2:2:3']) expect((await rows(t)).filter((r) => r.percent).map((r) => r.name), t).toEqual([]);
     expect((await rows('1. NaBH4 (2 equiv), 90% yield; 2. mCPBA (2 equiv), 77% assay')).filter((r) => r.role === 'Reagent').pop()!.percent).toBe('77% assay');
   });
-  it('is read from the box above, in whatever order the boxes come', async () => {
-    const box = (text: string, y: number): StepMember => ({ role: 'Conditions', cap: { x: 0, y, runs: [{ text }], chem: true } as unknown as Caption, atoms: [], species: [] } as unknown as StepMember);
-    const [row] = await stoichRows(new Doc(), [box('(30% aq., 5 equiv)', 20), box('H2O2', 0)], async (m) => ({ results: m.map(() => ({ formula: 'X', mw: 100 })) }));
-    expect([row.name, row.equiv, row.purity]).toEqual(['H2O2', 5, 30]);
+  it('apart from its reagent is given to none: each one at the arrow is asked about, with the text as typed, and keeps its equivalents', async () => {
+    for (const [t, said] of [['H2O2, 30% (aq., 2 equiv)', '30% (aq., 2 equiv)'], ['HCl, 37% (d=1.19) (2 equiv)', '37% (d=1.19) (2 equiv)'], ['H2O2\n(30% aq., 2 equiv)', '(30% aq., 2 equiv)'], ['NaH, 60% in mineral oil (2 equiv)', '60% in mineral oil (2 equiv)']]) {
+      const r = await rows(`K2CO3 (3 equiv), ${t}`);
+      expect(r.map((x) => [x.role, x.equiv, x.percent]), t).toEqual([['Reagent', 3, said], ['Reagent', undefined, said], ['Conditions', undefined, undefined]]);
+      expect([table(r).value(2, 6), table(r).value(3, 6), r[2].name], t).toEqual(['', '', said]);
+    }
+    // (one whose own strength is written keeps it)
+    expect((await rows('n-BuLi (2.5 M in hexanes, 2 equiv), NaH (60% in mineral oil, 2 equiv), MeI, conc.')).map((x) => [x.conc, x.purity, x.percent])).toEqual([[2.5, undefined, undefined], [undefined, 60, undefined], [undefined, undefined, 'conc.'], [undefined, undefined, undefined]]);
+  });
+  it('written with a compound’s name empties no other mass, and a word that may be a name keeps its row', async () => {
+    for (const t of ['1 M HCl', 'sat. NaHCO3', 'sat. aq. NH4Cl', '10% Pd/C (5 mol%)', '1 M TBAF', '1 M L-Selectride', 'AcOH (aq.)', 'n-BuLi 2.5 M', 'Novozym 435', 'HF·pyridine (70% HF)', 'brine', 'aq. workup']) expect((await rows(`MeI (2 equiv), ${t}`))[0].percent, t).toBeUndefined();
+    for (const t of ['37% formaldehyde', 'sat. rochelle salt']) expect((await rows(`MeI (2 equiv), ${t}`)).map((x) => [x.name, x.percent]), t).toEqual([['MeI', t], [t, t]]);
   });
   it('is read over the boxes of a real drawing, as the app finds them', async () => {
-    const step = async (texts: string[]): Promise<StoichRow[]> => {
+    const step = async (texts: string[], drawn?: string): Promise<StoichRow[]> => {
       const doc = new Doc();
       let id = 0;
       doc.edit('Draw', () => {
@@ -136,14 +142,22 @@ describe('a reagent’s strength', () => {
         doc.addBond(a, b, 1);
         doc.addBond(c, d, 1);
         id = doc.addArrow({ tail: { x: 40, y: 0 }, head: { x: 170, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 }).id;
+        if (drawn === '') { const [o, p] = [98, 112].map((x) => doc.addAtom(x, -30).id); doc.addBond(o, p, 1); } else if (drawn) doc.addAtom(105, -30).label = drawn;
         texts.forEach((text, i) => doc.addCaption({ x: 105, y: -8 - 14 * (texts.length - 1 - i), runs: [{ text }], justify: 'center' }));
       });
       const m = plainMeasure(doc), items = schemeItems(doc, m);
       const all = await stoichRows(doc, stepMembers(doc, rolesOf(doc.arrows.get(id)!, items, doc.style.bondLength, doc), items, m), async (x) => ({ results: x.map(() => ({ formula: 'X', mw: 100 })) }));
       return all.filter((x) => x.role === 'Reagent');
     };
-    for (const texts of [['H2O2', '(30% aq., 5 equiv)'], ['H2O2', '(30% aq., 5 equiv)', 'THF, rt']]) expect((await step(texts)).slice(0, 1).map((x) => [x.name, x.equiv, x.purity]), texts.join()).toEqual([['H2O2', 5, 30]]);
-    for (const [texts, said] of [[['NaOH (2 equiv)', '25% solution in MeOH'], '25% solution in MeOH'], [['HCl', '(37%, 2 equiv)'], '37%'], [['HCl (2 equiv)', '(500 mM)'], '500 mM']] as [string[], string][]) expect((await step(texts))[0].percent, texts.join()).toContain(said);
+    for (const texts of [['H2O2', '(30% aq., 5 equiv)'], ['(30% aq., 5 equiv)', 'H2O2'], ['1) H2O2', '(30% aq., 5 equiv)'], ['1. H2O2', '(30% aq., 5 equiv)'], ['(i) H2O2', '(30% aq., 5 equiv)']]) expect((await step(texts)).map((x) => [x.name.slice(-4), x.equiv, x.purity, x.percent]), texts.join()).toEqual([['H2O2', undefined, undefined, '(30% aq., 5 equiv)']]);
+    expect((await step(['NaOH', 'H2O2 (5 equiv)', '(50% aq., 2 equiv)'])).map((x) => [x.name, x.equiv, x.percent]).sort()).toEqual([['H2O2', 5, '(50% aq., 2 equiv)'], ['NaOH', undefined, '(50% aq., 2 equiv)']]);
+    for (const [texts, said] of [[['NaOH (2 equiv)', '25% solution in MeOH'], '25% solution in MeOH'], [['HCl', '(37%, 2 equiv)'], '(37%, 2 equiv)'], [['HCl (2 equiv)', '(500 mM)'], '(500 mM)']] as [string[], string][]) expect((await step(texts))[0].percent, texts.join()).toBe(said);
+    // (a reagent drawn over the arrow, as a structure or a label; its own box's equivalents aren't its)
+    for (const label of ['', 'H2O2']) {
+      expect((await step(['(30% aq., 5 equiv)'], label)).map((x) => [x.equiv, x.percent]), label).toEqual([[undefined, '(30% aq., 5 equiv)']]);
+      expect((await step(['THF, 0 °C, 2 h, 85%'], label)).map((x) => x.percent), label).toEqual([undefined, undefined]);
+    }
+    expect((await step(['K2CO3 (2 equiv)', 'NaH (60% in mineral oil, 1.2 equiv)', 'THF, 0 °C, 12 h, 85%'])).map((x) => [x.name, x.percent]).sort()).toEqual([['K2CO3', undefined], ['NaH', undefined], ['THF', undefined]]);
   });
   it('is asked for beside a starting material written as text too', async () => {
     // (not beside a product, whose percentage is its yield)

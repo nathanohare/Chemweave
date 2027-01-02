@@ -52,7 +52,8 @@ export function yieldRows(n: number, conditions = false): { conditions: number; 
 }
 
 /** One thing named in a reagent text box: its name, with any amount written beside it. */
-export interface ReagentPiece { name: string; equiv?: number; conc?: number; purity?: number; percent?: string }
+/** `text` is the piece as typed, its amounts included. */
+export interface ReagentPiece { name: string; text?: string; equiv?: number; conc?: number; purity?: number; percent?: string }
 
 /** Whether a text says a percentage other than a loading or an ee, "60% in oil", "50 wt%" (not "5 mol%", "98% ee", "99% D"): it may be the reagent's strength. */
 export const saysPercent = (text: string): boolean => /[%％﹪‰]|percent|per cent|\bpct\b/i.test(text.replace(/\b([ed])\.\s?e\b\.?/gi, '$1e').replace(/[\d.]+\s?(?:at(?:om)?\.?\s?)?%\s?(?:D|T|[23]H|1[1348][CNO]|[¹²³][³⁴⁵⁸]?[CNOH])(?![A-Za-z\d=-])/g, '').replace(/mol(?:ar|e)?\.?[\s-]?(?:%|percent)|%\s?(?:ee|de)(?![A-Za-z])|\b(?:ee|de)\s?[:=]?\s?[<>≥≤~]?\s?\d+(?:\.\d+)?\s?%/gi, ''));
@@ -98,9 +99,16 @@ export function hasOddNumber(text: string): boolean {
   const bare = t.replace(/(\d\s?%)\s?\(([^()]*)\)/g, (all, n: string, inside: string) => (YIELD_WORDS.test(withoutOrdinary(inside)) || /\d\s?:\s?\d/.test(inside) ? n : all));
   return /\d/.test(withoutOrdinary(bare.replace(YIELD_ALONE, ' ')));
 }
-/** Whether a piece is a strength in a word and then only how it was done: "conc.", "conc. at 0 °C", "sat. aq. solution, rt"; not "aq. workup" or "sat. NaHCO3". */
-export const startsWithStrength = (text: string): boolean =>
-  /^\(?(?:(?:conc|concentrated|dil|dilute|sat|satd|saturated|fuming|glacial|aq|aqueous)\.?(?:\s|(?=[),;])|$)){1,3}(?:(?:solution|soln)\.?)?\s?(?:$|[),;]|(?:at|for|in|to|then)\s|[−–+-]?\d|r\.?t\b|reflux|heat)/i.test(`${oneSpace(text).trim().slice(0, 120)}`);
+/** Whether a piece that names no compound says a strength in a word: "conc. dropwise at 0 °C", "sat. aq. (ice bath)"; an "aq. workup" is a step after it. */
+export const saysBareStrength = (text: string): boolean => WORD_STRENGTH.test(text) && !/\b(?:work-?\s?up|quench|wash|extract|then)/i.test(text);
+/** What stands after a text's strength, or before it: a compound ("1 M HCl", "AcOH (aq.)"), nothing ("conc. (ice bath)"), or a word that may be one ("37% formaldehyde"). */
+export function afterStrength(text: string): 'named' | 'none' | 'maybe' {
+  // redos-ok: cut at 120 characters
+  const rest = oneSpace(text).trim().slice(0, 120).replace(/^\(?(?:(?:(?:conc|concentrated|dil|dilute|sat|satd|saturated|fuming|glacial|aq|aqueous|solution|soln)\.?(?=[\s),;(]|$)|[<>≥≤~≈]?\d*[.,]?\d+(?:\s?[–-]\s?\d+)?\s?(?:wt\.?\s?)?(?:%|[mµμ]?M\b|N\b))[\s),;]*){1,4}/i, '');
+  const first = /^[^\s(,;]+/.exec(rest)?.[0] ?? '';
+  if (!first || isCondition(rest)) return 'none';
+  return /[A-Z]/.test(first) && !/^[A-Z][a-z]{3,}$/.test(first) ? 'named' : 'maybe';
+}
 /** Whether a piece starts with such a number and then names nothing but its solution: "25% solution in MeOH", "4 M in 1,4-dioxane", "(500 mM)", "500 g/kg"; not "1 M HCl" or "10% Pd/C". */
 export const isNumberAlone = (text: string): boolean => text.length < 120 && hasOddNumber(text)
   // redos-ok: under 120 characters
@@ -183,9 +191,9 @@ function romanSteps(text: string): string {
  * N,N-dimethylformamide, nor those in brackets), semicolons, new lines, "then" and numbered steps
  * ("1. NaH 2. MeI") part them; step labels ("1)", "(ii)", "a)") go. An amount in brackets after
  * a name is read, and one before it or after it with no brackets: equivalents ("1.2 equiv", "1.2 eq."), mol % (as equivalents) and, in brackets, a solution's
- * molarity ("2.5 M in hexanes").
+ * molarity ("2.5 M in hexanes"). With `withBrackets` a piece that is only amounts in brackets is kept, with no name.
  */
-export function reagentPieces(textIn: string): ReagentPiece[] {
+export function reagentPieces(textIn: string, withBrackets = false): ReagentPiece[] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   const text = romanSteps(oneSpace(textIn));
   const parts: string[] = [];
@@ -215,7 +223,7 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
   for (const part of steps) {
     let t = part.replace(/^\s*(?:\(?(?:\d+|[ivx]+|[a-z])\)|\d+\.(?=\s))\s*/, '').trim();
     if (!t) continue;
-    const piece: ReagentPiece = { name: t };
+    const piece: ReagentPiece = { name: t, ...(withBrackets ? { text: t } : {}) };
     const amounts = /\s*\(([^()]*)\)\s*$/.exec(t);
     if (amounts) {
       let read = false;
@@ -248,14 +256,8 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
       t = name;
     }
     piece.name = t;
-    // (brackets alone, on the next line or after a comma, are about the one before them: "H2O2" and then "(30% aq., 5 equiv)")
-    const before = out[out.length - 1];
-    if (!t && before) {
-      if (piece.equiv !== undefined) { before.equiv ??= piece.equiv; before.conc ??= piece.conc; }
-      if (piece.percent && before.purity === undefined) before.percent ??= piece.percent;
-      // ("(4 M in dioxane)": whose it is isn't said, so the last reagent is asked about)
-      if (piece.conc !== undefined && piece.equiv === undefined && before.conc === undefined && before.purity === undefined) before.percent ??= amounts![1].trim();
-    }
+    // (brackets alone, "(30% aq., 5 equiv)" on the line below "H2O2", name nothing)
+    if (!t && withBrackets) out.push({ ...piece, name: '' });
     if (t) out.push(piece);
   }
   return out;
