@@ -1,1 +1,1 @@
-Under the hood: the pKa lookup leaves out threonine's measured values (2.63 and 10.43) from the one source that gives them, as other sources disagree, until a citable value settles them; its sites keep their predictions.
+Changed: Knowledge Base: threonine's pKa values 2.63 and 10.43 are marked uncertain, in the pKa Values table and the pKa panel, as no second measurement confirms them yet.
