@@ -3,7 +3,7 @@
 
 import type { Doc } from '../model';
 import { kindIn, rootedKey, samePairing, type AtomKind } from './kind';
-import { MScene, orderOf, sameOrder } from './scene';
+import { doubleRing, kekuleRing, MScene, orderOf, sameOrder } from './scene';
 import { acetal, acylTransfer, isomersApart } from './condense';
 import { matchBonds, type NodeMap } from './match';
 import { inRing } from '../chem/engine-guard';
@@ -442,6 +442,31 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
     return x.attach ? x.attach === y.key : !!y.attach && y.attach === x.key;
   };
 
+  /** What stands on each atom of a benzene or pyridine ring, going round it from `u` by way of `v`: the atom and what it bears besides the ring. */
+  const roundMemo = new Map<string, string[]>();
+  const round = (sc: MScene, u: string, v: string): string[] => {
+    const id = `${u}>${v}`, had = roundMemo.get(id);
+    if (had) return had;
+    const ring = doubleRing(sc, sc.bondBetween(u, v)!)!, n = ring.length, at = ring.indexOf(u), step = ring[(at + 1) % n] === v ? 1 : n - 1;
+    const out = Array.from({ length: n - 1 }, (_, i) => {
+      const k = ring[(at + (i + 1) * step) % n];
+      return [info(k)?.key, ...(sc.nbr.get(k) ?? []).filter((w) => !ring.includes(w)).map((w) => `${info(w)?.key}/${deg(sc, w)}`).sort()].join();
+    });
+    roundMemo.set(id, out);
+    return out;
+  };
+  /**
+   * Which way round a benzene ring goes, for two of its bonds that are alike whichever places its double bonds are drawn in
+   * (kekuleRing): how many of the other ring atoms bear the same that way, so a ring isn't laid on turned over with its
+   * fluorine on a hydrogen's place; then, where that tells nothing, a half for the double bonds drawn in the same places.
+   */
+  const wayRound = (a: string, x: string, b: string, y: string): number => {
+    const p = A.bondBetween(a, x)!, q = B.bondBetween(b, y)!;
+    if (!kekuleRing(A, p) || !kekuleRing(B, q)) return 0;
+    const there = round(B, b, y);
+    return round(A, a, x).filter((k, i) => k === there[i]).length + (A.bonds.get(p)!.order === B.bonds.get(q)!.order ? 0.5 : 0);
+  };
+
   /** Pair along the bonds out from the pairs already made, as far as it goes. */
   const grow = (m: NodeMap, used: Set<string>, from: [string, string][] = [...m], added?: [string, string][]) => {
     const queue = from.slice();
@@ -457,7 +482,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
           if (m.has(x) || !same(x, y)) continue;
           const tw = twin(x, y);
           if (tw && exactLeft) continue;
-          const score = ((held ? held(x, y) : sameOrder(A, a, x, B, b, y)) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0) + exact(x, y) + near(x, y) + tw;
+          const score = ((held ? held(x, y) : sameOrder(A, a, x, B, b, y)) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0) + exact(x, y) + near(x, y) + tw + wayRound(a, x, b, y);
           if (score > bestScore) { best = x; bestScore = score; }
         }
         if (best === null) continue;

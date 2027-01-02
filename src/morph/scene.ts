@@ -572,9 +572,12 @@ export function orderOf(sc: MScene, u: string, v: string): number {
  * its double bonds would do), so it is alike any bond between two atoms that have a double bond where its own two do.
  */
 export function sameOrder(A: MScene, p: string, q: string, B: MScene, r: string, s: string): boolean {
-  const a = A.bonds.get(A.bondBetween(p, q) ?? ''), b = B.bonds.get(B.bondBetween(r, s) ?? '');
+  const ka = A.bondBetween(p, q) ?? '', kb = B.bondBetween(r, s) ?? '';
+  const a = A.bonds.get(ka), b = B.bonds.get(kb);
   if (!a || !b) return a === b;
-  if (!a.delocal && !b.delocal) return a.order === b.order;
+  // (a benzene ring drawn with its double bonds in the other places is the same ring, so its bonds
+  // are alike whichever of the two a side is drawn with)
+  if (!a.delocal && !b.delocal) return a.order === b.order || (kekuleRing(A, ka) && kekuleRing(B, kb));
   const double = (sc: MScene, k: string) => sc.nbr.get(k)!.some((n) => orderOf(sc, k, n) > 1);
   return double(A, p) === double(B, r) && double(A, q) === double(B, s);
 }
@@ -680,6 +683,32 @@ export function doubleRing(sc: MScene, bid: string): string[] | null {
   best ??= smallest ?? null;
   memo.set(bid, best);
   return best;
+}
+
+const kekuleMemo = new WeakMap<MScene, Map<string, boolean>>();
+
+/**
+ * Whether this bond is in a benzene or pyridine ring drawn with its double bonds written out: six
+ * uncharged carbons or nitrogens whose orders alternate all the way round. Which places those double
+ * bonds are in is a choice of drawing and not of structure, so the two ways of drawing such a ring
+ * are alike where structures are compared (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed.,
+ * ch. 7). A ring drawn with a circle or with 1½ bonds is `delocal` instead. A ring fused to another
+ * is left out where the drawing leaves one of the two without bonds that alternate (naphthalene
+ * drawn with no double bond on the bond they share).
+ */
+export function kekuleRing(sc: MScene, bid: string): boolean {
+  let memo = kekuleMemo.get(sc);
+  if (!memo) kekuleMemo.set(sc, (memo = new Map()));
+  const known = memo.get(bid);
+  if (known !== undefined) return known;
+  const b = sc.bonds.get(bid);
+  // (a neutral nitrogen in such a ring is a pyridine's: it has one double bond and no hydrogen,
+  // so its two drawings are alike as benzene's are; a charged one, or a pyrrole's, never alternates all the way round)
+  const ringAtom = (k: string) => { const n = sc.nodes.get(k); return !!n && /^[67](?!\d)/.test(n.el) && !n.charge?.value; };
+  const ring = b && !b.delocal && !b.aromatic && (b.order === 1 || b.order === 2) ? doubleRing(sc, bid) : null;
+  const out = !!ring && ring.length === 6 && ring.every(ringAtom) && alternating(sc, ring);
+  memo.set(bid, out);
+  return out;
 }
 
 /** How far, on balance, atoms lie to a bond's +1 side (as doubleSide has it: right of p0→p1 on screen), or below 0 to the other. */
