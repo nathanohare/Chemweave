@@ -33,7 +33,7 @@ function movesIn(doc: Doc, A: MScene): Move[] {
       if (c3 === k || z(c2) !== 6 || z(c3) !== 6 || orderOf(A, c2, c3) !== 2 || orderOf(A, k, c2) !== 1) continue;
       for (const y of near(x)) if (y !== k) {
         out.push({ cut: [bond(x, k)], made: [[y, c3]], stay: [[x, y], [k, c2], [c2, c3]] });
-        if (near(y).some((w) => multiple(y, w))) for (const end of near(y)) if (end !== x) out.push({ cut: [bond(x, k)], made: [[end, c3]], stay: [[k, c2], [c2, c3]] });   // (an acid's C=O between the two leaves as CO2, the Carroll rearrangement)
+        if (near(y).some((w) => multiple(y, w))) for (const end of near(y)) if (end !== x && (z(end) === 6 || multiple(y, end))) out.push({ cut: [bond(x, k)], made: [[end, c3]], stay: [[k, c2], [c2, c3]] });   // (an acid's C=O between the two leaves as CO2, the Carroll rearrangement)
       }
     }
     // Fischer indole: Ar–NH–N= and the C=O (or C=N) beside a CH2; that N joins the carbon of the C=O, and the CH2 the ring beside the N
@@ -59,24 +59,26 @@ function after(sc: MScene, move: Move): MScene {
 
 /**
  * The step's pairing `own`, or the one a rearrangement gives (movesIn), where that has the bonds of the rearrangement in the products, pairs as many atoms
- * and changes no more bonds, nor the hydrogens of more atoms. Pairs in `forced` are kept.
+ * and changes no more bonds, nor the hydrogens of more atoms. Null where the step has no such
+ * rearrangement. Pairs in `forced` are kept.
  */
-export function byMechanism(doc: Doc, A: MScene, B: MScene, own: NodeMap, forced: NodeMap): NodeMap {
+export function byMechanism(doc: Doc, A: MScene, B: MScene, own: NodeMap, forced: NodeMap): NodeMap | null {
   const sum = (sc: MScene, k: string): number => Math.round((sc.nbr.get(k) ?? []).reduce((n, v) => n + orderOf(sc, k, v), 0));
   const cost = (m: NodeMap): [number, number] => [A.bonds.size + B.bonds.size - 2 * matchBonds(A, B, m).size, [...m].filter(([a, b]) => sum(A, a) !== sum(B, b)).length];
   const isIn = (m: NodeMap, move: Move): boolean => [...move.made, ...move.stay].every(([u, v]) => { const a = m.get(u), b = m.get(v); return a !== undefined && b !== undefined && B.bondBetween(a, b) !== undefined; });
-  let now = A, best = own, was = cost(own), tries = MOST_TRIES;
+  let now = A, best = own, was = cost(own), tries = MOST_TRIES, any = false;
   for (let round = 0; round < MOST_AT_ONCE; round++) {
     const moves = movesIn(doc, now), done = moves.find((v) => isIn(best, v));
-    if (done) { now = after(now, done); continue; }
+    if (done) { now = after(now, done); any = true; continue; }
     let found: { m: NodeMap; n: [number, number]; move: Move } | null = null;
     for (const move of moves) {
       if (tries-- <= 0) break;
       const m = chemMap(doc, after(now, move), B, best, forced), n = cost(m);
       if (isIn(m, move) && m.size >= best.size && n[0] <= was[0] && n[1] <= was[1] && (!found || n[0] + n[1] < found.n[0] + found.n[1])) found = { m, n, move };
     }
-    if (!found) return best;
+    if (!found) break;
+    any = true;
     [now, best, was] = [after(now, found.move), found.m, found.n];
   }
-  return best;
+  return any ? best : null;
 }

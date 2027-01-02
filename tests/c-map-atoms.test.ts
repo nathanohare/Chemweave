@@ -485,6 +485,13 @@ describe('Map Atoms on rearrangements that counting bonds cannot decide', () => 
       expect([products.length, becomes(0), becomes(1), becomes(4), becomes(3)]).toEqual([products.length, 'C(C)', 'C(C C)', 'C(C C)', 'O(=C)']);
       alike(5);
     }
+    for (const [start, product, atoms] of [['CCC(=O)C=[N+]=[N-]', 'CCCC(=O)OC', 7], ['CCC(=O)C(C)=[N+]=[N-]', 'CCC(C)C(=O)OC', 8], ['CC(=[N+]=[N-])C(=O)c1ccccc1', 'COC(=O)C(C)c1ccccc1', 12]] as const) {
+      mapped([start, 'CO'], [product, 'N#N']);
+      alike(atoms + 2);
+    }
+    // an allyl carbonate that loses CO2 is no [3,3] shift
+    mapped(['C=CCOC(=O)Oc1ccccc1'], ['C=CCOc1ccccc1', 'O=C=O']);
+    expect(becomes(2)).toBe('C(C O)');
     // the Carroll rearrangement with its CO2 not drawn: the allyl group's far carbon joins the CH2 between the two C=O
     mapped(['CC(=O)CC(=O)OCC=C'], ['CC(=O)CCC=C']);
     expect([becomes(3), becomes(9), becomes(7)]).toEqual(['C(C C)', 'C(C C)', 'C(=C)']);

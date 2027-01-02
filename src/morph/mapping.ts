@@ -451,7 +451,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false, do
     const like = [...forced].every(([a, b]) => P.nodes.get(a)?.el.split('^')[0] === B.nodes.get(b)?.el.split('^')[0]);
     if (doc && !equiv && like && P.nodes.size * B.nodes.size <= WEIGH_LIMIT) {
       const other = notCrossed(P, B, pairByBonds(doc, P, B, nmap, [...forced]).nmap, forced);
-      nmap = unlessMoved(nmap, byMechanism(doc, P, B, atTheAcyl(doc, P, B, fewerChanged(doc, P, B, nmap, other), new Set(forced.keys())), forced));
+      nmap = unlessMoved(nmap, byMechanism(doc, P, B, other, forced) ?? atTheAcyl(doc, P, B, fewerChanged(doc, P, B, nmap, other), new Set(forced.keys())));
     }
   }
   if (!(cfg.exact && cfg.pairs)) nmap = withTurned(P, B, nmap);
