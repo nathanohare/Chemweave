@@ -86,7 +86,7 @@ describe('values from a source of their own', () => {
     expect(shownIn(acetone)).toEqual(['19.16 measured']);
     expect(acetone).toContain('(2 positions)');
     expect(acetone).not.toMatch(/Acidic Sites[^<]*<i>K<\/i><sub>a<\/sub> \(est\.\)/);
-    expect(tipsIn(acetone)).toEqual(['Measured for acetone: 19.16 in water.\nChiang et al., J. Am. Chem. Soc. 1984, 106, 460']);
+    expect(tipsIn(acetone)).toEqual(['Measured in water: 19.16 (acetone).\nChiang et al., J. Am. Chem. Soc. 1984, 106, 460']);
     expect(shownIn(htmlFor('C=CC', answer([['acid', [2], 'allylic C–H', 44, { solvent: 'DMSO', ...measured('propene', 'Bordwell', true) }]])))).toEqual(['~44 in DMSO, measured']);
     const far = htmlFor('CCOC(=O)CC', answer([['acid', [5], 'ester α C–H', 25.62, { range: [23.4, 27.8] }]]));
     expect(shownIn(far)).toEqual(['26']);
