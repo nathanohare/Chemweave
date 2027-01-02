@@ -18,13 +18,15 @@ import { REPEAT_COUNT_MAX, visibleRepeatGroups, withoutIons } from './polymer';
 import { hasWildcard } from './formula';
 
 /** Words that say how much of a reagent there is, or in what form: one in brackets after them is what they are about. */
-const OF_A_REAGENT = /^(?:cat|excess|aq|aqueous|sat|saturated|conc|dilute|dry|anhydrous)\b/i;
+const OF_A_REAGENT = /^(?:cat|excess|aq|aqueous|sat|saturated|conc|dilute|dry|anhydrous|neat|buffer(?:ed)?)\b/i;
 
-/** Whether a text over an arrow names no reagent: "MW (150 W)" and "excess" don't, "excess (MeOH)" and "neat (MeOH)" do. */
+/** Whether a text over an arrow names no reagent: "MW (150 W)" and "excess" don't, "excess (MeOH)" and "neat (MeOH, 0 °C)" do. */
 function namesNoReagent(name: string): boolean {
   const [, word, inside] = /^(.*?)(?: ?\(([^()]*)\))?$/s.exec(name)!;
   if (!NO_REAGENT.test(word)) return false;
-  return !inside?.trim() || isCondition(inside) || !(OF_A_REAGENT.test(word) || readReagent(inside));
+  // ("HCl, 0 °C" names one; "reflux, 2 h", "pH 7" and "argon" don't)
+  const none = (x: string): boolean => !x.trim() || isCondition(x.trim()) || NO_REAGENT.test(x.trim());
+  return (inside ?? '').split(/[,;]/).every(none) || !(OF_A_REAGENT.test(word) || readReagent(inside));
 }
 
 /** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
