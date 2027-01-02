@@ -63,6 +63,20 @@ describe('an HRMS line with no adduct', () => {
     expect(UNDECIDED_KEY in hrms(c)).toBe(false);
     expect(c.warnings.join(' ')).not.toContain('Review Suggestions');
   });
+  it('asks which ion a formula with a radical’s dot is, unless the structure is that ion', () => {
+    // C8H8⁺• 104.0621: AME2020 (doi:10.1088/1674-1137/abddaf), less the electron's. 1-Phenylethanol, C8H10O, loses water to give it; styrene is it.
+    const line = 'HRMS (EI) m/z: calcd for C8H8•+ 104.0621, found 104.0622.';
+    const offered = (smiles: string): unknown[] => { const c = read(line); settleAdduct(c, smiles ? factsOf(smiles) : null); return [hrms(c).adduct, suggestionOf(hrms(c), 'adduct')?.readings.map((r) => [r.set.adduct, r.set.formula])]; };
+    expect(offered('')).toEqual([undefined, [['[M]+•', 'C8H8']]]);
+    expect(offered('CC(O)c1ccccc1')).toEqual([undefined, [['[M−H2O]+•', 'C8H10O']]]);
+    expect(offered('C=Cc1ccccc1')).toEqual(['[M]+•', undefined]);
+  });
+  it('offers no ion that the printed formula can’t give when the line has another', () => {
+    // [C6H12O6+Cl]⁻ 215.0328: AME2020, as above, and the electron's mass added
+    const c = read('HRMS (ESI−) m/z: calcd for C6H12O6 215.0328, found 215.0330.');
+    settleAdduct(c, null);
+    expect(suggestionOf(hrms(c), 'adduct')!.readings.map((r) => r.set.adduct)).toEqual(['[M+Cl]−']);
+  });
   it('says nothing of a formula printed with the isotope of its peak', () => {
     // C8H8[⁸¹Br]O⁺ 200.9733: AME2020 (doi:10.1088/1674-1137/abddaf), less the electron's
     const c = read('HRMS (ESI) m/z: calcd for C8H8[81Br]O+ 200.9733, found 200.9735.');
@@ -390,6 +404,18 @@ describe('Review Suggestions', () => {
     await p.setPart(p.compounds[0], 'hrms', 'adduct', '');
     expect(suggestionsOf(p)).toHaveLength(2);
     expect(hrmsAdduct(valuesOf(p.compounds[0]).hrms as Json)).toBe('');
+  });
+  it('shows the M formula that an adduct typed on the page brings with it, and takes it off the box again', async () => {
+    const { p, mode } = await open(two());
+    (mode as unknown as { go(x: object): void }).go({ kind: 'compound', id: p.compounds[0].id });
+    await tick(50);
+    const box = document.querySelector<HTMLInputElement>('input[aria-label="HRMS Adduct"]')!, m = document.querySelector<HTMLInputElement>('input[aria-label="M formula"]')!;
+    const type = async (t: string): Promise<void> => { box.value = t; box.dispatchEvent(new Event('change')); await tick(80); };
+    await type('[M+H]+');
+    expect((valuesOf(p.compounds[0]).hrms as Json).formula).toBe('C8H7Cl');
+    expect(m.value).toBe('C8H7Cl');
+    await type('[M+Na]+');
+    expect(m.value).toBe('');
   });
   it('changes nothing in a project open read-only', async () => {
     const { p } = await open(two());

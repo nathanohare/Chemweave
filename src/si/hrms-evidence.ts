@@ -18,6 +18,8 @@ export interface AdductDoubt {
   ion: string;
   /** Its charge's sign as printed: 0 when none is. */
   sign: 1 | -1 | 0;
+  /** Its formula is printed with a radical's dot, C₈H₈•⁺: an odd-electron ion, of M itself or of a piece of it. */
+  isRadical?: boolean;
   /** The calculated m/z printed ('' when none is). */
   calcd: string;
   /** The line, and the part of it the adduct is read from. */
@@ -142,7 +144,9 @@ function weigh(d: AdductDoubt, facts: MolFacts | null, p: Printed): { fill?: Rea
   const isSame = (a: Reading, b: Reading): boolean => a.set.adduct === b.set.adduct && shownFormula(a.set.formula ?? '') === shownFormula(b.set.formula ?? '');
   const join = (...lists: Reading[][]): Reading[] => lists.flat().reduce<Reading[]>((out, r) => (out.some((x) => isSame(x, r)) ? out : [...out, r]), []);
   const of = facts?.info ? speciesOf(facts) : null;
-  if (!facts || !of) return { ask: join(printed, fromLine(d, p)) };
+  // (one whose ion the printed formula can't give is no reading when the line has others)
+  const alone = (): Reading[] => { const line = fromLine(d, p); return join(line.length ? printed.filter((r) => r.set.formula) : printed, line); };
+  if (!facts || !of) return { ask: alone() };
   const { main, free, whole } = of, all = [main, free, whole].filter((m): m is MolInfo => !!m);
   // (the mass printed is that of the compound itself)
   const own = all.filter((m) => isOwnMass(m, p)), fits = own.length ? isFound : isCalcd;
@@ -156,7 +160,7 @@ function weigh(d: AdductDoubt, facts: MolFacts | null, p: Printed): { fill?: Rea
   if (usual.length === 1 && !rare.length) return { fill: usual[0], ask: [] };
   if (usual.length || rare.length) return { ask: [...usual, ...rare] };
   if (own.length) return { ask: own.slice(0, 1).map((m) => readingOf(p.sign < 0 ? '[M−H]−' : '[M+H]+', m)), why: Number(p.found) > 0 ? 'The found m/z is none of the compound’s usual ions' : 'Only the mass of the compound itself is printed' };
-  return { ask: join(printed, fromLine(d, p)), isAgainst: true };
+  return { ask: alone(), isAgainst: true };
 }
 
 /** What the line alone allows: a formula with an unpaired electron is an ion's; any other is a compound's own. */
@@ -170,7 +174,7 @@ function fromLine(d: AdductDoubt, p: Printed): Reading[] {
 
 const printedOf = (d: AdductDoubt, hrms: Record<string, unknown>): Printed => {
   const ion = partText(hrms.ionization);
-  return { calcd: d.calcd, found: partText(hrms.found), isEi: eiIonization(ion), sign: d.sign || (negativeEsi(ion) || negativeIonization(ion) ? -1 : saysPositive(ion) ? 1 : 0) };
+  return { calcd: d.calcd, found: partText(hrms.found), isEi: eiIonization(ion) || !!d.isRadical, sign: d.sign || (negativeEsi(ion) || negativeIonization(ion) ? -1 : saysPositive(ion) ? 1 : 0) };
 };
 
 /** M of a typed adduct, from the formula printed for its ion or for M: the one that gives the calculated m/z ('' when neither does). */
@@ -268,7 +272,7 @@ export function readingChecks(facts: MolFacts | null, hrms: Record<string, unkno
   const mass = !(found > 0) ? [] : masses.map((first): Check => {
     // (of its main isotope peaks, the one nearest)
     const at = each.find((x) => x.mz === first)!, mz = peaksOf(at.info!, at.r.set.adduct).reduce((a, b) => (Math.abs(b - found) < Math.abs(a - found) ? b : a)).toFixed(4);
-    const ppm = chem.ppmError(found, Number(mz)), who = masses.length > 1 ? each.filter((x) => x.mz === first).map((x) => x.r.label).join(' and ') : each.length > 1 ? 'Every reading' : each[0].r.label;
+    const ppm = chem.ppmError(found, Number(mz)), who = masses.length > 1 ? each.filter((x) => x.mz === first).map((x) => x.r.label).join(' and ') : each.length > 1 && each.every((x) => x.mz) ? 'Every reading' : at.r.label;
     return { isFor: Math.abs(ppm) <= tolerance, text: `${who} gives m/z ${mz}; found is ${ppm < 0 ? '−' : '+'}${Math.abs(ppm).toFixed(1)} ppm` };
   });
   return [...drawn, ...mass];

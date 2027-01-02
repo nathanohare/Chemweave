@@ -7126,7 +7126,11 @@ export class SiMode {
         // (what the box holds now: a save before this one may show it as saved then, before this one's turn)
         const typed = input.value;
         void this.act(async () => {
+          const formula = (): string => partText((valuesOf(c).hrms as Json | undefined)?.formula), before = def.key === 'hrms' ? formula() : '';
           await p.setPart(c, def.key, part.key, typed);
+          // (an adduct can bring or take back M's formula: its box shows it, unless something else is being typed there)
+          const m = def.key === 'hrms' && formula() !== before ? body.querySelector<HTMLInputElement>('input[aria-label="M formula"]') : null;
+          if (m && m.value === before) this.showSaved(m, formula());
           if (def.key === 'hrms') await this.saveFound(c, p);
           beside();
         }, false, c);

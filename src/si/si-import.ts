@@ -890,6 +890,8 @@ function foundBefore(text: string): string {
   return masses[0][0];
 }
 
+/** The HRMS values whose adduct no line prints: a radical's dot on the ion's formula gave it. */
+const adductByDot = new WeakSet<object>();
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed, a charge of two or more as "²+" at its end] from an HRMS sentence. */
 export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
@@ -965,7 +967,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
     const many = /([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(f);
     // (a radical's dot by its charge says the ion is M itself, C10H8•+, where no adduct is printed; a dot before
     // another formula is a salt's or a solvate's, C19H42N+·Br−)
-    if (!a && /[•·]\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[+⁺\-−⁻]$|[+⁺\-−⁻][•·]$/.test(printed) && !(/[•·]$/.test(printed) && /^\s?\d*[[(]?[A-Z]/.test(text.slice(c.end)))) value.adduct = `[M]${many ? Number(superToPlain(many[1])) : ''}${/[+⁺]/.test(printed) ? '+' : '−'}•`;
+    if (!a && /[•·]\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[+⁺\-−⁻]$|[+⁺\-−⁻][•·]$/.test(printed) && !(/[•·]$/.test(printed) && /^\s?\d*[[(]?[A-Z]/.test(text.slice(c.end)))) { value.adduct = `[M]${many ? Number(superToPlain(many[1])) : ''}${/[+⁺]/.test(printed) ? '+' : '−'}•`; adductByDot.add(value); }
     if (many) f = f.slice(0, many.index) + f.slice(-1);
     f = f.replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
     // (a formula written with bracketed labels and no counts, "[13C]O", is a formula; labels made from
@@ -2253,7 +2255,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
       into.adduct_doubt = { why, readings, ion: rstrip(rstrip(formula ?? '', '+-−'), SUP_DIGITS), sign: minus ? -1 : plus ? 1 : 0, calcd: calcd ?? '', text: piece,
         mark: calcAt >= 0 && calcEnd > calcAt ? piece.slice(calcAt, calcEnd) : calcd || piece, warnings: into.warnings.slice(said).filter((w) => /^HRMS: (?:no adduct is printed|the formula printed)/.test(w)), ...more };
     };
-    const said = into.warnings.length, isAdductPrinted = !!value.adduct;
+    const said = into.warnings.length, isByDot = adductByDot.has(value), isAdductPrinted = !!value.adduct && !isByDot;
     const reading = (adduct: string, f: string, note: string): Reading => ({ label: chem.adductDisplay(adduct), note, set: { adduct, formula: f } });
     const shownM = (t: string): string => { const at = t.search(/[+\-⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/); return at < 0 ? shown(t) : shown(t.slice(0, at)) + plainToSuper(t.slice(at)).replace('+', '⁺').replace('-', '⁻'); };
     const warnQuaternary = (bare: string) => {
@@ -2365,7 +2367,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     }
     into.hrms_calcd = calcd;
     // (the usual reading of an ion's formula, or the one its ionization gives)
-    if (!isAdductPrinted && !into.adduct_doubt) doubt('No adduct is printed', !value.adduct ? [] : f ? [reading(value.adduct, f, `M is ${shownM(f)}`)] : [{ label: chem.adductDisplay(value.adduct), set: { adduct: value.adduct } }], { quaternary: formula && charges === 1 ? maybeQuaternary(formula, 1, into.name)?.[1] : undefined });
+    if (!isAdductPrinted && !into.adduct_doubt) doubt('No adduct is printed', !value.adduct ? [] : f ? [reading(value.adduct, f, `M is ${shownM(f)}`)] : [{ label: chem.adductDisplay(value.adduct), set: { adduct: value.adduct } }], isByDot ? { isRadical: true } : { quaternary: formula && charges === 1 ? maybeQuaternary(formula, 1, into.name)?.[1] : undefined });
     values.hrms = value;
     return true;
   }
