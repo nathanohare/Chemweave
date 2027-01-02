@@ -63,7 +63,7 @@ function conflicts(doc: Doc, a: Atom, m: Measure, side: 'up' | 'down'): number {
 
 /** Line labels up, inside the step. Returns what to tell the person, if any can't be without the bonds at its ends changing places. */
 export function alignLabels(doc: Doc, atoms: readonly Atom[], v: LabelAlign): string | null {
-  const stay = atoms.filter((a) => { const to = labelAlignPatch(doc, a, v); doc.updateAtom(a.id, to); return !Object.keys(to).length || (v === 'auto' && to.just !== 'auto'); });
+  const stay = atoms.filter((a) => { const to = labelAlignPatch(doc, a, v); doc.updateAtom(a.id, to); return !Object.keys(to).length || (v === 'auto' && to.just !== 'auto' && !a.centred && !a.stacked); });
   if (!stay.length) return null;
   return stay.length === 1 ? `${subscriptFormula(stay[0].label!)} keeps its alignment: the other way round, its two bonds would trade ends and make another molecule.`
     : `${stay.length} labels keep their alignment: the other way round, their two bonds would trade ends and make another molecule.`;

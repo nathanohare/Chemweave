@@ -768,7 +768,7 @@ export interface Bond {
   /**
    * Which end of a1's label the bond is at, as the label is typed, for a label between two bonds: "L:CONH" its left end, the C=O, "R:CONH" its right, the N.
    * Said once, as the label is given its bonds (keepLabelEnds), so that moving, joining or copying can't put the bond at the other end: read from the page,
-   * the bond on the left is at the left end. It holds for the label it names only, and isn't saved: the label is shown so that the page says the same.
+   * the bond on the left is at the left end. It holds for the label it names only. The label is shown so that the page says the same, and a file says it beside where the page can't (ENDS_TAG).
    */
   beginEnd?: string;
   /** The same for a2's label. */

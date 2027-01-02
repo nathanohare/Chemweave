@@ -5,7 +5,7 @@
 
 import { Doc, isWedge, type Atom, type Bond } from '../model';
 import { endBonds, endLetters, groupText, labelBridge, leftAsSaid, leftOnPage, saidAndShown, type LabelBridge } from './diatomic-bridge';
-import type { MiniGraph } from './labels';
+import { atomLabelGraph, type MiniGraph } from './labels';
 import { arrowStart } from './label-sides';
 
 /** Whether a label's first atom has something of its own beside the text, which would go to another atom with the label typed from its other end. */
@@ -86,6 +86,38 @@ function leftBefore(doc: Doc, a: Atom, before: ReadonlyMap<string, unknown>, gon
   return !then ? undefined : has(then.left) ? then.left : has(then.right) ? (then.right === e.left ? e.right : e.left) : undefined;
 }
 
+/**
+ * The bond at the left end of a label that had one bond before the step and now has two: the one it had stays at the atom it met, its first, and the new one
+ * goes to the other end, whichever side it is drawn on. Undefined where that can't be told, and where a bond is drawn to a character of its own.
+ */
+function leftOfOne(doc: Doc, a: Atom, before: ReadonlyMap<string, unknown>, gone: readonly Bond[], e: { left: number; right: number; link: LabelBridge }): number | undefined {
+  const was = asItWas(doc, a.id, before, gone), old = was.atoms.get(a.id), [one, more] = old ? endBonds(was, old) : [], now = one && !more ? doc.bonds.get(one.id) : undefined;
+  if (!now || old!.label !== a.label || now.order !== one.order || ![e.left, e.right].includes(one.id) || endBonds(doc, a).some((b) => charOf(b, a.id) !== undefined)) return undefined;
+  // (the hydrogens left out: an end's own depend on its bonds)
+  const text = (g: MiniGraph, k: number) => groupText({ ...g, atoms: g.atoms.map((x) => ({ ...x, hCount: undefined })) }, -1, k, 0);
+  const g = atomLabelGraph(old!), met = g && text(g, 0), { graph, second, at } = e.link, other = one.id === e.left ? e.right : e.left;
+  const meet = (bid: number) => text(graph, bid === second ? at : 0);
+  return meet(one.id) === meet(other) ? undefined : met === meet(one.id) ? e.left : met === meet(other) ? (one.id === e.left ? other : one.id) : undefined;
+}
+
+/**
+ * Spell a label's text another way that stands for the same, iPr as i-Pr (`patch`): its bonds stay at the ends and the characters they are at. Call inside the step.
+ */
+export function respellLabel(doc: Doc, id: number, patch: Partial<Atom> & { label: string }): void {
+  const a = doc.atoms.get(id)!, from = a.label ?? '', { label } = patch;
+  const were = bondsOf(doc, id).map((b) => ({ bid: b.id, end: from ? endOfBond(doc, a, b.id) : undefined, ch: charOf(b, id) }));
+  // (a dash put in or taken out moves the characters after it)
+  const places = (t: string) => [...t].flatMap((c, k) => (c === '-' ? [] : [k])), [was, now] = [places(from), places(label)];
+  doc.updateAtom(id, patch);
+  if (label === from) return;
+  const fits = was.length === now.length && was.every((k, i) => from[k] === label[now[i]]);
+  for (const { bid, end, ch } of were) {
+    const at = fits && ch !== undefined ? now[was.indexOf(ch)] : undefined, first = doc.bonds.get(bid)!.a1 === id;
+    if (at !== undefined) doc.updateBond(bid, first ? { beginAttach: at } : { endAttach: at });
+    if (end) doc.updateBond(bid, { [first ? 'beginEnd' : 'endEnd']: `${end[0]}:${label}` });
+  }
+}
+
 /** A label typed another way, with its marks (Atom.labelMarks), one for each character. `from`: where each character was. */
 interface Typed { patch: { label: string; labelMarks?: string }; from: number[] }
 
@@ -155,8 +187,8 @@ export function keepLabelEnds(doc: Doc, before: ReadonlyMap<string, unknown>, of
       // (one with two bonds that isn't read by its ends for now, for a charge, a bond's order or a dative bond, keeps what was said, for when it is again, and is shown so)
       const two = saidAndShown(doc, now);
       if (two && two.said !== two.shown) { if (!WAYS.some((just) => { doc.updateAtom(id, { just }); return saidAndShown(doc, doc.atoms.get(id)!)?.shown === two.said; })) doc.updateAtom(id, { just: now.just }); }
-      // (read from one atom now, with one bond left or three: what it is given next is read from the page)
-      if (!two && endBonds(doc, now).length !== 2) for (const b of bondsOf(doc, id)) { const key = b.a1 === id ? 'beginEnd' : 'endEnd'; if (b[key]) doc.updateBond(b.id, { [key]: undefined }); }
+      // (read from one atom now, with one bond left; with a third bond for a while, a slip, the two keep what was said)
+      if (!two && endBonds(doc, now).length < 2) for (const b of bondsOf(doc, id)) { const key = b.a1 === id ? 'beginEnd' : 'endEnd'; if (b[key]) doc.updateBond(b.id, { [key]: undefined }); }
       continue;
     }
     const kept = was?.label === now.label, old = (bid: number) => before.get(`b${bid}`) as Bond | null | undefined;
@@ -166,7 +198,7 @@ export function keepLabelEnds(doc: Doc, before: ReadonlyMap<string, unknown>, of
     if (byHand && page !== undefined) say(doc, now, page, other(page));
     else if (kept && !saysEnds(doc, now)) {
       // (nothing said yet, as in a drawing just opened)
-      const left = leftBefore(doc, now, before, gone.get(id) ?? [], endsOf(doc, id)!);
+      const then = gone.get(id) ?? [], e = endsOf(doc, id)!, left = leftBefore(doc, now, before, then, e) ?? leftOfOne(doc, now, before, then, e);
       if (left !== undefined) say(doc, now, left, other(left));
     }
     const ends = endsOf(doc, id)!, left = alike(doc, now, ends) && page !== undefined ? page : ends.left;

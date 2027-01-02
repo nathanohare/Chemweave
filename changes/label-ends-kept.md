@@ -7,3 +7,5 @@ Fixed: Canvas: Label Alignment no longer reverses a label between two bonds, suc
 Fixed: Canvas: Copying an amide or another label between two bonds, or making a template of it, without the atom its hydrogen bond goes to no longer reverses the label.
 Fixed: Canvas: Drawing a dative bond from a label between two bonds, such as NHCH2, to a metal no longer reverses the label, and a metal on one of its N atoms stays on that N as the drawing is rotated or flipped.
 Added: Files: Opening a drawing says so where the text of a label between two bonds, such as CO2, doesn't match the atoms saved with it, as earlier versions could leave one after a flip, so that you can check which way round it is.
+Fixed: Canvas: Drawing a second bond to a label such as CO2 or CONH at the left end of a chain no longer moves the chain to the label's other atom: the new bond goes to the free end.
+Fixed: Canvas: Erasing a third bond drawn to a label between two bonds by mistake no longer reverses the label if the structure was rotated or flipped in between.

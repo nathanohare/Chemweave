@@ -183,16 +183,26 @@ function upright(doc: Doc, a: Atom): boolean {
  */
 const pageUnsure = (doc: Doc, a: Atom): boolean => !!a.label && (upright(doc, a) || !labelBridge(doc, a));
 
-/** Which end of a label a bond is at, as Bond.beginEnd has it, for a file to say: undefined where the page does. */
-export function endForFile(doc: Doc, id: number, bid: number): string | undefined {
-  const a = doc.atoms.get(id);
-  return a && (doc.adj.get(id) ?? []).length > 1 && pageUnsure(doc, a) ? endOfBond(doc, a, bid) : undefined;
+/** Which way a bond goes from a label, in whole degrees: an earlier version keeps what a file says of its ends, also as it turns the drawing round. */
+function wayOf(doc: Doc, id: number, bid: number): number {
+  const b = doc.bonds.get(bid)!, p = doc.atoms.get(id)!, q = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
+  return Math.round(Math.atan2(q.y - p.y, q.x - p.x) * 180 / Math.PI);
 }
 
-/** Say on its bonds the ends a file gives for a label's (`ends`, by the bond), where the page doesn't tell them and they are of the label as it is. */
-export function sayFileEnds(doc: Doc, id: number, ends: readonly (readonly [bid: number, end: string])[]): void {
+/** Which end of a label a bond is at, for a file to say: the way the bond goes and its end as Bond.beginEnd has it. Undefined where the page tells. */
+export function endForFile(doc: Doc, id: number, bid: number): string | undefined {
+  const a = doc.atoms.get(id);
+  const end = a && (doc.adj.get(id) ?? []).length > 1 && pageUnsure(doc, a) ? endOfBond(doc, a, bid) : undefined;
+  return end && `${wayOf(doc, id, bid)} ${end}`;
+}
+
+/** Say on its bonds the ends a file gives for a label's (`ends`, by the bond), where the page doesn't tell them, and they are of the label as it is and its bonds go as they did. */
+export function sayFileEnds(doc: Doc, id: number, said: readonly (readonly [bid: number, way: number, end: string])[]): void {
+  const ends = said.map(([bid, , end]) => [bid, end] as const);
   const a = doc.atoms.get(id);
   if (!a || ends.length !== 2 || ends[0][1][0] === ends[1][1][0] || ends.some(([, end]) => end.slice(2) !== a.label) || !pageUnsure(doc, a)) return;
+  // (moved otherwise since in an earlier version, which reads the page and not this)
+  if (said.some(([bid, way]) => Math.abs(((wayOf(doc, id, bid) - way + 540) % 360) - 180) > 3)) return;
   for (const [bid, end] of ends) doc.updateBond(bid, doc.bonds.get(bid)!.a1 === id ? { beginEnd: end } : { endEnd: end });
 }
 
