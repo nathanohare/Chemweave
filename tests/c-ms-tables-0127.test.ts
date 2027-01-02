@@ -87,8 +87,27 @@ describe('a table’s columns', () => {
     // (one result for two lines under Product: a substituent, or two isomers)
     for (const low of ['4-Me', '4-Cl', '3a′']) for (const y of [116, 119]) expect(records(findTables([...head, at('3a', 100, 111), at(low, 100, 120), at('1', 20, y), at('85', 200, y), at('2', 20, 134), at('3b', 100, 134), at('72', 200, 134)])[0]).map((x) => [x.ids?.[0], x.yield]), low + y).toEqual([['3a', '85'], ['3b', '72']]);
     for (const [over, under] of [[['Conv. (%)', 'Yield (%)', 'ee (%)'], ['', '', 'of SM']], [['Yield (%)', 'er', 'ee (%)'], ['', '', '(recovered 1)']]]) for (const n of ['3', '(S)-3']) expect(wrapped(['Entry', 'Product', ...over], ['', n, ...under], ['1', '3a', '52', over[1] === 'er' ? '97:3' : '45', '40']).find((x) => x.ids?.[0] === '3a')?.ee).not.toBe('40');
-    // (a heading whose second line numbers the product: the second ee is still the recovered material's)
-    expect(wrapped(['Entry', 'Product', 'Yield (%)', 'ee (%)', 'ee (%)'], ['', '3', '', '', '(recovered SM)'], ['1', '3a', '45', '97', '40']).filter((x) => x.ids?.[0] === '3a')).toEqual([{ ids: ['3a'], yield: '45', ee: '97' }]);
+    // (a note in a row with a number under Product is that row's: which of the two columns is the product's isn't clear, so neither is read)
+    expect(wrapped(['Entry', 'Product', 'Yield (%)', 'ee (%)', 'ee (%)'], ['', '3', '', '', '(recovered SM)'], ['1', '3a', '45', '97', '40']).filter((x) => x.ids?.[0] === '3a')).toEqual([{ ids: ['3a'], yield: '45' }]);
+  });
+  it('have a note as their own in a row with a product, and as the column’s only under an empty product cell', () => {
+    const three = ['Entry', 'Product', 'Yield (%)'];
+    for (const [label, next] of [['3a (Me)', '3b (Et)'], ['(S)‑3a', '(S)‑3b'], ['3a', '3b'], ['3a + 3a′', '3b'], ['3a, R = Me', '3b']]) expect(read(three, ['', label, 'SM recovered (90%)'], ['2', next, '85']).map((x) => x.yield), label).toContain('85');
+    expect(read(three, ['', '3', 'unreacted SM'], ['1', '3a', '45'], ['2', '3b', '85']).map((x) => x.yield).slice(-2)).toEqual(['45', '85']);
+    for (const cell of ['90% (recovered SM)', '90 (SM)', '90% (unreacted 1a)']) expect(read(three, ['1', '3a', cell], ['2', '3b', '85']).map((x) => x.yield), cell).toEqual([undefined, '85']);
+    expect(read(['Entry', 'Product', 'Yield (%)', 'ee (%)'], ['1', '3a', '45', '90% ee (SM)']).map((x) => x.ee)).toEqual([undefined]);
+    // (the first row's note is centered in a PDF)
+    const mid = (text: string, col: number, y: number): Line => ({ text, bbox: [60 + col * 140 - 2.5 * text.length, y, 60 + col * 140 + 2.5 * text.length, y + 10], size: 10, bold_parts: [], starts_with_marker: false });
+    expect(records(findTables([mid('Entry', 0, 20), mid('Product', 1, 20), mid('Yield (%)', 2, 20), mid('3a', 1, 36), mid('no reaction (SM recovered)', 2, 36), ...['2 3b 85', '3 3c 74'].flatMap((x, i) => x.split(' ').map((c, k) => mid(c, k, 52 + 16 * i)))])[0]).filter((x) => x.yield)).toEqual([{ ids: ['3b'], yield: '85' }, { ids: ['3c'], yield: '74' }]);
+  });
+  it('give a yield to neither of two compounds that share it, also in a table of two halves', () => {
+    const at = (text: string, x: number, y: number): Line => ({ text, bbox: [x, y, x + 5 * text.length, y + 10], size: 10, bold_parts: [], starts_with_marker: false });
+    const half = (x: number): Line[] => [at('Entry', x, 90), at('Product', x + 60, 90), at('Yield (%)', x + 120, 90)];
+    for (const y of [111, 115, 118]) {
+      const left = [at('1', 20, y), at('3p', 80, 111), at('3q', 80, 120), at('85', 140, y)], right = [at('2', 220, 111), at('3r', 280, 111), at('60', 340, 111), at('3', 220, 120), at('3s', 280, 120), at('65', 340, 120)];
+      expect(records(findTables([...half(20), ...left])[0]), String(y)).toEqual([{ ids: ['3p'] }, { ids: ['3q'] }]);
+      expect(records(findTables([...half(20), ...half(220), ...left, ...right])[0]), String(y)).toEqual([{ ids: ['3p'] }, { ids: ['3q'] }, { ids: ['3r'], yield: '60' }, { ids: ['3s'], yield: '65' }]);
+    }
   });
   it('has no ee of the starting material left over', () => {
     for (const h of ['ee (recovered SM)', 'ee (SM) (%)', 'ee of recovered starting material (%)', '% ee (remaining substrate)', 'ee (%) of rec. 1a', 'ee (%) (s.m.)', 'ee of recovery (%)', 'ee (%), SM', 'ee (%) (SM 1a)', 'ee (%) of starting alcohol', 'ee (%) of unconsumed 1a']) expect(read(['Entry', 'Product', 'Yield (%)', 'ee (%)', h], ['1', '3a', '45', '97', '40']), h).toEqual([{ ids: ['3a'], yield: '45', ee: '97' }]);
