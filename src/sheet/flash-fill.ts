@@ -33,13 +33,19 @@ const OPENERS = '([{"“«', CLOSERS = ')]}"”»';
 function bare(w: string): [number, number] {
   let from = 0, to = w.length;
   while (to > from && ',;:'.includes(w[to - 1])) to--;
-  const first = OPENERS.indexOf(w[from]);
-  if (first >= 0 && to > from) {
-    const close = w.indexOf(CLOSERS[first], from + 1);
-    if (close < 0 || close === to - 1) from++;
-  }
-  const last = CLOSERS.indexOf(w[to - 1]);
-  if (last >= 0 && to > from && w.lastIndexOf(OPENERS[last], to - 2) < from) to--;
+  // the bracket that goes with the one at `at`, looking on (1) or back (-1); -1 where there is none
+  const partner = (at: number, own: string, other: string, step: 1 | -1): number => {
+    let depth = 0;
+    for (let i = at + step; i >= from && i < to; i += step) {
+      if (w[i] === other) { if (!depth) return i; depth--; } else if (w[i] === own) depth++;
+    }
+    return -1;
+  };
+  const first = OPENERS.indexOf(w[from]), last = CLOSERS.indexOf(w[to - 1]);
+  const close = first < 0 ? from : partner(from, OPENERS[first], CLOSERS[first], 1);
+  const open = last < 0 ? to : partner(to - 1, CLOSERS[last], OPENERS[last], -1);
+  if (first >= 0 && (close < 0 || close === to - 1)) from++;
+  if (last >= 0 && to > from && open < from) to--;
   return [from, to];
 }
 
@@ -247,7 +253,7 @@ export function flashFill(examples: FlashExample[], rows: string[][]): FlashResu
   // number made from ten plain digits)
   const figures = prog.filter((p) => 'atoms' in p && p.atoms[0].change.startsWith('initial') && /^\p{N}/u.test(evalAtom(p.atoms[0], ref) ?? ''));
   const typed = prog.reduce((n, p) => n + ('text' in p ? (p.text.match(/\p{N}/gu)?.length ?? 0) : 0), 0);
-  if (figures.length > MOST_FIRST_FIGURES || (figures.length && typed > MOST_TYPED_FIGURES)) return null;
+  if (figures.length > MOST_FIRST_FIGURES || (ex.length === 1 && figures.length && typed > MOST_TYPED_FIGURES)) return null;
   const values = rows.map((row) => {
     let s = '';
     for (const p of prog) {

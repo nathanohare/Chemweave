@@ -144,6 +144,7 @@ describe('Flash Fill from one example', () => {
   it('leaves a sign, a decimal point, a charge and an inner bracket where they are', () => {
     expect(fill(['lot (3.5)'], '3.5', [['my lot (-12.5)'], ['lot (.75)']])).toEqual(['-12.5', '.75']);
     expect(fill(['ion (Na)'], 'Na', [['the ion (Cl-)']])).toEqual(['Cl-']);
+    expect(fill(['water (H2O)'], 'H2O', [['slaked lime (Ca(OH)2)'], ['rust (Fe(III))'], ['a salt (K3[Fe(CN)6]),']])).toEqual(['Ca(OH)2', 'Fe(III)', 'K3[Fe(CN)6]']);
     expect(fill(['use (S)-BINAP, 1 g'], '(S)-BINAP', [['use (R)-BINAP, 2 g']])).toEqual(['(R)-BINAP']);
   });
 
