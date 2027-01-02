@@ -1,6 +1,6 @@
 // Import SI: the eluent of an HPLC or SFC line is saved whole or not at all. The lines are made up and only read back (no source needed: read as printed).
 import { describe, expect, it } from 'vitest';
-import { newCompound, parseData, parseEe } from '../src/si/si-import';
+import { newCompound, parseCompound, parseData, parseEe } from '../src/si/si-import';
 
 const line = (eluent: string): string => `95:5 er (HPLC, Chiralpak AD-H, ${eluent}, 1.0 mL/min, 254 nm), tR (major) = 9.1 min, tR (minor) = 12.0 min`;
 
@@ -40,6 +40,25 @@ describe('the eluent of an HPLC line in Import SI', () => {
     const c = newCompound('1', 'x');
     parseData(`White solid. ${at}). IR 1715 cm−1. The mobile phase was ramped to 80% iPrOH over 20 min.`, c);
     expect([c.values.ee?.eluent, c.unrecognised.join(' ')]).toEqual([undefined, expect.stringContaining('10% iPrOH in hexanes')]);
+  });
+  it('stays empty where another sentence of the compound tells of the elution, in any paragraph', () => {
+    const at = '95% ee (HPLC, Chiralpak IA, 10% iPrOH in hexanes, 1.0 mL/min, 254 nm).', para = (text: string) => ({ runs: [{ text }], page: 1 });
+    for (const s of ['Buffer: 20 mM NH4OAc.', 'Solvent B contained 0.1% TFA.', 'HPLC timetable: 0 min 10%, 20 min 60%.', 'After 15 min the iPrOH was raised to 30%.', 'HPLC gradient: 10% iPrOH in hexanes for 5 min, then to 50%.', 'The mobile phase was ramped to 80% iPrOH to elute the purified compound.']) {
+      for (const paras of [[`White solid. ${at} mp 101–103 °C. ${s}`], [`White solid. ${at}`, s], [`White solid. ${at} 13C NMR (101 MHz, CDCl3) δ 199.1, 137.0. ${s}`]]) {
+        const c = parseCompound('1', 'x', paras.map(para) as never);
+        expect(c.values.ee?.eluent, paras.join(' | ')).toBeUndefined();
+        expect(c.unrecognised.join(' '), paras.join(' | ')).toContain('10% iPrOH in hexanes');
+      }
+    }
+    const c = parseCompound('1', 'x', [para('White solid. Purified by flash chromatography (gradient of 10 to 50% EtOAc in hexanes). IR (neat) 1715 cm−1. ' + at)] as never);
+    expect(c.values.ee?.eluent).toBe('10% iPrOH in hexanes');
+  });
+  it('is listed where it is written another way', () => {
+    for (const e of ['5% MeCN, 95% MeCN', '10% iPrOH-hexanes', '10% i‑PrOH in hexanes', '10% isopropyl alcohol in hexanes', '10% (v/v) iPrOH in hexanes', '10 vol% iPrOH in hexanes', '10% co-solvent MeOH']) {
+      const c = newCompound('1', 'x');
+      parseData(`White solid. ${line(e)}.`, c);
+      expect([c.values.ee.eluent, c.unrecognised.length > 0], e).toEqual([undefined, true]);
+    }
   });
   it('is saved beside the yield, a purity and the retention times', () => {
     const at = '95% ee (HPLC, Chiralpak IA, 10% iPrOH in hexanes, 1.0 mL/min, 254 nm';
