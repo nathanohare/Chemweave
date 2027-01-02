@@ -134,7 +134,7 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
     inFlight++;
     try { await scanOnce(ask); } finally { inFlight--; }
   };
-  const scanOnce = async (ask: number) => {
+  const scanOnce = async (ask: number, note = '') => {
     scan = null;
     changed();
     const ctx = canvas.getContext('2d');
@@ -156,13 +156,21 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
       const got = await host.scan(reversed(), choice, (t) => { if (ask === asked) status.textContent = t; });
       if (ask !== asked) return;
       scan = got;
-      status.textContent = '';
+      status.textContent = note;
       if (host.ran) setInfo(scanInfo, scanNote(choice.step, host.ran(got)));
       paint();
     } catch (e) {
       if (ask !== asked) return;
       const msg = (e as Error)?.message ?? String(e);
       status.textContent = msg === 'stopped' ? '' : msg;
+      // (the engine doesn't take the structure, or failed: the menu goes back to MMFF94s+, scanned again, and said so, as the
+      // projection's list does; not when the MMFF94s+ scan under it failed, which would fail again)
+      if (c.method === 'engine' && msg !== 'stopped' && (e as { stage?: string })?.stage !== 'mmff') {
+        c.method = 'mmff';
+        methodSel.value = 'mmff';
+        await scanOnce(ask, `${msg.replace(/\.?$/, '.')} Using MMFF94s+ instead.`);
+        return;
+      }
     }
     changed();
   };

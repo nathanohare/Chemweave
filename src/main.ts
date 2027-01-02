@@ -3861,8 +3861,15 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
         // (what the engine doesn't take is said, and the window goes back to MMFF94s+)
         const why = engineProblem(m);
         if (why) throw said`The 3-D engine can’t be used for this structure: ${ours(why)}.`;
-        const r = await refineWithEngine(m, Math.max(ENGINE_COUNT, 8), engine3d, stopped, { progress: (done, total) => progress(`3-D engine: ${done} of ${total} conformers done…`) });
-        if (r.method !== ENGINE_NAME) throw new Error(r.unrefined ?? 'The 3-D engine couldn’t refine these conformers.');
+        // (the lowest conformer of each view down this bond, then the lowest others up to the engine's count: a cut
+        // by energy alone could leave out a higher rotamer of this very bond)
+        const views = new Set(newmanConformers(m, m.conformers, fi, bi).map((c) => c.index));
+        const byEnergy = m.conformers.map((_, i) => i).sort((p, q) => (m.conformers[p].energy ?? 0) - (m.conformers[q].energy ?? 0));
+        for (const i of byEnergy) if (views.size < ENGINE_COUNT) views.add(i);
+        const chosen = byEnergy.filter((i) => views.has(i)).map((i) => m.conformers[i]);
+        const r = await refineWithEngine({ ...m, conformers: chosen }, chosen.length, engine3d, stopped, { progress: (done, total) => progress(`3-D engine: ${done} of ${total} conformers done…`) });
+        // (the reason it said for keeping the force field's shapes, without the 3-D Model window's advice)
+        if (r.method !== ENGINE_NAME) throw new Error((r.unrefined ?? 'The 3-D engine couldn’t refine these conformers.').replace(/ The shapes shown are from [^.]*\.| Select the structure again to try again\./g, ''));
         return r;
       });
   });
@@ -3908,10 +3915,12 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       const key = `${rev}|${c.a}|${c.d}|${c.step}|${c.method}`;
       scanRuns.want(key);
       return scans.get(key, () => scanRuns.run(key), async (stopped) => {
-        const [m] = await Promise.all([modelFor('mmff', progress), stereoReady]);
+        // (a failure of the MMFF94s+ search or scan under it is marked so: the chart going back to MMFF94s+ would only fail again)
+        const mmffStage = (e: unknown) => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { stage: 'mmff' }); };
+        const [m] = await Promise.all([modelFor('mmff', progress), stereoReady]).catch(mmffStage);
         const [f, b] = ends(rev);
         const xyz0 = m.conformers[0].xyz;
-        const r = await model3d.scan(ex.molblock, xyz0, [c.a, f, b, c.d], c.step, (done, total) => progress(`Scanning the bond… ${Math.round((100 * done) / total)}%`));
+        const r = await model3d.scan(ex.molblock, xyz0, [c.a, f, b, c.d], c.step, (done, total) => progress(`Scanning the bond… ${Math.round((100 * done) / total)}%`)).catch(mmffStage);
         let points = r.points.map((q) => ({ phi: q.phi, energy: q.energy }));
         const ran: ScanRan = { relaxed: r.relaxed };
         let method = r.relaxed ? `${r.method}, relaxed scan` : `${r.method}, rigid scan`;
@@ -3940,12 +3949,15 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
       return [`${cap(end(fi, bi))} in front`, `${cap(end(bi, fi))} in front`];
     },
-    async list(rev: boolean, method: NewmanMethod, progress: (t: string) => void): Promise<NewmanConformer[]> {
+    async list(rev: boolean, method: NewmanMethod, progress: (t: string) => void): Promise<NewmanConformer[] & { note?: string }> {
       conformerRuns.want(method);
       const [m] = await Promise.all([modelFor(method, progress), stereoReady]);
       const [f, b] = ends(rev);
       const cs = newmanConformers(m, m.conformers, f, b, { drawn });
-      return m.method === NOT_RELAXED ? cs.map((c) => ({ ...c, unrelaxed: true as const })) : cs;
+      const out: NewmanConformer[] & { note?: string } = m.method === NOT_RELAXED ? cs.map((c) => ({ ...c, unrelaxed: true as const })) : cs;
+      // (the engine's cautions and what it left out, said under the list)
+      if (m.method === ENGINE_NAME && m.unrefined) out.note = m.unrefined;
+      return out;
     },
     async drawn(rev: boolean): Promise<NewmanConformer | string> {
       conformerRuns.want('drawn');
@@ -4341,8 +4353,21 @@ async function redoNewman(id: number): Promise<void> {
     const w = newmanWork(front, back);
     // (the conformer is for the structure as it is now: the link is stamped with this key, never one read after the wait)
     const worked = fragmentKey(doc, front);
-    const method = newmanMethodOf(d.method, 'mmff');
-    const conf = d.source === 'drawn' ? await w.drawn(false) : (await w.list(false, method, () => {}))[0];
+    let method = newmanMethodOf(d.method, 'mmff');
+    let conf: NewmanConformer | string | undefined;
+    if (d.source === 'drawn') conf = await w.drawn(false);
+    else {
+      try {
+        conf = (await w.list(false, method, () => {}))[0];
+      } catch (e) {
+        // (the engine doesn't take the structure as it is now, or failed: MMFF94s+, as the Newman window does, and said so;
+        // not when the MMFF94s+ search under it failed, which would fail again)
+        if (method !== 'engine' || (e as Error)?.message === 'stopped' || (e as { stage?: string })?.stage === 'mmff') throw e;
+        method = 'mmff';
+        conf = (await w.list(false, method, () => {}))[0];
+        flash(`The Newman projection was recalculated with MMFF94s+: ${((e as Error)?.message ?? String(e)).replace(/\.?$/, '.')}`);
+      }
+    }
     if (!conf || typeof conf === 'string') throw new Error(typeof conf === 'string' ? conf : 'No conformer was found.');
     if (doc.contentsKey !== key) { newmanWhenShown(key, id); return; }
     // the structure was edited again while the conformer was worked out: work it out again for the new one
@@ -25563,7 +25588,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
   },
   {
     id: 'newman', group: 'Chemistry and Drawing', title: 'Newman Projections',
-    words: 'newman sawhorse projection conformation torsion dihedral gauche anti eclipsed central circle radius dot ring arc eye stereocenter r s color preset largest middle smallest group strain a-value energy chart rotation barrier kcal kj mmff xtb',
+    words: 'newman sawhorse projection conformation torsion dihedral gauche anti eclipsed central circle radius dot ring arc eye stereocenter r s color preset largest middle smallest group strain a-value energy chart rotation barrier kcal kj mmff engine',
     open: () => newmanSettingsPage(),
     reset: () => resetSettingsKeys(['newman']),
   },

@@ -3,7 +3,6 @@ Fixed: Files: a bond drawn to an atom that a ChemDraw file gives no id is still 
 Fixed: Files: a table cell with a ℃ or ℉ sign keeps its highlight when a drawing is saved and opened again.
 Fixed: Crystal structures: a CIF file without element symbols of its own reads atoms named Cu1, Co1 or Ca1 as copper, cobalt or calcium with their bonds, not as carbon, unless the file's formula has no such element.
 Fixed: PubChem: hazard statements written as H300 + H310, with spaces, keep both codes instead of the first alone.
-Fixed: 3-D models: an xTB result whose atoms come back in another order is refused instead of putting each atom in another one's place.
 Fixed: Molfiles: a V3000 file names an abbreviation such as Ar once instead of twice.
 Fixed: Canvas: Show/Hide Explicit Hydrogens keeps a hydrogen whose atom number is shown, as it keeps colored and charged ones.
 Fixed: Analysis: a radical gets no Joback boiling and melting point, which the method has no values for.

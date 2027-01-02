@@ -86,10 +86,10 @@ export const NEWMAN_LOOK: NewmanLook = {
   rs: false,
 };
 
-/** Settings ▸ Newman Projections: how new projections and torsion charts look. */
 /** Where a Newman projection's conformer energies come from: the MMFF94s+ force field, or the built-in 3-D engine on its shapes. */
 export type NewmanMethod = 'mmff' | 'engine';
 
+/** Settings ▸ Newman Projections: how new projections and torsion charts look. */
 export interface NewmanPrefs {
   look: NewmanLook;
   kind: 'newman' | 'sawhorse';

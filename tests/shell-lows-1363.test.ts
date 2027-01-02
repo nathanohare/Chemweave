@@ -321,7 +321,7 @@ describe('Newman Projection: recalculating after the look or turn was changed me
   });
   it('is wired to the app’s recalculation, which no longer reads the turn and look from before the wait', () => {
     const body = mainFunction('redoNewman');
-    const after = body.slice(body.indexOf('const conf ='));
+    const after = body.slice(body.indexOf('let conf:'));
     expect(after).toMatch(/newmanAfterWait\(basis, shape\.newman\)/);
     expect(after).not.toMatch(/turn: d\.turn/);
     expect(after).not.toMatch(/lookChoice\(d\.look\)/);

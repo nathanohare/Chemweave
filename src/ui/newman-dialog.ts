@@ -57,7 +57,7 @@ export interface NewmanHost {
    * Rejects with a readable reason; a 3-D engine search that failed in the MMFF94s+ search it starts
    * from rejects with an error whose `stage` is 'mmff'.
    */
-  list(reversed: boolean, method: NewmanMethod, progress: (text: string) => void): Promise<NewmanConformer[]>;
+  list(reversed: boolean, method: NewmanMethod, progress: (text: string) => void): Promise<NewmanConformer[] & { /** A caution about the conformers found, said under the list. */ note?: string }>;
   /** The conformation the wedges and bold bonds draw, or why there is none. */
   drawn(reversed: boolean): Promise<NewmanConformer | string>;
   /** Draw the choice as a Newman projection or as a sawhorse (with the eye at the end looked from) on a preview canvas. */
@@ -251,7 +251,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
           if (ask !== req || over) return;
           confs = got;
           if (choice.index >= confs.length) choice.index = 0;
-          status.textContent = confs.length ? note : 'No conformers were found.';
+          status.textContent = confs.length ? [note, got.note].filter(Boolean).join(' ') : 'No conformers were found.';
           setInfo(listInfo, `${confs.length} conformer${confs.length === 1 ? '' : 's'} looking down this bond, ${confs[0]?.unrelaxed ? 'not relaxed and in no order of energy: MMFF94s+ has no parameters for one of the atoms' : `most stable first (${choice.method === 'engine' ? '3-D engine' : 'MMFF94s+'})`}. Tab in a preview: next conformer. Shift+Tab: previous.`);
         }
       } catch (e) {
@@ -266,6 +266,8 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
           // the engine failed or doesn't take the structure: the menu goes back to MMFF94s+, and MMFF94s+ is searched
           choice.method = 'mmff';
           methodSel.value = 'mmff';
+          // (the other method's list is in another order: its first conformer, not the one that was picked in this one)
+          choice.index = 0;
           fillList();
           void load(`${msg.replace(/\.?$/, '.')} Using MMFF94s+ instead.`);
           return;

@@ -3,6 +3,7 @@
 import type { NewmanMethod } from '../design/newman-prefs';
 import { savedOverCheck } from '../keep/shared';
 import { NOT_RELAXED } from '../chem/conformer-rank';
+import { ENGINE_NAME } from '../chem/engine3d/engine-refine';
 import type { FileStamp } from '../keep/recovery';
 
 /**
@@ -41,7 +42,7 @@ export function replaceTargetKey(selected: Iterable<number>, structures: Iterabl
  */
 export function newmanMethodOf(made: unknown, preferred: NewmanMethod): NewmanMethod {
   // (a method that is not text, from a damaged file, is no method)
-  if (made === '3-D engine' || made === 'GFN2-xTB') return 'engine';
+  if (made === ENGINE_NAME || made === 'GFN2-xTB') return 'engine';
   // (NOT_RELAXED is what the MMFF94s+ search gives a molecule it has no parameters for)
   if (typeof made === 'string' && (made.startsWith('MMFF') || made === NOT_RELAXED)) return 'mmff';
   return preferred;

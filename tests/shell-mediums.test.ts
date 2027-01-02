@@ -154,6 +154,38 @@ describe('a torsion scan is kept under the energy method it was asked with', () 
     expect(asked[0].method).toBe('engine');
     expect(asked[1].method).toBe('mmff');
   });
+  it('goes back to MMFF94s+ when the engine can\'t give the energies, and says why', async () => {
+    const page = document.createElement('div');
+    document.body.append(page);
+    const asked: string[] = [];
+    chartTab(page, {
+      pairs: async () => [{ label: 'CH3 (front) and CH3 (back)', a: 0, d: 3 }],
+      scan: async (_rev, c) => { asked.push(c.method); if (c.method === 'engine') throw new Error('The 3-D engine can’t give energies for this structure: it takes a total charge of −1, 0 or +1 only.'); return {}; },
+      paint: () => {}, copy: () => {},
+    }, { step: 10, insets: 'all', names: 'textbook', unit: 'kcal/mol', barriers: true, sawhorse: true, method: 'engine', layout: 'rows' }, () => false, () => {}).open();
+    for (let i = 0; i < 6; i++) await tick();
+    expect(asked).toEqual(['engine', 'mmff']);
+    expect(page.querySelector<HTMLSelectElement>('select[name=cmethod]')!.value).toBe('mmff');
+    expect(page.querySelector('.np-chart-status')!.textContent).toMatch(/only\. Using MMFF94s\+ instead\.$/);
+  });
+  it('does not go back to MMFF94s+ when the MMFF94s+ scan under the engine failed', async () => {
+    const page = document.createElement('div');
+    document.body.append(page);
+    const asked: string[] = [];
+    chartTab(page, {
+      pairs: async () => [{ label: 'CH3 (front) and CH3 (back)', a: 0, d: 3 }],
+      scan: async (_rev, c) => { asked.push(c.method); throw Object.assign(new Error('The 3-D model could not be built.'), { stage: 'mmff' }); },
+      paint: () => {}, copy: () => {},
+    }, { step: 10, insets: 'all', names: 'textbook', unit: 'kcal/mol', barriers: true, sawhorse: true, method: 'engine', layout: 'rows' }, () => false, () => {}).open();
+    for (let i = 0; i < 6; i++) await tick();
+    expect(asked).toEqual(['engine']);
+  });
+  it('a Newman projection recalculated with the engine goes back to MMFF94s+ when the engine can\'t take the structure', () => {
+    // (redoNewman runs inside main.ts, which runs the whole app when imported: its text is read here)
+    const s = main.slice(main.indexOf('async function redoNewman('), main.indexOf('\n}\n', main.indexOf('async function redoNewman(')));
+    expect(s).toMatch(/if \(method !== 'engine' \|\| .*'stopped' \|\| .*stage === 'mmff'\) throw e;\s*method = 'mmff';/);
+    expect(s).toContain('was recalculated with MMFF94s+');
+  });
   it('the scan itself reads the choice once, before its key and its awaits', () => {
     const s = main.slice(main.indexOf('    scan(rev: boolean,'), main.indexOf('    /** Each end named by its group'));
     expect(s.indexOf('const c = { ...asked };')).toBeGreaterThan(-1);

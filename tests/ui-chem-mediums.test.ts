@@ -557,6 +557,27 @@ describe('Energy Diagram: file names, further cases', () => {
   });
 });
 
+describe('Newman Projection: the 3-D engine\'s notes and a search that goes back to MMFF94s+', () => {
+  it('says the engine\'s caution under the list', async () => {
+    const found = Object.assign([conf(0)], { note: 'The engine is less accurate for phosphorus compounds.' });
+    const host = { list: vi.fn(async () => found), drawn: vi.fn(), stop: vi.fn(), paint: vi.fn() } as unknown as NewmanHost;
+    void askNewman(newmanStart('engine'), host, false);
+    await tick(10);
+    expect(document.querySelector('dialog.newman-dialog .np-status')!.textContent).toBe('The engine is less accurate for phosphorus compounds.');
+  });
+  it('starts the MMFF94s+ list at its first conformer, not the one picked in the engine\'s', async () => {
+    const host = {
+      list: vi.fn(async (_r: boolean, method: string) => { if (method === 'engine') throw new Error('The 3-D engine gave no energy for a shape'); return [conf(0), conf(1), conf(2)]; }),
+      drawn: vi.fn(), stop: vi.fn(), paint: vi.fn(),
+    } as unknown as NewmanHost;
+    void askNewman({ ...newmanStart('engine'), index: 2 }, host, false);
+    await tick(10);
+    const rows = [...document.querySelectorAll('dialog.newman-dialog tbody tr')];
+    expect(rows).toHaveLength(3);
+    expect(rows.findIndex((r) => r.classList.contains('sel') || r.getAttribute('aria-selected') === 'true')).toBe(0);
+  });
+});
+
 describe('Newman Projection: a 3-D engine search whose MMFF94s+ search failed', () => {
   it('is not searched again with MMFF94s+, and the menu stays', async () => {
     const host = {
