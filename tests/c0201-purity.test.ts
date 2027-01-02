@@ -187,7 +187,7 @@ describe('a long text in brackets after a yield', () => {
     // (each of these words could be split into the yield's own words in two ways, so a text of them took twice as long with each one more)
     for (const word of ['enmeren', 'dr.', ' NMR', 'after a.', 'enantiomer']) {
       const start = performance.now();
-      expect(hasOddNumber(`85% (en${word.repeat(Math.floor(270 / word.length))} 7)`)).toBe(true);
+      expect(hasOddNumber(`85% (${word.repeat(Math.floor(270 / word.length))} 7)`)).toBe(true);
       expect(performance.now() - start, word).toBeLessThan(1000);
     }
     expect(hasOddNumber('85% (single enantiomer, white solid)')).toBe(false);
