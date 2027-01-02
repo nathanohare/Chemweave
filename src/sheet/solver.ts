@@ -278,6 +278,8 @@ function nextStamp(k: number): number {
 class Counter {
   evaluations = 0;
   start = Date.now();
+  /** Whether the model is a straight one, once that has been asked. */
+  straight: boolean | null = null;
   /** Shown each point tried and what it gives, while a search wants to know. */
   watch: ((x: number[], at: At) => void) | null = null;
   constructor(private p: Problem) {}
@@ -580,7 +582,7 @@ const UNCONVERGED = 'Solver stopped before it converged, with the best solution 
  * of a can), every slope is 0 with all of them at 0: a search that starts there stays there, and one whose first steps
  * are far too long ends there. So an answer that keeps no limits, that is worse than a point the search has passed, or that
  * has a variable on its bound with nothing pushing it there, is searched for again with careful steps (bfgs), from a start
- * off the bounds and the limits it stands on.
+ * off the bounds and the limits it stands on. A straight model has no such false stops, and is not searched again.
  *
  * The best point that kept the limits is remembered through all of it, and no worse answer is ever given: the search goes
  * on from that point, and where even that ends no better, the point itself is the answer, as one not known to be the best.
@@ -614,6 +616,7 @@ function grg(p: Problem, ctr: Counter): SolveResult {
     };
     const suspect = first.status === 'infeasible' || (kept(first) && (passed(first) || !settled(first) || broken(first) || idle()));
     if (!suspect) return first;
+    if (!passed(first) && !broken(first) && (ctr.straight ??= isStraight(p, ctr))) return first;
     if (ctr.out) return passed(first) ? near() : first;
     // which way is off the limits the start stands on
     const at0 = ctr.eval(p.x0), s0 = slopesAt(p, p.x0, at0, ctr);
@@ -650,6 +653,32 @@ function grg(p: Problem, ctr: Counter): SolveResult {
     const open = best === first && ctr.out && kept(first) && (!settled(first) || first.f - seen.at.f > p.precision || idle());
     return { ...best, ...(open ? { status: 'limit' as const } : {}), evaluations: ctr.evaluations };
   } finally { ctr.watch = null; }
+}
+
+/**
+ * Whether the objective and the limits are straight: their slopes are the same at a few places all over the model. (One with a
+ * bend that none of them shows is taken for straight, and keeps the answer of its first search.)
+ */
+function isStraight(p: Problem, ctr: Counter): boolean {
+  const rnd = rng(1);
+  let first: number[][] | null = null;
+  for (let k = 0; k < 6; k++) {
+    const x = p.x0.map((v, j) => {
+      const reach = 10 * (1 + Math.abs(v)), lo = Math.max(p.lower[j], Math.min(v, p.upper[j]) - reach), hi = Math.min(p.upper[j], Math.max(v, p.lower[j]) + reach);
+      return lo + (hi - lo) * rnd();
+    });
+    const s = slopesAt(p, x, ctr.eval(x), ctr);
+    if (!s) return false;
+    const rows = [s.df, ...s.dg];
+    if (!first) { first = rows; continue; }
+    const same = first.every((row, i) => {
+      const most = row.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+      // (each slope by itself, down to the noise of slopes taken by differences)
+      return row.every((v, j) => Math.abs(v - rows[i][j]) <= Math.max(1e-4 * Math.abs(v), 1e-6 * most));
+    });
+    if (!same) return false;
+  }
+  return true;
 }
 
 /** How often a search that fell away from a better point goes on from it. */

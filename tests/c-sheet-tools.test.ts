@@ -94,6 +94,19 @@ describe('Solver (GRG Nonlinear) where the objective or a limit is a product of 
     }
   });
 
+  it('does not search a straight whole-number model twice, which would take it to its limit', () => {
+    // (no source needed: every whole number from 0 to 3 is tried)
+    const dot = (a: number[], x: number[]) => a.reduce((t, v, j) => t + v * x[j], 0);
+    const gain = [24, 2, 30, 19, 28, 1, 11], use = [[20, 9, 13, 12, 13, 17, 11], [20, 10, 4, 16, 11, 20, 1], [5, 4, 18, 17, 8, 14, 16]], have = [103, 69, 55];
+    let best = 0;
+    for (let k = 0; k < 4 ** 7; k++) {
+      const x = gain.map((_, j) => Math.floor(k / 4 ** j) % 4);
+      if (use.every((u, i) => dot(u, x) <= have[i])) best = Math.max(best, dot(gain, x));
+    }
+    const r = run({ x0: gain.map(() => 0), upper: 3, whole: true, rel: ['<=', '<=', '<='], f: (x) => -dot(gain, x), g: (x) => use.map((u, i) => dot(u, x) - have[i]) });
+    expect([r.status, Math.round(-r.f * 1e6) / 1e6]).toEqual(['optimal', best]);
+  });
+
   it('searches a branch of a whole-number model again too', () => {
     // (no source needed: every whole number from 0 to 15 is tried)
     const sums = (x: number[]) => [7 * x[0] + 9 * x[1] + 6 * x[2] - 49, 3 * x[0] + 4 * x[1] + x[2] - 57];
