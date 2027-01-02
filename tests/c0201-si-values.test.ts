@@ -45,6 +45,24 @@ describe('an ee or er', () => {
   it('is never the ratio of the eluent in the same sentence', () => {
     const how = 'Chiralpak AD-H, n-hexane/i-PrOH = 90:10, 1.0 mL/min, 254 nm';
     for (const s of [`The enantiomeric excess was determined by HPLC analysis (${how}): tR = 9.1 min (major), 12.0 min (minor).`, `The enantiomeric ratio was determined by HPLC (${how}).`, 'The enantiomeric ratio was determined by HPLC on Chiralpak AD-H, hexane/i-PrOH = 90:10.', 'The enantiomeric excess was determined by HPLC, n-hexane/i-PrOH (v/v) = 90:10.', 'The enantiomeric excess was determined by HPLC with a mobile phase of 90:10 hexane/i-PrOH.']) expect(I.parseEe(s).value, s).toBeUndefined();
-    for (const [s, v] of [[`The enantiomeric excess was determined by HPLC (${how}) to be 95%.`, '95% ee'], [`The enantiomeric ratio was determined to be 97:3 by HPLC (${how}).`, '97:3 er'], ['Enantiomeric excess: 95%.', '95% ee'], ['The enantiomeric ratio R:S was 97:3.', '97:3 er'], ['The enantiomeric ratio of 3a/ent-3a was 97:3.', '97:3 er'], ['The enantiomeric excess was determined by HPLC using n-hexane/i-PrOH = 90:10 to be 95%.', '95% ee'], ['The enantiomeric excess was determined by HPLC at 1 mL/min to be 95%.', '95% ee'], ['The enantiomeric excess determined by HPLC using hexane/EtOH was 95%.', '95% ee']]) expect(I.parseEe(s).value, s).toBe(v);
+    for (const [s, v] of [[`The enantiomeric excess was determined by HPLC (${how}) to be 95%.`, '95% ee'], [`The enantiomeric ratio was determined to be 97:3 by HPLC (${how}).`, '97:3 er'], ['Enantiomeric excess: 95%.', '95% ee'], ['The enantiomeric ratio R:S was 97:3.', '97:3 er (R/S)'], ['The enantiomeric ratio of 3a/ent-3a was 97:3.', '97:3 er'], ['The enantiomeric excess was determined by HPLC using n-hexane/i-PrOH = 90:10 to be 95%.', '95% ee'], ['The enantiomeric excess was determined by HPLC at 1 mL/min to be 95%.', '95% ee'], ['The enantiomeric excess determined by HPLC using hexane/EtOH was 95%.', '95% ee']]) expect(I.parseEe(s).value, s).toBe(v);
+  });
+  it('is the number after “to be” or right after its label, and never one of the run', () => {
+    const H = 'HPLC (Chiralpak AD-H, 1.0 mL/min)';
+    for (const [s, v] of [[`Enantiomeric excess was determined by ${H} with a mobile phase of 10% i-PrOH in hexane to be 95%.`, '95% ee'], [`Enantiomeric ratio was determined by ${H}, 90:10 (hexane/iPrOH), to be 97:3.`, '97:3 er'], ['The enantiomeric ratio was measured by SFC (Hex/IPA = 80:20) to be 98:2.', '98:2 er'], ['Enantiomeric excess: 95% (HPLC).', '95% ee'],
+      ['Enantiomeric excess was determined by chiral HPLC: 95%.', '95% ee'], ['Enantiomeric excess of 95% was determined by HPLC.', '95% ee'], ['The enantiomeric ratio (S/R) was determined by HPLC to be 3:97.', '3:97 er (S/R)'], ['The enantiomeric ratio (R:S) was 97:3.', '97:3 er (R/S)'],
+      ['The enantiomeric ratio was 90:10 (hexane/iPrOH).', undefined], ['Enantiomeric ratio was measured by SFC, Hex/IPA = 80:20.', undefined], ['Enantiomeric excess was determined by HPLC with a mobile phase of 10% i-PrOH in hexane.', undefined]]) expect(I.parseEe(s!).value, s).toBe(v);
+  });
+});
+
+describe('the reaction scale', () => {
+  const scales = (a: string, b: string) => plan(...[a, b].map((x) => `General Procedure A was followed ${x}`));
+  it('is never the amount of two reagents, one of an amino acid or a concentration', () => {
+    for (const [a, b] of [['with the bromide (1mmol) and K2CO3 (2mmol).', 'with the bromide (2mmol) and K2CO3 (4mmol).'], ['with 1.0 mmol L-alanine and K2CO3 (2.0 mmol).', 'with 1.5 mmol L-alanine and K2CO3 (2.0 mmol).'], ['with a solution of the bromide (0.20 mmol/mL).', 'with a solution of the bromide (0.20 mmol/mL).'], ['with the bromide and gave the product (0.83 mmol).', 'with the bromide and gave the product (0.83 mmol).']]) {
+      const p = scales(a!, b!);
+      expect(p.compounds.map((c) => c.values.scale), a).toEqual([undefined, undefined]);
+      expect(p.gps[0]?.sentence ?? '', a).not.toContain('{scale}');
+    }
+    expect(scales('with the bromide (1mmol).', 'with the bromide (2mmol).').compounds.map((c) => c.values.scale?.value)).toEqual(['1', '2']);
   });
 });
