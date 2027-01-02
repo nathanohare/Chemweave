@@ -71,6 +71,25 @@ describe('Solver (GRG Nonlinear) where the objective or a limit is a product of 
     expect(-r.f).toBeLessThanOrEqual(2120);
   });
 
+  it('searches a branch of a whole-number model again too', () => {
+    // (no source needed: every whole number from 0 to 15 is tried)
+    const sums = (x: number[]) => [7 * x[0] + 9 * x[1] + 6 * x[2] - 49, 3 * x[0] + 4 * x[1] + x[2] - 57];
+    let best = 0;
+    for (let a = 0; a <= 15; a++) for (let b = 0; b <= 15; b++) for (let c = 0; c <= 15; c++) if (sums([a, b, c]).every((v) => v <= 0)) best = Math.max(best, a * b * c);
+    const r = run({ x0: [3, 3, 3], upper: 15, whole: true, rel: ['<=', '<='], f: (x) => -product(x), g: sums });
+    expect([r.status, -r.f]).toEqual(['optimal', best]);
+  });
+
+  it.each([[0, 0, 0], [1, 1, 1], [0, 1, 0], [100, 1, 1]])('finds large boxes, and with bounds far off, from %d, %d and %d', (...x0) => {
+    // (no source needed: the cube of surface 5400 has sides of 30)
+    const big = run({ x0, rel: ['<='], f: (x) => -product(x), g: (x) => [faces(x) - 5400] });
+    expect([big.status, Math.round(big.f / 10)]).toEqual(['optimal', -2700]);
+    for (const upper of [200, 1000, 1e5]) {
+      const r = run({ x0, upper, rel: ['<='], f: (x) => -product(x), g: (x) => [x[0] + 2 * x[1] + 2 * x[2] - 72] });
+      expect([r.status, Math.round(r.f)], String(upper)).toEqual(['optimal', -3456]);
+    }
+  });
+
   it('finds it with a large constant in the objective, and where the formula gives an error a short way off the start', () => {
     for (const c of [1e6, 1e9]) {
       const r = run({ x0: [0, 0, 0], upper: 42, rel: ['<='], f: (x) => c - product(x), g: (x) => [x[0] + 2 * x[1] + 2 * x[2] - 72] });
@@ -139,6 +158,8 @@ describe('Flash Fill from one example', () => {
   it('takes what is in brackets, whatever number of words comes before', () => {
     // CAS numbers: PubChem CID 241, 1140 and 176
     expect(fill(['Benzene (71-43-2)'], '71-43-2', [['Toluene (108-88-3)'], ['Acetic acid (64-19-7)']])).toEqual(['108-88-3', '64-19-7']);
+    // (a name with no number has none to give)
+    expect(fill(['Benzene (71-43-2)'], '71-43-2', [['Sodium chloride'], ['Acetic acid (64-19-7)']])).toEqual([null, '64-19-7']);
   });
 
   it('leaves a sign, a decimal point, a charge and an inner bracket where they are', () => {
@@ -152,6 +173,8 @@ describe('Flash Fill from one example', () => {
     expect(fill(['5551234567'], '(555) 123-4567', [['4449876543']])).toBeNull();
     expect(fill(['1234567890'], '(123) 456-7890', [['9876543210']])).toBeNull();
     expect(fill(['555 1234567'], '(555) 123-4567', [['444 9876543']])).toBeNull();
+    const same = { row: ['1234567890'], out: '(123) 456-7890' };
+    expect(flashFill([same, { ...same }], [['9876543210']])).toBeNull();
   });
 
   it('still takes the first figure of a number by itself, and keeps typed letters as typed', () => {

@@ -17,6 +17,8 @@ interface Atom {
   from: number;
   to: number;
   change: Change;
+  /** Taken out of brackets or quotes in the example: a row that has none there isn't filled. */
+  enclosed?: true;
 }
 
 type Piece = { text: string } | { atoms: Atom[] };
@@ -75,6 +77,9 @@ function changed(t: string, ch: Change): string {
   }
 }
 
+/** Whether a part of a text has a bracket or quote right before or after it. */
+const enclosed = (text: string, from: number, to: number): boolean => (from > 0 && OPENERS.includes(text[from - 1])) || (to < text.length && CLOSERS.includes(text[to]));
+
 /** What an atom gives for a row (null when the row hasn't that many pieces). */
 function evalAtom(a: Atom, row: string[], memo?: Map<string, [number, number][]>): string | null {
   const text = row[a.col] ?? '';
@@ -83,6 +88,7 @@ function evalAtom(a: Atom, row: string[], memo?: Map<string, [number, number][]>
   if (!sp) { sp = spans(text, a.cut); memo?.set(key, sp); }
   const i = a.from < 0 ? sp.length + a.from : a.from, j = a.to < 0 ? sp.length + a.to : a.to;
   if (i < 0 || j < i || j >= sp.length) return null;
+  if (a.enclosed && !enclosed(text, sp[i][0], sp[j][1])) return null;
   const t = changed(text.slice(sp[i][0], sp[j][1]), a.change);
   return t || null;
 }
@@ -104,7 +110,7 @@ function atomsFor(row: string[]): { atom: Atom; text: string }[] {
   row.forEach((text, col) => {
     if (!text) return;
     for (const cut of CUTS) {
-      const n = spans(text, cut).length;
+      const cuts = spans(text, cut), n = cuts.length;
       if (!n || n > 30) continue;
       for (let i = 0; i < n; i++) {
         for (let j = i; j < n; j++) {
@@ -112,7 +118,7 @@ function atomsFor(row: string[]): { atom: Atom; text: string }[] {
           for (const from of [i, i - n]) for (const to of [j, j - n]) {
             for (const change of CHANGES) {
               if ((change === 'initial' || change === 'initial-upper') && i !== j) continue;
-              const atom: Atom = { col, cut, from, to, change };
+              const atom: Atom = { col, cut, from, to, change, ...(cut === 'bare' && enclosed(text, cuts[i][0], cuts[j][1]) ? { enclosed: true as const } : {}) };
               const t = evalAtom(atom, row, memo);
               if (!t) continue;
               const id = `${col}|${cut}|${from}|${to}|${change}`;
@@ -253,8 +259,9 @@ export function flashFill(examples: FlashExample[], rows: string[][]): FlashResu
   // (a number put together from the first figures of others, or from one of them and a row of typed ones, is no pattern: a phone
   // number made from ten plain digits)
   const figures = prog.filter((p) => 'atoms' in p && p.atoms[0].change.startsWith('initial') && /^\p{N}/u.test(evalAtom(p.atoms[0], ref) ?? ''));
+  const once = ex.every((e) => e.out === ex[0].out && e.row.join('\n') === ex[0].row.join('\n'));
   const typed = prog.reduce((n, p) => n + ('text' in p ? (p.text.match(/\p{N}/gu)?.length ?? 0) : 0), 0);
-  if (figures.length > MOST_FIRST_FIGURES || (ex.length === 1 && figures.length && typed > MOST_TYPED_FIGURES)) return null;
+  if (figures.length > MOST_FIRST_FIGURES || (once && figures.length && typed > MOST_TYPED_FIGURES)) return null;
   const values = rows.map((row) => {
     let s = '';
     for (const p of prog) {
