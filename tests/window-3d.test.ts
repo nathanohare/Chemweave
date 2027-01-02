@@ -10,7 +10,7 @@ import ts from 'typescript';
 import type { Model3d } from '../src/chem/model3d-build';
 import { KeptShapes, refinedBy, unplaced, type ShapeSource } from '../src/chem/shape-source';
 import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
-import { hasNumbered, REPEAT_LEFT_SHAPE } from '../src/chem/polymer';
+import { hasNumbered, repeatGroups, REPEAT_LEFT_SHAPE } from '../src/chem/polymer';
 import { partAromatic } from '../src/chem/warnings';
 import { readMolfile } from '../src/io/chem-formats';
 import { Doc } from '../src/model';
@@ -109,6 +109,8 @@ const arcs: { r: number; stroke: string }[] = [];
 beforeAll(() => {
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} disconnect() {} unobserve() {} };
   Element.prototype.scrollIntoView ??= function () {};
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); };
   Element.prototype.setPointerCapture ??= function () {};
   Element.prototype.releasePointerCapture ??= function () {};
   HTMLCanvasElement.prototype.getContext = (() => new Proxy<Record<string, unknown>>({}, {
@@ -240,6 +242,20 @@ describe('the window', () => {
     v.show(water(), 'Water', () => {}, undefined, { key: 'a', quiet: true });
     expect(q('.v3d-list tbody').children).toHaveLength(2);
   });
+  it('Full Search asked for one structure is not run once the window shows another', async () => {
+    const { v } = viewer(), search = vi.fn();
+    v.tools = { search, stop: () => {}, prefs: {}, saveFiles: vi.fn() } as never;
+    v.show(water(), 'Water', () => {}, undefined, { key: 'a', quiet: true });
+    document.querySelector<HTMLButtonElement>('.viewer3d [data-tier="search"]')!.click();
+    await new Promise((done) => setTimeout(done));
+    expect(document.querySelector('dialog')!.textContent).toContain('Full Search');
+    // (the selection made just before the click is caught up with while the dialog is open)
+    v.show(water(1), 'Other', () => {}, undefined, { key: 'b', quiet: true });
+    [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Search')!.click();
+    await new Promise((done) => setTimeout(done));
+    expect(search).not.toHaveBeenCalled();
+    expect(v.working).toBe(false);
+  });
   it('Compact View puts the controls away, keeps the model its size, and marks a caution', () => {
     const { v, prefs, save, inside } = viewer(), el = q('.viewer3d');
     v.show({ ...water(), otherHand: true }, 'Water', () => {});
@@ -343,7 +359,7 @@ describe('following the selection', () => {
 
   /** The window's whole part of main.ts, run with a window and a source of shapes that note what they are asked. */
   function app(d: Doc) {
-    const src = main.slice(main.indexOf('let model3dRequest = 0;'), main.indexOf('\n}\n', main.indexOf('async function show3dModel(')) + 3)
+    const src = main.slice(main.indexOf('function compoundKey('), main.indexOf('\n}\n', main.indexOf('async function show3dModel(')) + 3)
       .replace("await import('./ui/viewer3d')", 'viewerModule');
     const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const builds: { mb: string; done: (m: Model3d) => void; fail: (e: Error) => void }[] = [], marks: number[][] = [], said: string[] = [], shown: unknown[] = [];
@@ -357,12 +373,12 @@ describe('following the selection', () => {
       mark(on: Set<number>) { marks.push([...on]); }
     }
     const s = {
-      doc: d, editor: { sel: { atoms: new Set<number>(), bonds: new Set<number>() }, lastEdited: null as number | null, selectThese(sel: { atoms: Set<number> }) { this.sel.atoms = sel.atoms; } },
+      doc: d, editor: { sel: { atoms: new Set<number>(), bonds: new Set<number>() }, lastEdited: null as number | null, locked: false, lockHolds() { return this.locked; }, pickableAtom() { return !this.locked; }, selectThese(sel: { atoms: Set<number> }) { this.sel.atoms = sel.atoms; } },
       viewerModule: { Viewer3d: View }, viewer3d: null as View | null, view3dPrefs: { follow: true }, view3dBtn: { setAttribute: () => {} }, WHY: { model3d: 'Select a structure.' },
       shapes3d: { build: (mb: string) => new Promise<Model3d>((done, fail) => builds.push({ mb, done, fail })), stop: vi.fn() },
-      drawnOutMolfile, partAromatic, hasNumbered, REPEAT_LEFT_SHAPE, readMolfile, unplaced, compoundKey: (ids: Iterable<number>) => [...ids].join(), sameDrawing: () => ({ left: () => false }), conformerTools: () => ({}), flash: vi.fn(), storeSettings: () => {},
+      drawnOutMolfile, partAromatic, hasNumbered, REPEAT_LEFT_SHAPE, readMolfile, unplaced, repeatGroups, LOCKED_WHY: 'Structures are locked.', sameDrawing: () => ({ left: () => false }), conformerTools: () => ({}), flash: vi.fn(), storeSettings: () => {},
     };
-    const run = new Function('s', `with (s) { ${js}; return { follow3d, window3d, mark3d }; }`)(s) as { follow3d: (asked?: boolean) => void; window3d: () => Promise<View>; mark3d: () => void };
+    const run = new Function('s', `with (s) { ${js}; return { follow3d, window3d, mark3d, compoundKey }; }`)(s) as { compoundKey: (ids: Iterable<number>) => string; follow3d: (asked?: boolean) => void; window3d: () => Promise<View>; mark3d: () => void };
     return { s, builds, marks, said, shown, ...run };
   }
   const later = () => new Promise((r) => setTimeout(r));
@@ -426,6 +442,55 @@ describe('following the selection', () => {
     s.editor.sel.atoms = new Set();
     s.viewer3d!.onPickAtom(marks.at(-1)!.at(-1)!, false);
     expect([...s.editor.sel.atoms]).toEqual([ids[1]]);
+  });
+  it('two labels side by side each keep their own atoms', async () => {
+    // (hexane, drawn CH3-CH2CH2-CH2CH2-CH3: each label's far carbon is bonded to the next label)
+    const { d, ids } = chain(0, 0, 4), { s, builds, marks, follow3d, window3d } = app(d);
+    d.edit('l', () => { for (const id of ids.slice(1, 3)) d.updateAtom(id, { label: 'CH2CH2' }); });
+    await window3d();
+    s.editor.sel.atoms = new Set([ids[1]]);
+    follow3d(true);
+    await later();
+    builds[0].done(water());
+    await later();
+    const first = marks.at(-1)!;
+    s.editor.sel.atoms = new Set([ids[2]]);
+    s.viewer3d!.onPickAtom(marks.at(-1)![0], false);
+    expect([...s.editor.sel.atoms]).toEqual([ids[1]]);
+    s.editor.sel.atoms = new Set([ids[2]]);
+    follow3d();
+    await later();
+    expect([first.length, marks.at(-1)!.length]).toEqual([2, 2]);
+    expect(first.filter((i) => marks.at(-1)!.includes(i))).toEqual([]);
+  });
+  it('an atom clicked in the model is not selected through Lock Structures', async () => {
+    const { d, ids } = chain(0, 0, 3), { s, builds, follow3d, window3d } = app(d);
+    await window3d();
+    s.editor.sel.atoms = new Set([ids[0]]);
+    follow3d(true);
+    await later();
+    builds[0].done(water());
+    await later();
+    s.editor.sel.atoms = new Set();
+    s.editor.locked = true;
+    s.viewer3d!.onPickAtom(1, false);
+    expect([...s.editor.sel.atoms]).toEqual([]);
+    expect(s.flash).toHaveBeenCalledWith('Structures are locked.');
+  });
+  it('a radical is another compound than the one modeled, and a wedge drawn from its other end is not', () => {
+    const { d, ids } = chain(0, 0, 3), { compoundKey } = app(d), was = compoundKey(ids);
+    d.edit('r', () => d.updateAtom(ids[2], { radical: 'doublet' }));
+    expect(compoundKey(ids)).not.toBe(was);
+    d.edit('r', () => d.updateAtom(ids[2], { radical: undefined }));
+    expect(compoundKey(ids)).toBe(was);
+    const b = [...d.bonds.values()][0], [a1, a2] = [b.a1, b.a2];
+    d.edit('w', () => d.updateBond(b.id, { a1: a2, a2: a1, display: 'wedge' }));
+    expect(compoundKey(ids)).toBe(was);
+    // (a dative bond's direction is chemistry: which atom gives the pair)
+    d.edit('w', () => d.updateBond(b.id, { display: 'dative' }));
+    const given = compoundKey(ids);
+    d.edit('w', () => d.updateBond(b.id, { a1, a2 }));
+    expect(compoundKey(ids)).not.toBe(given);
   });
   it('asks before it builds a big structure, counting what its labels hold', async () => {
     const d = new Doc(), { ids } = chain(0, 0, 15, d), { s, builds, said, follow3d, window3d } = app(d);

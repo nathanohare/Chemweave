@@ -1009,6 +1009,13 @@ export class Viewer3d {
     await this.runTier(t);
   }
 
+  /** Whether another structure took the model's place since `run` (the window followed the selection while a dialog was open): said, as what was asked was for the one before. */
+  private replaced(run: number): boolean {
+    if (run === this.run) return false;
+    this.flash('The window now shows another structure, so nothing was run. Choose the command again for this one.');
+    return true;
+  }
+
   private async runTier(t: Tier): Promise<void> {
     if (this.busy) return;
     if (t === 'search') await this.searchConformers();
@@ -1129,16 +1136,15 @@ export class Viewer3d {
     if (!t || !this.model) return;
     // (the window shown in the unit energies are shown in; left as shown, it is the default itself)
     const unit = conformerEnergyUnit(), asShown = (kcal: number) => String(Math.round(fromKcal(kcal, unit) * 10) / 10);
-    const got = await ask('Full Search', [
+    const run = this.run, got = await ask('Full Search', [
       { name: 'starts', label: 'Starting conformers', value: String(DEFAULT_SEARCH.starts), type: 'number', help: 'More finds more conformers but takes longer (each is relaxed with MMFF94s+).' },
       { name: 'window', label: 'Energy window', value: asShown(DEFAULT_SEARCH.window), type: 'number', unit, help: 'Conformers more than this above the lowest are discarded.' },
       { name: 'rmsd', label: 'Duplicate threshold (RMSD)', value: String(DEFAULT_SEARCH.rmsd), type: 'number', unit: 'Å', help: 'Heavy atoms, after fitting one onto the other.' },
     ], { ok: 'Search' });
-    if (!got) return;
+    if (!got || this.replaced(run)) return;
     const num = (v: string, d: number, lo: number, hi: number) => { const x = parseFloat(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
     const opts = { starts: Math.round(num(got.starts, DEFAULT_SEARCH.starts, 10, 2000)), window: got.window === asShown(DEFAULT_SEARCH.window) ? DEFAULT_SEARCH.window : num(String(parseFloat(got.window) / fromKcal(1, unit)), DEFAULT_SEARCH.window, 0.5, 50), rmsd: num(got.rmsd, DEFAULT_SEARCH.rmsd, 0.05, 2) };
     this.setBusy(true, `Searching… 0 of ${opts.starts}`);
-    const run = this.run;
     try {
       const m = await t.search(opts, (done, total) => { if (this.busy && run === this.run) this.info.textContent = `Searching… ${done} of ${total}`; });
       if (run !== this.run) return;
@@ -1168,14 +1174,14 @@ export class Viewer3d {
     const kept = this.results.xtb && chargeAndMultiplicity(this.results.xtb).multiplicity;
     const spun = kept !== undefined ? { ...m, multiplicity: kept } : m;
     const { multiplicity: own } = chargeAndMultiplicity(spun);
-    const got = await ask('xTB Refine', [
+    const run = this.run, got = await ask('xTB Refine', [
       { name: 'exe', label: 'xtb program', value: p.exe, type: 'text', placeholder: 'xtb', help: '"xtb" finds it on your PATH; otherwise the full path to xtb (xtb.exe on Windows). Install it from conda-forge (conda install -c conda-forge xtb) or github.com/grimme-lab/xtb/releases. xtb is free software (LGPL 3.0).' },
       { name: 'solvent', label: 'Solvent (ALPB)', value: p.solvent, options: [{ value: '', label: 'Gas phase' }, ...XTB_SOLVENTS.map((s) => ({ value: s, label: s }))] },
       { name: 'mult', label: 'Multiplicity', value: String(own), type: 'number', help: 'Spin multiplicity (2S + 1): 1 for a closed shell, 2 for a radical, 3 for a triplet. It starts as the one these conformers were refined at, 3 for a carbene drawn as a triplet, or the lowest one for the number of electrons.' },
       { name: 'opt', label: 'Optimize each conformer (otherwise energies only)', value: String(p.opt), type: 'checkbox' },
       { name: 'count', label: 'Lowest conformers to refine', value: String(shown), type: 'number', help: `Of the ${m.conformers.length} shown. Each takes seconds to minutes, depending on its size.` },
     ], { ok: 'Refine', note: 'Runs on this computer: nothing is sent anywhere.' });
-    if (!got) return;
+    if (!got || this.replaced(run)) return;
     const typed = parseFloat(got.count);
     // a number typed (0 too: at least 1) is the one wanted; one left as offered keeps the saved number
     const asked = Number.isFinite(typed) ? Math.max(1, Math.round(typed)) : p.count;
@@ -1190,7 +1196,6 @@ export class Viewer3d {
     if ('error' in spin) { this.flash(spin.error); return; }
     opts.multiplicity = spin.multiplicity;
     this.setBusy(true, 'Starting xtb…');
-    const run = this.run;
     try {
       if (t.xtbVersion) await t.xtbVersion(opts.exe);
       const refined = await refineWithXtb(m, opts, t.xtb, (done, total) => { if (run === this.run) this.info.textContent = `xTB: ${done} of ${total} done…`; }, () => this.stopped || run !== this.run);
@@ -1220,7 +1225,7 @@ export class Viewer3d {
     // the Method box's text for each program, while the window is open (see Method's follow)
     const kept: Partial<Record<QmProgram, string>> = {};
     let shown: QmProgram = program;
-    const got = await ask('Gaussian/ORCA Input', [
+    const run = this.run, got = await ask('Gaussian/ORCA Input', [
       { name: 'program', label: 'Program', value: program, options: [{ value: 'orca', label: 'ORCA (.inp)' }, { value: 'gaussian', label: 'Gaussian (.gjf)' }] },
       { name: 'method', label: 'Method', value: q.method ?? QM_METHODS[program][0], type: 'text', suggestions: [...QM_METHODS.orca, ...QM_METHODS.gaussian],
         // picking the other program swaps an ORCA spelling for Gaussian's usual method (and back) in the box itself; a method typed by hand after that is left alone
@@ -1240,7 +1245,7 @@ export class Viewer3d {
       { name: 'memory', label: 'Memory', value: String(q.memory ?? 16), type: 'number', unit: 'GB' },
       { name: 'which', label: 'Conformers', value: 'this', options: [{ value: 'this', label: `This one (${this.conf + 1})` }, { value: 'all', label: `All ${m.conformers.length} shown (one file each, in a zip)` }] },
     ], { ok: 'Save', note: m.method ? `Geometries from ${m.method}.` : undefined });
-    if (!got) return;
+    if (!got || this.replaced(run)) return;
     const prog = got.program === 'gaussian' ? 'gaussian' : 'orca';
     // a method spelled for the other program is swapped for this one's usual one
     const method = methodFor(prog, got.method);

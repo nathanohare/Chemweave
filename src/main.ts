@@ -3577,15 +3577,20 @@ function conformerTools(molblock: string, from: Pick<ShapeSource, 'search' | 'st
   };
 }
 
-/** What a structure is, not how it is drawn: its atoms (element, label, charge, isotope), how they are bonded, and the repeat groups over them, without wedges or places. */
+/** What a structure is, not how it is drawn: its atoms (element, label, charge, isotope, unpaired electrons), how they are bonded, and the repeat groups over them, without wedges or places. */
 function compoundKey(ids: Iterable<number>): string {
   const set = [...ids].filter((id) => doc.atoms.has(id)).sort((p, q) => p - q);
   const inSet = new Set(set);
-  const atoms = set.map((id) => { const a = doc.atoms.get(id)!; return `${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}`; });
+  const atoms = set.map((id) => { const a = doc.atoms.get(id)!; return `${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}:${a.radical ?? ''}`; });
   const bonds: string[] = [];
   for (const id of set) for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid);
-    if (b && b.a1 === id && inSet.has(b.a2)) bonds.push(`${b.a1}-${b.a2}:${b.order}`);
+    if (b && b.a1 === id && inSet.has(b.a2)) {
+      // (which way a bond was drawn says nothing but for a dative one's: a wedge drawn again can start at its other end)
+      const kind = b.display === 'dative' || b.display === 'ionic' || b.display === 'hydrogen' ? b.display : '';
+      const [p, q] = kind === 'dative' || b.a1 < b.a2 ? [b.a1, b.a2] : [b.a2, b.a1];
+      bonds.push(`${p}-${q}:${b.order}${kind}`);
+    }
   }
   // (a repeat bracket says what the structure is: CH3-[CH2]4-CH3 is hexane, and the same atoms with
   // the bracket drawn or its count changed are another compound, which a model built before is not of)
@@ -3598,7 +3603,7 @@ function compoundKey(ids: Iterable<number>): string {
 
 /** Which 3-D Model request is the newest (the window is shared by all of them). */
 let model3dRequest = 0;
-/** What the 3-D Model window shows (or is building): which drawing's, its atoms, each model atom's drawn one, and the structure as it was then (and as Place on Page left it). */
+/** What the 3-D Model window shows (or is building): which drawing's, its atoms, each model atom's drawn one (a label's atoms its own, -1 for a repeat group's units that aren't drawn), and the structure as it was then (and as Place on Page left it). */
 let shown3d: { in: object; ids: number[]; map: number[]; was: Set<string> } | null = null;
 /** A structure this big (heavy atoms) is only built when asked: it can take a minute or more. */
 const BIG_3D = 80;
@@ -3606,15 +3611,6 @@ const BIG_3D = 80;
 const heavy3d = (molblock: string): number => readMolfile(molblock)?.atoms.filter((a) => a.sym !== 'H').length ?? 0;
 /** The big structure asked for. */
 let big3d = '';
-
-/** Each model atom's drawn atom, those of a group drawn as a label (Ph, OTBS) being the label's: -1 for a repeat group's units that aren't drawn. */
-function labelAtoms3d(molblock: string, map: readonly number[]): number[] {
-  const own = [...map], next = new Map<number, number[]>();
-  for (const b of readMolfile(molblock)?.bonds ?? []) { next.set(b.a, [...next.get(b.a) ?? [], b.b]); next.set(b.b, [...next.get(b.b) ?? [], b.a]); }
-  const from = own.flatMap((id, i) => (id >= 0 && doc.atoms.get(id)?.label ? [i] : []));
-  for (let i = from.pop(); i !== undefined; i = from.pop()) for (const j of next.get(i) ?? []) if ((own[j] ?? 0) < 0) { own[j] = own[i]; from.push(j); }
-  return own;
-}
 
 /** The window, made the first time it is asked for. */
 async function window3d(): Promise<Viewer3d> {
@@ -3628,6 +3624,7 @@ async function window3d(): Promise<Viewer3d> {
   v.onPickAtom = (i, add) => {
     const id = shown3d?.in === doc.contentsKey ? shown3d.map[i] ?? -1 : -1;
     if (!doc.atoms.has(id)) return;
+    if (!editor.pickableAtom(id)) { flash(editor.lockHolds(id) ? LOCKED_WHY : 'That is locked or hidden: unlock it or show it to change it.'); return; }
     const atoms = new Set(add ? editor.sel.atoms : []);
     if (add && atoms.has(id)) atoms.delete(id); else atoms.add(id);
     editor.selectThese({ atoms, bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
@@ -3723,7 +3720,7 @@ async function show3dModel(following = false, at: number | null = null): Promise
   const building = viewer3d.showBusy('3-D Model', following);
   view3dBtn.setAttribute('aria-pressed', 'true');
   if (!following) viewer3d.page(0, 1);
-  shown3d = { in: doc.contentsKey, ids, map: labelAtoms3d(ex.molblock, ex.map), was: new Set([was3d]) };
+  shown3d = { in: doc.contentsKey, ids, map: ex.owners.map((id) => (ids.includes(id) ? id : -1)), was: new Set([was3d]) };
   const places = () => ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; });
   const drawn = places();
   try {
