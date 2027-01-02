@@ -35,12 +35,15 @@ describe('an ee or er', () => {
 describe('an ee or er beside that of another time or material', () => {
   const read = (data: string): I.ImportedCompound => I.analyse(['**Toluene (1)**', data].map(para)).compounds[0];
   it('is left empty and listed, as which is the compound’s isn’t settled', () => {
-    for (const e of ['Enantiomeric ratio (starting material): 60:40; product: 97:3 er.', 'Enantiomeric ratio: 90:10 (crude), 99:1 er after recrystallization.', 'Enantiomeric excess: 90% before recrystallization, 99% after.', 'Enantiomeric excess: 90% (crude), 99% (recrystallized).', 'ee = 90% (crude), 99% (recrystallized).', '90% ee (crude), 99% ee (recrystallized).', '95/80% ee.', '95 and 80% ee.', '97% ee; found 95% ee.']) {
+    for (const e of ['Enantiomeric ratio (starting material): 60:40; product: 97:3 er.', 'Enantiomeric ratio: 90:10 (crude), 99:1 er after recrystallization.', 'Enantiomeric excess: 90% before recrystallization, 99% after.', 'Enantiomeric excess: 90% (crude), 99% (recrystallized).', 'ee = 90% (crude), 99% (recrystallized).', '90% ee (crude), 99% ee (recrystallized).', '95/80% ee.', '95 and 80% ee.', '97% ee; found 95% ee.',
+      'Enantiomeric ratio (HPLC): 90:10 [v/v], 1.0 mL/min, 254 nm, 97:3 er.', 'Enantiomeric ratio (HPLC): 90:10 (v:v), 1.0 mL/min, 254 nm, 97:3 er.', 'Enantiomeric ratio (starting material): 60:40; product: R:S = 97:3 er.', 'Enantiomeric excess: 80% (crude), 99:1 er after recrystallization.',
+      '95 / 80% ee (syn/anti).', '95/80% e.e.', '95.5/80.5% ee.', '97:3/90:10 er.', 'ee = 95% / 80%.', 'ee = 80% (increased to 98% upon purification).', 'er = 80:20 (increased to 98:2 upon purification).', '80% ee, upgraded to 98% ee.', 'ee = 90% (HPLC), 95% (GC).', 'Enantiomeric excess: 90% (HPLC); enantiomeric excess: 95% (GC).']) {
       const c = read(`${DATA} ${e}`);
       expect(c.values.ee?.value, e).toBeUndefined();
       expect(c.unrecognised, e).toContain(e);
-      expect(c.warnings.join(), e).toContain('more than one value');
+      expect(c.warnings.join(), e).toMatch(/more than one value|another material’s value/);
     }
+    for (const e of ['Enantiomeric excess (recovered starting material): 94%.', 'Enantiomeric ratio (substrate): 95:5.', 'er (substrate): 95:5.', '94% ee (recovered starting material).']) expect([read(`${DATA} ${e}`).values.ee?.value, read(`${DATA} ${e}`).unrecognised.join().includes(e.slice(-6, -1))], e).toEqual([undefined, true]);
     const c = read('White solid (20 mg, 80%, 90% ee (99% after recrystallization)).');
     expect(c.values.ee).toBeUndefined();
     expect(c.unrecognised).toEqual(['90% ee (99% after recrystallization)']);
@@ -48,6 +51,7 @@ describe('an ee or er beside that of another time or material', () => {
     for (const [y, v] of [['99% ee after recrystallization', '99% ee'], ['97:3 er after recrystallization', '97:3 er'], ['>99% ee after one recrystallization', '>99% ee']]) expect(read(`White solid (20 mg, 80%, ${y}).`).values.ee?.value, y).toBe(v);
   });
   it('is read where each says which it is, or it is the only one', () => {
-    for (const [e, v] of [['94% ee before recrystallization, 99% ee after recrystallization.', '99% ee'], ['97:3 er (HPLC, Chiralpak AD-H, hexane/i-PrOH = 90:10) after recrystallization.', '97:3 er'], ['Enantiomeric excess: 95% (HPLC, Chiralpak AD-H, 10% i-PrOH).', '95% ee']]) expect(read(`${DATA} ${e}`).values.ee?.value, e).toBe(v);
+    for (const [e, v] of [['94% ee before recrystallization, 99% ee after recrystallization.', '99% ee'], ['97:3 er (HPLC, Chiralpak AD-H, hexane/i-PrOH = 90:10) after recrystallization.', '97:3 er'], ['Enantiomeric excess: 95% (HPLC, Chiralpak AD-H, 10% i-PrOH).', '95% ee'],
+      ['97:3 er (HPLC, Chiralcel OD-H, 90:10, 1.0 mL/min).', '97:3 er'], ['ee = 95% (HPLC, hexane/i-PrOH 90:10, 1.0 mL/min).', '95% ee'], ['95% ee (97.5:2.5 er).', '95% ee'], ['97:3 er, 20:1 dr, 95% conversion.', '97:3 er'], ['>99% ee (HPLC, 2% EtOH in hexane).', '>99% ee']]) expect(read(`${DATA} ${e}`).values.ee?.value, e).toBe(v);
   });
 });
