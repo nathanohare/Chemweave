@@ -50,7 +50,7 @@ describe('a reagent’s strength', () => {
     }
   });
   it('is not asked for where a yield stands with a temperature, a time, an amount or a ratio', async () => {
-    for (const t of ['0 °C (92%)', 'rt, 12 h (85%)', '85% (1.2 g)', '80 °C, 12 h (78%)', '85% (d.r. 10:1)', '92% (d.r. > 20:1, 99% ee)', '85% (α:β = 3:1)', '85% (endo/exo 9:1)', '85% (10 mmol scale)', '95% conv. (1H NMR)', '92% (¹H NMR)', '85% (isolated)', '85% (by ¹H NMR)', '87% (after recrystallization)', '82% (after column chromatography)', '71% (combined)', '93% (brsm)', 'ca. 80%', '75% (3a)']) {
+    for (const t of ['0 °C (92%)', 'rt, 12 h (85%)', '85% (1.2 g)', '80 °C, 12 h (78%)', '85% (d.r. 10:1)', '92% (d.r. > 20:1, 99% ee)', '85% (α:β = 3:1)', '85% (endo/exo 9:1)', '85% (10 mmol scale)', '95% conv. (1H NMR)', '92% (¹H NMR)', '85% (isolated)', '85% (by ¹H NMR)', '87% (after recrystallization)', '82% (after column chromatography)', '71% (combined)', '93% (brsm)', 'ca. 80%', '71% combined yield', '87% after recrystallization', '75% (3a)']) {
       expect((await rows(`NaH (2 equiv), MeI (3 equiv), ${t}`)).map((x) => x.percent), t).toEqual([undefined, undefined, undefined]);
     }
     expect((await rows('NaH (2 equiv), MeI (3 equiv)\n(0.1 M)')).map((x) => x.conc)).toEqual([undefined, undefined]);

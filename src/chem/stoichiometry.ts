@@ -86,7 +86,7 @@ const ORDINARY = new RegExp([
   String.raw`[A-Za-z)\]′'][–-]?\d+(?:,\d+)*|(?:^|[\s(,[–-])\d+[a-zα-ω]?(?:,\d+[a-z]?)*['′]?[–-](?=[A-Za-z([])|\d+(?=[A-Z][a-z]?\d|[+−-](?:$|\s))`,
 ].map((x) => `(?:${x})`).join('|'), 'g');
 /** A percentage alone, or over some steps: "85%", "(85%)", "85% over 2 steps". */
-const YIELD_ALONE = /(?:^|\()\s?(?:[<>≥≤~≈]|ca\.)?\s?\d+(?:[.,]\d+)?(?:\s?[–-]\s?\d+(?:[.,]\d+)?)?\s?%\s?(?:,?\s?(?:over|for|in)\s(?:\d|two|three|four|five|six)\ssteps|\sin (?:one pot|a single step)|\)|(?=[,;])|$)/g;
+const YIELD_ALONE = /(?:^|\()\s?(?:[<>≥≤~≈]|ca\.)?\s?\d+(?:[.,]\d+)?(?:\s?[–-]\s?\d+(?:[.,]\d+)?)?\s?%\s?(?:,?\s?(?:over|for|in)\s(?:\d|two|three|four|five|six)\ssteps|\s(?:in (?:one pot|a single step)|after [a-z]{1,20}(?: chromatography)?)(?![\sA-Za-z\d])|\)|(?=[,;])|$)/g;
 /** A yield's brackets after it, with ordinary numbers and its own words only, "85% (2 steps)", "85% (1.2 g, white solid)", or a ratio, "85% (α:β = 3:1)". */
 const YIELD_WORDS = /^(?:[\s,;.:<>≥≤~≈]|(?:single\s)?(?:dia|en)[a-z]*mers?|(?:two|three|four|five|six)\ssteps|over|isolated|yield|after\s[a-z]{1,20}\.?(?:\schromatography)?|(?:brsm|rsm|combined|overall|unoptimized|LCMS|crude|by|scale|isomers?|¹?H?\s?NMR|GC|LC|HPLC)(?![a-z])|[de]\.?\s?r\.?|(?:white|yellow|colorless|off-white|pale|orange|red|brown)|solid|oil|crystals|foam|powder)*$/;
 /** Whether a text has a number that is none of a step's ordinary ones (ORDINARY): it may be a reagent's strength, in whatever words. */
@@ -310,6 +310,9 @@ export function isStepResult(text: string): boolean {
   const t = whole.replace(/^([<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)?) ?\((e\.?r\.?|d\.? ?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E)\)$/i, '$1 $2')
     .replace(/^(e\.?r\.?|d\.? ?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E) ?\(([<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)?)\)$/i, '$1 $2')
     .replace(/\s*\([^()]*\)/g, '').trim() || whole.replace(/^\(|\)$/g, '').trim();
+  // ("ca. 80%", "71% combined yield", "87% after recrystallization")
+  const after = /^(?:ca\. ?|[<>≥≤~≈] ?)?\d+(?:\.\d+)? ?%(.*)$/i.exec(t)?.[1];
+  if (after !== undefined && !/[A-Za-z]\d/.test(after) && YIELD_WORDS.test(after.replace(ORDINARY, ' '))) return true;
   return /^[<>≥≤~]? ?\d+(?:\.\d+)?(?: ?[–-] ?\d+(?:\.\d+)?)? ?%(?: ?(?:(?:isolated |NMR |GC |HPLC )?yield|ee|de|brsm|conv(?:ersion|\.)?))?(?:,? (?:over|for|in) (?:\d+|two|three|four|five|six) steps)?$/i.test(t)
     || /^(?:(?:isolated |NMR |GC |HPLC )?yield|ee|de|conv(?:ersion|\.)?) ?[:=]? ?[<>≥≤~]? ?\d+(?:\.\d+)? ?%$/i.test(t)
     || /^[<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)? ?(?:e\.?r\.?|d\.? ?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E)$/i.test(t)
