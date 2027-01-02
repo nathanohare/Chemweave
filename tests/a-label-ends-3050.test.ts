@@ -1239,8 +1239,8 @@ describe('a label whose bonds or spelling change', () => {
   it('keeps an isotope a file has inside it that its text doesn\'t say', async () => {
     // (CH=N is typed from its other end, N=CH, where it is flipped)
     for (const label of ['CONH', 'CO2', 'SO2NH', 'CH=N', 'CH=NNH']) for (const turn of ['nudge', 'flip']) {
-      const [z, mass] = label.startsWith('CH') ? [7, 15] : [8, 18];
-      const { doc } = await between(label), file = writeCdxml(doc), marked = file.replace(new RegExp(`(<fragment[^>]*>(?:(?!<fragment)[\\s\\S])*?<n [^>]*Element="${z}")`), `$1 Isotope="${mass}"`);
+      const [first, mass] = label.startsWith('CH') ? [/(<fragment[^>]*>(?:(?!<fragment)[\s\S])*?<n [^>]*Element="7")/, 15] : [/(<fragment[^>]*>(?:(?!<fragment)[\s\S])*?<n [^>]*Element="8")/, 18];
+      const { doc } = await between(label), file = writeCdxml(doc), marked = file.replace(first, `$1 Isotope="${mass}"`);
       expect(marked).not.toBe(file);
       const d = readCdxml(marked).doc;
       if (turn === 'flip') editorOf(d).flip('h'); else step(d, () => { for (const a of [...d.atoms.values()]) d.updateAtom(a.id, { x: a.x + 3 }); });
