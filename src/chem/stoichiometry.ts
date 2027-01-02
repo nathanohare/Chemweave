@@ -54,8 +54,15 @@ export function yieldRows(n: number, conditions = false): { conditions: number; 
 /** One thing named in a reagent text box: its name, with any amount written beside it. */
 export interface ReagentPiece { name: string; equiv?: number; conc?: number; purity?: number; percent?: string }
 
-/** Whether a text says a percentage other than a loading, "60% in oil", "50 wt%" (not "5 mol%", "98% ee"): it may be the reagent's strength. */
-export const saysPercent = (text: string): boolean => /[%％﹪‰]|percent|per cent/i.test(text.replace(/mol(?:ar|e)?\.?[\s-]?(?:%|percent)|%\s?(?:ee|de)(?![A-Za-z])/gi, ''));
+/** Whether a text says a percentage other than a loading or an ee, "60% in oil", "50 wt%" (not "5 mol%", "98% ee"): it may be the reagent's strength. */
+export const saysPercent = (text: string): boolean => /[%％﹪‰]|percent|per cent|\bpct\b/i.test(text.replace(/\b([ed])\.\s?e\b\.?/gi, '$1e').replace(/mol(?:ar|e)?\.?[\s-]?(?:%|percent)|%\s?(?:ee|de)(?![A-Za-z])|\b(?:ee|de)\s?[:=]?\s?[<>≥≤~]?\s?\d+(?:\.\d+)?\s?%/gi, ''));
+/** A strength said without a percentage, alone in its place of the brackets: "aq.", "conc.", "50 wt", "50 g/100 mL". */
+const WORD_STRENGTH = /^(?:aq|aqueous|conc|concentrated|dil|dilute|sat|saturated|fuming)\b\.?|\bwt\b|\bw\/[wv]\b|\d\s?m?g\s?\/\s?\d*\s?m?L\b/i;
+/** A piece that is only the strength of the reagent before it: "60% in mineral oil", "(30% aq.)", "50 wt%"; not "50% aq. EtOH", nor "60%", which may be a yield. */
+export const isStrengthAlone = (text: string): boolean => {
+  const m = /^\(?(aq\.?\s)?[\d.,–-]{1,12}\s?(wt\.?\s?|w\/[wv]\s?)?%\s?([^%()]{0,40})\)?$/i.exec(plainDigits(oneSpace(text).trim())), rest = m?.[3].trim() ?? '';
+  return !!m && (rest ? /^(?:(?:wt|w\/[wv]|aq|aqueous|solution|soln|dispersion|suspension|in (?:mineral |paraffin )?oil|in (?:water|H2O))\b\.? ?){1,4}$/i.test(rest) : !!(m[1] || m[2]));
+};
 /** The only forms of a strength that are read, "60% in mineral oil" and, beside a reagent sold so, "30% aq.": of any other ("25% water", "30% w/v") the person is asked. */
 function plainStrength(text: string, name: string): number | undefined {
   const m = /^(\d{2}(?:\.\d+)?)\s?(?:wt\.?\s?)?%\s(?:((?:dispersion\s)?in\s(?:mineral\s)?oil)|aq\.?)$/i.exec(text);
@@ -170,7 +177,7 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
         // (the brackets go from the name, so a percentage in them that no one reads must be said: without it the mass is the pure compound's)
         const left = unread.map((x) => x.replace(/\u0001/g, ',').trim()).filter(Boolean), strong = left.length === 1 ? plainStrength(left[0], t) : undefined;
         if (strong !== undefined) piece.purity = strong;
-        else if (left.some(saysPercent)) piece.percent = left.filter(saysPercent).join(', ');
+        else { const said = left.filter((x) => saysPercent(x) || WORD_STRENGTH.test(x)); if (said.length) piece.percent = said.join(', '); }
       }
     }
     piece.name = t;
@@ -272,8 +279,8 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
       if (r.purity !== undefined) sh.setInput(y, 7, String(r.purity));
       if (isAsked) sh.setNote(y, 7, { kind: 'note', author: '', date: '', text: `The drawing says “${r.percent}”. Type the purity here as a number, in % by mass (100 if that is no purity). The mass stays empty until then.`, noAuthorLine: true });
       if (r.equivNote) sh.setNote(y, 4, { kind: 'note', author: '', date: '', text: r.equivNote, noAuthorLine: true });
-      const weighed = `IF(OR(H${n}="",NOT(ISNUMBER(H${n}))),F${n}*D${n},IF(H${n}<=0,F${n}*D${n},IF(H${n}<=1,F${n}*D${n}/H${n},F${n}*D${n}*100/H${n})))`;
-      const mass = isAsked ? `IF(NOT(ISNUMBER(H${n})),"",IF(H${n}<=0,"",${weighed}))` : weighed;
+      const overPurity = `IF(OR(H${n}="",NOT(ISNUMBER(H${n}))),F${n}*D${n},IF(H${n}<=0,F${n}*D${n},IF(H${n}<=1,F${n}*D${n}/H${n},F${n}*D${n}*100/H${n})))`;
+      const mass = isAsked ? `IF(NOT(ISNUMBER(H${n})),"",IF(H${n}<=0,"",${overPurity}))` : overPurity;
       const solution = `IF(ISNUMBER(J${n}),J${n}>0,FALSE)`;
       // (a density of 0 or text, or a mass that is text, leaves the volume empty, not #DIV/0! or #VALUE!)
       const volume = `IF(${solution},1000*F${n}/J${n},IF(NOT(AND(ISNUMBER(I${n}),ISNUMBER(G${n}))),"",IF(I${n}<=0,"",G${n}/I${n})))`;

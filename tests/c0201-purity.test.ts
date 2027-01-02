@@ -22,9 +22,12 @@ describe('a reagent’s strength', () => {
   });
   it('leaves the mass empty, with a note, in any other form until a number is typed', async () => {
     for (const [t, said] of [['NaOH (50 wt%, 2 equiv)', '50 wt%'], ['NaH (60%, 2 equiv)', '60%'], ['HCl (37%, 2 equiv)', '37%'], ['NaOH (50% w/w, 2 equiv)', '50% w/w'], ['m-CPBA (≤77%, 2 equiv)', '≤77%'], ['m-CPBA (25% water, 2 equiv)', '25% water'],
-      ['NaH (40 wt% mineral oil, 2 equiv)', '40 wt% mineral oil'], ['H2O2 (30%, w/v, 2 equiv)', '30%'], ['H2O2 (30% aq., w/v, 2 equiv)', '30% aq.'], ['HCl (12 M / 37% aq., 2 equiv)', '12 M / 37% aq.'], ['NaOH (.5 wt%, 2 equiv)', '.5 wt%'], ['NaOH (50 wt\u2011%, 2 equiv)', '50 wt\u2011%'],
-      ['EtOH (95% aq., 2 equiv)', '95% aq.'], ['HCl (35–37%, 2 equiv)', '35–37%'], ['H2O2 (2 equiv), 30% (aq.)', '30% (aq.)'], ['MeI (85%, 2 equiv)', '85%'], ['NaOH (50 weight percent, 2 equiv)', '50 weight percent']] as const) {
+      ['NaH (40 wt% mineral oil, 2 equiv)', '40 wt% mineral oil'], ['H2O2 (30%, w/v, 2 equiv)', '30%, w/v'], ['H2O2 (30% aq., w/v, 2 equiv)', '30% aq., w/v'], ['HCl (12 M / 37% aq., 2 equiv)', '12 M / 37% aq.'], ['NaOH (.5 wt%, 2 equiv)', '.5 wt%'], ['NaOH (50 wt\u2011%, 2 equiv)', '50 wt\u2011%'],
+      ['EtOH (95% aq., 2 equiv)', '95% aq.'], ['HCl (35–37%, 2 equiv)', '35–37%'], ['H2O2 (2 equiv), 30% (aq.)', '30% (aq.)'], ['MeI (85%, 2 equiv)', '85%'], ['NaOH (50 weight percent, 2 equiv)', '50 weight percent'],
+      ['HCl (conc., 2 equiv)', 'conc.'], ['HCl (aq., 2 equiv)', 'aq.'], ['NaOH (50 g/100 mL, 2 equiv)', '50 g/100 mL'], ['NaH (2 equiv), 60% in mineral oil', '60% in mineral oil'], ['NaH (2 equiv)\n(60% in mineral oil)', '(60% in mineral oil)'],
+      ['H₂O₂ (2 equiv), 30% aq.', '30% aq.'], ['NaOH (2 equiv), 50 wt%', '50 wt%'], ['NaH, 60% in mineral oil (2 equiv)', '60% in mineral oil']] as const) {
       const r = await rows(t), sh = table(r);
+      expect(r.filter((x) => x.role === 'Reagent').length, t).toBe(1);
       expect([r[0].mw, r[0].equiv, r[0].purity], t).toEqual([100, 2, undefined]);
       expect(sh.noteAt(2, 7)?.text, t).toContain(`“${said}”`);
       expect(sh.value(2, 6), t).toBe('');
@@ -46,7 +49,7 @@ describe('a reagent’s strength', () => {
     for (const t of ['H2O2 (30%) (2 equiv)', '30% H2O2 (2 equiv)', 'H2O2 (30%)']) expect((await rows(t))[0].percent, t).toContain('30%');
   });
   it('is no loading, ee or plain amount', async () => {
-    for (const t of ['MeI (2 equiv)', 'MeI (200 mol%)', 'MeI (200 mol %)', 'MeI (2 equiv, 98% ee)', 'MeI (2 equiv, 98% de)']) {
+    for (const t of ['MeI (2 equiv)', 'MeI (200 mol%)', 'MeI (200 mol %)', 'MeI (2 equiv, 98% ee)', 'MeI (2 equiv, 98% de)', 'MeI (2 equiv, 98% e.e.)', 'MeI (2 equiv, ee 98%)', 'MeI (2 equiv), 85%', 'MeI (2 equiv), 50% aq. EtOH', 'MeI (2 equiv), 10% Pd/C']) {
       const sh = table(await rows(t));
       expect(Number(sh.value(2, 6)), t).toBeCloseTo(200, 6);
       expect(sh.noteAt(2, 7), t).toBeFalsy();
@@ -55,6 +58,8 @@ describe('a reagent’s strength', () => {
     expect(Number(table(await rows('n-BuLi (2.5 M in hexanes, 2 equiv)')).value(2, 10))).toBeCloseTo(800, 6);
   });
   it('is asked for beside a starting material written as text too', async () => {
+    // (not beside a product, whose percentage is its yield)
+    for (const [t, role] of [['3a (85%)', 'Product'], ['3a (50 mg, 1 equiv, 85%)', 'Product'], ['1 (92%)', 'Starting material']]) expect((await rows(t, role))[0].percent, t).toBeUndefined();
     const r = await rows('NaOH (50 wt%, 1 equiv)', 'Starting material');
     expect(r[0].percent).toBe('50 wt%');
     expect(stoichiometryBook(r, 1).sheets[0].value(1, 6)).toBe('');

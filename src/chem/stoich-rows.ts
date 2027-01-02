@@ -11,7 +11,7 @@
 import type { Atom, Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
 import { chargedWithRepeats, chargeWithRepeats, chemText, ionCharge, ionWithCount, NO_REAGENT, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
-import { isCondition, isStepResult, reagentPieces, saysPercent, strength, type ReagentPiece, type StoichRow } from './stoichiometry';
+import { isCondition, isStepResult, isStrengthAlone, reagentPieces, saysPercent, strength, type ReagentPiece, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { isPolymer } from './polymer-smiles';
 import { REPEAT_COUNT_MAX, visibleRepeatGroups, withoutIons } from './polymer';
@@ -73,6 +73,14 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
           continue;
         }
         const sp = w.cap?.chem === false ? null : readReagent(piece.name) ?? counted?.ion;
+        // ("NaH (1.2 equiv), 60% in mineral oil": the strength of the reagent before it, and no row of its own)
+        const last = rows[rows.length - 1];
+        if (!sp && named && last?.role === 'Reagent' && isStrengthAlone(piece.name)) {
+          if (last.purity === undefined) last.percent ??= piece.name;
+          last.equiv ??= piece.equiv;
+          conditions.push(piece.name);
+          continue;
+        }
         // (nor is "MW", "sealed tube" or "quant." a reagent; N2, which may be one, is)
         if (!sp && piece.equiv === undefined && piece.conc === undefined && NO_REAGENT.test(piece.name.replace(/ ?\([^()]*\)$/, ''))) { conditions.push(piece.name); continue; }
         named = true;
@@ -111,7 +119,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     // (read as the step's members are, a list number left off: "1. Oxone")
     const pieces = reagentPieces(name), one = pieces.length === 1 ? pieces[0].name : name;
     const equivNote = w.cap && w.cap.chem !== false ? readReagent(one)?.equivNote : undefined;
-    read({ role: w.role, name, ...(equivNote ? { equivNote } : {}), ...(pieces.length === 1 ? strengthOf(pieces[0]) : {}) }, drawnOutMolfile(doc, w.atoms, { species: w.species }), w.atoms);
+    read({ role: w.role, name, ...(equivNote ? { equivNote } : {}), ...(w.role !== 'Product' && pieces.length === 1 ? strengthOf({ ...pieces[0], name: '' }) : {}) }, drawnOutMolfile(doc, w.atoms, { species: w.species }), w.atoms);
   }
   if (conditions.length) rows.push({ role: 'Conditions', name: conditions.join(', ') });
   const res = mols.length ? await analyze(mols).catch(() => null) : null;
