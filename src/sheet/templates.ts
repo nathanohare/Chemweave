@@ -209,14 +209,15 @@ function kinetics(): Workbook {
   wb.build(() => {
     const sh = wb.sheets[0];
     heads(sh, 0, ['Time (min)', '[A] (M)', 'ln[A]'], [80, 80, 80], 0, 15);
-    for (let r = 1; r <= 15; r++) sh.setInput(r, 2, `=IF(B${r + 1}="","",LN(B${r + 1}))`);
+    // (a concentration of 0, all of A gone, has no logarithm and is left out of the fit)
+    for (let r = 1; r <= 15; r++) sh.setInput(r, 2, `=IF(AND(ISNUMBER(B${r + 1}),B${r + 1}>0),LN(B${r + 1}),"")`);
     // concentrations to three places (0.335 M), times whole minutes
     sh.patchStyle({ r1: 1, c1: 1, r2: 15, c2: 2 }, { numFmt: '0.000' });
     const at = 17;
     labelled(sh, at, [
-      ['k (min⁻¹)', '=IF(COUNT(B2:B16)<2,"",-SLOPE(C2:C16,A2:A16))', '0.0000'],
+      ['k (min⁻¹)', '=IF(COUNT(C2:C16)<2,"",-SLOPE(C2:C16,A2:A16))', '0.0000'],
       ['Half-life (min)', '=IF(B18="","",LN(2)/B18)', '0.0'],
-      ['R² of ln[A] against time', '=IF(COUNT(B2:B16)<2,"",RSQ(C2:C16,A2:A16))', '0.000'],
+      ['R² of ln[A] against time', '=IF(COUNT(C2:C16)<2,"",RSQ(C2:C16,A2:A16))', '0.000'],
     ]);
     sh.setColWidth(0, 170);
     sh.setInput(21, 0, 'Type times in A and concentrations (or integrals relative to a standard) in B. A straight ln[A] line (R² near 1) means first order.');
@@ -285,7 +286,7 @@ function stockSolution(): Workbook {
       ['Target concentration (M)', ''],
       ['Final volume (mL)', ''],
       ['Stock volume needed (mL)', '=IF(OR(B15="",B15=0,B16="",B17=""),"",B16*B17/B15)', '0.000'],
-      ['Solvent to add (mL)', '=IF(B18="","",B17-B18)', '0.000'],
+      ['Solvent to add (mL)', '=IF(B18="","",IF(B18>B17,"The stock is too dilute",B17-B18))', '0.000'],
     ]);
     for (const r of [0, 8, 13]) sh.patchStyle({ r1: r, c1: 0, r2: r, c2: 1 }, { bold: true, size: 12, borders: { bottom: { style: 'thin' } } });
     for (const r of [6, 11, 17]) sh.patchStyle({ r1: r, c1: 1, r2: r, c2: 1 }, { bold: true, fill: '#e2efda' });
