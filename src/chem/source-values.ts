@@ -585,8 +585,8 @@ export const densityText = (text: string): string => strengthsJoined(plainDegree
   // (a space between thousands, "1 230 kg/m³", is taken out, wherever the number stands: both ends of a range, "1 230 to 1 250 kg/m³",
   //  or at one of them, "1 250–1270 kg/m³"; then a value of its own, "Density (20 °C) 1 230 kg/m³", "at 20 °C 1 260 kg/m³"; not after two digits, as "Density: 20 998 kg/m³" can be 20 °C and 998,
   //  and not after a word that can stand before a temperature, as the "4" of "cooled to 4 999.9 kg/m³" is one)
-  .replace(/(^|[:=~≈<>≤≥(;,] ?|\) ?|\bdensity |\b(?:about|ca\.?) |(?:°|\bdeg(?:rees?)?\.?) ?[CFK]\.? )([1-9])[ \u00a0\u2009\u202f]?(\d{3}(?:\.\d{1,4})?)( ?(?:to|and|or|[-–]) ?)([1-9])[ \u00a0\u2009\u202f]?(\d{3}(?:\.\d{1,4})?)(?= ?kg ?(?:[/·.]|per\b|m))/gi, '$1$2$3$4$5$6')
-  .replace(/(^|[:=~≈<>≤≥(;,] ?|\) ?|\bdensity |\b(?:about|ca\.?) |(?:°|\bdeg(?:rees?)?\.?) ?[CFK]\.? )([1-9])[ \u00a0\u2009\u202f](\d{3}(?:\.\d{1,4})?)(?= ?kg ?(?:[/·.]|per\b|m))/gi, '$1$2$3')
+  .replace(/(^|[:=~≈<>≤≥(;,] ?|\) ?|\b(?:density|liquid|solid|of|is|about|ca\.?|atm) |(?:°|\bdeg(?:rees?)?\.?|\d) ?[CFK]\.? )([1-9])[ \u00a0\u2009\u202f]?(\d{3}(?:\.\d{1,4})?)( ?(?:to|and|or|[-–]) ?)([1-9])[ \u00a0\u2009\u202f]?(\d{3}(?:\.\d{1,4})?)(?= ?kg ?(?:[/·.]|per\b|m))/gi, '$1$2$3$4$5$6')
+  .replace(/(^|[:=~≈<>≤≥(;,] ?|\) ?|\b(?:density|liquid|solid|of|is|about|ca\.?|atm) |(?:°|\bdeg(?:rees?)?\.?|\d) ?[CFK]\.? )([1-9])[ \u00a0\u2009\u202f](\d{3}(?:\.\d{1,4})?)(?= ?kg ?(?:[/·.]|per\b|m))/gi, '$1$2$3')
   .replace(/[⁄∕]/g, '/')
   // (a value with a dash before the temperature it was measured at, "0.98 – 20 °C"; not a range of temperatures before a value, "20.0 – 25 °C: 1.08")
   .replace(/^(\s?(?:(?:(?:relative )?density|specific gravity) ?[:=]? ?)?\d{1,2}\.\d{1,4})(?: [-–—] |[–—])(?=(?:\d{1,2} ?° ?[CF]|[23]\d\d(?:\.\d{1,2})? ?K)(?![A-Za-z])(?! ?\)? ?[:=,]? ?[~≈]? ?\d{1,2}\.\d))/i, '$1 at ')
@@ -666,20 +666,29 @@ const OWN_PURE = /^(?![^;,%/]{0,40}\b(?:not|non)[- ](?:[a-z]{1,12} )?(?:pure|nea
  * "70%", "70-72 wt%", "70 vol.-%", "70 mass percent", "70% w/w", "70% (v/v)", "70% by weight".
  */
 const PERCENTAGE = /(?:^|[^\d.])(\d{1,3}(?:\.\d{1,3})?)(?: ?(?:[-–−]|to) ?(\d{1,3}(?:\.\d{1,3})?))? ?(?:(mass|weight|wt\/wt|wt\/vol|wt|volume|vol\/vol|vol|[wvm]\/[wvm])\.?[- ]?)?(?:%|per ?cent\b)(?:[ (]{0,2}(?:by )?(mass|weight|wt\/wt|wt\/vol|wt|volume|vol\/vol|vol|[wvm]\/[wvm])(?![a-z]))?/gi;
-/** What a percentage beside a value can be of other than the compound's strength: how pure it is or which isomer, what dissolves, what is lost on drying, the air's humidity or what burns in it, or how sure the value is. */
-const NO_STRENGTH = /\bpur(?:e|ity|um|iss)|\bimpur|\b(?:grade|assay|min(?:imum)?|tech(?:nical)?|commercial|practical|reagent|analytical|lab(?:oratory)?|cis|trans|syn|anti|endo|exo|threo|erythro|meso|rac(?:emic|emate)?|mix(?:ed|ture)|(?:diastere|enanti)?o?mers?|isomers?|ee|de|humidity|rh|error|uncertain|uncertainty|accuracy|confidence|expands?|expansion|contracts?|yield|loss|limits?|explosive|flammable|crystallin\w*|poros\w*)\b|solub|dissol|miscib|±|\+\/-|[(, ][EZez]\)?-/i;
+/** What makes a percentage how pure a compound is, or which isomer: "85%, technical", "80% cis". */
+const PURITY_WORDS = /\bpur(?:e|ity|um|iss)|\b(?:grade|assay|min(?:imum)?|tech(?:nical)?|commercial|practical|reagent|analytical|lab(?:oratory)?|cis|trans|syn|anti|endo|exo|threo|erythro|meso|rac(?:emic|emate)?|mix(?:ed|ture)|isomers?|ee|de)\b/i;
 /** What makes even 90% or more a solution's: "95% aqueous solution", "96% in ethanol". */
-const SOLUTION_AFTER = /^[^;:,)]{0,30}?\b(?:aq|aqueous|solutions?|solns?|in (?!air\b|vacuo\b)[a-z])/i;
+const SOLUTION_AFTER = /^\s?(?:[^\s;:,()]{1,20} ){0,2}(?:aq|aqueous|solutions?|solns?)\b|^\s?in (?!air\b|vacuo\b)[a-z]/i;
+/** What says nothing of a percentage beside it: the value's unit, the line, the temperature and pressure it was measured at, and the label's words. */
+const MEASURED_WORDS = /k?g ?\/ ?(?:cu\.? ?)?(?:c?m|mL|L|cc|dm)\^?[3³]?|[-−]?\d{1,3}(?:\.\d{1,2})? ?(?:°|deg(?:rees?)?\.?)? ?[CFK]\b|\d{1,2} ?\/ ?[D\d]{1,2}\b|\/ ?D\b|\b\d(?:\.\d+)? atm\b|\b(?:density|specific gravity|refractive index|index of refraction|at|of|is|for|an?|as|and)\b|[:=@°./]/gi;
 /**
- * Whether a percentage stands in what is said of a density or an index that is not how pure the compound was: a solution's
- * strength, however it is written and whatever stands between ("(70% w/w, 20 °C)", "; 70% v/v", "70 mass % ethanol").
- * 90% or more is how pure it is, unless it is a fraction of the volume or said to be of a solution; 100% is the compound.
+ * Whether a percentage in what is said of a density or an index is the strength of the solution it was measured on, however it is
+ * written and whatever stands in the brackets or between the commas beside it: "(70% w/w, 20 °C)", "70 mass % ethanol", "10% aq.".
+ * Only one that stands alone there, with what it is a fraction of or with the solution named: "water 0.03%", "stabilized with 0.75%
+ * ethanol", "3% heavier than water" and "LEL 12%" are of something else. 90% or more is how pure the compound is, unless it
+ * is a fraction of the volume or said to be of a solution; 100% is the compound.
  */
 export function strengthIn(text: string): boolean {
   for (const m of text.matchAll(PERCENTAGE)) {
-    const most = Number(m[2] ?? m[1]), of = m[3] ?? m[4] ?? '', at = m.index, end = at + m[0].length;
-    if (Number(m[1]) >= 100 || NO_STRENGTH.test(text.slice(Math.max(0, at - 24), at + 1)) || NO_STRENGTH.test(text.slice(end, end + 28))) continue;
-    if (most < 90 || /^v|\/v/i.test(of) || SOLUTION_AFTER.test(text.slice(end, end + 50))) return true;
+    const most = Number(m[2] ?? m[1]), of = m[3] ?? m[4] ?? '', at = m.index + (/^\d/.test(m[0]) ? 0 : 1), end = m.index + m[0].length;
+    if (Number(m[1]) >= 100 || PURITY_WORDS.test(text.slice(Math.max(0, at - 24), at)) || PURITY_WORDS.test(text.slice(end, end + 28))) continue;
+    const before = text.slice(Math.max(0, at - 80), at).split(/[,;()[\]]/).at(-1)!.replace(MEASURED_WORDS, ' ').trim();
+    if (before && !/^(?:[wvm]\/[wvm]|wt\/(?:wt|vol)|vol\/vol|aq(?:ueous)?|solutions?|solns?)(?: (?:aq(?:ueous)?|solutions?|solns?))?$/i.test(before)) continue;
+    const after = text.slice(end, end + 80).replace(/^\)/, '').split(/[,;()[\]]/)[0], solution = SOLUTION_AFTER.test(after), rest = after.replace(MEASURED_WORDS, ' ').trim();
+    // (an acid or a base that is sold dissolved, "37% HCl")
+    if (!solution && rest && !/^(?:HCl|HBr|HI|HF|HNO3|HNO₃|H2SO4|H₂SO₄|H3PO4|H₃PO₄|HClO4|HClO₄|H2O2|H₂O₂|NaOH|KOH|NH3|NH₃)$/.test(rest) && !(of && /^[A-Za-z][\w-]{1,20}$/.test(rest) && !/^(?:water|moisture|ash)$/i.test(rest))) continue;
+    if (most < 90 || /^v|\/v/i.test(of) || solution) return true;
   }
   return false;
 }
@@ -709,7 +718,7 @@ export function strengthsJoined(text: string): string {
     const rest = ONLY_STRENGTH.exec(part)?.[1];
     // (nothing left in it that could be a value, once its temperature and its source's year are out)
     const own = rest?.replace(/[-−]?\d{1,3}(?:\.\d{1,2})? ?(?:°|deg(?:rees?)?\.?)? ?[CFK]\b/gi, ' ').replace(/\([^()]{0,40}\b(?:19|20)\d\d\)/g, ' ').replace(/\b(?:w\/[wv]|v\/v|m\/[mv])|[A-Z][A-Za-z()]*\d[A-Za-z\d()]*/g, ' ');
-    return own !== undefined && !/\d|:|=|\b(?:is|has|have|gives?|forms?|reacts?|ph)\b/i.test(own) && !NO_STRENGTH.test(part) ? `${out},${/^\s/.test(part) ? '' : ' '}${part}` : `${out};${part}`;
+    return own !== undefined && !/\d|:|=|\b(?:is|has|have|gives?|forms?|reacts?|ph)\b/i.test(own) && !PURITY_WORDS.test(part) ? `${out},${/^\s/.test(part) ? '' : ' '}${part}` : `${out};${part}`;
   }, parts[0]);
 }
 

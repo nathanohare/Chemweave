@@ -36,6 +36,10 @@ describe('a refractive index a source measured on a solution', () => {
     ['how pure it was after a semicolon', '1.4500; 99% pure', 1.45],
     // (no source needed: the number is the one written in the text)
     ['which isomer', '1.4500, 85% cis', 1.45],
+    ['which isomer, by its letter', '1.4500 (85% E)', 1.45],
+    ['what it is stabilized with', '1.4459, stabilized with 1% ethanol', 1.4459],
+    // (no source needed: the number is the one written in the text)
+    ['the water in it', '1.4459 (water 0.01%)', 1.4459],
     ['what it dissolves in', '1.4500 (aqueous solubility 5%)', 1.45],
     ['how much of it dissolves, after a semicolon', '1.4500; solubility 5% in water', 1.45],
     ['what a solution of it does', '1.4500; 5% aq. soln has pH 7', 1.45],
@@ -63,6 +67,7 @@ describe('a density a source measured on a solution', () => {
     // (no source needed: the number is the one written in the text)
     ['the strength after a semicolon', '0.860 g/mL; 70% v/v'],
     ['the solution before the value', '70 mass % ethanol solution, 0.868 g/mL'],
+    ['an acid in brackets', '1.19 g/mL (37% HCl)'],
     ['a fraction written wt/wt', '0.86 (70% wt/wt)'],
     ['a fraction written m/m', '0.86 (70% m/m)'],
     ['a fraction written w/v', '1.05 g/mL, 5% w/v'],
@@ -77,6 +82,15 @@ describe('a density a source measured on a solution', () => {
     ['how pure the compound was', '1.84, 98% H\u2082SO\u2084', 1.84],
     ['a fraction of the mass of 98%, which is how pure it is', '1.23, 98 mass %', 1.23],
     ['a plain value', '1.23 g/mL at 20 \u00b0C', 1.23],
+    // (no source needed: the number is the one written in the text)
+    ['the water in it', '1.022 g/mL at 25 \u00b0C (water <0.005%)', 1.022],
+    ['the water in it, with no bracket', '0.944 at 25 \u00b0C, water content 0.03%', 0.944],
+    ['what it is stabilized with', '1.489 g/mL (stabilized with 0.75% ethanol)', 1.489],
+    // (no source needed: the number is the one written in the text)
+    ['an inhibitor', '0.889 g/mL, containing 0.025% BHT as inhibitor', 0.889],
+    ['a comparison with water', '1.03 g/mL; 3% heavier than water', 1.03],
+    ['what burns in air', '1.47 g/mL (TLV 50 ppm; LEL 12%)', 1.47],
+    // (no source needed: the number is the one written in the text)
     ['a grade', '1.02 g/mL, technical grade 85%', 1.02],
     ['how much of it dissolves', '0.79 g/mL; solubility in water 5%', 0.79],
     // (no source needed: the number is the one written in the text)
@@ -110,6 +124,8 @@ describe('a density written with its thousands a space apart', () => {
     ['after the temperature it was measured at', 'Density (20 \u00b0C) 1 230 kg/m\u00b3', 1.23],
     ['at both ends of a range', 'Density 1 230 to 1 250 kg/m\u00b3', 1.23],
     ['after its temperature with no brackets', 'Density at 20 \u00b0C 1 260 kg/m3', 1.26],
+    ['after "is"', 'Density is 1 840 kg/m3', 1.84],
+    ['after a temperature in kelvins', 'Density at 293 K 1 260 kg/m3', 1.26],
     ['at one end of a range', '1 250\u20131270 kg/m3', 1.25],
     ['with decimals', 'Density 1 230.5 kg/m\u00b3', 1.2305],
     // (no source needed: the number is the one written in the text)
