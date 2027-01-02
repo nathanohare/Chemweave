@@ -122,7 +122,7 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
       const c = changes(chemMap(doc, without(A, ...cut), B, hint, forced, held));
       if (exchanged(c) && whole(c.m) && (c.all <= first.all || single.length > 0 || isEnyne)) return c.m;
     }
-    if (!first.several && !rearranged) return own;
+    if (!first.several && !rearranged && !swapped) return own;
   }
   // (the two sides in turn, so that a large step has the nearest bonds of both tried)
   for (let i = 0; i < Math.max(cutA.length, cutB.length) && left > 0; i++) {
