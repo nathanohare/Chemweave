@@ -1357,20 +1357,14 @@ const ROTATION_UNIT = /^\s?(?:°|º|deg(?:rees?)?\.?)?[\s·∙⋅•]?(?:cm(?:\^
 /** The same with centimeters, "10^{−1} deg cm^{2} g^{−1}" in any order and spelling: the number before it is the usual one. */
 const TENTH_UNIT = /^\s?[×x·∙⋅•*]?\s?10(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?[\s·∙⋅•]{0,2}\(?(?:(?:°|º|deg(?:rees?)?|cm(?:\^\{|<sup>)?[2²](?:\}|<\/sup>)?|g(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?|\/\s?g)[\s·∙⋅•.]{0,2}){3}\)?(?=\s?[([,;.]|\s?$)/;
 /** A rotation's brackets before its value, "[α]D20 (c 1.0, CHCl3) = +12.5", and a temperature in brackets there, "[α]D (20 °C) = −7.5". */
-const BRACKETS_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\](?![^()]{0,24}(?:[+\-−–]\s?\d|\s\d+(?:\.\d+)?\s?°?\s?\([^()]{0,84}\)(?!\s?[=:])))[^[\]=:()]{0,24}?)\s?\((c\s?[=:]?\s?\d[^()]{2,80})\)\s?[=:]?\s?([+\-−–]?\s?\d{1,4}(?:\.\d{1,3})?)(?![\d.]*\d)\s?°?(?:[⁰¹²³⁴⁵⁶⁷⁸⁹][⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉᶠ,– -]{0,15})?(?=\s?(?:$|[;,.]\s?$))/, WARM_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\][^[\]=:()\d]{0,24}?)\s?\(\s?(\d{1,3}(?:\.\d)?)\s?°\s?C\s?\)\s?[=:]?(?=\s?[+\-−–\d])/;
+const BRACKETS_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\](?![^()]{0,24}(?:[+\-−–]\s?\d|\s\d+(?:\.\d+)?\s?°?\s?\([^()]{0,84}\)(?!\s?[=:])))[^[\]=:()]{0,24}?)\s?\((c\s?[=:]?\s?\d[^()]{2,80})\)\s?(?=[=:+\-−–])[=:]?\s?([+\-−–]?\s?\d{1,4}(?:\.\d{1,3})?)(?![\d.]*\d)\s?°?(?:[⁰¹²³⁴⁵⁶⁷⁸⁹][⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉᶠ,– -]{0,15})?(?=\s?(?:$|[;,.]\s?$))/, WARM_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\][^[\]=:()\d]{0,24}?)\s?\(\s?(\d{1,3}(?:\.\d)?)\s?°\s?C\s?\)\s?[=:]?(?=\s?[+\-−–\d])/;
 
-/** What says that a value is from the literature, and what compares the compound with it instead, "matched the literature:". */
-const PUBLISHED = /(?:^|[^A-Za-z])(?:litt?|literature|reported|refs?|references?|published|cf|compared\s(?:with|to)|natural|authentic)(?![A-Za-z])/i;
-const COMPARED = /(?:^|[^A-Za-z])(?:match|agree|accord|consistent|identical|not|new)[a-z]{0,8}(?![A-Za-z])/i;
 /**
- * Whether the text before a rotation says that it is from the literature: "lit.", "Lit.14 for (S)-1:", "reported optical rotation". Only what it
- * follows counts, to the last comma, semicolon or sentence: not "mp 99 °C (lit. 100 °C), [α]D …", nor "agreed with the literature. [α]D …".
+ * What says that a value can be the literature's. Anywhere before a rotation in its paragraph it leaves the box empty and the text under Not recognized, whatever it is said
+ * of: telling "(lit. 100 °C), [α]D …" from "Lit.: mp 100 °C, [α]D …" by the words went wrong each time, and an empty box is seen where another's value is not.
  */
-function isPublished(before: string): boolean {
-  const cited = before.slice(-160).replace(/\([^()]{0,80}\)|\[[^[\]]{0,80}\]/g, ' ').replace(/\b(litt?|refs?|cf)\.?(?:\s?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[a-fᵃᵇᶜᵈᵉᶠ]?(?:\s?[,–−-]\s?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[a-fᵃᵇᶜᵈᵉᶠ]?){0,4}(?![\d.]))?(?!\.)/gi, '$1 ').replace(/\b(litt?|refs?|cf)\s?\./gi, '$1 ');
-  const said = cited.slice(Math.max(...[',', ';', '(', '. '].map((x) => cited.lastIndexOf(x))) + 1);
-  return PUBLISHED.test(said) && (/(?:^|[^A-Za-z])(?:litt?|refs?|cf)[\s:=]*$/i.test(said) || !COMPARED.test(said)); // end-trim-ok: 160 characters at most
-}
+const PUBLISHED = /(?:^|[^A-Za-z])(?:litt?|literature|reported|published|known|refs?|references?|cf|natural|authentic)(?![A-Za-z])/i;
+const ROTATION_CITED = 'The text before the optical rotation speaks of the literature or a reference, so the value can be a published one: its box stays empty. If it is this compound’s own, type it in.';
 
 /** A rotation, and what stands after it that no box holds (", lit. +12.0 (c 1.0, CHCl3)"). */
 function readRotation(textIn: string): { value: Values; left: string } {
@@ -1394,7 +1388,7 @@ function readRotation(textIn: string): { value: Values; left: string } {
   // (what is read must be all of the value: a number with a unit of temperature or length, a range, or another "=" and
   // number after it is no value read, and the text is kept; a degree sign after the value is its unit)
   // (a reference's raised number after it, "−12¹⁴", is none of its digits)
-  const rest = text.slice(m.end).replace(/^(\s?°)?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[ᵃᵇᶜᵈᵉᶠ]?(?:\s?[,–−-]\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[ᵃᵇᶜᵈᵉᶠ]?){0,4}/, '$1').replace(TENTH_UNIT, '');
+  const rest = text.slice(m.end).replace(/^(\s?°)?,{0,2}[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[ᵃᵇᶜᵈᵉᶠ]?(?:\s?[,–−-]{1,2}\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[ᵃᵇᶜᵈᵉᶠ]?){0,4}(?:,{1,2}(?=\s|$))?/, '$1').replace(TENTH_UNIT, '');
   // ("[α]D 20 (c 1.0, CHCl3) −12.5" and "[α] 20 546 −12.5": a number with no sign, and one with a sign after it, is the temperature or the wavelength)
   if (/^\d/.test(m.group('v')!) && /^\s?°?\s?(?:[([][^()[\]]{0,80}[)\]]\s?)?[=:]?\s?(?:[+\-−–]\s?\d|\d{1,4}\.\d{1,3}\s?°?\s?\.?$)/.test(rest)) return none;
   if (/^(?:\s?°\s?[CF](?![a-z])|\s?(?:K|nm)(?![A-Za-z])|[.,]\d|\s?[-–—−]\s?\d|[^(]{0,40}[=:]\s?[+\-−–]?\d)/.test(rest)) return none;
@@ -2013,8 +2007,8 @@ function asPrinted(raw: string, at: number, own: string): string {
   return raw.slice(a, b).trim();
 }
 
-/** Sort one data paragraph's values into the compound's fields (as printed); what is not recognized goes into `into.unrecognised`. */
-export function parseData(textIn: string, into: ImportedCompound): void {
+/** Sort one data paragraph's values into the compound's fields (as printed); what is not recognized goes into `into.unrecognised`. `before`: the procedure before it in its paragraph. */
+export function parseData(textIn: string, into: ImportedCompound, before = ''): void {
   const values = into.values;
   // (spaces a PDF puts inside parentheses: "7.47 ( d, J = 8.5 Hz, 2H )")
   const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(plainNmrHeadings(withoutOuterSquares(textIn)))));
@@ -2072,8 +2066,10 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     // (one with brackets, "Minor rotamer (25 °C):", only before an NMR report: "TLC (hexanes): Rf" keeps its eluent)
     if (lm && kind !== 'references' && (spans[k + 1]?.[0] === 'nmr' || !lm.group('label')!.includes('('))) { nextLabel = lm.group('label')!; piece = rstrip(piece.slice(0, lm.index)); }
     piece = rstrip(piece, ' ;,');
-    // ("…; lit. [α]D20 −12.5": a published value is never the compound's own, also where its own couldn't be read)
-    if (((kind === 'rotation' && isPublished(text.slice(0, start))) || !parseItem(kind, piece, into, labelNext)) && piece) into.unrecognised.push(piece);
+    // ("…; lit. [α]D20 −12.5": a rotation that can be the literature's is left for the person to put in)
+    const maybeCited = kind === 'rotation' && PUBLISHED.test(before + text.slice(0, start));
+    if (maybeCited && !into.values.rotation && !into.warnings.includes(ROTATION_CITED)) into.warnings.push(ROTATION_CITED);
+    if ((maybeCited || !parseItem(kind, piece, into, labelNext)) && piece) into.unrecognised.push(piece);
     else if (alone) pushAll(into.unrecognised, saidAfter(piece));
     labelNext = nextLabel;
   }
@@ -2375,8 +2371,6 @@ export function dataStart(text: string): number {
     const t = whole.slice(0, START_REACH);
     const own = itemSpans(t).slice(0, 1);
     if (own.length && own[0][1] === 0) return true;
-    // ("Lit. [α]D20 −12.5": a published value is kept with what says so)
-    if (own.length && own[0][0] === 'rotation' && own[0][1] <= 60 && isPublished(t.slice(0, own[0][1]))) return true;
     // (a label may come first: "Both rotamers are described together: ¹H NMR …")
     const unlabeled = sub(LABEL_START, '', t);
     const first = itemSpans(unlabeled).slice(0, 1);
@@ -2442,7 +2436,7 @@ export function parseCompound(cid: string, name: string, paras: Para[]): Importe
       if (cut) {     // the procedure, then the data, in one paragraph
         procedure.push(runsMarkup(splitRuns(p.runs, cut)[0]));
         dataSeen = true;
-        parseData(text.slice(cut), c);
+        parseData(text.slice(cut), c, text.slice(0, cut));
         continue;
       }
     }

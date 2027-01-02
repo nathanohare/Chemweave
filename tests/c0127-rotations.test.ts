@@ -53,25 +53,35 @@ describe('an optical rotation in Import SI', () => {
     for (const t of ['[α]_{D}^{20} −1,250 (c 1.0, CHCl3); lit. [α]_{D}^{20} −12.5 (c 1.0, CHCl3)', '[α]_{D}^{20} +112 → +52.7 (c 1.0, H2O), lit.^{14} [α]_{D}^{20} +52.7 (c 1.0, H2O)', 'Lit. [α]_{D}^{20} −12.5 (c 1.0, CHCl3)']) expect(read(t)[0], t).toBeUndefined();
     expect(read('[α]_{D}^{20} +12.5 (c 1.0, CHCl3); lit. [α]_{D}^{20} −13.0 (c 1.0, CHCl3)')[0]).toEqual(ALL);
   });
-  it('is never the literature’s in a first paragraph, or with its words another way, and is the compound’s own in the next sentence', () => {
-    const first = (t: string): [Record<string, string> | undefined, string] => {
+  it('is left out, and the import says so, wherever the literature is spoken of before it', () => {
+    const first = (t: string): [Record<string, string> | undefined, string, I.ImportedCompound] => {
       const c = I.analyse(['**Compound (1)**', `${t}. IR (neat) 1715 cm^{−1}.`].map(para)).compounds[0];
-      return [c.values.rotation, c.unrecognised.join(' | ')];
+      return [c.values.rotation, c.unrecognised.join(' | '), c];
     };
     const value = '[α]_{D}^{20} −12.5 (c 1.0, CHCl3)', own = { ...ALL, value: '-12.5' };
-    for (const before of ['Lit. ', 'Lit.^{14} ', 'Literature values: ', 'Reported optical rotation: ', 'Literature optical rotation: ', 'White solid. Literature values (ref 3): ', 'White solid. Previously reported data: ', 'White solid, reported ', 'Lit. for (S)-1: ', 'White solid. Lit. for 95% ee: ', 'White solid. Lit.^{5} for 98% ee: ', 'White solid. Lit. (J. Example 2010, 12, 100): ', 'Lit. value for compound 3b: ', 'cf. ', 'White solid (lit. ']) {
-      const [r, left] = first(before + value);
+    for (const before of ['Lit. ', 'Lit.^{14} ', 'Literature values: ', 'Reported optical rotation: ', 'White solid. Literature values (ref 3): ', 'White solid, reported ', 'Lit. for (S)-1: ', 'White solid. Lit. (J. Example 2010, 12, 100): ', 'cf. ', 'White solid (lit. ', 'According to the literature: ', 'Literature data: mp 99–101 °C; ', 'lit., ', '(lit.) ', 'To a flask was added ethanol (5 mL). White solid. Literature data: ']) {
+      const [r, left, c] = first(before + value);
+      expect(r, before).toBeUndefined();
+      // (kept as text, in the procedure where no data come before it)
+      expect(left + c.procedure.replace(/[_^{}]/g, ''), before).toContain('−12.5 (c 1.0, CHCl3)');
+    }
+    // (said of the melting point, or of something else before it: which, the words don't settle, so the box stays empty and the import says why)
+    for (const before of ['mp 100–102 °C (lit. 101 °C), ', 'White solid. The data agreed with the literature. ', 'White solid. Known compound; ', 'To a flask was added ethanol (5 mL) by a known procedure. White solid. ']) {
+      const [r, left, c] = first(before + value);
       expect(r, before).toBeUndefined();
       expect(left, before).toContain('−12.5 (c 1.0, CHCl3)');
+      expect(c.warnings.join(' '), before).toContain('its box stays empty');
     }
-    for (const before of ['White solid. The data agreed with the literature. ', 'White solid. The data agreed with those reported. ', 'mp 100–102 °C (lit. 101 °C), ', 'mp 100–102 °C, lit. 101 °C, ', 'Known compound; ', 'mp 99–101 °C (lit.), ', 'mp 99–101 °C (lit.^{5}), ', 'mp 99–101 °C (lit. 100), ', 'mp 99–101 °C (ref. 5), ', 'White solid (as reported), ', 'mp 99–101 °C, as reported, ', 'White solid. NMR data identical to reference 5, ', 'Known compound (lit.^{5}): ', 'Spectral data matched the literature: ', 'Data in agreement with literature values: ', 'Not previously reported: ']) expect(read(before.replace('White solid. ', '') + value)[0], before).toEqual(own);
+    const [r, , c] = first(`White solid. ${value}; lit. −13.0`);
+    expect(r).toEqual(own);
+    expect(c.warnings).toEqual([]);
   });
   it('has no reference’s number after its brackets, and no part of a number', () => {
-    for (const t of ['[α]_{D}^{20} (c 1.0, CHCl3) −12^{14}', '[α]_{D} (20 °C) −12^{14} (c 1.0, CHCl3)', ...['3b', '14a', '14, 15', '14 '].map((x) => `[α]_{D}^{20} −12^{${x}} (c 1.0, CHCl3)`)]) expect(read(t), t).toEqual([{ ...ALL, value: '-12' }, '']);
+    for (const t of ['[α]_{D}^{20} (c 1.0, CHCl3) −12^{14}', '[α]_{D} (20 °C) −12^{14} (c 1.0, CHCl3)', ...['3b', '14a', '14, 15', '14 ', '(14)', '[14]', '14.', '14:', '14;15', '14*'].map((x) => `[α]_{D}^{20} −12^{${x}} (c 1.0, CHCl3)`)]) expect(read(t), t).toEqual([{ ...ALL, value: '-12' }, '']);
     const [r, left] = read('[α]_{D}^{20} −12.5 (c=1,250 mg/L, CHCl3)');
     expect(r).toEqual({ value: '-12.5', temperature: '20', solvent: 'CHCl3' });
     expect(left).toContain('c=1,250 mg/L');
-    for (const t of ['[α]D 20 [c 1.0, CHCl3] −12.5', '[α]_{D}^{20} −1.2° × 10^{2} (c 1.0, CHCl3)']) expect(read(t)[0], t).toBeUndefined();
+    for (const t of ['[α]_{D} (c 1.0, CHCl3) 20', '[α]_{D} (c 1.0, CHCl3) 589', '[α]_{D}^{20} (c 1.0, CHCl3) ‒12.5', '[α]D 20 [c 1.0, CHCl3] −12.5', '[α]_{D}^{20} −1.2° × 10^{2} (c 1.0, CHCl3)']) expect(read(t)[0], t).toBeUndefined();
     expect(read('[α]λ=546^{20} −12.5 (c 1.0, CHCl3)')[0]).toEqual({ ...ALL, value: '-12.5', wavelength: '546' });
   });
 });
