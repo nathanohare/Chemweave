@@ -1476,51 +1476,40 @@ const ELUENT_PART = rx('(?:^|[^\\w-])(?:(?:n-?|i-?|iso-?|t-?|tert-?|2-|1-|cyclo)
 const CONDITION_NUMBER = /(^|[^\d.,])\d{1,4}(?:[.,]\d{1,3})?(?:(?:\s?(?:mm|cm|[µμu]m))?\s?(?=[×x*]\s?\d)|\s?(?:m[Ll]\s?(?:\/\s?min(?:ute)?|[\s.·∙⋅]?min\s?(?:[-−–]1|⁻¹))|min|nm|mm|cm|[µμu]m|[µμu]L|mg\s?\/\s?mL|bar|psi|MPa|[°º˚o]\s?C|℃|K)(?![A-Za-z\d])|(?=\s?(?:,|\/|and|&)\s?\d{3}\s?nm))/g;
 const CONDITION_COLUMN = /(^|[^\w-])(?:A[DSYZ]|O[DJXZ]|I[A-N])(?:-?(?:\dR?|R?H|R))?(?![\w-])/g;
 const CONDITION_WORDS = new Set(('hplc uplc uhplc sfc analysis analytical chiral stationary phase column with using used as eluent eluant eluting the a an on at of in and by was were is determined performed measured run conditions mobile solvent system '
-  + 'isocratic elution mode flow rate detection detected detector monitored wavelength uv vis dad pda λ max abs absorbance temperature temp t oven rt ambient room injection volume vol v w pressure back bpr abpr total '
-  + 'product compound major minor isomer isomers diastereomer retention time times tr x l r inj co cosolvent modifier backpressure regulator regulated daicel phenomenex regis i d id internal diameter length particle size two both enantiomers enantiomer').split(' '));
+  + 'isocratic elution mode flow rate detection detected detector monitored wavelength uv vis dad pda λ max abs absorbance temperature temp t oven rt ambient room injection volume vol pressure back bpr abpr total '
+  + 'product compound major minor isomer isomers diastereomer retention time times tr x l r inj co cosolvent modifier backpressure regulator regulated daicel phenomenex regis i d id internal diameter length particle size two both enantiomers enantiomer tmajor tminor tmaj tmin maj min s sec respectively').split(' '));
 /** Where the retention times start: what follows is about the peaks. */
 const TIMES = /(?:^|[^A-Za-z])(?:t\s?_?(?:major|minor|maj|min)(?![a-z])|t\s?_?\{?\s?[Rr12](?![a-z])|t\s?[=:(]|τ|[Rr]etention|[Mm]ajor|[Mm]inor)/;
 const DR_VALUE = /\b[dr]r\s?[=:>]?\s?>?\s?\d{1,3}(?:\.\d)?\s?:\s?\d{1,3}|>?\s?\d{1,3}(?:\.\d)?\s?:\s?\d{1,3}\s[dr]r\b/g;
-/** Whether these conditions say nothing that could belong to the eluent: each number and word of them is known (a percentage in brackets after a time is a peak's area). */
-function onlyConditions(text: string): boolean {
-  const rest = text.replace(/min\s?\(\s?\d{1,3}(?:\.\d{1,3})?\s?%\s?\)/g, 'min ').replace(CONDITION_NUMBER, '$1 ').replace(CONDITION_COLUMN, '$1 ');
-  return !/[\d%→⟶]|->/.test(rest) && (rest.match(/[\p{L}\p{M}]+/gu) ?? []).every((w) => CONDITION_WORDS.has(w.toLowerCase()));
+/** Whether these conditions say nothing that could belong to the eluent: each word of them is known, and each number, but for the retention times after the peaks' label that follow an eluent (`isAfter`). */
+function onlyConditions(text: string, isAfter = false): boolean {
+  const times = isAfter ? TIMES.exec(text) : null, plain = text.replace(/\(?\bv\s?\/\s?v\b\)?/g, ' '), rest = (at: string): string => at.replace(CONDITION_NUMBER, '$1 ').replace(CONDITION_COLUMN, '$1 ');
+  return !PART_SAID.test(text) && !search(ELUENT_PART, rest(text)) && !/\d|[→⟶]|->/.test(rest(times ? text.slice(0, times.index) : text)) && (rest(plain).match(/[\p{L}\p{M}]+/gu) ?? []).every((w) => CONDITION_WORDS.has(w.toLowerCase()));
 }
+/** What of an eluent can stand without a solvent's name: a percentage, a concentration, a change with time, something added. */
+const PART_SAID = /[%‰]|\d\s?m?M(?![A-Za-z])|[Gg]radient|GRADIENT|[Aa]dditive/;
+/** Whether a sentence beside the eluent's has none of it, and doesn't speak of the elution ("White needles from hexanes." doesn't). */
+const canLeaveOut = (text: string): boolean => !PART_SAID.test(text) && !/elu[ea]nt|elut|mobile|modifier|buffer|solvent|\bacid\b|amine\b|ammoni|\b(?:DEA|TEA|TFA|FA|AcOH|HCOOH|HCO2H|Et[23]N|Et2NH|NH[34]\w*)\b/i.test(text);
 /**
  * The eluent of an HPLC or SFC line, only where all that the line says of its conditions was read: "Chiralpak IA, 10% iPrOH in hexanes, 1.0 mL/min".
- * Of "5% MeCN in water to 80%", "MeCN/H2O 60:40 + 0.1% formic acid" or "40% MeCN in water with 0.1% FA" a part would pass for the whole:
- * that part is then `left`.
+ * Of "5% MeCN in water to 80%", "MeCN/H2O 60:40 + 0.1% formic acid" or "40% MeCN in water) with 0.1% FA" a part would pass for the whole:
+ * that part is then `left`. So from the method or the column to the end of the eluent's sentence each word and number is a known one, in
+ * the brackets and after them, and no other sentence has a percentage or a solvent.
  */
 function eluentIn(line: string): { eluent: string; left: string } {
   const col = columnIn(line), at = col ? col.end - col.name.length : 0;
-  // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)", "98% by GC"; the point of "aq." ends no sentence; nor is the column's name)
-  const text = blanked(line, [...eeSpans(line), ...[...line.matchAll(DR_VALUE)].map((m): [number, number] => [m.index, m.index + m[0].length]), ...(col ? [[at, col.end] as [number, number]] : [])]).replace(/[<≤>≥~]?\s?\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|of|(?:before|prior|after|and|by)(?!\s\d))(?![\w-])(?:\s(?:yield|(?:the\s)?(?:product|other|enantiomer|diastereomer|isomer))(?![\w-]))?/gi, (p) => ' '.repeat(p.length)).replace(/\baq\./g, 'aq ');
+  // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)"; nor is the column's name)
+  const text = subToDigits(blanked(line, [...eeSpans(line), ...[...line.matchAll(DR_VALUE)].map((m): [number, number] => [m.index, m.index + m[0].length]), ...(col ? [[at, col.end] as [number, number]] : [])]).replace(/[<≤>≥~]?\s?\d{1,3}(?:\.\d{1,3})?\s?%(?:,(?=\s(?:major|minor)\b))?\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|of(?=\s(?:the|all)\s)|(?:before|prior|after|by)(?!\s\d))(?![\w-])(?:\s(?:yield|(?:the\s)?(?:other|product|enantiomer|diastereomer|isomer))(?![\w-]))?/gi, (p) => ' '.repeat(p.length)).replace(/\b(?:to be|excess (?:was|is|of|=))\s[<≤>≥~]?\s?\d{1,3}(?:\.\d{1,3})?\s?%(?=\s?(?:[.,;(]|$|(?:as|by)\s(?!\d)))/g, (p) => ' '.repeat(p.length)).replace(/\baq\./g, 'aq '));
   const m = search(ELUENT, col ? ' '.repeat(col.end) + text.slice(col.end) : text);
   if (!m) return { eluent: '', left: '' };
   // (a word of its own after a comma is the next part, "10% EtOH in hexane, isocratic")
   const word = /,\s*[A-Za-z][\w-]*$/.exec(m[0]), eluent = word && !search(ELUENT_PART, word[0]) ? m[0].slice(0, word.index) : m[0];
-  // (the conditions are what stands with the method, or the column, in its sentence and its brackets, to the next method)
-  const before = text.slice(0, m.index), starts = [...before.matchAll(/\b(?:U?HPLC|UPLC|SFC|GC)\b/g)].pop();
-  let from = starts ? starts.index : col && at < m.index ? at : Math.max(0, before.lastIndexOf('('));
-  // ("determined by HPLC analysis to be 95%. Chiralpak IB, 5% iPrOH": a sentence of the column's own)
-  const ahead = starts && col && at > from && at < m.index ? /^[^()]*\.\s+(?=$)/.exec(text.slice(from, at))?.[0] : undefined;
-  if (ahead && !search(ELUENT_PART, ahead)) from = at;
-  const open = /^[A-Z]{2,5}(?:\sanalysis)?\s?\(/.exec(text.slice(from));
-  if (open && closes(text.slice(from + open[0].length)) >= m.index - from - open[0].length) from += open[0].length;
-  const to = from + closes(text.slice(from)), on = m.index + eluent.length, after = text.slice(on, to).split(/\.\s+(?=[A-Z])|\b(?:U?HPLC|UPLC|SFC|GC)\b(?!\sgrade)/)[0];
-  const times = TIMES.exec(after), peaks = times ? after.slice(times.index) : '', beyond = text.slice(to).split(/[;.]\s|\bR\s?f\b/)[0];
-  const whole = !/gradient|additive/i.test(text) && !/[.,]$/.test(before) && onlyConditions(text.slice(from, m.index)) && onlyConditions(after.slice(0, times?.index)) && !search(ELUENT_PART, peaks) && !/%\s?[A-Za-z]/.test(`${peaks} ${beyond}`)
+  const said = strip(line.slice(m.index, m.index + eluent.length)), method = text.slice(0, m.index).search(/\b(?:U?HPLC|UPLC|SFC|GC)\b/), from = Math.min(method < 0 ? m.index : method, col ? at : m.index, m.index);
+  // (to the end of its sentence, or to another ee, blank by now)
+  const [own, ...others] = text.slice(m.index + eluent.length).split(/\.\s+(?=[A-Z])|\s{5,}/), ahead = text.slice(from, m.index).split(/\.\s+(?=[A-Z]|\s|$)/);
+  const isWhole = canLeaveOut(text.slice(0, from)) && ahead.every((t, i) => onlyConditions(t) || (i < ahead.length - 1 && canLeaveOut(t))) && onlyConditions(own, true) && others.every(canLeaveOut) && !/(?:[.,]|[<≤>≥~≈]\s?)$/.test(text.slice(0, m.index))
     && !(eluent.match(/[A-Za-z][\w-]*/g) ?? []).some((w) => /^(?:[A-D]|aq|mM)$/.test(w) || (!/^(?:in|and)$/.test(w) && CONDITION_WORDS.has(w.toLowerCase()))) && !/^\s*\d+(?:\.\d+)?\s*%\s*(?:DEA|TEA|TFA|FA|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|diethylamine|triethylamine)$/i.test(eluent);
-  return whole ? { eluent: strip(eluent), left: '' } : { eluent: '', left: strip(eluent) };
-}
-/** Where the bracket that a text stands in closes, or the text's end. */
-function closes(text: string): number {
-  let depth = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === '(') depth++;
-    else if (text[i] === ')' && --depth < 0) return i;
-  }
-  return text.length;
+  return isWhole ? { eluent: said, left: '' } : { eluent: '', left: said };
 }
 /** A whole printed number, whatever its points and commas: a pattern that stops at the comma of "10,876" reads 10. `plainNumber` says what it is. */
 const NUMBER = '\\d+(?:[.,]\\d+)*';
@@ -2162,8 +2151,8 @@ function eeItem(piece: string, value: Values, into: ImportedCompound): boolean {
   // (an ee or er that couldn't be read is shown with the unrecognized text, and so is one with a second ee or er, of the other diastereomer)
   const own = withoutAnother(piece);
   if (eeDiffer(own.text) || (!value.value && search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?[re]\\.|enantiomeric', 'i'), piece))) into.unrecognised.push(piece);
-  // (an eluent that wasn't all read has no box: the line is shown)
-  else if (!value.eluent && eluentIn(own.text).left) into.unrecognised.push(piece);
+  // (an eluent that wasn't all read has no box: the line is shown; a purity's is listed by itself)
+  else if (!value.eluent && eluentIn(own.text.replace(/(^|[.;]\s)(?:chemical\s)?purity\b.*$/i, '$1')).left) into.unrecognised.push(piece);
   // (an earlier ratio with no label is listed by itself: "94% ee; 97:3 before recrystallization")
   else pushAll(into.unrecognised, [...own.text.matchAll(NO_LABEL_BEFORE)].map((m) => m[0].trim()));
   return true;

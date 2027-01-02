@@ -15,11 +15,24 @@ describe('the eluent of an HPLC line in Import SI', () => {
       expect(c.unrecognised.join(' '), e).toContain(e);
     }
   });
+  it('stays empty where the rest of it stands after the bracket, in a sentence of its own or as a timetable', () => {
+    const hplc = '95% ee (HPLC, Chiralpak IA';
+    for (const s of [`${hplc}, 5% MeCN in water (t = 0 min) to 95% (t = 20 min), 1.0 mL/min)`, `${hplc}, 5% MeCN in water, t = 25 °C, to 95%)`, `${hplc}, 40% MeCN in water, 1.0 mL/min) with 10 mM NH4OAc`, `${hplc}, 40% MeCN in water, 1.0 mL/min) with 0.1% (v/v) formic acid`, `${hplc}). Eluent: 5% MeCN in water to 80%.`, `${hplc}). Eluent: 10% ethyl acetate in hexane`,
+      `${hplc}, 40% MeCN in water, 10/20/50 mM NH4OAc)`, `${hplc}, 5% MeCN in water, 0 min (10%), 20 min (90%))`, `${hplc}, 40% MeCN in water). The mobile phase had 0.1% of formic acid.`, `${hplc}, 40% MeCN in water, 0.1% of formic acid)`, `${hplc}, 10% iPrOH in hexanes (w/w))`, `${hplc}, ≤10% iPrOH in hexanes)`, `${hplc}, 5% MeCN in water, tR = 9.1 min, 80% MeCN after 20 min)`]) {
+      const c = newCompound('1', 'x');
+      parseData(`White solid. ${s}`, c);
+      expect(c.values.ee?.eluent, s).toBeUndefined();
+      expect(c.unrecognised.length, s).toBeGreaterThan(0);
+    }
+  });
+  it('is saved after the bracket, with a small 2 in CO₂, and beside a sentence about something else', () => {
+    for (const [s, e] of [['(HPLC, Chiralpak IA), 10% iPrOH in hexanes, 95% ee', '10% iPrOH in hexanes'], ['95% ee (SFC, Chiralpak IA, 10% MeOH in CO₂, 2.5 mL/min)', '10% MeOH in CO₂'], ['The enantiomeric excess was 95% as measured by HPLC on Chiralpak AD-H (10% iPrOH in hexanes, 1.0 mL/min), t(major) = 9.1 min, t(minor) = 12.0 min. The absolute configuration was assigned by analogy.', '10% iPrOH in hexanes']]) expect(parseEe(s).eluent, s).toBe(e);
+  });
   it('is saved where all of it is read', () => {
     for (const e of ['10% iPrOH in hexanes', '10% i-PrOH in n-hexane', '10% iPrOH/hexanes', '10% iPrOH/90% hexanes', '90% hexanes, 10% iPrOH', '10% iPrOH in hexanes, 0.1% DEA', '10% MeOH in CO2', '10% MeOH']) expect(parseEe(line(e)).eluent, e).toBe(e);
     for (const e of ['10% iPrOH in hexanes (v/v)', '10% iPrOH in hexanes, isocratic', '10% iPrOH in hexanes at 25 °C', '10% iPrOH in hexanes with a flow rate of 1.0 mL/min', '10% iPrOH in hexanes (0.8 mL/min, 230 nm)', '10% iPrOH in hexanes with UV detection at 254 nm', '10% iPrOH in hexanes, 25 °C', 'mobile phase of 10% iPrOH in hexanes', 'isocratic 10% iPrOH in hexanes', '10% iPrOH in hexanes was used as eluent']) expect(parseEe(line(e)).eluent, e).toBe('10% iPrOH in hexanes');
     for (const s of ['94% ee (HPLC, Chiralpak AD-H, 10% iPrOH in hexanes). White needles from hexanes.', '94% ee (HPLC, Chiralpak AD-H, 10% iPrOH in hexanes), >99% ee after recrystallization from hexanes.', '94% ee (after reduction in MeOH; HPLC, 10% iPrOH in hexanes)']) expect(parseEe(s).eluent, s).toBe('10% iPrOH in hexanes');
-    for (const s of ['HPLC (Chiralpak IA 4.6 mm, 10% iPrOH in hexanes), 94% ee', '94% ee (SFC, Chiralpak IB, 10% iPrOH in hexanes, 3.0 mL/min, 40 °C, 150 bar ABPR, tmajor = 2.1 min, tminor = 3.2 min)', 'HPLC: Chiralpak AD-H column (4.6 mm × 250 mm), 10% iPrOH in hexanes as eluent, flow rate 1 mL/min, injection volume 10 µL, 94% ee, 9.1 min (3.0%), 12.0 min (97.0%)', '94% ee, HPLC (10% iPrOH in hexanes, AD-H, 1.0 mL/min, 254 nm): 9.1 min (major), 12.0 min (minor)']) expect(parseEe(s).eluent, s).toBe('10% iPrOH in hexanes');
+    for (const s of ['HPLC (Chiralpak IA 4.6 mm, 10% iPrOH in hexanes), 94% ee', '94% ee (SFC, Chiralpak IB, 10% iPrOH in hexanes, 3.0 mL/min, 40 °C, 150 bar ABPR, tmajor = 2.1 min, tminor = 3.2 min)', 'HPLC: Chiralpak AD-H column (4.6 mm × 250 mm), 10% iPrOH in hexanes as eluent, flow rate 1 mL/min, injection volume 10 µL, 94% ee, 9.1 min (3.0%, minor), 12.0 min (97.0%, major)', '94% ee, HPLC (10% iPrOH in hexanes, AD-H, 1.0 mL/min, 254 nm): 9.1 min (major), 12.0 min (minor)']) expect(parseEe(s).eluent, s).toBe('10% iPrOH in hexanes');
     for (const size of ['4.6×250 mm', '250x4.6 mm', '4.6 mm ID x 250 mm']) expect(parseEe(`94% ee (HPLC, Chiralpak IA, ${size}, 10% iPrOH in hexanes, 1.0 ml/min, 210, 254 nm, er = 97:3, dr > 20:1). Retention times: 9.1 min, 12.0 min`).eluent, size).toBe('10% iPrOH in hexanes');
     for (const s of ['94% ee (HPLC, linear gradient, Chiralpak IA, 10% iPrOH in hexanes)', '94% ee (HPLC analysis of the major diastereomer (Chiralpak IA, 5−80% MeCN in water, 1.0 mL/min))', '94% ee (HPLC: tR = 12.3 min; Chiralpak IA, 5–95% MeCN in water)', '94% ee (HPLC, Chiralpak IA, 10% iPrOH in hexanes) with 0.1% TFA.', '94% ee (HPLC, Chiralpak IA, 10% iPrOH in hexanes), 0.1% TFA as modifier.']) expect(parseEe(s).eluent, s).toBeUndefined();
     expect(parseEe('94% ee, 98% by GC.').eluent).toBeUndefined();
