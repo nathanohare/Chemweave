@@ -779,12 +779,14 @@ function lineOver(above: Row | undefined, c: Line): string {
   const over = above?.lines.find((L) => L.bbox[0] < c.bbox[2] && c.bbox[0] < L.bbox[2] && c.bbox[1] - L.bbox[3] < 1.5 * c.size)?.text.trim() ?? '';
   return over.length < 40 && !/^(?:table|scheme)\b/i.test(over) ? over : '';
 }
+const RESULT_FIELDS = ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'];
+/** Whether a cell in the row under a header makes it a row of values, not a second line of the heading: one with words of its own under a title that is no result's, the 3a under Product. */
+export const isValueUnder = (title: string, cell: string): boolean => !!title.trim() && !!cell.trim() && cell.trim() !== title.trim() && !/^[([]/.test(cell.trim()) && !RESULT_FIELDS.includes(headerField(title));
 /** A result's title with the words over it, or right under it, that say it is not the product's yield or ee: "Quantum" over "yield (%)", "Recovered 1" over "ee (%)". */
 export function withWordsOver(over: string, title: string, under = ''): string {
   if (!['yield', 'yield_nmr', 'ee', 'er', 'dr'].includes(headerField(title))) return title;
   if (/quantum/i.test(over)) return `Quantum ${title}`;
-  // (under it only a note in brackets or one that starts so, "Recovered 1": "no reaction (SM recovered)" is the first row's value)
-  return [over, /^(?:[([]\s?[^\d\s]|recov|remaining|unreacted|unconsumed|residual|reisolated|of\s|SM\b|starting)/i.test(under.trim()) ? under : ''].some((x) => NOT_THE_PRODUCTS.test(x) || LEFT_OVER.test(x)) || /^substrate$/i.test(over) ? `${title} (recovered)` : title;
+  return [over, /^(?:\W?\d|n\.?\s?[rd]\b|trace|quant|[-–—])/i.test(under.trim()) ? '' : under].some((x) => NOT_THE_PRODUCTS.test(x) || LEFT_OVER.test(x)) || /^substrate$/i.test(over) ? `${title} (recovered)` : title;
 }
 export function findTables(lines: Line[]): Table[] {
   const tables: Table[] = [];
@@ -797,7 +799,7 @@ export function findTables(lines: Line[]): Table[] {
     // (the words over a title, and those under it: "(recovered SM)" below "ee (%)")
 const shared = (L: Line, c: Line): number => Math.min(L.bbox[2], c.bbox[2]) - Math.max(L.bbox[0], c.bbox[0]);
 // (in a row with nothing in the first column: in one with an entry, "n.r. (SM recovered)" is a value)
-    const left = cells[0], noteRow = ys[i + 1]?.lines.some((L) => shared(L, left) > 0 || L.bbox[0] < left.bbox[2]) ? undefined : ys[i + 1];
+    const left = cells[0], noteRow = ys[i + 1]?.lines.some((L) => shared(L, left) > 0 || L.bbox[0] < left.bbox[2] || cells.some((c) => shared(L, c) > 0 && isValueUnder(c.text, L.text))) ? undefined : ys[i + 1];
     const under = cells.map((cell) => noteRow?.lines.find((L) => shared(L, cell) > 0 && cells.every((x) => x === cell || shared(L, x) < shared(L, cell)))?.text ?? '');
     // (not in a table of two halves, which are told by their titles)
     const names = columnBlocks(plain).length > 1 ? plain : plain.map((t, k) => withWordsOver(lineOver(ys[i - 1], cells[k]), t, under[k]));
@@ -808,7 +810,7 @@ const shared = (L: Line, c: Line): number => Math.min(L.bbox[2], c.bbox[2]) - Ma
     const colOf = (L: Line): number => { const ks = xStarts.map((x, k) => (x <= L.bbox[0] + 4 ? k : -1)).filter((k) => k >= 0); return ks.length ? Math.max(...ks) : 0; };
     const body: [number, Row][] = [];
     // (a row of notes under the results' titles, "(product 3)" and "(recovered 1)", is none of the values)
-    const result = (L: Line): boolean => ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'].includes(headerField(plain[colOf(L)]));
+    const result = (L: Line): boolean => RESULT_FIELDS.includes(headerField(plain[colOf(L)]));
     const notes = noteRow && noteRow.lines.length > 0 && noteRow.lines.every((L) => /^\([^\d%]/.test(L.text.trim()) && result(L)) ? i + 1 : -1;
     let lastY = hdr.cy;
     for (let j = i + 1; j < ys.length; j++) {
@@ -832,7 +834,10 @@ const shared = (L: Line, c: Line): number => Math.min(L.bbox[2], c.bbox[2]) - Ma
     // (each half of a table set in two halves side by side has rows of its own)
     const outRows = columnBlocks(names).flatMap((cols) => {
       const anchors = cellsIn.filter((L) => colOf(L) === cols[0]).sort((a, b) => a.bbox[1] - b.bbox[1]);
-      const mine = anchors.map((L) => ({ cells: { [names[cols[0]]]: L.text } as Record<string, string>, bbox: [...L.bbox] as [number, number, number, number], cy: (L.bbox[1] + L.bbox[3]) / 2, fields: {} as Values }));
+      // (a first row with no entry is a row of its own where the next has a product and a result too, not the upper line of that one)
+      const [top, next] = kept.map(([, row]) => row), has = (row: Row | undefined, fields: string[]): boolean => !!row?.lines.some((L) => cols.includes(colOf(L)) && fields.includes(headerField(plain[colOf(L)])));
+      const first = top && !top.lines.some((L) => colOf(L) === cols[0]) && [top, next].every((row) => has(row, ['product_id']) && has(row, RESULT_FIELDS)) && next.lines.some((L) => colOf(L) === cols[0]) ? top.lines.find((L) => cols.includes(colOf(L))) : undefined;
+      const mine = [...(first ? [{ ...first, text: '' }] : []), ...anchors].map((L) => ({ cells: { [names[cols[0]]]: L.text } as Record<string, string>, bbox: [...L.bbox] as [number, number, number, number], cy: (L.bbox[1] + L.bbox[3]) / 2, fields: {} as Values }));
       for (const L of inOrder) {
         const j = colOf(L);
         if (j === cols[0] || !cols.includes(j) || !mine.length) continue;
