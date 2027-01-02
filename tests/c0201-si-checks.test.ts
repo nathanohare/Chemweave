@@ -76,7 +76,7 @@ describe('an adduct that loses a group by its name', () => {
   it('has no mass where a labeled atom may leave with the group, and that is said', async () => {
     for (const smiles of ['CC(C)(C)O[13C](=O)N1CCCC1', 'CC(C)(C)OC(=O)N1[13CH2]CCC1', '[2H]C([2H])([2H])C(C)(C)OC(=O)N1CCCC1']) {
       const [warnings, problem] = await check(smiles, 'hrms', { adduct: '[M−Boc+2H]+', found: '72.0808' }, 'hrms');
-      expect([problem, warnings.length], smiles).toEqual([expect.stringContaining("whether it leaves with the Boc group isn't known"), 1]);
+      expect([problem, warnings.length], smiles).toEqual([expect.stringContaining('the structure has an isotope label'), 1]);
       expect(labeledIon(new Map(Object.entries(smiles.startsWith('[2H]') ? { C: 9, H: 14, D: 3, N: 1, O: 2 } : { C: 9, H: 17, N: 1, O: 2 })), analysisAdduct('[M−Boc+2H]+'), smiles)).toEqual({ counts: null, loss: null });
     }
     // (a label of an element the group has none of stays: pyrrolidine-¹⁵N, 72.0808 + 0.9970)

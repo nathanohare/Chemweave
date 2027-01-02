@@ -454,7 +454,7 @@ export function adductDisplay(label: string): string {
 
 function ionCounts(info: MolInfo, a: Adduct): Counts {
   const marked = labelMayLeave(a.groups, [...info.counts.keys()].flatMap((k) => (k === 'D' || k === 'T' ? ['H'] : splitKey(k)[1] ? [splitKey(k)[0]] : [])));
-  if (marked) throw new ChemError(`The m/z of ${adductDisplay(a.label)} can't be calculated: the structure has an isotope label, and whether it leaves with the ${marked} group isn't known.`);
+  if (marked) throw new ChemError('The m/z of this ion can\'t be calculated: the structure has an isotope label, and whether it leaves with the group the adduct loses isn\'t known.');
   const out: Counts = new Map();
   // (D and [2H] as one key, in the structure and the adduct alike, so [M−D]⁻ of a [2H]2O finds its D)
   for (const [k, n] of info.counts) out.set(dtKey(k), (out.get(dtKey(k)) ?? 0) + n * a.multimer);
