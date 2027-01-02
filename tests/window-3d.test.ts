@@ -308,6 +308,26 @@ describe('a floating box resized by its edges', () => {
   });
 });
 
+describe('a pane pinned at the right side', () => {
+  afterEach(() => { vi.unstubAllGlobals(); document.querySelector('main')?.remove(); });
+  it('stays right under the ribbon when the ribbon gets taller or is folded', () => {
+    const watched = new Map<Element, () => void>();
+    vi.stubGlobal('ResizeObserver', class { constructor(private f: () => void) {} observe(el: Element) { watched.set(el, this.f); } disconnect() { for (const [el, f] of watched) if (f === this.f) watched.delete(el); } });
+    let top = 120;
+    const side = document.createElement('main');
+    side.getBoundingClientRect = () => ({ top }) as DOMRect;
+    document.body.append(side);
+    const box = new FloatBox('Pane', () => {});
+    box.show();
+    box.dock(true);
+    expect(box.el.style.top).toBe('120px');
+    for (top of [180, 60]) { watched.get(side)!(); expect(box.el.style.top).toBe(`${top}px`); }
+    // (unpinned, it is where it was left)
+    box.dock(false);
+    expect(watched.has(side)).toBe(false);
+  });
+});
+
 describe('following the selection', () => {
   const main = readFileSync('src/main.ts', 'utf8');
   /** follow3d, run with stand-ins for the app round it. */
