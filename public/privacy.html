@@ -12,38 +12,58 @@
 </head>
 <body>
 <h1>Chemweave privacy policy</h1>
-<p>Last updated 29 December 2026.</p>
+<p>Last updated 2 January 2027.</p>
 
 <p>Chemweave is a free, open-source program for drawing chemistry, made by Nathan O'Hare. It has
-no accounts, no advertising, no analytics and no tracking. The developer does not collect, receive or
-store any of your data.</p>
+no accounts, no advertising, no analytics and no tracking. The developer receives nothing from the
+app unless you send feedback with Help &gt; Send Feedback.</p>
 
 <h2>Your files</h2>
 <p>Drawings, documents, slides and sheets stay on your device, or wherever you choose to save them
 (for example iCloud Drive through the Files app). Automatic backups and settings are kept on your device
-only.</p>
+only (in the web version, in your browser).</p>
+
+<h2>Send Feedback</h2>
+<p>Nothing is sent until you choose Send. What you write then goes through Chemweave's feedback
+service (on Cloudflare) to GitHub, together with anything else you include: a picture, the version of
+Chemweave and your computer, error details, and an email address for a reply. The same window can
+instead open your report on GitHub, put it in an email or copy it, which you then send yourself.</p>
+<ul>
+  <li><b>Only the Chemweave team</b> (the default): the report is kept in a private GitHub repository.</li>
+  <li><b>Everyone</b>: the report is a public issue on GitHub, and its picture is kept by the feedback service
+    at a public address. An email address is not shown on the public issue; it is kept in the private repository.</li>
+</ul>
+<p>To limit how many reports can be sent in an hour, the service keeps your IP address for about an hour.
+Reports are kept until they are deleted. To ask for one of yours to be deleted, send another report or
+open an issue.</p>
 
 <h2>When the app goes online</h2>
-<p>The app connects to the internet only when you use a feature that needs it, and only sends what that
-feature needs:</p>
+<p>Apart from feedback, the app connects to the internet for these, and sends what each one needs. As
+with any connection, the service on the other end also sees your IP address.</p>
 <ul>
-  <li><b>Look up on PubChem</b> and compound properties: the structure or name you look up is sent to
-    PubChem (US National Library of Medicine).</li>
+  <li><b>PubChem</b> (US National Library of Medicine): the structure or name you look up, for compound
+    information and properties. A name Chemweave can't read by itself is looked up there too.</li>
   <li><b>CAS RN lookups</b>: the CAS RN you type, or the structure (as SMILES) you ask the CAS RN of, is sent to
     PubChem; a CAS RN PubChem doesn't know is sent to NCI CACTUS (US National Cancer Institute). Numbers found are
-    kept only on your computer.</li>
-  <li><b>References</b>: a DOI or search you enter is sent to doi.org or Crossref to fetch the citation.</li>
+    kept only on your computer. Looking up names and CAS RNs on PubChem can be turned off in
+    Settings &gt; AI and Online.</li>
+  <li><b>References</b>: a DOI or search you enter is sent to Crossref, and a PubMed ID to PubMed (US National
+    Library of Medicine), to fetch the citation.</li>
+  <li><b>Zotero</b>: if you connect a Zotero library, Chemweave reads it from zotero.org with the library
+    number and API key you enter. The key is stored only on your device.</li>
+  <li><b>Thesaurus</b>: the one word you look up is sent to Datamuse (datamuse.com).</li>
+  <li><b>Data &gt; Get Data &gt; From Web</b>: the web address you give is read, and read again when you refresh
+    the data. A file that names a web address asks you before connecting to it.</li>
   <li><b>AI Model</b> (off unless you set it up): if you link an AI provider (such as Anthropic, OpenAI or
-    Google) with your own key, the pictures or text you ask it to read are sent to that provider under
-    your own account and its privacy policy. Your key is stored only on your device.</li>
+    Google) with your own key, what you ask it to work with (pictures, text, your questions to the Assistant
+    and the parts of the open file they are about) is sent to that provider under your own account and its
+    privacy policy. A model on your own computer keeps it there.</li>
   <li><b>Structure recognition</b>: the offline reader is downloaded once from GitHub. After that, pictures
     are read on your device.</li>
-  <li><b>Updates and feedback</b>: the desktop app checks GitHub for new versions, and
+  <li><b>Updates and What's New</b>: the desktop app checks GitHub for new versions, and
     Help &gt; What's New reads changes the app doesn't carry from GitHub: when you ask for older versions, when you open it for
-    an update that is ready, and when you open it after skipping many versions. Help &gt; Send Feedback
-    sends what you write, and a picture if you attach one, through Chemweave's feedback service (on Cloudflare) to GitHub,
-    where only the Chemweave team can read it unless you choose Everyone. An email you leave for a reply is seen by the team only.
-    Nothing is sent until you choose Send.</li>
+    an update that is ready, and when you open it after skipping many versions.</li>
+  <li><b>The web version</b> is served by GitHub Pages and checks the same site for a newer version.</li>
 </ul>
 
 <h2>TestFlight</h2>
@@ -52,7 +72,8 @@ to send with the developer, under
 <a href="https://www.apple.com/legal/privacy/">Apple's privacy policy</a>.</p>
 
 <h2>Children</h2>
-<p>The app does not knowingly collect information from anyone, including children.</p>
+<p>The app does not ask who you are. Apart from what you choose to send as feedback, the developer collects
+no information from anyone, including children.</p>
 
 <h2>Contact</h2>
 <p>Questions: open an issue at

@@ -4945,7 +4945,8 @@ async function nameToMolfile(name: string): Promise<{ mb: string; attach: number
     try {
       found = await pubchemName(name);
     } catch (e) {
-      return failed(`Looking it up on PubChem didn't work: ${(e as Error).message}`);
+      // (the spelling may be right: what failed is the lookup)
+      return { ...failed(`Looking it up on PubChem didn't work: ${(e as Error).message}`), error: `Chemweave can't read "${name.trim()}" itself, and looking it up on PubChem didn't work. Check your connection and try again, or type a systematic name or SMILES.` };
     }
     if (!found) return failed('PubChem doesn\'t know this name either.');
     const mb = await chem.smilesToMol(found.smiles).catch(() => null);

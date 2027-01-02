@@ -557,9 +557,9 @@ html.touch-ui :is(.info-icon, .info-i)::after { content: ''; position: absolute;
   position: absolute;
   right: 0;
   bottom: 0;
-  /* the button's bottom right quarter, so it is easy to hit */
-  width: 17px;
-  height: 16px;
+  /* the button's bottom right corner, easy to hit but clear of the middle */
+  width: 45%;
+  height: 45%;
   padding: 0;
   border: 0;
   border-radius: 0 0 var(--r-tab) 0;
@@ -7085,7 +7085,8 @@ body .toolbox .tool, body .toolbox .tb-cmd.tb-icon, body .toolbox .tb-cells > .t
 body .toolbox .tool > :is(svg, img), body .toolbox .tb-cmd.tb-icon > svg { width: var(--tbi); height: var(--tbi); }
 body .toolbox .tool .tool-word { font-size: calc(10px * var(--tb-scale)); }
 body .toolbox .palette-wrap > .tool > :is(svg, img) { width: calc(var(--tbi) * 0.88); height: calc(var(--tbi) * 0.88); transform: translate(-1px, -1px); }
-body .toolbox .palette-wrap .more { width: 50%; height: 50%; }
+/* (short of half, so a click on the middle of the button chooses the tool) */
+body .toolbox .palette-wrap .more { width: 45%; height: 45%; }
 body .toolbox .palette-wrap .more::after { right: 1px; bottom: 1px; border-left-width: calc(var(--tbi) * 0.22); border-bottom-width: calc(var(--tbi) * 0.22); }
 body.cells-grid .toolbox .tb-cells > .tool, body.cells-grid .toolbox .tb-cells > .palette-wrap > .tool, body.cells-grid .toolbox .tb-cells > .tb-cmd.tb-icon { width: 100%; height: 100%; min-width: var(--tbw); min-height: var(--tbh); }
 /* every cell is ruled the same way: a command's button fills its cell and has no border of its own */
@@ -7243,12 +7244,12 @@ body.one-row:not(.focus-view) > header { display: none; }
 .rb-tabs > #btn-search:hover { background: color-mix(in srgb, var(--text) 16%, transparent); color: var(--text); }
 /* the row's other buttons sit after Search (the warnings box no longer pushes itself to the right) */
 body.one-row .rb-tabs > button.cr-warnings, body.one-row .rb-tabs > .cr-tab-end { margin-left: 0; }
-/* an upright Drawing Tools toolbox (floating or docked on a side): one 24 px bar matching the Side Panel's header,
-   with full-size padlock, fold and close buttons; the full name stays in its tooltip and shows when collapsed */
-html:not(.touch-ui) .toolbox[data-id='main'].upright:not(.collapsed) > .tb-head { flex-wrap: nowrap; justify-content: space-between; height: 24px; padding: 0 2px; column-gap: 1px; }
+/* an upright Drawing Tools toolbox (floating or docked on a side): its whole name on a line of its own (two columns of
+   tools are narrower than name and buttons side by side), then full-size padlock, fold and close buttons */
+html:not(.touch-ui) .toolbox[data-id='main'].upright:not(.collapsed) > .tb-head { flex-wrap: wrap; justify-content: space-between; padding: 0 2px; column-gap: 1px; }
 html:not(.touch-ui) .toolbox[data-id='main'].upright:not(.collapsed) > .tb-head > .tb-grip { display: none; }
-/* (the title stays, cut short, as the handle the toolbox is dragged by) */
-html:not(.touch-ui) .toolbox[data-id='main'].upright:not(.collapsed) > .tb-head > .tb-title { order: 0; flex: 1 1 0; flex-basis: 0; min-width: 2.5em; }
+/* (the title is also the handle the toolbox is dragged by) */
+html:not(.touch-ui) .toolbox[data-id='main'].upright:not(.collapsed) > .tb-head > .tb-title { order: -1; flex: 0 0 100%; white-space: normal; text-align: center; line-height: 1.2; }
 html:not(.touch-ui) .toolbox[data-id='main'].upright:not(.collapsed) > .tb-head > :is(.tb-lock, .tb-fold, .tb-close) { width: 19px; height: 20px; }
 html:not(.touch-ui) .toolbox.floating.upright:not(.collapsed) > .tb-head > .tb-grip { display: none; }
 
