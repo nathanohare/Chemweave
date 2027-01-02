@@ -15,7 +15,7 @@ import { expandSmiles } from './expand';
 import { drawPairs, pairsMissing } from './lone-pairs';
 import { isLonePair, pairsOn, placedSign } from './mechanism';
 import { plainMeasure } from './reaction';
-import { chargeOf, structureCopy, type Contributor, type Resonance } from './resonance';
+import { chargeOf, structureCopy, writeAlternating, type Contributor, type Resonance } from './resonance';
 import { contributorDrawing, extent, flowsTo } from './resonance-draw';
 import { resonanceWithGroups } from './resonance-groups';
 
@@ -242,6 +242,22 @@ export function placesOf(r: Resonance, site: number, form: SiteForm): { c: Contr
   return out.map(({ c, i }) => ({ c, at: f.sites[i].id }));
 }
 
+/** What a structure is made of, to check that only the H⁺ meant was moved. */
+interface Census { heavy: string; hydrogens: number; charge: number; labels: boolean }
+function census(doc: Doc): Census {
+  const heavy: string[] = [];
+  let hydrogens = 0, charge = 0, labels = false;
+  for (const a of doc.atoms.values()) {
+    charge += a.charge;
+    const typed = a.label && ONE_ATOM.exec(a.label.trim());
+    if (typed) { heavy.push(`#${elementNumber(typed[1])}`); hydrogens += [...a.label!.matchAll(/H(\d?)/g)].reduce((t, m) => t + Number(m[1] || 1), 0); }
+    else if (a.label) { heavy.push(a.label); labels = true; }
+    else if (a.z === 1) hydrogens++;
+    else { heavy.push(`#${a.z}`); hydrogens += undrawnHydrogens(doc, a.id); }
+  }
+  return { heavy: heavy.sort().join(' '), hydrogens, charge, labels };
+}
+
 /** What to show for a pKa site, or null where it can't be drawn (a label that can't be read, no hydrogen to lose). */
 export async function sitePreview(drawing: Doc, ask: SiteAsk, layOut: LayOut, measure: MeasureOf = plainMeasure, color?: string): Promise<SitePreview | null> {
   if (!drawing.atoms.has(ask.atom)) return null;
@@ -249,17 +265,22 @@ export async function sitePreview(drawing: Doc, ask: SiteAsk, layOut: LayOut, me
   const doc = structureCopy(drawing, atoms), shapes = new Set(doc.shapes.keys());
   const site = await openSite(doc, ask.atom, ask.z, ask.form, layOut);
   if (site === null) return null;
+  // (the N–H of a ring drawn with a circle has its H only once the bonds are written out)
+  if (doc.adj.get(site)!.some((b) => doc.bonds.get(b)!.order === 1.5) && !writeAlternating(doc)) return null;
   const dipolesHere = await openDipoles(doc, ask.dipoles ?? [], layOut);
-  let shift: { way?: Vec } | null = {};
+  let shift: { way?: Vec } | null = {}, meant: Census | null = null;
   doc.bulk(() => {
     plainAtom(doc, site);
+    const before = census(doc);
     // (a site drawn as its ion is in that form already; an ammonium's free base has one H⁺ less)
     const q = doc.atoms.get(site)!.charge;
     if (ask.form === 'free' ? q > 0 : ask.form === 'base' ? q >= 0 : q <= 0) shift = shiftProton(doc, site, ask.form === 'acid' ? 1 : -1, measure);
-    // (an ammonium drawn as its ion: the N–H acid listed is the neutral amine's, so its H⁺ comes off after the first)
-    if (ask.form === 'base' && shift && q > 0 && doc.atoms.get(site)!.z === 7) shift = shiftProton(doc, site, -1, measure);
     // (a boronic acid takes OH⁻ instead)
     if (ask.form === 'base' && doc.neighbors(site).some((n) => n.z === 5)) shift = null;
+    // whatever was done to draw it, it is the structure drawn with one H⁺ less (or more), or as it was where the site is in that form already
+    const by = ask.form === 'free' ? (q > 0 ? -1 : 0) : ask.form === 'base' ? (q >= 0 ? -1 : 0) : q <= 0 ? 1 : 0, now = census(doc);
+    if (now.heavy !== before.heavy || now.hydrogens - before.hydrogens !== by || now.charge - before.charge !== by) shift = null;
+    meant = now;
     for (const id of ask.ions ?? []) {
       plainAtom(doc, id);
       const a = doc.atoms.get(id);
@@ -268,6 +289,10 @@ export async function sitePreview(drawing: Doc, ask: SiteAsk, layOut: LayOut, me
       else if (a.z === 8) shiftProton(doc, id, -1, measure);
       if (a.z === 7 || a.z === 8) chargesByAtoms(doc, measure(doc), [id]);
     }
+    // (each other group shown charged gained or lost an H⁺ with its charge)
+    const now2 = census(doc);
+    if (meant && (now2.heavy !== meant.heavy || now2.hydrogens - meant.hydrogens !== now2.charge - meant.charge)) shift = null;
+    meant = now2;
   });
   if (!shift) return null;
   const way = (shift as { way?: Vec }).way;
@@ -284,8 +309,9 @@ export async function sitePreview(drawing: Doc, ask: SiteAsk, layOut: LayOut, me
     const onSulfur = (id: number) => doc.atoms.get(site)?.z === 6 && doc.atoms.get(id)?.z === 8 && doc.neighbors(id).some((n) => n.z === 16);
     const places = typeof r === 'string' ? [] : placesOf(r, site, ask.form).filter((p) => !onSulfur(p.at));
     if (typeof r !== 'string' && places.length > 1) {
+      const same = (d: Doc) => { const c = census(d); return c.charge === meant!.charge && (c.labels || meant!.labels || (c.heavy === meant!.heavy && c.hydrogens === meant!.hydrogens)); };
       const views = places.map((p, i) => done(contributorDrawing(r, p.c, places[i + 1]?.c, measure), p.at, i ? undefined : way));
-      return all(views);
+      if (views.every((v) => same(v.doc))) return all(views);
     }
   }
   return all([done(doc, site, way)]);

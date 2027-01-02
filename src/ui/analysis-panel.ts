@@ -273,7 +273,7 @@ export function pkaTip(s: ExplainedSite): string {
   const range = s.range && s.range[1] - s.range[0] >= 0.1 ? `${fmtPka(s.range[0], s.value)} to ${fmtPka(s.range[1], s.value)}` : '';
   const f = s.from;
   const first = f.how === 'measured' ? `Measured in ${s.solvent}: ${f.approx ? 'about ' : ''}${fmtMeasured(s.value, f.approx).replace('~', '')} (${f.name}).\n${f.paper}${range ? `\nOther measurements: ${range}` : ''}`
-    : `${PKA_TIPS[f.how]}${range ? `\nLikely range: ${range} ${f.how === 'predicted' ? '(about 4 in 5 values fall inside)' : ''}.` : ''}`;
+    : `${PKA_TIPS[f.how]}${range ? `\nLikely range: ${range}${f.how === 'predicted' ? ' (about 4 in 5 values fall inside)' : ''}.` : ''}`;
   const dmso = s.dmso ? `\nMeasured in DMSO, not comparable with water: ${s.dmso.approx ? 'about ' : ''}${fmtMeasured(s.dmso.value, s.dmso.approx).replace('~', '')}.\n${s.dmso.paper}` : '';
   const k = f.how !== 'measured' && s.known && s.known.pka !== null ? `\nFor comparison, ${s.known.name} is ${s.known.approx ? `about ${Math.round(s.known.pka)}, extrapolated` : `${fmtMeasured(s.known.pka)}, measured`} in ${s.solvent}.\n${s.known.paper}` : '';
   return `${first}${k}${dmso}${s.caveat ? `\n${s.caveat}` : ''}${s.solvent === 'DMSO' ? '\nDon’t rank it against values in water. The same acid usually has a higher pKa in DMSO.' : ''}`;
@@ -296,7 +296,7 @@ function pkaSitesHtml(sites: ExplainedSite[], i: number, out: readonly Explained
       // (nothing to open, but it can still be pointed at to see its conjugate base)
       if (!s.next && !s.known && !s.note) return `<div class="pka-site" tabindex="0" data-pka-site="${at}">${head}</div>`;
       const note = s.note ? `<p class="muted">${esc(s.note)}</p>` : '';
-      const next = s.next ? `<h4>Compared with site ${n + 2}</h4>${reasonsHtml(s.next, 'next')}` : '';
+      const next = s.next ? `<h4>Compared with site ${s.nextAt ?? n + 2}</h4>${reasonsHtml(s.next, 'next')}` : '';
       const solvent = valued ? s.solvent : 'water';
       const known = s.known ? `<h4>Compared with ${esc(s.known.name)} ${s.known.pka === null ? '<span>(too weak an acid to measure in water)</span>' : `<span title="${esc(`${s.known.approx ? 'Extrapolated' : 'Measured'} in ${solvent}: ${s.known.paper}`)}">(${s.known.approx ? `~${Math.round(s.known.pka)}, extrapolated` : `${fmtMeasured(s.known.pka)}, measured`}${solvent === 'DMSO' ? ' in DMSO' : ''})</span>`}</h4>${reasonsHtml(s.known, 'known')}` : '';
       return `<details class="pka-site"${n ? '' : ' open'} data-pka-site="${at}" data-keep-open="${i}:site:${all.indexOf(s)}"><summary>${head}</summary>${note}${next}${known}</details>`;
@@ -321,7 +321,7 @@ export function pkaPreview(s: ListedSite, reason?: string): { form: SiteForm; sp
     form: s.kind === 'acid' ? 'base' : f?.show === 'protonated' || charged ? 'acid' : 'free',
     spread: !!f?.show,
     dipoles: f?.dipoles ?? [],
-    ions: charged ? f.atoms : [],
+    ions: charged ? f.atoms : f?.ions ?? [],
     ring: f && !f.show && !f.dipoles ? f.atoms : [],
   };
 }

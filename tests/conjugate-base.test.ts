@@ -15,6 +15,8 @@ import { implicitHydrogens } from '../src/chem/elements';
 import { isLonePair, pairsOn } from '../src/chem/mechanism';
 import { chargesByAtoms } from '../src/chem/charge-signs';
 import { drawPairs } from '../src/chem/lone-pairs';
+import { formulaFromJson } from '../src/chem/formula';
+import { toMolfile } from '../src/chem/molfile';
 import { plainMeasure } from '../src/chem/reaction';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -245,11 +247,57 @@ it('takes the α hydrogen of an Et label on a ketone, not its CH₃', async () =
   expect(v.doc.neighbors(v.at).map((n) => n.id)).toContain(ids[1]);
 });
 
-it("shows the amide ion for a drawn ammonium's weak N–H, not the free amine", async () => {
+it('takes one H⁺ off a drawn ammonium, never two', async () => {
   // no source needed: which species is drawn (ethylammonium)
   const { doc, ids } = build([[0, 0], [0.87, 0.5], [1.73, 0, 7, { charge: 1 }]], [[0, 1], [1, 2]]);
   const base = (await look(doc, { atom: ids[2], z: 7, form: 'base' })).views[0];
-  expect(base.doc.atoms.get(ids[2])!.charge).toBe(-1);
+  expect(base.doc.atoms.get(ids[2])!.charge).toBe(0);
+  expect(hydrogens(base.doc, ids[2])).toBe(2);
   const free = (await look(doc, { atom: ids[2], z: 7, form: 'free' })).views[0];
   expect(free.doc.atoms.get(ids[2])!.charge).toBe(0);
+});
+
+it('shows the N–H of a ring drawn with a circle without its H⁺', async () => {
+  // no source needed: which species is drawn (pyrrole's anion, C4H4N⁻)
+  const five: A[] = Array.from({ length: 5 }, (_, k): A => [0.85 * Math.cos((k * 72 + 90) * Math.PI / 180), 0.85 * Math.sin((k * 72 + 90) * Math.PI / 180), k ? 6 : 7]);
+  const { doc, ids } = build(five, [[0, 1, 1.5], [1, 2, 1.5], [2, 3, 1.5], [3, 4, 1.5], [4, 0, 1.5]] as unknown as B[]);
+  const v = (await look(doc, { atom: ids[0], z: 7, form: 'base' })).views[0];
+  expect(charges(v)).toBe(-1);
+  expect(ids.map((id) => hydrogens(v.doc, id))).toEqual([0, 1, 1, 1, 1]);
+});
+
+it.each([
+  // no source needed: each is the drawn structure less one H⁺ at the oxygen asked for
+  ['hydrogen sulfate', 16, 2, [0, -1]], ['dihydrogen phosphate', 15, 1, [0, 0, -1]],
+] as const)('%s loses the H⁺ it has left, whichever oxygen was drawn charged', async (_name, z, oxo, rest) => {
+  const around = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+  const orders = [...Array<2>(oxo).fill(2), ...rest.map(() => 1 as const)];
+  const q = [...Array<number>(oxo).fill(0), ...rest];
+  const { doc, ids } = build([[0, 0, z], ...around.map(([x, y], i): A => [x, y, 8, q[i] ? { charge: q[i] } : {}])], orders.map((o, i): B => [0, i + 1, o]));
+  const v = (await look(doc, { atom: ids[1 + oxo], z: 8, form: 'base' })).views[0];
+  expect(charges(v)).toBe(-2);
+  expect(ids.slice(1).reduce((t, id) => t + hydrogens(v.doc, id), 0)).toBe(rest.length - 2);
+});
+
+describe('every preview is the drawn structure with one H⁺ less, or one more', () => {
+  // no source needed: formulas and charges alone, counted by the engine from the drawing and from the preview
+  const read = (smiles: string): Doc => {
+    const flat = RDKit.get_mol(smiles), m = RDKit.get_mol(flat.get_new_coords()), j = JSON.parse(m.get_json()), { atoms, bonds = [], conformers } = j.molecules[0];
+    flat.delete(); m.delete();
+    return build(atoms.map((a: { z?: number; chg?: number }, i: number): A => [conformers[0].coords[i][0] / 1.5, conformers[0].coords[i][1] / 1.5, a.z ?? 6, { charge: a.chg ?? 0 }]), bonds.map((b: { bo?: 1 | 2 | 3; atoms: [number, number] }): B => [...b.atoms, b.bo ?? 1])).doc;
+  };
+  const made = (doc: Doc) => { const mb = toMolfile(doc, doc.atoms.keys()).molblock, m = RDKit.get_mol(mb); if (!m) throw new Error(mb); const j = JSON.parse(m.get_json()), { formula } = formulaFromJson(j); const [, h = ''] = /H(?![a-z])(\d*)/.exec(formula) ?? ['', '0']; m.delete(); return { h: h === '' ? 1 : Number(h), q: j.molecules[0].atoms.reduce((t: number, a: { chg?: number }) => t + (a.chg ?? 0), 0), rest: formula.replace(/H(?![a-z])\d*/, '').replace(/( \d+)?[+−-]$/, '').trim() }; };
+  it.each(['OC(=O)c1ccccc1O', 'OS(=O)(=O)[O-]', '[O-]P(=O)(O)O', '[NH3+]c1ccccc1', '[NH4+]', 'c1cc[nH+]cc1', '[NH3+]CC(=O)[O-]', 'NCC(=O)O', 'CC(=O)CC(C)=O', 'C[N+](=O)[O-]', 'Oc1ccc([N+](=O)[O-])cc1', 'CC(N)=O',
+    'c1c[nH]cn1', 'c1ccc2[nH]ccc2c1', 'NC(N)=N', 'CS(=O)(=O)O', 'CS(C)(=O)=O', 'CCS', 'C#N', 'NO', 'O=C1CCC(=O)N1', 'OC(=O)CC(O)(CC(=O)O)C(=O)O', '[O-][n+]1ccccc1'])('%s', async (smiles) => {
+    const doc = read(smiles), start = made(doc);
+    for (const a of doc.atoms.values()) for (const form of ['base', 'free', 'acid'] as const) for (const spread of [false, true]) {
+      // (only what the list ever asks for: an oxidized sulfur or phosphorus is no site)
+      if (a.z === 6 && form !== 'base' || a.z > 8 && doc.adj.get(a.id)!.length > 1) continue;
+      const p = await sitePreview(doc, { atom: a.id, z: a.z, form, spread }, layOut).catch(() => null);
+      for (const v of p?.views ?? []) {
+        const now = made(v.doc), by = form === 'base' ? (a.charge < 0 ? 0 : -1) : form === 'free' ? (a.charge > 0 ? -1 : 0) : a.charge > 0 ? 0 : 1;
+        expect({ at: a.id, form, spread, ...now }).toEqual({ at: a.id, form, spread, h: start.h + by, q: start.q + by, rest: start.rest });
+      }
+    }
+  });
 });

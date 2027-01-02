@@ -21953,11 +21953,12 @@ function endPkaShow(): void {
 async function showPka(site: HTMLElement, reason?: string, own?: number): Promise<void> {
   const s = pkaSiteOf(site);
   // (`own`: which of several atoms listed on one line, when it is pointed at on the drawing)
-  const n = own ?? s?.sites[s.at].atom ?? -1;
+  const line = s?.sites[s.at], n = own !== undefined && !line?.ionized?.includes(own) ? own : line?.atom ?? -1;
   if (!s || s.ids[n] === undefined || s.ids[n] < 0) return;
   const key = `${s.i}:${s.at}:${reason ?? ''}:${n}`;
   if (pkaShow.key === key && pkaShow.last === s.last && editor.hasInPlace) return;
   endPkaShow();
+  if (line!.noPreview) return;
   pkaShow.key = key;
   pkaShow.last = s.last;
   const p = pkaPreview(s.sites[s.at], reason);

@@ -11,7 +11,7 @@ import { joback, esolLogS, vapourPressure, fishtine, henryConstant, oneCompound,
 import { estimatePka, type PkaSite } from './pka';
 import { answerFromRules, type PkaAnswer, type PkaSource } from './pka-answer';
 import { withGroupNames } from './pka-groups';
-import { explainAllSites, listedLeftOut, listedSites, neutralJson, withoutCounterions, type ExplainedOut, type ExplainedSite } from './pka-sites';
+import { withDrawnIons, explainAllSites, listedLeftOut, listedSites, neutralJson, withoutCounterions, type ExplainedOut, type ExplainedSite } from './pka-sites';
 import type { MolProps } from '../sheet/properties';
 
 /**
@@ -273,7 +273,7 @@ export function panelProps(RDKit: any, mol: any, pkaOf?: PkaSource): PanelProps 
     let answer: PkaAnswer | null = null;
     try { answer = pkaOf?.(json) ?? null; } catch { /* the rules' values, which say that they are */ }
     answer ??= answerFromRules(estimatePka(json));
-    try { answer = withGroupNames(withoutCounterions(json, answer), neutralJson(json), () => estimatePka(json)); } catch { /* as the source names them */ }
+    try { answer = withGroupNames(withDrawnIons(json, withoutCounterions(json, answer)), neutralJson(json), () => estimatePka(json)); } catch { /* as the source names them */ }
     pkaNote = answer.note;
     pka = listedSites(answer);
     // (a site measured in DMSO alone has its line already)

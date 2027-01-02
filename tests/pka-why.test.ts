@@ -337,3 +337,40 @@ it('a second ring on nitrogen is not called an alkyl group', () => {
   const e = base(aniline, ['', 'N(c1ccccc1)c1ccccc1', 1]);
   expect([...e.reasons, ...e.against].map((f) => f.text).join(' ')).not.toMatch(/alkyl/);
 });
+
+describe('what the outside review found', () => {
+  // no source needed beyond the two values used: which reasons are given. Made-up values are marked
+  const HANSCH = 'Hansch, Leo and Taft, Chem. Rev. 1991, 91, 165, Table I: OSO2CF3 σp 0.53, OSO2CH3 σp 0.36';
+  it(`a sulfonate ester on the ring withdraws (${HANSCH})`, () => {
+    for (const s of ['OC(=O)c1ccc(OS(=O)(=O)C(F)(F)F)cc1', 'OC(=O)c1ccc(OS(C)(=O)=O)cc1', 'OC(=O)c1ccc(OS(=O)(=O)c2ccc(C)cc2)cc1']) {
+      const e = acid(benzoic, ['x', s, 3.1]); // made-up value
+      expect(e.reasons.map((f) => f.cls)).toEqual(['induction']);
+      expect(says(e)).toMatch(/para (triflate|sulfonate ester) group withdraws/);
+      expect(JSON.stringify(e)).not.toMatch(/donates|alkoxy/);
+    }
+  });
+  it('gives no reasons beside a group it knows nothing of', () => {
+    for (const s of ['OC(=O)c1ccc(OP(=O)(OC)OC)cc1', 'OC(=O)c1ccc(N=Nc2ccccc2)cc1', 'OC(=O)c1ccc(S(=O)(=O)O)cc1', 'OC(=O)c1ccc([Si](C)(C)C)cc1']) expect(acid(benzoic, ['x', s, 3])).toMatchObject({ verdict: 'unexplained', reasons: [], against: [] });
+  });
+  const acac: C = ['acetylacetone', 'C(C(C)=O)C(C)=O', 8.95]; // Ref: KEY
+  it('counts a bromine on the acidic carbon, and leaves a fluorine there unexplained', () => {
+    expect(says(acid(acac, ['x', 'C(Br)(C(C)=O)C(C)=O', 7]))).toMatch(/bromine atom withdraws/); // Ref: KEY (Bell)
+    expect(acid(acac, ['x', 'C(F)(C(C)=O)C(C)=O', 7]).verdict).toBe('unexplained');
+  });
+  it('names the nitrogen of HCN beside the orbital', () => {
+    const e = acid(['methane', 'C', 56], ['HCN', 'C#N', 9.3]); // Ref: KEY
+    expect(e.reasons.map((f) => f.cls)).toEqual(['orbital', 'induction']);
+  });
+  it('gives the ring sulfur or oxygen of a thiazole or an oxazole no share of the charge', () => {
+    for (const s of ['n1cscc1', 'n1cocc1']) expect(JSON.stringify(base(['pyridine', 'n1ccccc1', 5.14], ['x', s, 2.5]))).not.toMatch(/delocalized onto the (sulfur|oxygen)/); // made-up value
+  });
+  it('uses no ortho, meta or para for the N–H of an indole or a benzimidazole', () => {
+    expect(JSON.stringify(acid(['ammonia', 'N', 41], ['x', '[nH]1ccc2cc([N+](=O)[O-])ccc12', 15]))).not.toMatch(/ortho|meta|para/); // made-up value
+  });
+  it('counts N–H bonds only where carbon is all the nitrogen has', () => {
+    expect(JSON.stringify(base(['ethylamine', 'NCC', 10.63], ['x', 'NO', 5.97]))).not.toMatch(/fewer N–H bonds|more alkyl groups/); // Ref: KEY
+  });
+  it('does not say that carbonic acid has a hydrogen on its carboxyl group', () => {
+    expect(JSON.stringify(acid(['acetic acid', 'OC(C)=O', 4.76], ['x', 'OC(=O)O', 6.35]))).not.toMatch(/only a hydrogen/); // Ref: KEY
+  });
+});

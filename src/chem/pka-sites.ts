@@ -66,6 +66,12 @@ export interface PkaWhy {
   note?: string;
   /** What the value leaves out. */
   caveat?: string;
+  /** Which line of its list `next` is, from 1. */
+  nextAt?: number;
+  /** Of the atoms alike, those drawn without their H⁺ beside one that has it: HSO₄⁻'s O⁻. */
+  ionized?: number[];
+  /** Its form without the H⁺ isn't shown: the drawn structure would lose another first. */
+  noPreview?: boolean;
 }
 export type ExplainedSite = PkaSiteValue & PkaWhy;
 /** One without a value: still compared with the C–H or N–H that has nothing to stabilize its conjugate base. */
@@ -126,7 +132,7 @@ export function listedLeftOut(RDKit: any, json: string, out: readonly PkaLeftOut
     const like = o.kind === 'acid' && !big ? simplestOf(own, o.atom) : null, says = like?.says ?? (big ? null : parentOf(RDKit, own, o)), why = says ? `${o.why}\n${says}` : o.why;
     const same = lines.find((x) => x.kind === o.kind && x.group === o.group && x.why === why);
     if (same) { same.alike = [...new Set([...same.alike, ...o.alike])]; continue; }
-    const line: ExplainedOut = { ...o, why };
+    const line: ExplainedOut = { ...o, why, ...(laterThanDrawn(json, o) ? { noPreview: true } : {}) };
     lines.push(line);
     if (!like || lines.length > MOST_SITES || !/^[CN]–H$/.test(siteKind(own, o.atom, o.kind))) continue;
     // (the direction is sure without a value of its own: methane and ammonia are weaker acids than any of these)
@@ -168,6 +174,36 @@ export function neutralJson(json: string): string {
   m.atoms.forEach((a: Record<string, number>, i: number) => { a.impHs = hs[i]; a.chg = chg[i]; });
   return JSON.stringify(j);
 }
+
+/**
+ * The answer for the structure as drawn. An H⁺ on a drawn cation is a base's: anilinium's pKa is
+ * aniline's pKaH, listed with the bases. Of atoms that are alike, the one that still has its H is
+ * the site.
+ */
+export function withDrawnIons(json: string, answer: PkaAnswer): PkaAnswer {
+  const j = JSON.parse(json), d = j.defaults?.atom ?? {}, atoms: { chg?: number; impHs?: number }[] = j.molecules[0].atoms;
+  const chg = (a: number) => atoms[a]?.chg ?? d.chg ?? 0;
+  if (!atoms.some((a) => a.chg)) return answer;
+  const bonded = (a: number) => bondedTo(j.molecules[0], a), isH = (x: number) => (j.molecules[0].atoms[x].z ?? d.z ?? 6) === 1;
+  const hs = (a: number) => (atoms[a]?.impHs ?? d.impHs ?? 0) + bonded(a).filter(isH).length;
+  const of = <T extends { kind: 'acid' | 'base'; atom: number; alike: number[] }>(s: T): T & { ionized?: number[] } => {
+    if (s.kind !== 'acid') return s;
+    if (chg(s.atom) > 0 && hs(s.atom)) return { ...s, kind: 'base' };
+    const ionized = s.alike.filter((a) => chg(a) < 0), atom = s.alike.find((a) => hs(a));
+    return ionized.length && atom !== undefined ? { ...s, atom, ionized } : s;
+  };
+  const sites = answer.sites.map(of);
+  return { ...answer, sites, leftOut: answer.leftOut.map(of).filter((o) => !sites.some((s) => s.kind === o.kind && s.alike.includes(o.atom))) };
+}
+
+/** Whether an ammonium (or the like) drawn in the same piece loses its H⁺ before this site does: its conjugate base as drawn is never there. */
+function laterThanDrawn(json: string, s: { kind: 'acid' | 'base'; atom: number }, value?: number): boolean {
+  const j = JSON.parse(json), d = j.defaults?.atom ?? {}, atoms: { z?: number; chg?: number; impHs?: number }[] = j.molecules[0].atoms, piece = piecesOf(json);
+  if (s.kind !== 'acid' || !atoms.some((a, i) => i !== s.atom && (a.z ?? d.z) === 7 && (a.chg ?? 0) > 0 && (a.impHs ?? d.impHs ?? 0) > 0 && piece[i] === piece[s.atom])) return false;
+  return value === undefined ? ['N–H', 'C–H', 'alcohol'].includes(siteKind(json, s.atom, 'acid')) : value > LATE;
+}
+/** Above nearly every protonated nitrogen's own pKa. */
+const LATE = 14;
 
 /** More sites than this (a peptide, a polymer) are listed without reasons, and past this size none has one: nobody reads them, and the panel must keep up. */
 const MOST_SITES = 12, MOST_ATOMS = 120;
@@ -230,13 +266,15 @@ export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => strin
     try {
       const boron = (x: PkaSiteValue) => x.kind === 'acid' && siteKind(json, x.atom, 'acid') === 'boron';
       if (boron(s)) return { ...s, note: 'This acid takes OH⁻ from water at its boron instead of losing an H⁺, so its conjugate base is a borate with four bonds to boron.' };
-      const out: ExplainedSite = { ...s }, first = mates[0], after = mates[at + 1];
+      const line = (x: PkaSiteValue) => sites.filter((y) => y.kind === s.kind).indexOf(x) + 1;
+      const out: ExplainedSite = { ...s, ...(laterThanDrawn(drawn, s, s.value) ? { noPreview: true } : {}) }, first = mates[0], after = mates[at + 1];
       // (one weaker than about 14 is not ionized in water at all, and a value in DMSO says nothing of water)
-      if (s.kind === 'acid' && s.solvent === 'water' && s.from.how !== 'measured' && first.value < 14 && s.value - first.value > 0.5 && !boron(first)) out.caveat = 'Assumes site 1 still has its H⁺. In water, site 1 has lost it before this one would, and a second negative charge is harder to make, so the real value is higher (less acidic).';
+      if (s.kind === 'acid' && s.solvent === 'water' && s.from.how !== 'measured' && first.value < 14 && s.value - first.value > 0.5 && !boron(first)) out.caveat = `Assumes site ${line(first)} still has its H⁺. In water, site ${line(first)} has lost it before this one would, and a second negative charge is harder to make, so the real value is higher (less acidic).`;
       if (s.solvent === 'water' && s.from.how !== 'measured' && geometryMatters(json, s.atom)) out.caveat = [out.caveat, CIS_TRANS].filter(Boolean).join('\n');
       const ranked = (x: PkaSiteValue) => ({ atom: x.atom, pka: x.value, group: x.group });
-      if (after && !boron(after)) out.next = borneOut(explainSites(json, ranked(after), ranked(s), s.kind));
-      out.known = knownOf(RDKit, json, smiles, s.atom, s.kind, s.value, s.solvent);
+      if (after && !boron(after)) { out.next = borneOut(explainSites(json, ranked(after), ranked(s), s.kind)); if (out.next) out.nextAt = line(after); }
+      // (an acid salt's value is for its second H⁺, which the neutral compound says nothing of)
+      if (!(s as ExplainedSite).ionized) out.known = knownOf(RDKit, json, smiles, s.atom, s.kind, s.value, s.solvent);
       return out;
     } catch { return s; }
   });

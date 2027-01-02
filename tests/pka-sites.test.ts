@@ -149,7 +149,8 @@ describe('values from a source of their own', () => {
     ['N#CCC#N', 2, 'acid', 'activated C–H'], ['CC(=O)CC(C)=O', 3, 'acid', '1,3-dicarbonyl C–H'], ['CS(=O)O', 3, 'acid', 'sulfinic acid'], ['OS(=O)(=O)O', 0, 'acid', 'sulfuric acid'],
     ['C#N', 0, 'acid', 'hydrogen cyanide'], ['CC#C', 2, 'acid', 'alkyne C–H'], ['C1=CCC=C1', 2, 'acid', 'C–H'], ['CCO', 2, 'acid', 'alcohol OH'], ['CCS', 2, 'acid', 'thiol SH'],
     ['NC(N)=S', 0, 'acid', 'thioamide N–H'], ['NC(=N)c1ccccc1', 0, 'acid', 'amidine N–H'], ['CC(=O)NC(C)=O', 3, 'acid', 'imide N–H'], ['CC(O)=CC(C)=O', 2, 'acid', 'enol OH'],
-    ['CC1=CCC=CN1', 6, 'base', 'enamine N'], ['Nc1ncccn1', 0, 'base', 'amino N'], ['Nc1ccccc1', 0, 'base', 'aniline N'], ['CCCC(=O)CC', 2, 'acid', 'ketone α C–H'],
+    ['CC1=CCC=CN1', 6, 'base', 'enamine N'], ['Nc1ncccn1', 0, 'base', 'amino N'], ['Nc1ccccc1', 0, 'base', 'aniline N'], ['CC=NN', 3, 'base', 'hydrazine N'], ['OS(=O)O', 0, 'acid', 'sulfurous acid'], ['CSO', 2, 'acid', 'sulfenic acid'],
+    ['Nc1nccs1', 0, 'acid', 'amino N–H'], ['Nc1nc(C)cs1', 0, 'acid', 'amino N–H'], ['OP(=O)(O)O', 3, 'acid', 'phosphoric acid'], ['CCCC(=O)CC', 2, 'acid', 'ketone α C–H'],
   ] as const)('%s, atom %i: calls the %s %s', (smiles, atom, kind, name) => {
     expect(given(smiles, answer([[kind, [atom], 'activated C-H', 9]])).pka[0].group).toBe(name);
   });
@@ -172,6 +173,31 @@ describe('values from a source of their own', () => {
     const note = (more?: Partial<PkaSiteValue>) => /cis and the trans/.test(given(smiles, answer([['acid', [atom], 'x', 4, more]])).pka[0].caveat ?? '');
     expect(note({ from: { how: 'predicted' } })).toBe(says);
     expect(note({ from: { how: 'measured', paper: 'A paper', approx: false } as PkaSiteValue['from'] })).toBe(false);
+  });
+  it('lists the H⁺ of a drawn cation as the base’s, and takes an acid salt’s from the oxygen that has it', () => {
+    // no source needed: made-up values; which atom and which kind only
+    const anilinium = given('[NH3+]c1ccccc1', answer([['acid', [0], 'x', 3.8, { solvent: 'DMSO', ...measured('Anilinium', 'A paper') }], ['base', [0], 'x', 4.6]]));
+    expect(anilinium.pka).toMatchObject([{ kind: 'base', value: 4.6, dmso: { value: 3.8 } }]);
+    expect(given('[NH4+]', answer([['acid', [0], 'x', 10.5, { solvent: 'DMSO' }]])).pka.map((s) => s.kind)).toEqual(['base']);
+    for (const [smiles, atom] of [['[O-]S(=O)(=O)O', 4], ['OS(=O)(=O)[O-]', 0]] as const) {
+      const [site] = given(smiles, answer([['acid', [0, 4], 'x', 2]])).pka;
+      expect(site).toMatchObject({ atom, ionized: [4 - atom] });
+      expect(site.known).toBeUndefined();
+    }
+    // (an amidinium loses the H⁺ on its cation long before the neutral amidine's N–H)
+    expect(given('[NH2+]=C(N)C', answer([['acid', [2], 'x', 27, { solvent: 'DMSO' }]])).pka[0].noPreview).toBe(true);
+    expect(given('[NH3+]CC(=O)O', answer([['acid', [4], 'x', 2.3]])).pka[0].noPreview).toBeUndefined();
+  });
+  it('numbers the site compared with by its place in the list, across a salt’s two ions', () => {
+    // no source needed: made-up values
+    const html = htmlFor('NCCC(=O)O.OC(=O)c1ccc(O)cc1', answer([['acid', [5], 'x', 4.1], ['acid', [6], 'x', 4.5], ['acid', [13], 'x', 9]]));
+    expect(html).toContain('Compared with site 3');
+    expect(html).not.toContain('Compared with site 2');
+  });
+  it('shows an amino acid’s carboxylate as such where the reason counts it so', () => {
+    // no source needed: what is shown only (glycine)
+    const gly = given('NCC(=O)O', answer([['base', [0], 'x', 9.7]])).pka[0], i = gly.known!.reasons.findIndex((f) => /CO₂⁻/.test(f.text));
+    expect(pkaPreview(gly, `known:${i < 0 ? 'against' : 'reasons'}:${i < 0 ? gly.known!.against.findIndex((f) => /CO₂⁻/.test(f.text)) : i}`).ions).toContain(4);
   });
   it('sets a hydrochloride’s HCl aside, and compares nothing across separate molecules', () => {
     // no source needed: made-up values
