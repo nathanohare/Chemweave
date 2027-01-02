@@ -268,11 +268,14 @@ function reasonsHtml(e: Explanation, of: 'next' | 'known'): string {
 /** A site's value as it is listed: one number. */
 const pkaShown = (s: ExplainedSite): string => (s.from.how === 'measured' ? fmtMeasured(s.value, s.from.approx) : fmtPka(s.value));
 
+/** A source's note, each part on its own line; how it prints the formula is of no use here. */
+const sourceNote = (note = ''): string => note.split('; ').filter((x) => x && !/^Printed/.test(x)).map((x) => `\n${x}`).join('');
+
 /** What the "i" beside a value says: where it comes from, and how far off it may be. */
 export function pkaTip(s: ExplainedSite): string {
   const range = s.range && s.range[1] - s.range[0] >= 0.1 ? `${fmtPka(s.range[0], s.value)} to ${fmtPka(s.range[1], s.value)}` : '';
   const f = s.from;
-  const first = f.how === 'measured' ? `Measured in ${s.solvent}: ${f.approx ? 'about ' : ''}${fmtMeasured(s.value, f.approx).replace('~', '')} (${f.name}).\n${f.paper}${range ? `\nOther measurements: ${range}` : ''}`
+  const first = f.how === 'measured' ? `Measured in ${s.solvent}: ${f.approx ? 'about ' : ''}${fmtMeasured(s.value, f.approx).replace('~', '')} (${f.name}).\n${f.paper}${sourceNote(f.note)}${range ? `\nOther measurements: ${range}` : ''}`
     : `${PKA_TIPS[f.how]}${range ? `\nLikely range: ${range}${f.how === 'predicted' ? ' (about 4 in 5 values fall inside)' : ''}.` : ''}`;
   const dmso = s.dmso ? `\nMeasured in DMSO, not comparable with water: ${s.dmso.approx ? 'about ' : ''}${fmtMeasured(s.dmso.value, s.dmso.approx).replace('~', '')}.\n${s.dmso.paper}` : '';
   const k = f.how !== 'measured' && s.known && s.known.pka !== null ? `\nFor comparison, ${s.known.name} is ${s.known.approx ? `about ${Math.round(s.known.pka)}, extrapolated` : `${fmtMeasured(s.known.pka)}, measured`} in ${s.solvent}.\n${s.known.paper}` : '';
@@ -309,13 +312,13 @@ function pkaSitesHtml(sites: ExplainedSite[], i: number, out: readonly Explained
 /** What was measured for the whole compound, a line for each solvent: no source says which site a value belongs to, so the sites keep their predicted ones. Of several sources, the one with the most steps in order is listed and the others are behind the "i". */
 function pkaCompoundHtml(l: readonly PkaCompound[] = []): string {
   const steps = (c: PkaCompound) => c.values.every((v, n) => !n || v > c.values[n - 1]), shown = (c: PkaCompound) => c.values.map((v) => fmtMeasured(v, c.approx)).join(', ');
-  const about = (c: PkaCompound) => `${c.paper}${(c.note ?? '').split('; ').filter((x) => x && !/^Printed/.test(x)).map((x) => `\n${x}`).join('')}`;
+  const about = (c: PkaCompound) => `${c.paper}${sourceNote(c.note)}`;
   const groups = new Map<string, PkaCompound[]>();
   for (const c of l) { const k = [c.name, c.solvent, !!c.parent].join('|'); groups.set(k, [...(groups.get(k) ?? []), c]); }
   return [...groups.values()].map((g) => {
     const [c, ...others] = [...g].sort((a, b) => Number(steps(b)) - Number(steps(a)) || b.values.length - a.values.length);
     const tip = `${c.name}, in ${c.solvent}: ${shown(c)}.\n${about(c)}${others.map((o) => `\nAnother source: ${shown(o)}.\n${about(o)}`).join('')}\n${c.parent ? 'This is the neutral compound, not the ion drawn. ' : ''}The source does not say which site ${c.values.length > 1 ? 'each value' : 'the value'} belongs to, so none is given to a site above.`;
-    return `<div class="pka-whole"><span class="pka-g">Measured for ${c.parent ? `neutral ${esc(/^[A-Z][a-z]/.test(c.name) ? c.name[0].toLowerCase() + c.name.slice(1) : c.name)}` : 'the compound'}</span><span class="pka-v">${shown(c)}${c.solvent === 'DMSO' ? ' <small>in DMSO</small>' : ''}</span>${pkaInfo(tip)}</div>`;
+    return `<div class="pka-whole"><span class="pka-g">Measured p<i>K</i><sub>a</sub> of ${c.parent ? `neutral ${esc(/^[A-Z][a-z]/.test(c.name) ? c.name[0].toLowerCase() + c.name.slice(1) : c.name)}` : 'the compound'}</span><span class="pka-v">${shown(c)}${c.solvent === 'DMSO' ? ' <small>in DMSO</small>' : ''}</span>${pkaInfo(tip)}</div>`;
   }).join('');
 }
 
@@ -796,7 +799,7 @@ function propsHtml(r: FragmentResult, i: number, p: NonNullable<FragmentResult['
       ${p.density === null || p.density === undefined ? '' : `<tr><th title="${esc(BENCH_TIPS.density)}">Density (est.)</th><td>${p.density.toFixed(2)} g/mL</td></tr>`}
       <tr><th title="Water solubility at 25 °C by Delaney's ESOL equation (J. Chem. Inf. Comput. Sci. 2004, 44, 1000), log mol/L. Typical error 0.8 log units.">logS (est.)</th><td>${p.logS === null ? '<span class="muted">—</span>' : `${p.logS.toFixed(2).replace('-', '−')} <span class="muted">(${solubility(p.logS, r.mw)})</span>`}</td></tr>
       ${pkaRows(p.pka)}
-      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${pkaSitesHtml(p.pka, i, p.pkaLeftOut)}${pkaCompoundHtml(p.pkaCompound)}${p.pkaNote ? `<p class="muted small">${esc(p.pkaNote)}</p>` : ''}${thermoHtml(jb, p.vp, p.henry, tip, prefs)}</details>`;
+      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${pkaCompoundHtml(p.pkaCompound)}${pkaSitesHtml(p.pka, i, p.pkaLeftOut)}${p.pkaNote ? `<p class="muted small">${esc(p.pkaNote)}</p>` : ''}${thermoHtml(jb, p.vp, p.henry, tip, prefs)}</details>`;
 }
 
 /** Runs for a formula in formula style (digits lowered). */
