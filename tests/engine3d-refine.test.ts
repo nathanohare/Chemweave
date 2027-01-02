@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { Resources } from 'openchemlib';
+import { Molecule, Resources } from 'openchemlib';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildModel, type Model3d } from '../src/chem/model3d-build';
 import { Engine3dNet, SUPPORTED_ENGINE3D_ELEMENTS } from '../src/chem/engine3d/engine3d-net';
@@ -95,6 +95,47 @@ describe('what counts as a changed structure', () => {
     const trans = x([-1.2, -1.0, 0], [-0.67, 0, 0], [0.67, 0, 0], [1.2, 1.0, 0]);
     const cis = x([-1.2, 1.0, 0], [-0.67, 0, 0], [0.67, 0, 0], [1.2, 1.0, 0]);
     expect(brokenBy(butene, trans, cis)).toMatch(/double bond from E to Z/);
+  });
+});
+
+describe('kinds of molecule the engine gets wrong', () => {
+  const smiles = (smi: string) => { const mol = Molecule.fromSmiles(smi); mol.addImplicitHydrogens(); return model(mol.toMolfile()); };
+  it('refuses an atom with more bonds than it learned for its element, and takes one it did', () => {
+    // iodine pentafluoride (IF₅): iodine with five bonds
+    expect(engineProblem(smiles('FI(F)(F)(F)F'))).toMatch(/more bonds than the engine learned/);
+    // sulfur hexafluoride and a phosphonic acid are within what it learned
+    expect(engineProblem(smiles('FS(F)(F)(F)(F)F'))).toBeNull();
+    expect(engineProblem(smiles('CP(=O)(O)O'))).toBeNull();
+  });
+  it('does not count an allene, a ketene or a carbodiimide as a double bond turned over', async () => {
+    // (the torsion through a straight C=C=C or N=C=N has no sign to keep)
+    for (const smi of ['C=C=C', 'CC=C=CC', 'C=C=O', 'CN=C=NC']) {
+      const r = await refineWithEngine(smiles(smi), 3, run);
+      expect(r.method, smi).toBe(ENGINE_NAME);
+    }
+  });
+  it('keeps the force field\'s shape when the engine moves a bond far from it, and says so', async () => {
+    // carbon disulfide: the engine makes one C=S 0.16 Å longer than the other; both are 1.55 Å
+    // (NIST CCCBDB, experimental geometry of CS₂)
+    const m = smiles('S=C=S');
+    const r = await refineWithEngine(m, 3, run);
+    expect(r.conformers).toEqual(m.conformers);
+    expect(r.unrefined).toMatch(/changed a bond's length by 0\.\d\d Å/);
+  });
+  it('does not hold a shape the force field has no energies for to that, and says it had no lowest to pick', async () => {
+    // a stand-in engine that leaves every shape as it is: six copies of a boron compound's shape, moved along, with no energies
+    const same: EngineRunner = async ({ shapes }) => ({ energies: shapes.map(() => -10), gradients: shapes.map((x) => x.map(() => 0)) });
+    const m = smiles('CB(C)C');
+    const many = { ...m, conformers: Array.from({ length: 6 }, (_, k) => ({ ...m.conformers[0], xyz: m.conformers[0].xyz.map((v, i) => (i % 3 === 0 ? v + k : v)), energy: null })) } as Model3d;
+    const r = await refineWithEngine(many, 3, same);
+    expect(r.unrefined).toMatch(/^3 of the 6 conformers found were optimized by the engine \(they have no force field energies/);
+    expect(r.unrefined).not.toMatch(/The lowest/);
+  });
+  it('checks bond lengths against a relaxed start only', () => {
+    // two carbons, pulled 0.2 Å apart (made-up geometry)
+    const cc = { atoms: [{ z: 6, charge: 0 }, { z: 6, charge: 0 }], bonds: [{ a: 0, b: 1, order: 1, aromatic: false }], conformers: [] } as unknown as Model3d;
+    expect(brokenBy(cc, [0, 0, 0, 1.5, 0, 0], [0, 0, 0, 1.7, 0, 0], true)).toMatch(/bond's length by 0\.20/);
+    expect(brokenBy(cc, [0, 0, 0, 1.5, 0, 0], [0, 0, 0, 1.7, 0, 0], false)).toBeNull();
   });
 });
 

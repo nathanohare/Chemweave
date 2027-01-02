@@ -25,6 +25,12 @@ const MOST_ATOMS = 150;
 /** Covalent radii (Å; Cordero et al., Dalton Trans. 2008, 2832) of the elements it is used for. */
 const RADII: Readonly<Record<number, number>> = { 1: 0.31, 5: 0.84, 6: 0.76, 7: 0.71, 8: 0.66, 9: 0.57, 14: 1.11, 15: 1.07, 16: 1.05, 17: 1.02, 35: 1.2, 53: 1.39 };
 
+/**
+ * The most atoms bonded to one atom of each element in the molecules the engine learned from
+ * (hydrogens counted). One with more, such as the iodine of IF₅, is outside what it learned.
+ */
+const MOST_NEIGHBORS: Readonly<Record<number, number>> = { 1: 1, 5: 4, 6: 4, 7: 4, 8: 3, 9: 1, 14: 4, 15: 5, 16: 6, 17: 1, 35: 1, 53: 1 };
+
 /** Whether bonds join all of the model's atoms. */
 function onePiece(m: Model3d): boolean {
   const nb = neighbours(m), seen = new Set([0]), left = [0];
@@ -70,6 +76,9 @@ export function engineProblem(m: Model3d): string | null {
   if (kind === 'sigma') return 'its shapes for σ radicals (vinyl, aryl, acyl: an unpaired electron on a multiply bonded atom) were wrong in tests';
   // (it sees 5 Å round each atom, so what two separate ions or molecules do to each other is badly wrong)
   if (!onePiece(m)) return 'it takes one molecule or ion at a time, not a salt or a mixture';
+  const count = m.atoms.map(() => 0);
+  for (const b of m.bonds) { count[b.a]++; count[b.b]++; }
+  if (m.atoms.some((a, i) => count[i] > MOST_NEIGHBORS[a.z])) return 'an atom here has more bonds than the engine learned for its element (a hypervalent halogen, for one)';
   if (m.atoms.length < 2 || m.atoms.length > MOST_ATOMS) return `it takes 2 to ${MOST_ATOMS} atoms, hydrogens included, and this structure has ${m.atoms.length}`;
   return null;
 }
@@ -148,7 +157,7 @@ export async function optimize(start: number[], at: (x: number[]) => Promise<{ e
  * bond pulled apart (a proton part way to a neighbor included), a new bond made between atoms that
  * weren't bonded, a stereocenter inverted or a double bond turned the other way.
  */
-export function brokenBy(m: Model3d, start: number[], x: number[]): string | null {
+export function brokenBy(m: Model3d, start: number[], x: number[], relaxed = false): string | null {
   const d = (p: number[], a: number, b: number) => Math.hypot(p[3 * a] - p[3 * b], p[3 * a + 1] - p[3 * b + 1], p[3 * a + 2] - p[3 * b + 2]);
   const r = (i: number) => RADII[m.atoms[i].z] ?? 1.5;
   // (to a hydrogen, 1.25 times: an N–H or O–H past about 1.28 Å is a proton on its way to another atom)
@@ -178,14 +187,28 @@ export function brokenBy(m: Model3d, start: number[], x: number[]): string | nul
     const n1 = cross(v(a, b), v(b, c)), n2 = cross(v(b, c), v(c, e));
     return n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2];
   };
+  // (an atom with two double bonds, or a triple one, is linear: an allene's, a ketene's, an isocyanate's or a carbodiimide's
+  // double bonds have no E or Z of their own, and a torsion through a straight line has no sign to keep)
+  const multiple = m.atoms.map(() => 0);
+  for (const b of m.bonds) if (b.order >= 2 && !b.aromatic) { multiple[b.a] += b.order - 1; multiple[b.b] += b.order - 1; }
   for (const b of m.bonds) {
-    if (b.order !== 2 || b.aromatic) continue;
+    if (b.order !== 2 || b.aromatic || multiple[b.a] > 1 || multiple[b.b] > 1) continue;
     const a = [...nb[b.a]].find((k) => k !== b.b), e = [...nb[b.b]].find((k) => k !== b.a);
-    if (a === undefined || e === undefined) continue;
+    if (a === undefined || e === undefined || multiple[a] > 1 || multiple[e] > 1) continue;
     if (tors(start, a, b.a, b.b, e) * tors(x, a, b.a, b.b, e) < 0) return 'changed a double bond from E to Z or back';
+  }
+  // (a bond much longer or shorter than the force field made it, which an organic molecule's bonds never are
+  // by this much: a shape the engine gets wrong, such as CS₂ with one C=S longer than the other. Only against a
+  // relaxed start: a shape with no force field energy is the generator's guess)
+  if (relaxed) for (const b of m.bonds) {
+    const moved = Math.abs(d(x, b.a, b.b) - d(start, b.a, b.b));
+    if (moved > MOST_BOND_CHANGE) return `changed a bond's length by ${moved.toFixed(2)} Å from the force field's, far more than usual`;
   }
   return null;
 }
+
+/** The most a bond's length moves from a relaxed force field shape in the engine's (Å): under 0.04 Å for everyday organic molecules, 0.16 Å for CS₂'s C=S. */
+const MOST_BOND_CHANGE = 0.12;
 
 /** How many shapes are optimized at once (the client spreads them over its workers). */
 const AT_ONCE = 4;
@@ -218,7 +241,7 @@ export async function refineWithEngine(m: Model3d, count: number, run: EngineRun
       try {
         const r = await optimize(c.xyz, at, () => !!failed || !!stopped?.() || !!opts.skipped?.());
         if (!r || failed) return;
-        const broke = brokenBy(m, c.xyz, r.xyz);
+        const broke = brokenBy(m, c.xyz, r.xyz, c.energy !== null && Number.isFinite(c.energy));
         if (broke) throw new BadShape(`the 3-D engine ${broke}`);
         out.push({ ...c, ...(c.forms ? { forms: formsMoved(m, c, r.xyz) } : {}), xyz: r.xyz, energy: r.energy, population: undefined });
         opts.progress?.(++done, n);
@@ -243,7 +266,9 @@ export async function refineWithEngine(m: Model3d, count: number, run: EngineRun
   const caution = engineCaution(m);
   const left = bad.length ? `${bad.length} of the conformers couldn’t be settled by the engine and ${bad.length === 1 ? 'is' : 'are'} left out (${bad[0].message.replace(/^the 3-D engine /, '')}${bad.length > 1 ? ', for one' : ''}).` : '';
   // (the others aren't shown: their force-field energies can't be put on the engine's scale)
-  const cut = m.conformers.length > n ? `The lowest ${n} of the ${m.conformers.length} conformers found (by ${m.method ?? 'MMFF94s+'}) were optimized by the engine; the others aren’t shown.` : '';
+  // (a start with no energies, such as a boron compound's, which MMFF94s+ has no parameters for, has no lowest)
+  const ranked = m.conformers.some((c) => c.energy !== null && Number.isFinite(c.energy));
+  const cut = m.conformers.length <= n ? '' : ranked ? `The lowest ${n} of the ${m.conformers.length} conformers found (by ${m.method ?? 'MMFF94s+'}) were optimized by the engine; the others aren’t shown.` : `${n} of the ${m.conformers.length} conformers found were optimized by the engine (they have no force field energies to rank them by); the others aren’t shown.`;
   const note = [caution, left, cut].filter(Boolean).join(' ');
   return { ...m, conformers: kept, method: ENGINE_NAME, ...(note ? { unrefined: note } : {}) };
 }

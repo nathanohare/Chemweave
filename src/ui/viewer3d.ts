@@ -389,6 +389,8 @@ export class Viewer3d {
     for (const el of this.tierBar.querySelectorAll<HTMLButtonElement>('[data-tier]')) el.disabled = false;
     this.exportBtn.disabled = false;
     this.again.disabled = false;
+    // (the build is done: its Stop, shown while the engine refined it, goes)
+    this.stopBtn.hidden = !this.busy;
     if (seen) this.rot = this.turnedLike(seen);
     else this.reset();
     this.appear(opts.quiet);
@@ -416,6 +418,7 @@ export class Viewer3d {
     this.box.title = title;
     this.info.textContent = '';
     this.info.title = '';
+    this.stopBtn.hidden = true;
     this.tell('Building the 3-D model…');
     this.list.replaceChildren();
     this.note.textContent = '';
@@ -490,7 +493,10 @@ export class Viewer3d {
   private keep(): void {
     if (!this.key) return;
     this.kept.delete(this.key);
-    this.kept.set(this.key, { results: this.results, tier: this.tier });
+    // (a result the engine was stopped on or failed for is not kept: showing the structure again refines it again)
+    const results = Object.fromEntries(Object.entries(this.results).filter(([, m]) => m && !m.transient)) as Partial<Record<Tier, Model3d>>;
+    if (!results.quick) return;
+    this.kept.set(this.key, { results, tier: results[this.tier] ? this.tier : 'quick' });
     while (this.kept.size > 12) this.kept.delete(this.kept.keys().next().value!);
   }
 

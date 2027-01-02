@@ -3627,7 +3627,13 @@ async function window3d(): Promise<Viewer3d> {
   v.onIdle = () => follow3dSoon();
   v.onClose = () => { shown3d = null; shapes3d.stop(); view3dBtn.setAttribute('aria-pressed', 'false'); };
   // (the 3-D Engine button: the structure shown is built again, the new way)
-  v.onEngine = () => { const root = shown3d?.in === doc.contentsKey ? shown3d.ids.find((id) => doc.atoms.has(id)) : undefined; shown3d = null; if (root !== undefined) void show3dModel(true, root); };
+  v.onEngine = () => {
+    const root = shown3d?.in === doc.contentsKey ? shown3d.ids.find((id) => doc.atoms.has(id)) : undefined;
+    // (the structure shown is in a drawing not open now, or gone: the button's new setting is for the next one, said so)
+    if (root === undefined) { flash(`3-D Engine is now ${view3dPrefs.engine ? 'on' : 'off'}. It applies to the next structure you select.`); return; }
+    shown3d = null;
+    void show3dModel(true, root);
+  };
   v.onSkip = () => shapes3d.skip?.();
   v.onPickAtom = (i, add) => {
     const id = shown3d?.in === doc.contentsKey ? shown3d.map[i] ?? -1 : -1;

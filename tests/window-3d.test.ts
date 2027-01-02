@@ -174,6 +174,25 @@ describe('the window', () => {
     expect(q('.v3d-say').textContent).toBe('Select a structure.');
     expect(q('.v3d-say').hidden).toBe(false);
   });
+  it('does not keep a result the engine was stopped on, so showing the structure again refines it again', () => {
+    const { v } = viewer();
+    const inside = v as unknown as { kept: Map<string, { results: Record<string, Model3d> }>; stopBtn: HTMLButtonElement };
+    // (Stop pressed while the engine refined it: the force field's shapes, marked not to be kept)
+    v.show({ ...water(), unrefined: 'The 3-D engine was stopped.', transient: true }, 'Water', () => {}, undefined, { key: 'w' });
+    expect(inside.kept.get('w')?.results.quick).toBeUndefined();
+    v.show(water(1), 'Water', () => {}, undefined, { key: 'w' });
+    expect(inside.kept.get('w')!.results.quick.conformers[0].xyz[0]).toBe(1);
+  });
+  it('hides Stop once the build the engine refined is shown', () => {
+    const { v } = viewer();
+    const stop = (v as unknown as { stopBtn: HTMLButtonElement }).stopBtn;
+    const building = v.showBusy('3-D Model', true);
+    v.showFirst(building, water());
+    v.buildProgress(building, '3-D engine: 1 of 4 conformers…');
+    expect(stop.hidden).toBe(false);
+    v.show(water(), '3-D Model', () => {}, undefined, { quiet: true });
+    expect(stop.hidden).toBe(true);
+  });
   it('zooms with its buttons, and Reset View goes back', () => {
     const { v, inside } = viewer();
     v.show(water(), 'Water', () => {});
