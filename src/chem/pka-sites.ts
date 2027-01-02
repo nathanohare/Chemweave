@@ -70,6 +70,8 @@ export interface PkaWhy {
   nextAt?: number;
   /** Of the atoms alike, those drawn without their H⁺ beside one that has it: HSO₄⁻'s O⁻. */
   ionized?: number[];
+  /** A base drawn with its H⁺ on: its steps are told as losing them, in that order. */
+  cation?: true;
   /** A base drawn as an anion: what its conjugate acid is called. */
   anion?: string;
   /** Its form without the H⁺ isn't shown: the drawn structure would lose another first. */
@@ -177,6 +179,14 @@ export function neutralJson(json: string): string {
   return JSON.stringify(j);
 }
 
+/** The neutral compound with the H⁺ still on these atoms, as they are drawn. */
+function withProtons(json: string, drawn: string, atoms: readonly number[]): string {
+  if (!atoms.length) return json;
+  const j = JSON.parse(json), d = JSON.parse(drawn), none = d.defaults?.atom ?? {};
+  for (const a of atoms) { const from = d.molecules[0].atoms[a]; Object.assign(j.molecules[0].atoms[a], { chg: from.chg ?? none.chg ?? 0, impHs: from.impHs ?? none.impHs ?? 0 }); }
+  return JSON.stringify(j);
+}
+
 /**
  * The answer for the structure as drawn. An H⁺ on a drawn cation is a base's: anilinium's pKa is
  * aniline's pKaH, listed with the bases. Of atoms that are alike, the one that still has its H is
@@ -188,9 +198,9 @@ export function withDrawnIons(json: string, answer: PkaAnswer): PkaAnswer {
   if (!atoms.some((a) => a.chg)) return answer;
   const bonded = (a: number) => bondedTo(j.molecules[0], a), isH = (x: number) => (j.molecules[0].atoms[x].z ?? d.z ?? 6) === 1;
   const hs = (a: number) => (atoms[a]?.impHs ?? d.impHs ?? 0) + bonded(a).filter(isH).length;
-  const of = <T extends { kind: 'acid' | 'base'; atom: number; alike: number[] }>(s: T): T & { ionized?: number[] } => {
+  const of = <T extends { kind: 'acid' | 'base'; atom: number; alike: number[] }>(s: T): T & { ionized?: number[]; cation?: true } => {
     if (s.kind !== 'acid') return s;
-    if (chg(s.atom) > 0 && hs(s.atom)) return { ...s, kind: 'base' };
+    if (chg(s.atom) > 0 && hs(s.atom)) return { ...s, kind: 'base', cation: true };
     // (a source that names the acid's O⁻ means the oxygen beside it that still has its H⁺)
     const atom = s.alike.find((a) => hs(a)) ?? (chg(s.atom) < 0 ? acidOxygens(j.molecules[0], s.atom).find((a) => j.molecules[0].atoms[a].z === 8 && hs(a) && !chg(a)) : undefined);
     // (an O⁻ with no H⁺ left in its acid is a base: the number is its conjugate acid's, as with the cations above)
@@ -306,6 +316,11 @@ export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => strin
   const pieces = piecesOf(json), d = JSON.parse(drawn).molecules[0];
   // (the reasons are found on the neutral compound, where a carboxylate drawn elsewhere in it would be told as a COOH group)
   const otherAnion = (a: number) => d.atoms.some((x: { chg?: number }, i: number) => i !== a && (x.chg ?? 0) < 0 && pieces[i] === pieces[a] && !bondedTo(d, i).some((y) => (d.atoms[y].chg ?? 0) > 0));
+  // (the other ammoniums as drawn that keep their H⁺ until after a measured step: of ethylenediamine's two, 7.52 is beside an NH₃⁺ and 9.98 beside an NH₂)
+  const stillOn = (s: PkaSiteValue): number[] => s.kind !== 'base' || s.from.how !== 'measured' || !s.from.basis ? [] : [
+    ...((s as ExplainedSite).cation && s.from.later?.length ? s.alike : []),
+    ...sites.filter((x) => (x as ExplainedSite).cation && x.value > s.value && pieces[x.atom] === pieces[s.atom]).flatMap((x) => x.alike),
+  ].filter((a) => a !== s.atom);
   return sites.map((s0): ExplainedSite => {
     const s: ExplainedSite = s0;
     // (the value is its conjugate acid's. The reasons compare neutral bases, so an anion gets none)
@@ -324,7 +339,7 @@ export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => strin
       const ranked = (x: PkaSiteValue) => ({ atom: x.atom, pka: x.value, group: x.group });
       if (after && !boron(after) && !(after as ExplainedSite).anion) { out.next = borneOut(explainSites(json, ranked(after), ranked(s), s.kind)); if (out.next) out.nextAt = line(after); }
       // (an acid salt's value is for its second H⁺, which the neutral compound says nothing of)
-      if (!s.ionized) out.known = knownOf(RDKit, json, smiles, s.atom, s.kind, s.value, s.solvent);
+      if (!s.ionized) out.known = knownOf(RDKit, withProtons(json, drawn, stillOn(s)), smiles, s.atom, s.kind, s.value, s.solvent);
       return out;
     } catch { return s; }
   });
