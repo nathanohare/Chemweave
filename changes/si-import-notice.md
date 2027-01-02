@@ -1,1 +1,1 @@
-Added: SI Project: Import SI first says that it is a work in progress and lists its known limitations. Don't show this again turns the message off; Settings ▸ Documents, Sheets and Export turns it back on.
+Added: SI Project: Import SI first says that it is a work in progress and lists its known limitations. Don’t show this again turns the window off; Settings ▸ Documents, Sheets and Export turns it back on.

@@ -20,6 +20,7 @@ it('lists the known limitations, and Continue goes on to the file', async () => 
   expect(pick).not.toHaveBeenCalled();
   expect(notice()!.querySelector('p.muted')!.textContent).toMatch(/Compare every compound with the original/);
   expect([...notice()!.querySelectorAll('.ask-points li')].map((l) => l.textContent)).toEqual([...IMPORT_LIMITS]);
+  expect([document.activeElement, document.getElementById(notice()!.getAttribute('aria-describedby')!)]).toEqual([button('Continue'), notice()!.querySelector('p.muted')]);
   button('Continue').click();
   await done;
   expect(pick).toHaveBeenCalledTimes(1);

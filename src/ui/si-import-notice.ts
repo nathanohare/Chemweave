@@ -9,7 +9,7 @@ import { siPreviewPrefs } from './mode-prefs';
  */
 export const IMPORT_LIMITS: readonly string[] = [
   'Selectivity: HPLC and SFC eluents are never filled in. An ee or er can be missing or wrong.',
-  'Reaction scale: filled in only when the text calls an amount the scale or names it as the only amount.',
+  'Reaction scale: often left empty. It is filled in only for compounds that share a general procedure, when the text makes it clear.',
   'Optical rotation and HRMS: left empty when the text isn’t clear. An unusual HRMS adduct can be read as another one.',
   'Large masses: a number with a space in it is cut short, so “1 426 mg” is read as 426 mg.',
   'General procedures: a compound may not be linked to its procedure, and a compound’s text can be taken for a new procedure.',

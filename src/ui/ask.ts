@@ -105,6 +105,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
       const p = document.createElement('p');
       p.className = 'muted';
       p.textContent = macKeys(opts.note);
+      if (opts.showNote) { p.id = 'ask-shown-note'; d.setAttribute('aria-describedby', p.id); }
       form.append(p);
     }
     if (opts.lines?.length) {
@@ -483,7 +484,8 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
     first?.focus();
     first?.select();
     // a message with only its one button (About): that button has the focus, not a link in the message
-    if (!first && !fields.length && opts.noCancel) ok.focus();
+    // (a message with a checkbox too: Space must not tick it unread)
+    if (!first && ((!fields.length && opts.noCancel) || opts.showNote)) ok.focus();
   });
 }
 
