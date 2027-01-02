@@ -35,7 +35,7 @@ import { chemFormatOf, flattenScene, FOREIGN_EXTENSIONS, queryNotes, readScene, 
 import type { PptxOptions } from './io/pptx-write';
 import { PASSWORD_NOTE, odfWithPassword, passwordKind, zipHas } from './io/ooxml';
 import { pathKey, samePath, sameRef } from './io/same-path';
-import { Saves } from './keep/saves';
+import { Saves, maybeSame } from './keep/saves';
 import { inTime } from './keep/store';
 import { askOpen, shownPath } from './ui/confirm';
 import { onOtherComputerThan } from './io/network-place';
@@ -1340,7 +1340,12 @@ export class Workspace {
     this.going.add(g);
     try {
       // (a tab has its new file only once it is written)
-      for (const b of before) if (await sameFile(b.handle, handle) && !(await within(b.over, OPEN_WAIT_MS))) throw new Error(STILL_SAVED);
+      // (a browser that can't say whether two of its files are one leaves the names to decide here, as a
+      // save does: waiting for a save that isn't to this file costs a moment, writing over it costs work)
+      for (const b of before) if (await maybeSame(b.handle, handle) && !(await within(b.over, OPEN_WAIT_MS))) throw new Error(STILL_SAVED);
+      // (nor while a tab's own save to it goes on, one no longer waited for too: it would land over what is written now)
+      // bounded: until none is left, each waited for no longer than that
+      for (let w = await this.saves.writesTo(handle, tab); w.length; w = await this.saves.writesTo(handle, tab)) if (!(await within(w[0], OPEN_WAIT_MS))) throw new Error(STILL_SAVED);
       return { replaced: await this.releaseHandle(handle, but), end: g.end };
     } catch (e) { g.end(); throw e; }
   }
@@ -2564,6 +2569,11 @@ export class Workspace {
       over: () => { if (begun) this.hooks.written?.(tab, begun); },
     });
     if (kept) throw kept;
+    // (the browser emptied it as it was chosen, and what holds it may never end: as an SI project's save says it)
+    if (got === 'busy' && isChosen) {
+      await showError(`${as} was emptied as it was chosen, and nothing was written to it: an earlier save to a file of that name still waits for the drive. Your changes stay in this tab: File ▸ Save As keeps them under another name.`);
+      return this.tellUnsaved(said);
+    }
     if (got === 'late' || got === 'busy') {
       // (a late one goes on: done later, the tab is marked saved as any save marks it)
       if (got === 'late' || !auto) this.hooks.flash(stillSavingNote(as), 12000);

@@ -50,12 +50,18 @@ export function clipName(prefix: string, outline: string): string {
   return `${prefix}${(h >>> 0).toString(36)}-${(k >>> 0).toString(36)}`;
 }
 
-/** A picture, cropped by drawing it larger inside a clip (SVG's way of showing part of an image); `defined` holds the clips already written. */
-function svgImage(item: ImageItem, defined: Set<string>): string {
+/** The kinds of picture no viewer shows in an SVG: a Windows metafile, which goes in only as the copy `showableSrc` makes of it. (A TIFF stays: WebKit draws one.) */
+const NOT_IN_SVG = /^data:image\/(?:x-ms-|x-)?(?:emf|wmf)[;,]/i;
+
+/** A picture, cropped by drawing it larger inside a clip (SVG's way of showing part of an image); `defined` holds the clips already written. `left`, where the caller keeps it, counts the pictures left out, which it tells the person about. */
+function svgImage(item: ImageItem, defined: Set<string>, left?: { count: number }): string {
   // a Windows metafile goes in as its SVG copy (an SVG viewer can't show EMF)
   // (and one whose data isn't here has nothing to draw)
   const src = showableSrc(item.src) ?? (item.src.startsWith('data:') ? item.src : null);
-  if (!src) return '';
+  // (a metafile with no copy is left out rather than written in as it is: put there, it shows as
+  // nothing in every viewer and makes the file many times larger)
+  if (src && NOT_IN_SVG.test(src)) { if (left) left.count++; return ''; }
+  if (!src) { if (left) left.count++; return ''; }
   const it = { ...item, src };
   const c = it.crop;
   const rx = it.radius ? ` rx="${n(it.radius)}"` : '';
@@ -279,7 +285,7 @@ function onPage(items: readonly Item[], box: EmfBox): Item[] {
 }
 
 /** An SVG file showing the items, one point to one SVG unit, sized in points. */
-export function itemsToSvg(items: Item[], box: EmfBox, /** For printing: bonds, arrows and symbols are marked (data-ink), so Pure Black and White never takes a wedge for a background (print-color.ts), and so are the pieces of a gradient (data-band), which are one background together, and an orbital's phase without an outline (data-edge), which gets one there when it prints white; and only what is on the page is written. */ markInk = false): string {
+export function itemsToSvg(items: Item[], box: EmfBox, /** For printing: bonds, arrows and symbols are marked (data-ink), so Pure Black and White never takes a wedge for a background (print-color.ts), and so are the pieces of a gradient (data-band), which are one background together, and an orbital's phase without an outline (data-edge), which gets one there when it prints white; and only what is on the page is written. */ markInk = false, /** Where the caller keeps it: counts the pictures left out because nothing could show them. */ left?: { count: number }): string {
   const W = box.x2 - box.x1, H = box.y2 - box.y1;
   const out = [`<svg xmlns="http://www.w3.org/2000/svg" width="${n(W)}pt" height="${n(H)}pt" viewBox="${n(box.x1)} ${n(box.y1)} ${n(W)} ${n(H)}">`];
   // an item cut off by a rectangle (a table row of exact height) goes in a group cut to it, one clipPath for each rectangle
@@ -308,7 +314,8 @@ export function itemsToSvg(items: Item[], box: EmfBox, /** For printing: bonds, 
       // turned about its middle, and flipped about it (Arrange ▸ Flip) before turning, as the PDF has it
       const cx = n(it.x + it.w / 2), cy = n(it.y + it.h / 2);
       const turn = [it.rot ? `rotate(${n(it.rot)} ${cx} ${cy})` : '', it.flipH || it.flipV ? `translate(${cx} ${cy}) scale(${it.flipH ? -1 : 1} ${it.flipV ? -1 : 1}) translate(${n(-(it.x + it.w / 2))} ${n(-(it.y + it.h / 2))})` : ''].filter(Boolean).join(' ');
-      out.push(turn ? `<g transform="${turn}">${svgImage(it, clipsDone)}</g>` : svgImage(it, clipsDone));
+      const one = svgImage(it, clipsDone, left);
+      out.push(turn && one ? `<g transform="${turn}">${one}</g>` : one);
     } else {
       const family = /^(sans-serif|system-ui|helvetica)$/i.test(it.family) ? 'Arial' : it.family;
       // right-to-left text (a right-to-left piece of a document's line): its letters in the order they

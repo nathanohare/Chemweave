@@ -189,6 +189,30 @@ describe('Save As in a browser onto a file open in another tab', () => {
     expect(asked).toHaveLength(1);
     expect(ws.tabs).not.toContain(a);
   });
+  // (a browser that can't say whether two of its files are one: the names decide)
+  const throwing = () => ({ name: 'a.cdxml', isSameEntry: async () => { throw new Error('no'); } }), silent = () => ({ name: 'a.cdxml', isSameEntry: () => new Promise(() => {}) });
+  const hold = (ws: Workspace, owner: object, until: Promise<unknown>, unsure: () => unknown = () => throwing()) => ws.saves.save({ owner, ms: 5, ref: { kind: 'handle', handle: unsure() } as never, prepare: () => 0, write: () => until, apply: () => {}, failed: () => {} });
+  it('says that the file chosen is empty where an earlier save of the tab to one of its name never ends', async () => {
+    const { ws } = await setUp(async () => {});
+    const b = ws.active;
+    expect(await hold(ws, b, new Promise(() => {}), silent)).toBe('late');
+    sys.picked = silent();
+    expect(await ws.saveAs(b)).toBe(false);
+    expect(sys.wrote).toEqual([]);
+    expect(sys.errors.join(' ')).toContain('a.cdxml was emptied as it was chosen, and nothing was written to it');
+  }, 20_000);
+  it('writes an export only once a slow save to that file is over, though the browser can’t tell it is that file', async () => {
+    const { ws, a } = await setUp();
+    let land = (): void => {};
+    expect(await hold(ws, a, new Promise<void>((r) => { land = r; }))).toBe('late');
+    let isTaken = false;
+    const taken = ws.openFiles.take({ kind: 'handle', handle: throwing() } as never).then((over) => { isTaken = true; return over; });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(isTaken).toBe(false);
+    land();
+    await (await taken)?.();
+    expect(isTaken).toBe(true);
+  });
   it('offers no name an open SI project’s file has, though its tab shows a title', async () => {
     const { ws } = await setUp();
     Object.assign(ws.tabs[0], { si: { fileName: 'x (2).chemsi' } });
