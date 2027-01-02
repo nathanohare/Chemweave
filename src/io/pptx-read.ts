@@ -3756,22 +3756,24 @@ class Reader {
     this.picPending.push({ sel: { atoms: ids(doc.atoms), bonds: ids(doc.bonds), captions: ids(doc.captions), arrows: ids(doc.arrows), shapes: ids(doc.shapes) }, svg, png, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 } });
   }
 
+  /**
+   * Whether the picture the file shows here is still the one saved with the structure (or crystal
+   * structure or equation): its print is one of those saved with it. PowerPoint shows the SVG and
+   * keeps a picture beside it for older versions and some printers, so the SVG is what is looked
+   * at; a fallback picture written again by another program, recompressed or not, is kept as the
+   * file has it (keepPicture) and says nothing about what is shown. With no SVG, the picture
+   * itself is what is shown.
+   */
   private showsOurPicture(from: string, pic: Element, print: string | undefined): boolean {
     if (!print) return true;
     const prints = new Set(print.split(' '));
     const blip = kid(pic, 'blipFill', 'blip');
     if (!blip) return false;
-    const rels = this.r.rels(from);
     const svg = blip.getElementsByTagNameNS('http://schemas.microsoft.com/office/drawing/2016/SVG/main', 'svgBlip')[0];
-    // every picture the file has here must be one of those saved with the drawing: PowerPoint shows the
-    // SVG and keeps the picture beside it, and a program that replaced either of them put a picture of
-    // something else in its place
-    const parts = [svg ? rAttr(svg, 'embed') : null, rAttr(blip, 'embed')].filter((id): id is string => !!id);
-    if (!parts.length) return false;
-    return parts.every((id) => {
-      const target = rels.get(id)?.target, now = target ? this.r.hash(target) : null;
-      return now !== null && prints.has(now);
-    });
+    const shown = (svg ? rAttr(svg, 'embed') : null) ?? rAttr(blip, 'embed');
+    if (!shown) return false;
+    const target = this.r.rels(from).get(shown)?.target, now = target ? this.r.hash(target) : null;
+    return now !== null && prints.has(now);
   }
 
   private mergeIndependentDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec): MergedIds {

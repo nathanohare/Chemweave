@@ -58,11 +58,14 @@ describe('a picture replaced in PowerPoint', () => {
     expect(equations(zipSync(files))).toEqual([false]);
   });
 
-  it('lets it go when the picture beside the SVG is replaced', async () => {
+  // (the picture beside the SVG is for older versions and some printers: PowerPoint shows the SVG,
+  // so another program writing that one again, recompressed or not, says nothing about what is
+  // shown, and the file's own picture is kept as it has it)
+  it('keeps it when only the picture beside the SVG is replaced', async () => {
     const files = unzipSync(await saved(equation));
     const png = Object.keys(files).find((k) => /^ppt\/media\/.*\.png$/.test(k))!;
     files[png] = new Uint8Array([...PNG, 1, 2, 3]);
-    expect(equations(zipSync(files))).toEqual([false]);
+    expect(equations(zipSync(files))).toEqual([true]);
   });
 });
 
@@ -181,9 +184,11 @@ describe('a structure whose picture was changed in PowerPoint', () => {
     d.addBond(c1, c2);
     d.addBond(c2, o);
   };
-  /** The same file with the picture beside the SVG replaced, as Change Picture in PowerPoint leaves it. */
+  /** The same file with the picture PowerPoint shows replaced, as Change Picture there leaves it. */
   const changed = (bytes: Uint8Array): Uint8Array => {
     const files = unzipSync(bytes);
+    const svg = Object.keys(files).find((k) => /^ppt\/media\/.*\.svg$/.test(k))!;
+    files[svg] = strToU8('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="30"><text x="0" y="20">a picture of something else</text></svg>');
     const png = Object.keys(files).find((k) => /^ppt\/media\/.*\.png$/.test(k))!;
     files[png] = new Uint8Array([...PNG, 9, 9, 9]);
     return zipSync(files);
@@ -209,6 +214,18 @@ describe('a structure whose picture was changed in PowerPoint', () => {
     back.restoreContents(got.slides[0].contents);
     expect([...back.shapes.values()].map((x) => !!x.math)).toEqual([false]);
     expect([...got.warnings]).toContain(CHANGED_NOTE);
+  });
+
+  it('stays, with its alt text and nothing said, when only the picture beside the SVG was written again', async () => {
+    const files = unzipSync(await saved(ethanol));
+    const png = Object.keys(files).find((k) => /^ppt\/media\/.*\.png$/.test(k))!;
+    // (another program's lossless recompression of the fallback: what PowerPoint shows is untouched)
+    files[png] = new Uint8Array([...PNG, 4, 5, 6]);
+    const got = readPptx(zipSync(files));
+    const back = new Doc();
+    back.restoreContents(got.slides[0].contents);
+    expect(back.atoms.size).toBe(3);
+    expect([...got.warnings]).not.toContain(CHANGED_NOTE);
   });
 
   it('keeps no alt text of the structure it no longer shows', async () => {
