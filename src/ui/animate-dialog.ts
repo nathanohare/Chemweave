@@ -605,7 +605,7 @@ export class AnimateDialog {
           return { ...flatFit(A, Bd, flatMap), map: flatMap, flat: e.message };
         }
       }
-      return { B, map: resolve(configOf(mm, A, B), A, B, base.kind === 'turn'), opt };
+      return { B, map: resolve(configOf(mm, A, B), A, B, base.kind === 'turn', this.hooks.doc()), opt };
     };
     /** What is wrong with the pairing, in words; null for a fault that is not the pairing's. */
     const problem = (e: unknown): string | null =>
