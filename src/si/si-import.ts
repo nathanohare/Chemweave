@@ -1592,10 +1592,10 @@ function statedRatio(text: string): { value: string; order: string } | null {
 }
 /** Words of another value beside an ee: after or before a recrystallization, or the starting material's. */
 const ANOTHER_TIME = /recrystalli[sz]|triturat|\b(?:before|after|starting\smaterial|substrate|precursor)\b/i;
-/** Whether what stands right after an ee or er says that it is not the last one: "90:10 before recrystallization", "90% ee (99% after recrystallization)". */
+/** Whether what stands right after an ee or er says that it is not the last one: "90% ee (99% after recrystallization)". */
 const anotherTime = (text: string, end: number): boolean => {
   const next = text.slice(end, end + 124), inside = /^\s?\([^()]{0,120}\)/.exec(next)?.[0] ?? '';
-  return /^\s?(?:before|prior\sto)\b/i.test(next) || (/recrystalli[sz]|triturat|\b(?:before|after)\b/i.test(inside) && /\d\s?(?:%|:\s?\d)/.test(inside));
+  return /\bafter\b/i.test(inside) && /\d\s?(?:%|:\s?\d)/.test(inside);
 };
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
