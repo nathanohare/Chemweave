@@ -2,6 +2,7 @@
 // GNN runner (`charge-net-compact.dat` default / `charge-net.dat` full) for Chemweave Partial Charges.
 // Zero external dependencies; designed for drop-in use in `src/chem/` and verified against Python.
 
+import { half } from '../half-float';
 /** Default shipped model binary (5-seed h96-l5, 1.52 MB fp16, virtually tied with full model). */
 export const DEFAULT_CHARGE_MODEL_FILE = 'charge-net-compact.dat';
 /** Optional full-capacity model binary (5-seed h128-l6, 3.13 MB fp16). */
@@ -586,16 +587,6 @@ interface Header {
 interface Dense { w: Float32Array; b: Float32Array | null; out: number; inp: number }
 interface ModelWeights { hidden: number; inp: Dense; msg: Dense[]; edge: Dense[]; self: Dense[]; agg: Dense[]; o1: Dense; o2: Dense }
 
-// duplicate-ok: the trained network's own reader, kept as it was exported and checked against the PyTorch model
-function halfToFloat32(u: Uint16Array): Float32Array {
-  const out = new Float32Array(u.length);
-  for (let i = 0; i < u.length; i++) {
-    const h = u[i], s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 0x1f, f = h & 0x3ff;
-    out[i] = e === 0 ? s * 2 ** -14 * (f / 1024) : e === 31 ? (f ? NaN : s * Infinity) : s * 2 ** (e - 15) * (1 + f / 1024);
-  }
-  return out;
-}
-
 function dense(x: Float32Array, n: number, d: Dense): Float32Array {
   const y = new Float32Array(n * d.out);
   for (let a = 0; a < n; a++) {
@@ -639,7 +630,7 @@ export class PartialChargeNet {
         const info = map.get(name);
         if (!info) throw new Error(`Missing tensor "${name}"`);
         const count = info.shape.reduce((a, b) => a * b, 1);
-        return { a: halfToFloat32(new Uint16Array(buf.slice(base + info.offset, base + info.offset + 2 * count))), shape: info.shape };
+        return { a: half(new Uint16Array(buf.slice(base + info.offset, base + info.offset + 2 * count))), shape: info.shape };
       };
       const lin = (prefix: string, bias = true): Dense => {
         const w = get(`${prefix}.weight`);
