@@ -159,8 +159,12 @@ export function notesParts(s: Sheet, sheetNo: number, persons: Persons, usedIds 
         `<threadedComment ref="${ref}" dT="${tcDate(note.date)}" personId="${persons.id(note.author, person)}" id="${noteId}"${extra}><text>${xml(note.text)}</text></threadedComment>`;
       threads.push(one(n, '', id, n.tcIds?.person).replace('><text>', `${n.done ? ' done="1"' : ''}><text>`));
       (n.replies ?? []).forEach((rep, j) => threads.push(one(rep, ` parentId="${id}"`, idOf(n.tcIds?.replies[j], `${seed}:${j}:${rep.author}:${rep.date}`), n.tcIds?.replyPeople?.[j])));
+      // (every line indented, as Excel indents the text it copies there: a "Reply:" line the person
+      // typed is indented too, so only the ones this writes start a reply)
+      // (a reply's author on the marker line: one typed as "Note: this" was read as a note by Note)
+      const indent = (t: string) => t.split('\n').map((line) => `    ${line}`).join('\n');
       const body = ['[Threaded comment]', '', COPY_WORDS, '',
-        'Comment:', `    ${n.text}`, ...(n.replies ?? []).flatMap((rep) => ['Reply:', `    ${rep.author ? rep.author + ': ' : ''}${rep.text}`])].join('\n');
+        'Comment:', indent(n.text), ...(n.replies ?? []).flatMap((rep) => [`Reply:${rep.author ? ` ${rep.author}` : ''}`, indent(rep.text)])].join('\n');
       comments.push(`<comment ref="${ref}" authorId="${authorNo(`tc=${id}`)}"><text><r>${plain}${tText(body)}</r></text></comment>`);
     } else {
       // the author's name in bold first, as Excel starts a note, unless the note didn't have it
@@ -334,15 +338,22 @@ export function readNotes(comments: Document | null, shown: Set<number>, threade
 /** A threaded comment read back from the note Excel keeps beside it for older versions ("[Threaded comment] … Comment: … Reply: …"); in another language, the note's whole text. */
 function commentFromCopy(text: string): CellNote | null {
   const at = text.startsWith('[Threaded comment]') ? text.indexOf('\nComment:\n') : -1;
-  const said = (t: string) => t.replace(/^ {4}/, '').trim();
-  // (Chemweave's own copy has each reply's author before it, "Researcher: …"; Excel's has none)
-  const named = text.includes(COPY_WORDS);
+  // (this program's own copy, which indents every line and names each reply's author on its Reply
+  // line; Excel's own indents the first line of each text and names nobody)
+  const ours = text.includes(COPY_WORDS);
+  const said = (t: string) => (ours ? t.split('\n').map((line) => line.replace(/^ {4}/, '')).join('\n') : t.replace(/^ {4}/, '')).trim();
+  // (a reply written by an older version of this program had the author before the words,
+  // "Researcher: Done": it stays part of them, as it does in Excel's copy, rather than read a note
+  // typed as "Note: this" as a person called Note)
   const reply = (t: string) => {
-    const words = said(t), to = named ? words.indexOf(': ') : -1;
-    return { author: to > 0 ? words.slice(0, to) : '', date: '', text: to > 0 ? words.slice(to + 2) : words };
+    if (!ours) return { author: '', date: '', text: said(t) };
+    const to = t.indexOf('\n');
+    return { author: (to < 0 ? t : t.slice(0, to)).trim(), date: '', text: said(to < 0 ? '' : t.slice(to + 1)) };
   };
   if (at < 0) return text.trim() ? { kind: 'comment', author: '', date: '', text: text.trim() } : null;
-  const [first, ...replies] = text.slice(at + '\nComment:\n'.length).split(/\nReply:\n(?= {4}|$)/);
+  // (in this program's copy only an unindented "Reply:" starts one, since a line the person typed is
+  // indented with the rest; in Excel's, the marker line of its own, as it was read before)
+  const [first, ...replies] = text.slice(at + '\nComment:\n'.length).split(ours ? /\nReply:(?=[ \n]|$)/ : /\nReply:\n(?= {4}|$)/);
   if (!said(first) && !replies.length) return null;
   return { kind: 'comment', author: '', date: '', text: said(first), ...(replies.length ? { replies: replies.map(reply) } : {}) };
 }

@@ -1,0 +1,2 @@
+Fixed: Spreadsheet: comments in a workbook last saved by an older version of Excel, which keeps them as notes, are read back whole, even where a line of the words says "Reply:" or a reply begins with a word and a colon. Each reply's author is now named on its own line in that copy.
+Fixed: Spreadsheet: in .xls files, grouped rows and columns keep their groups, so Show Detail shows a folded group's rows again instead of leaving them hidden with the rows a filter hid.

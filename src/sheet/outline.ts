@@ -105,9 +105,10 @@ export function setSummaryPlaces(s: Sheet, o: OutlineSettings | null): void {
 /**
  * The folded marks of a sheet read from a file: a summary marked collapsed folds those of its
  * groups whose rows are all hidden; and for a file that marks none, the groups whose rows are all
- * hidden while their summary shows are folded.
+ * hidden while their summary shows are folded (but for those in `filtered`, rows a filter is as
+ * likely to have hidden).
  */
-export function settleFolded(s: Sheet, axis: Axis): void {
+export function settleFolded(s: Sheet, axis: Axis, filtered: { r1: number; r2: number } | null = null): void {
   const folded = foldedOf(s, axis);
   const groups = outlineGroups(s, axis);
   const any = folded.size > 0;
@@ -119,7 +120,7 @@ export function settleFolded(s: Sheet, axis: Axis): void {
   }
   tidyFolded(s, axis);
   if (any) return;
-  for (const g of groups) if (g.collapsed && !isHidden(s, axis, g.button)) setFolded(s, axis, g, true);
+  for (const g of groups) if (g.collapsed && !isHidden(s, axis, g.button) && !(filtered && g.to > filtered.r1 && g.from <= filtered.r2)) setFolded(s, axis, g, true);
 }
 
 /** The deepest level in use (0: no outline). */

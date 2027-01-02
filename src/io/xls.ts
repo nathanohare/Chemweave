@@ -10,7 +10,8 @@ import { colName, fixSheetNames, quoteSheets, keyOf, Range, MAX_COLS, MAX_ROWS }
 import { FUNCTION_NAMES } from '../sheet/evaluate';
 import { normalizeFormula } from '../sheet/formula';
 import type { DefinedName } from '../sheet/names';
-import { BUILTIN_FORMATS, MONEY_FORMATS, keepMoney, pxFromWidth, textInput } from './xlsx';
+import { FOLDED_ANY, settleFolded } from '../sheet/outline';
+import { BUILTIN_FORMATS, MONEY_FORMATS, keepMoney, markFiltered, pxFromWidth, textInput } from './xlsx';
 import { pushAll } from './min-max';
 import { datesNote, keepFileValues, type FileValue } from './xlsx-cached';
 import { BlankBlocks } from './xlsx-blocks';
@@ -28,7 +29,7 @@ const R = {
   LABELSST: 0x00fd, LABEL: 0x0204, RSTRING: 0x00d6, NUMBER: 0x0203, RK: 0x027e, MULRK: 0x00bd, BOOLERR: 0x0205,
   BLANK: 0x0201, MULBLANK: 0x00be,
   FORMULA: 0x0006, STRING: 0x0207, SHRFMLA: 0x04bc, ARRAY: 0x0221, MERGECELLS: 0x00e5, COLINFO: 0x007d, ROW: 0x0208,
-  NOTE: 0x001c, FILTERMODE: 0x009b, AUTOFILTERINFO: 0x009d, DEFAULTROWHEIGHT: 0x0225, HLINK: 0x01b8,
+  NOTE: 0x001c, WSBOOL: 0x0081, FILTERMODE: 0x009b, AUTOFILTERINFO: 0x009d, DEFAULTROWHEIGHT: 0x0225, HLINK: 0x01b8,
 } as const;
 
 /** The parts of a stream read so far for its sheets. Each sheet has its own, so only a damaged file has several name the same. */
@@ -914,12 +915,22 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             for (let k = first; k <= last && colBudget > 0; k++, colBudget--) {
               s.setColWidth(k, pxFromWidth(w / 256));
               if (opts & 1) s.setColHidden(k, true);
+              // ([MS-XLS] ColInfo: iOutLevel, fCollapsed)
+              if ((opts >> 8) & 0x07) s.setColLevel(k, (opts >> 8) & 0x07);
+              if (opts & 0x1000) s.setColFolded(k, FOLDED_ANY);
             }
             break;
           }
           // (in Excel 5 and 95 a long comment goes on in records of no cell)
           case R.NOTE: if (d.length >= 4 && (biff8 || r !== 0xffff)) comments++; break;
           // (the arrows of a filter alone hide nothing: the rows hidden then were hidden by hand)
+          // which side of its rows or columns a group's summary is on ([MS-XLS] WsBool: fRowSumsBelow 0x40, fColSumsRight 0x80)
+          case R.WSBOOL: {
+            if (d.length < 2) break;
+            const o = u16(d, 0);
+            if (!(o & 0x40) || !(o & 0x80)) s.setOutline({ ...(o & 0x40 ? {} : { summaryAbove: true }), ...(o & 0x80 ? {} : { summaryLeft: true }) });
+            break;
+          }
           case R.FILTERMODE: filtering = active = true; break;
           case R.AUTOFILTERINFO: filtering = true; break;
           // (rows with no record of their own are hidden: Excel's Hide on everything below a table)
@@ -931,6 +942,9 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
             // (one dragged shut, of no height, is hidden too)
             if (flags & 0x20 || (flags & 0x40 && !h)) s.setRowHidden(r, true);
             if (flags & 0x40 && h) s.setRowHeight(r, Math.round((h / 20) * (4 / 3)));
+            // the group this row is in, and whether it is the folded group's summary row ([MS-XLS] Row: iOutLevel, fCollapsed)
+            if (flags & 0x07) s.setRowLevel(r, flags & 0x07);
+            if (flags & 0x10) s.setRowFolded(r, FOLDED_ANY);
             break;
           }
         }
@@ -990,14 +1004,20 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         for (let r = 0; r <= last && unlistedLeft > 0; r++) if (!listed.has(r)) { s.setRowHidden(r, true); unlistedLeft--; }
       }
       // (the rows the filter hid are its own, as in an .xlsx file: its range is the sheet's _FilterDatabase name, a PtgArea3d)
+      let filtered: Range | null = null;
       if (active) for (const n of nameRecs) {
         if (!n.builtin || n.d[15] !== FILTER_DATABASE || !n.itab || tabs[n.itab - 1] !== si) continue;
         const at = n.at + (n.d[14] & 1 ? 2 : 1); // (past the name, one character)
         if (n.d[at] !== 0x3b || at + 11 > n.d.length) continue;
         const r1 = u16(n.d, at + 3), r2 = u16(n.d, at + 5);
-        for (const r of [...s.hiddenRows.keys()]) if (r > r1 && r <= r2) s.setRowHidden(r, true, 'filter');
+        filtered = { r1, c1: 0, r2, c2: 0 };
         break; // (a sheet has one)
       }
+      // which groups of the outline are folded, as for an .xlsx file (Excel marks each: one not marked, whose rows
+      // the filter's list holds, is the filter's, as SUBTOTAL leaves those out)
+      settleFolded(s, 'row', filtered);
+      settleFolded(s, 'col');
+      if (filtered) markFiltered(s, filtered);
       if (filtering) (active && s.hiddenRows.size ? filteredSheets : filterOnly).push(`"${names[si]}"`);
       if (sh.hidden) warnings.push(`The sheet "${names[si]}" was hidden; it shows here.`);
     });

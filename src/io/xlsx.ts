@@ -4905,7 +4905,7 @@ function unescapeWildcards(t: string): string | null {
 }
 
 /** Mark the hidden rows of a filter's list as the filter's (setRowHidden), but for a folded group's: for one with a condition that can't be asked about a row. */
-function markFiltered(s: Sheet, R: Range): void {
+export function markFiltered(s: Sheet, R: Range): void {
   // (the folded groups' rows, one stretch after another: a sheet can have thousands of both)
   const folds: { from: number; to: number }[] = [];
   for (const g of foldedSpans(s, 'row').sort((a, b) => a.from - b.from)) { const l = folds[folds.length - 1]; if (l && g.from <= l.to + 1) l.to = Math.max(l.to, g.to); else folds.push({ from: g.from, to: g.to }); }
