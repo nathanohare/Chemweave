@@ -22,7 +22,7 @@ import type { Rect } from '../geom';
 /** A video or sound on a slide, for the slide's timing: its PowerPoint shape and how it plays. */
 export interface MediaTiming { spid: number; media: Media }
 import type { Selection } from '../editor/editor';
-import { splitSlide } from './split-slide';
+import { partBox, reachBeside, splitSlide, structureBeside } from './split-slide';
 import { plainText } from '../richtext';
 import { SAME_VIEW, viewBetween } from './turn3d';
 import { minOf, pushAll } from '../io/min-max';
@@ -687,12 +687,12 @@ export function hostOf(parts: Part[], h: Part): Part | undefined {
 
 /**
  * The animations of structures after an edit that took away the atom one was known by (targetOf), each still on what
- * is left of its structure, and those of highlights; `now` gives the atom to know it by instead (Doc.lastAtomsGone), and
+ * is left of its structure, or left it over on its own (`now.cut`), and those of highlights; `now` gives the atom to know it by instead (Doc.lastAtomsGone), and
  * `beside` an atom of a structure close enough to a box to be one object with what was in it (structureBeside). The same list when nothing changed.
  */
-export function followAtoms(anims: Anim[], now: AtomsGone, beside: (box: Rect) => number | undefined): Anim[] {
-  if (!now.atoms.size && !now.lit.size && !now.alone.size) return anims;
-  const besides = new Map<Rect, number | undefined>();
+export function followAtoms(anims: Anim[], now: AtomsGone, beside: (box: Rect) => AnimTarget | undefined): Anim[] {
+  if (!now.atoms.size && !now.lit.size && !now.alone.size && !now.cut.size) return anims;
+  const besides = new Map<Rect, AnimTarget | undefined>();
   const moved = (t: AnimTarget): AnimTarget => {
     if (t.kind === 'highlight') {
       const to = now.lit.get(`${t.bond ? 'b' : 'a'}${t.id}`);
@@ -702,21 +702,68 @@ export function followAtoms(anims: Anim[], now: AtomsGone, beside: (box: Rect) =
       return { ...rest, ...to };
     }
     if (t.kind !== 'atom') return t;
-    let id = now.atoms.get(t.id);
+    // (the atom is still there, but on its own now: the animation stays on the rest of the structure)
+    const id = now.atoms.get(t.id) ?? now.cut.get(t.id);
     const box = now.alone.get(t.id);
-    // (nothing left of what it was bonded to, such as an ion of a salt: what else was in its object)
-    if (id === undefined && box) { if (!besides.has(box)) besides.set(box, beside(box)); id = besides.get(box); }
+    // (nothing left of what it was bonded to, such as an ion of a salt: what else was in its object,
+    // which can be an arrow or the text of a scheme as well as another structure)
+    if (id === undefined && box) { if (!besides.has(box)) besides.set(box, beside(box)); return besides.get(box) ?? t; }
     return id === undefined ? t : { ...t, id };
   };
   let changed = false;
   const out = anims.map((a) => {
-    const target = moved(a.target), trigger = a.trigger && moved(a.trigger);
+    const to = moved(a.target);
+    // (a 3-D turn is a structure's own: it says nothing about an arrow or a label, and stays where it was)
+    const target = a.effect === 'turn3d' && a.target.kind === 'atom' && to.kind !== 'atom' ? a.target : to;
+    const trigger = a.trigger && moved(a.trigger);
     if (target === a.target && trigger === a.trigger) return a;
     changed = true;
     return { ...a, target, ...(trigger ? { trigger } : {}) };
   });
   return changed ? out : anims;
 }
+
+/**
+ * Where a structure erased whole leaves its animations, by the box its atoms were in: a structure
+ * near enough to have been one object with it (structureBeside), else the nearest scheme or plain
+ * label it was drawn with, such as a scheme's arrow or its heading, as near as splitSlide groups
+ * them. A picture, a table, a design shape, a placeholder, a text box, a link, a ChemDraw object
+ * and an Auto-Animate piece are objects of their own, and are left alone.
+ *
+ * Reads the slide's parts once: the answer for each box comes from the same list.
+ */
+export function besideTargets(doc: Doc): (box: Rect) => AnimTarget | undefined {
+  let near: { target: AnimTarget; box: Rect }[] | undefined;
+  return (box) => {
+    const id = structureBeside(doc, box);
+    if (id !== undefined) return { kind: 'atom', id };
+    const { gap: far, pad } = reachBeside(doc);
+    near ??= slideParts(doc).filter(ourOwn(doc)).flatMap((part) => {
+      const r = partBox(doc, part.sel);
+      return r ? [{ target: targetOf(part), box: r }] : [];
+    });
+    const was = { x1: box.x1 - pad, y1: box.y1 - pad, x2: box.x2 + pad, y2: box.y2 + pad };
+    let best: { target: AnimTarget; gap: number } | undefined;
+    for (const { target, box: r } of near) {
+      const away = Math.max(0, was.x1 - r.x2, r.x1 - was.x2) + Math.max(0, was.y1 - r.y2, r.y1 - was.y2);
+      if (away <= far && (!best || away < best.gap)) best = { target, gap: away };
+    }
+    return best?.target;
+  };
+}
+
+/** The parts a structure erased from beside them could have been drawn with: schemes and plain labels of the slide's own. */
+const ourOwn = (doc: Doc) => (part: Part): boolean => {
+  if (part.kind !== 'drawing' && part.kind !== 'text') return false;
+  const piece = (x: { piece?: number; ole?: { id: number } } | undefined) => !x || x.piece !== undefined || !!x.ole;
+  if ([...part.sel.atoms].some((id) => piece(doc.atoms.get(id)))) return false;
+  if ([...part.sel.arrows].some((id) => piece(doc.arrows.get(id)))) return false;
+  if ([...part.sel.shapes].some((id) => piece(doc.shapes.get(id)))) return false;
+  return ![...part.sel.captions].some((id) => {
+    const c = doc.captions.get(id);
+    return !c || piece(c) || !!c.ph || c.wrap !== undefined || !!c.hidden || c.runs.some((r) => r.link);
+  });
+};
 
 /** The target that names a part: a structure by its first atom, else its text, shape or arrow. */
 export function targetOf(part: Part): AnimTarget {

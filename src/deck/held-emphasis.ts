@@ -176,7 +176,12 @@ function recolor(d: Doc, sel: Selection, h: Held, highlight: boolean): void {
 
   function shapeLook(s: Shape): Partial<Shape> {
     if (s.kind === 'table') return {};
-    if (s.kind === 'picture') return solid(e) < 1 ? { fx: { ...s.fx, alpha: see(e, s.fx?.alpha) } } : {};
+    if (s.kind === 'picture') {
+      // (a picture in one color all over, as the show stamps it; a chart, an equation or a video is left as it is: PowerPoint has no color effect for a table, a chart or an equation)
+      const tint = e.color && !(s.chart || s.math || s.video || s.cdObject) ? { recolor: { kind: 'tint' as const, dark: e.color, light: e.color } } : {};
+      const alpha = solid(e) < 1 ? { alpha: see(e, s.fx?.alpha) } : {};
+      return Object.keys(tint).length || Object.keys(alpha).length ? { fx: { ...s.fx, ...tint, ...alpha } } : {};
+    }
     const area = (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo' || s.kind === 'ring') && !openCurve(s);
     // (Color Change colors a shape's fill, as in PowerPoint; a line, an open curve, a bracket or a symbol is that color itself)
     if (!area) return { color: ink(e, s.color) };

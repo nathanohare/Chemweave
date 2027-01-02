@@ -31,8 +31,7 @@ import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '..
 import type { Rect, Vec } from '../geom';
 import { ASCENT } from '../text/layout';
 import { slideIdLinks, slideOfLink, mapLinks } from '../links';
-import { structureBeside } from './split-slide';
-import { followAtoms, followParas, stretchPath, type Transition, type Anim } from './animation';
+import { besideTargets, followAtoms, followParas, stretchPath, type Transition, type Anim } from './animation';
 import { normalizeRuns, plainText } from '../richtext';
 import { clampZoom, copyCanvas, keyRect, newCanvas, syncCamera, type CanvasData, type Keyframe } from './canvas';
 import { backgroundColour, copyBackground, isPlain, sameBackground, solid, type Background } from './background';
@@ -2093,7 +2092,7 @@ export class Deck {
     if (e?.kind !== 'slide' || e.slide !== this.current) return;
     const was = e.anims?.was ?? e.slide.anims;
     if (!was?.length) return;
-    let now = followAtoms(was, this.host.lastAtomsGone(), (box) => structureBeside(this.host, box));
+    let now = followAtoms(was, this.host.lastAtomsGone(), besideTargets(this.host));
     if (was.some((a) => a.target.para !== undefined)) {
       const texts = this.host.lastTexts();
       now = followParas(now, (id) => textChange(texts.get(id)?.was, texts.get(id)?.now));
