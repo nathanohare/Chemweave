@@ -125,7 +125,8 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, m
   const first = seek(f, target, x0, most, maxSteps, false);
   if (first.found) return first;
   const again = seek(f, target, x0, most, maxSteps, true);
-  return { ...(again.found ? again : first), steps: first.steps + again.steps };
+  const nearer = Math.abs(again.y - target) < Math.abs(first.y - target) || !Number.isFinite(first.y);
+  return { ...(again.found || nearer ? again : first), steps: first.steps + again.steps };
 }
 
 /** One search of Goal Seek's; `shorter`: a step that leads nowhere is made shorter, not followed. */

@@ -589,13 +589,17 @@ const UNCONVERGED = 'Solver stopped before it converged, with the best solution 
  * branches have no answer, and each would be looked for twice.
  */
 function grg(p: Problem, ctr: Counter, branch = false): SolveResult {
-  let low = Infinity;
-  ctr.watch = (x, at) => { if (at.f < low && violation(p, x, at.g) <= p.precision) low = at.f; };
+  let low = Infinity, start = NaN;
+  ctr.watch = (x, at) => { if (Number.isNaN(start)) start = at.f; if (at.f < low && violation(p, x, at.g) <= p.precision) low = at.f; };
   try {
     const first = search(p, ctr);
     const settled = (r: SolveResult) => r.status === 'optimal' || r.status === 'converged';
     const kept = (r: SolveResult) => (settled(r) || r.status === 'limit') && !r.broken;
-    const worse = (f: number, than: number) => f - than > 1e-4 * Math.max(Math.abs(f), Math.abs(than));
+    // (next to how far the search has come: a large constant in the objective would hide any gain)
+    const worse = (f: number, than: number) => {
+      const size = Math.max(Math.abs(f), Math.abs(than)), come = Math.max(Math.abs(f - start), Math.abs(than - start));
+      return f - than > Math.max(1e-4 * Math.min(size, come), 1e-12 * size);
+    };
     const idle = () => {
       const on = first.x.map((v, j) => p.upper[j] > p.lower[j] && (v === p.lower[j] || v === p.upper[j]));
       return on.some(Boolean) && !!slopesAt(p, first.x, first, ctr)?.df.some((d, j) => on[j] && d === 0);
@@ -603,10 +607,16 @@ function grg(p: Problem, ctr: Counter, branch = false): SolveResult {
     const passed = kept(first) && worse(first.f, low);
     const suspect = first.status === 'infeasible' || passed || (kept(first) && (!settled(first) || idle()));
     if (!suspect || ctr.out || (branch && !ctr.helped && !passed)) return first;
-    const off = p.x0.map((v, j) => {
-      const room = Math.min(1, (p.upper[j] - p.lower[j]) / 2);
-      return v <= p.lower[j] ? p.lower[j] + room : v >= p.upper[j] ? p.upper[j] - room : v;
-    });
+    // (as far off the bounds as the formulas still give numbers)
+    let off = p.x0;
+    for (let room = 1; room > 1e-7; room /= 8) {
+      const y = p.x0.map((v, j) => {
+        const by = Math.min(room, (p.upper[j] - p.lower[j]) / 2);
+        return v <= p.lower[j] ? p.lower[j] + by : v >= p.upper[j] ? p.upper[j] - by : v;
+      });
+      const at = ctr.eval(y);
+      if (Number.isFinite(at.f) && at.g.every(Number.isFinite)) { off = y; break; }
+    }
     const careful = search({ ...p, x0: off }, ctr, true);
     if (careful.status === 'unbounded') return careful;
     // (on from there with steps of any length, which reach a bound that the careful ones only come near)

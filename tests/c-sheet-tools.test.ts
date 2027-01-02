@@ -1,10 +1,13 @@
+// @vitest-environment jsdom
+//
 // Solver, Goal Seek and Flash Fill on textbook problems whose answers are known in closed form.
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workbook } from '../src/sheet/workbook';
 import { solve, type Problem, type SolverRel } from '../src/sheet/solver';
 import { goalSeek } from '../src/sheet/what-if';
 import { flashFill } from '../src/sheet/flash-fill';
+import { rig, stubBrowser } from './review-batch12-harness';
 
 interface Model { x0: number[]; rel?: SolverRel[]; f: (x: number[]) => number; g?: (x: number[]) => number[]; upper?: number; whole?: boolean }
 
@@ -68,6 +71,17 @@ describe('Solver (GRG Nonlinear) where the objective or a limit is a product of 
     expect(-r.f).toBeLessThanOrEqual(2120);
   });
 
+  it('finds it with a large constant in the objective, and where the formula gives an error a short way off the start', () => {
+    for (const c of [1e6, 1e9]) {
+      const r = run({ x0: [0, 0, 0], upper: 42, rel: ['<='], f: (x) => c - product(x), g: (x) => [x[0] + 2 * x[1] + 2 * x[2] - 72] });
+      expect(Math.round(r.f - c)).toBe(-3456);
+    }
+    // (no source needed: x·y·√(a − x − y) is largest at x = y = 2a/5)
+    const r = run({ x0: [0, 0], f: (x) => -x[0] * x[1] * Math.sqrt(0.1 - x[0] - x[1]) });
+    expect(r.status).toBe('optimal');
+    expect(r.x[0]).toBeCloseTo(0.04, 3);
+  });
+
   it('finds the best whole numbers of a knapsack as before', () => {
     const v = [10, 13, 7, 8, 9, 4], w = [5, 7, 4, 3, 5, 2];
     const sum = (a: number[], x: number[]) => a.reduce((t, c, j) => t + c * x[j], 0);
@@ -104,6 +118,13 @@ describe('Goal Seek on formulas that give no number below 0', () => {
     expect(f(r.x)).toBeCloseTo(1, 2);
   });
 
+  it('gives the nearest it came where it finds nothing', () => {
+    const f = (x: number) => Math.log(2) / x, tried: number[] = [];
+    const r = goalSeek((x) => { const y = f(x); tried.push(Math.abs(y - 1e9)); return y; }, 1e9, 10);
+    expect(r.found).toBe(false);
+    expect(Math.abs(r.y - 1e9)).toBe(Math.min(...tried));
+  });
+
   it('works from the sheet: =-LOG10(A1) to 4.5', () => {
     const wb = new Workbook(), s = wb.sheets[0];
     wb.edit('set', () => { s.setInput(0, 0, '0.1'); s.setInput(0, 1, '=-LOG10(A1)'); });
@@ -120,13 +141,33 @@ describe('Flash Fill from one example', () => {
     expect(fill(['Benzene (71-43-2)'], '71-43-2', [['Toluene (108-88-3)'], ['Acetic acid (64-19-7)']])).toEqual(['108-88-3', '64-19-7']);
   });
 
+  it('leaves a sign, a decimal point, a charge and an inner bracket where they are', () => {
+    expect(fill(['lot (3.5)'], '3.5', [['my lot (-12.5)'], ['lot (.75)']])).toEqual(['-12.5', '.75']);
+    expect(fill(['ion (Na)'], 'Na', [['the ion (Cl-)']])).toEqual(['Cl-']);
+    expect(fill(['use (S)-BINAP, 1 g'], '(S)-BINAP', [['use (R)-BINAP, 2 g']])).toEqual(['(R)-BINAP']);
+  });
+
   it('puts no number together from the first figure of another', () => {
     expect(fill(['5551234567'], '(555) 123-4567', [['4449876543']])).toBeNull();
+    expect(fill(['1234567890'], '(123) 456-7890', [['9876543210']])).toBeNull();
+    expect(fill(['555 1234567'], '(555) 123-4567', [['444 9876543']])).toBeNull();
   });
 
   it('still takes the first figure of a number by itself, and keeps typed letters as typed', () => {
     expect(fill(['Room 512'], 'Floor 5', [['Room 768']])).toEqual(['Floor 7']);
     expect(fill(['v1.2.3'], '12', [['v4.5.6']])).toEqual(['45']);
     expect(fill(['Eve Ito'], 'eve@example.com', [['Ivan Sato']])).toEqual(['ivan@example.com']);
+  });
+
+  describe('in the sheet', () => {
+    beforeEach(stubBrowser);
+    afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
+    it('keeps a code as text where the examples are text, though it could be a date', () => {
+      const t = rig(), s = t.wb.sheet;
+      t.wb.edit('data', () => { ['Red (71-43-2)', 'Blue (2031-04-5)'].forEach((x, r) => s.setInput(r, 0, x)); s.setInput(0, 1, '71-43-2'); });
+      t.mode.view.select({ r1: 1, c1: 1, r2: 1, c2: 1 }, { r: 1, c: 1 });
+      (t.priv.data as { flashFill(): void }).flashFill();
+      expect(s.value(1, 1)).toBe('2031-04-5');
+    });
   });
 });

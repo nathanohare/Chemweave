@@ -6,7 +6,7 @@
 // cells. The ways that fit the first example are tried on the others; of those that fit every
 // example, the simplest is used.
 
-/** How a cell's text is cut into parts (`bare`: words without the brackets and other punctuation around them). */
+/** How a cell's text is cut into parts (`bare`: words without the brackets, quotes and commas around them). */
 type Cutting = 'whole' | 'words' | 'bare' | 'alnum' | 'kinds';
 type Change = 'same' | 'lower' | 'upper' | 'proper' | 'initial' | 'initial-upper';
 
@@ -24,12 +24,34 @@ type Piece = { text: string } | { atoms: Atom[] };
 const CUTS: Cutting[] = ['whole', 'words', 'bare', 'alnum', 'kinds'];
 const CHANGES: Change[] = ['same', 'lower', 'upper', 'proper', 'initial', 'initial-upper'];
 
+const OPENERS = '([{"“«', CLOSERS = ')]}"”»';
+
+/**
+ * Where a word is without the brackets, quotes, commas, semicolons and colons around it. A sign, a decimal point and a charge
+ * are part of it (-12.5, .75, Cl-), and so is a bracket closed inside it: (S)-BINAP, Iron(III).
+ */
+function bare(w: string): [number, number] {
+  let from = 0, to = w.length;
+  while (to > from && ',;:'.includes(w[to - 1])) to--;
+  const first = OPENERS.indexOf(w[from]);
+  if (first >= 0 && to > from) {
+    const close = w.indexOf(CLOSERS[first], from + 1);
+    if (close < 0 || close === to - 1) from++;
+  }
+  const last = CLOSERS.indexOf(w[to - 1]);
+  if (last >= 0 && to > from && w.lastIndexOf(OPENERS[last], to - 2) < from) to--;
+  return [from, to];
+}
+
 /** The pieces of a text, as spans [start, end). */
 function spans(text: string, cut: Cutting): [number, number][] {
   if (cut === 'whole') return text ? [[0, text.length]] : [];
-  const re = cut === 'words' ? /\S+/gu : cut === 'bare' ? /[^\s\p{P}](?:\S*[^\s\p{P}])?/gu : cut === 'alnum' ? /[\p{L}\p{N}]+/gu : /\p{L}+|\p{N}+(?:\.\p{N}+)?/gu;
+  const re = cut === 'words' || cut === 'bare' ? /\S+/gu : cut === 'alnum' ? /[\p{L}\p{N}]+/gu : /\p{L}+|\p{N}+(?:\.\p{N}+)?/gu;
   const out: [number, number][] = [];
-  for (const m of text.matchAll(re)) out.push([m.index!, m.index! + m[0].length]);
+  for (const m of text.matchAll(re)) {
+    const [from, to] = cut === 'bare' ? bare(m[0]) : [0, m[0].length];
+    if (to > from) out.push([m.index! + from, m.index! + to]);
+  }
   return out;
 }
 
@@ -103,6 +125,8 @@ const MAX_PROGRAMS = 4000;
 const MAX_PIECES = 9;
 /** First figures of numbers in one way, at most. */
 const MOST_FIRST_FIGURES = 2;
+/** Typed figures beside one, at most. */
+const MOST_TYPED_FIGURES = 4;
 
 /** The ways of making `out` from a row: pieces of fixed text and atoms, no two fixed texts in a row. */
 function programs(row: string[], out: string): Piece[][] {
@@ -219,9 +243,11 @@ export function flashFill(examples: FlashExample[], rows: string[][]): FlashResu
   // one example that takes nothing from its row shows no pattern (a column heading, copied down every row)
   if (ex.length === 1 && ranked[0].prog.every((p) => 'text' in p)) return null;
   const prog = ranked[0].prog.map((p) => ('text' in p ? p : { atoms: [best(p)!] }));
-  // (a number put together from the first figures of others is no pattern: a phone number made from ten plain digits)
+  // (a number put together from the first figures of others, or from one of them and a row of typed ones, is no pattern: a phone
+  // number made from ten plain digits)
   const figures = prog.filter((p) => 'atoms' in p && p.atoms[0].change.startsWith('initial') && /^\p{N}/u.test(evalAtom(p.atoms[0], ref) ?? ''));
-  if (figures.length > MOST_FIRST_FIGURES) return null;
+  const typed = prog.reduce((n, p) => n + ('text' in p ? (p.text.match(/\p{N}/gu)?.length ?? 0) : 0), 0);
+  if (figures.length > MOST_FIRST_FIGURES || (figures.length && typed > MOST_TYPED_FIGURES)) return null;
   const values = rows.map((row) => {
     let s = '';
     for (const p of prog) {
