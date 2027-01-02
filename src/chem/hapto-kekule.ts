@@ -138,6 +138,23 @@ export function lineLigands(doc: Doc, metals: Iterable<number>, inSet: { has(id:
 const ownCharge = (x: Atom, uses: number | null, bonds: readonly Bond[]): boolean =>
   Math.abs(x.charge) === 1 && x.z === 6 && !!x.label && !(x.fileLabel && x.hByRule) && uses !== null && bonds.length + uses === 2;
 
+/** The atoms of the ligands that metals hold by three atoms or more: by a line to each, or by the middle of them. */
+export function metalLigandAtoms(doc: Doc): Set<number> {
+  const metals = [...doc.atoms.values()].filter(isMetalAtom).map((a) => a.id);
+  const out = new Set(lineLigands(doc, metals, doc.atoms).flatMap((l) => l.atoms));
+  if (metals.length) for (const a of doc.atoms.values()) if ((a.multi?.length ?? 0) > 2 && doc.neighbors(a.id).some(isMetalAtom)) for (const id of a.multi!) out.add(id);
+  return out;
+}
+
+/**
+ * Whether the hydrogens a file gives an atom of such a ligand say that its charge is its own beside the ligand's (ownCharge), so that it is to be drawn
+ * with them written out: with no label the charge would be read as the ligand's. `ligand`: metalLigandAtoms.
+ */
+export function saysOwnCharge(doc: Doc, a: Atom, hydrogens: number, ligand: () => ReadonlySet<number>): boolean {
+  if (a.z !== 6 || Math.abs(a.charge) !== 1 || a.radical || (a.fileLabel && a.hByRule) || !ligand().has(a.id)) return false;
+  return doc.neighbors(a.id).filter((n) => !isMetalAtom(n) && !n.multi && !outsideValence(doc.bondBetween(a.id, n.id)!)).length + hydrogens === 2;
+}
+
 /**
  * Work out the odd η-bonded ligands whose middles are `centres`, and those `drawnOn` a metal with a
  * line to each atom (lineLigands), among the atoms of `inSet`.

@@ -16,7 +16,7 @@ import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, distToSegment, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { arrowPoints, isCurved, turnsIn } from '../objects';
-import { lineLigands } from './hapto-kekule';
+import { lineLigands, metalLigandAtoms } from './hapto-kekule';
 import { isMetal, hasImplicitH, implicitHydrogens, SYMBOLS, valenceOfBonds } from './elements';
 import { electronsOf, OCTET } from './atom-electrons';
 import { chargesByAtoms, chargeSpot } from './charge-signs';
@@ -987,8 +987,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
 
     // arrows move no hydrogens: where the arrows change how an atom of a ligand that a metal holds by three atoms or more is bonded in the ligand or to the metal, and it would
     // have others than it had, there is no product (the two carbons of an alkene drawn with a line to each are read as a metallacycle's, so theirs say nothing)
-    const metalAtoms = [...doc.atoms.values()].filter(isMetalAtom).map((a) => a.id), ligand = new Set(lineLigands(doc, metalAtoms, doc.atoms).flatMap((l) => l.atoms));
-    for (const a of doc.atoms.values()) if ((a.multi?.length ?? 0) > 2 && doc.neighbors(a.id).some(isMetalAtom)) for (const id of a.multi!) ligand.add(id);
+    const metalAtoms = [...doc.atoms.values()].filter(isMetalAtom).map((a) => a.id), ligand = metalLigandAtoms(doc);
     const inLigand = new Set([...ligand, ...metalAtoms]);
     const bonding = (d: Doc, id: number) => d.neighbors(id).filter((n) => inLigand.has(n.id)).map((n) => `${n.id}:${d.bondBetween(id, n.id)!.order}`).sort().join(' ');
     // hydrogens are kept as they were: where the usual valences would now give another number (a
