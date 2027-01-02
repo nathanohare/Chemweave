@@ -205,7 +205,7 @@ const REAGENTS: SpeciesEntry[] = [
   { names: ['MTBE', 'TBME'], smiles: 'COC(C)(C)C', name: 'methyl tert-butyl ether', kind: 'reagent' },
   { names: ['dioxane', '1,4-dioxane'], smiles: 'C1COCCO1', name: '1,4-dioxane', kind: 'reagent' },
   { names: ['hexane', 'n-hexane'], smiles: 'CCCCCC', name: 'hexane', kind: 'reagent' },
-  { names: ['DMS'], smiles: 'CSC', name: 'dimethyl sulfide', kind: 'reagent' },
+  // (DMS is left out: it is dimethyl sulfide and dimethyl sulfate)
   { names: ['DMDS'], smiles: 'CSSC', name: 'dimethyl disulfide', kind: 'reagent' },
   { names: ['Me2SO4'], smiles: 'COS(=O)(=O)OC', name: 'dimethyl sulfate', kind: 'reagent' },
   { names: ['DTT'], smiles: 'OC(CS)C(O)CS', name: 'dithiothreitol', kind: 'reagent' },
