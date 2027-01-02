@@ -5,7 +5,7 @@ description = "Chemweave: fast chemical structure drawing"
 repository = "https://github.com/nathanohare/Chemweave"
 license = "GPL-3.0-or-later"
 edition = "2021"
-rust-version = "1.92"
+rust-version = "1.94"
 
 [lib]
 name = "chem_illustrator_lib"
@@ -14,15 +14,15 @@ name = "chem_illustrator_lib"
 crate-type = ["staticlib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.7", features = [] }
+tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
-tauri = { version = "2.12", features = [] }
+tauri = { version = "2.13", features = [] }
 # bytes sent by the page once Tauri has fallen back to JSON (src/payload.rs)
 base64 = "0.23"
-tauri-plugin-dialog = "2.8"
+tauri-plugin-dialog = "2.9"
 tauri-plugin-opener = "2"
 # Data > Get Data > From Web: the same HTTP client (and TLS) the updater already brings in
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
@@ -48,7 +48,7 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 # View > Developer Tools > Inspector: the web inspector in the Windows and Linux apps (it uses
 # private APIs on a Mac, which the App Store refuses)
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-tauri = { version = "2.12", features = ["devtools"] }
+tauri = { version = "2.13", features = ["devtools"] }
 
 # files the user chose are opened without waiting, so a pipe given in a file's place can't hang the
 # app (read_user_file in src/lib.rs); the version the Rust standard library and Tauri use already
@@ -57,9 +57,9 @@ libc = "0.2"
 
 # the page's own title bar under Wayland (linux_title_bar in src/lib.rs); the version Tauri uses
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.18"
+gtk = "0.19"
 # a page whose process ended says why (src/stopped.rs); the version Tauri uses
-webkit2gtk = { version = "2.0", features = ["v2_20"] }
+webkit2gtk = { version = "3.0", features = ["v2_20"] }
 
 # quitting a Mac app asks about unsaved work (src/mac_quit.rs); the version Tauri uses
 [target.'cfg(target_os = "macos")'.dependencies]
