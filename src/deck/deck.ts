@@ -3434,7 +3434,9 @@ export class Deck {
             if (!sameBackground(bg, slideBackground(target, here(c.layout)))) motion.background = copyBackground(bg);
           }
           const styles = textStyles(from.master, c.layout);
-          for (const cap of [...d.captions.values()]) if (cap.ph) d.updateCaption(cap.id, { runs: applyBase(cap.runs, styles[cap.ph]) });
+          // (its own look: a placeholder that runs down or up keeps its direction, as one whose own
+          // slide gave it one does, rather than being straightened when this deck's master changes later)
+          for (const cap of [...d.captions.values()]) if (cap.ph) d.updateCaption(cap.id, { runs: applyBase(cap.runs, styles[cap.ph]), ...(cap.dir && !cap.ownDir ? { ownDir: true } : {}) });
           // and its template's shapes (a band behind a white title, say) in place of this deck's
           // (with a PowerPoint template's artwork, and what is drawn on its master and layout, behind those)
           const theirs = masterGraphics(from.size, from.master, c.layout, 0), behind = behindSlide(from.size, from.master, c.layout, !!motion.ownItems);

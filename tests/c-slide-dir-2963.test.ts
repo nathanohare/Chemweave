@@ -221,3 +221,32 @@ describe('Slide Master view', () => {
     expect(title(host).dir).toBe('vert');
   });
 });
+
+describe('a slide pasted with Keep Source Formatting', () => {
+  it('keeps a title that ran down in the deck it came from, when this deck’s master changes afterwards', () => {
+    const { host, d } = slideWithTitle();
+    layoutDown(host, d);
+    const down = title(host);
+    expect(down.dir).toBe('vert');
+    // (it follows the deck it was made in: that deck's layout gave it the direction, not the slide)
+    expect(down.ownDir).toBeUndefined();
+    const copied = d.copySlides([0]);
+    // (another deck, whose own title runs across, pasted into with Keep Source Formatting)
+    const there = start();
+    const pasted = title(there.host);
+    there.d.pasteSlides(copied, true);
+    const now = title(there.host);
+    expect(now.dir).toBe('vert');
+    // (kept formatting is the slide's own look, so the direction is the placeholder's own here)
+    expect(now.ownDir).toBe(true);
+    // (a master change here: anything else moved, the title box as it was)
+    there.d.openMasterView('title-content');
+    const body = [...there.d.host.captions.values()].find((c) => c.ph === 'body')!;
+    there.d.host.edit('Move', () => there.d.host.updateCaption(body.id, { y: body.y + 20 }));
+    there.d.closeMasterView();
+    const after = title(there.host);
+    expect(after.dir).toBe('vert');
+    // (and it is still the tall narrow box its text runs down in, not this deck's wide one)
+    expect(after.wrap).toBeLessThan(pasted.wrap!);
+  });
+});

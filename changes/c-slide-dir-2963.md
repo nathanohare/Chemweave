@@ -1,2 +1,3 @@
 Fixed: Presentation: a placeholder whose text direction was set on the slide itself keeps that direction when the slide's layout or master changes, including a title set to Horizontal on a layout whose title runs down.
 Fixed: Presentation: a saved PowerPoint file keeps which placeholders follow their layout's text direction and which have one of their own, so it opens the same in PowerPoint and in Chemweave.
+Fixed: Presentation: a slide pasted with Keep Source Formatting keeps a title or other placeholder that runs down or up, instead of being straightened the next time this deck's master changes.
