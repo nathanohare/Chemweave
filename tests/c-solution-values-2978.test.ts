@@ -14,12 +14,14 @@ describe('a refractive index a source measured on a solution', () => {
     ['the strength as a fraction of the mass', '1.3442; 10 mass % solution'],
     ['the solution before the value', 'solution 10%, 1.3442'],
     ['a fraction of the mass in brackets', '1.3442 (10% w/w)'],
+    // (no source needed: the number is the one written in the text)
     ['a fraction of the mass after a comma', '1.3442, 10 mass %'],
     ['a fraction of the mass after "for"', '1.3442 for 10 mass %'],
     ['the strength with the temperature in the same brackets', '1.3442 (10% w/w, 20 \u00b0C)'],
     ['the strength after the temperature and the line', '1.3442 at 20 \u00b0C/D, 10% w/w'],
     ['the strength before the source', '1.3442; 10% aq. (NTP, 1992)'],
     ['more than nine tenths, said to be a solution', '1.4600; 95% aqueous solution'],
+    // (no source needed: the number is the one written in the text)
     ['the solution named first by its volume', '70 vol % ethanol, 1.3630'],
     ['its molarity after a semicolon', '1.3442; 1 M aq.'],
   ])('is not the compound\u2019s: %s', (_what, text) => {
@@ -32,6 +34,7 @@ describe('a refractive index a source measured on a solution', () => {
     ['how pure the compound was', '1.4500 (99% purity)', 1.45],
     ['how pure it was as a fraction of the mass', '1.4500 (99% w/w)', 1.45],
     ['how pure it was after a semicolon', '1.4500; 99% pure', 1.45],
+    // (no source needed: the number is the one written in the text)
     ['which isomer', '1.4500, 85% cis', 1.45],
     ['what it dissolves in', '1.4500 (aqueous solubility 5%)', 1.45],
     ['how much of it dissolves, after a semicolon', '1.4500; solubility 5% in water', 1.45],
@@ -50,18 +53,21 @@ describe('a density a source measured on a solution', () => {
     ['a fraction of the mass written as m/m', '1.23, 70% (m/m)'],
     ['a fraction of the mass with the temperature after it', '1.23, 70 mass % at 20 \u00b0C'],
     ['a fraction of the mass with the temperature before it', '1.23 at 20 \u00b0C, 70 mass %'],
+    // (no source needed: the number is the one written in the text)
     ['a fraction of the volume', '1.23, 70 vol %'],
     ['nine tenths by volume, which is no purity', '1.23, 90 vol %'],
     ['the strength with the temperature in the same brackets', '1.23 g/mL (70% w/w, 20 \u00b0C)'],
     ['the strength after the temperature in them', '1.23 g/mL (20 \u00b0C, 70% w/w)'],
     ['the strength after two temperatures', '1.23 at 20 \u00b0C/4 \u00b0C, 70% w/w'],
     ['the strength before the source', '1.23 g/mL, 70 mass % (NTP, 1992)'],
+    // (no source needed: the number is the one written in the text)
     ['the strength after a semicolon', '0.860 g/mL; 70% v/v'],
     ['the solution before the value', '70 mass % ethanol solution, 0.868 g/mL'],
     ['a fraction written wt/wt', '0.86 (70% wt/wt)'],
     ['a fraction written m/m', '0.86 (70% m/m)'],
     ['a fraction written w/v', '1.05 g/mL, 5% w/v'],
     ['a fraction written vol.-%', '0.86, 70 vol.-%'],
+    // (no source needed: the number is the one written in the text)
     ['more than nine tenths, said to be a solution', '0.79 g/mL; 95% aqueous solution'],
   ])('is not the compound\u2019s: %s', (_what, text) => {
     expect(readDensity([text])).toBe(null);
@@ -73,6 +79,7 @@ describe('a density a source measured on a solution', () => {
     ['a plain value', '1.23 g/mL at 20 \u00b0C', 1.23],
     ['a grade', '1.02 g/mL, technical grade 85%', 1.02],
     ['how much of it dissolves', '0.79 g/mL; solubility in water 5%', 0.79],
+    // (no source needed: the number is the one written in the text)
     ['the limits it burns between', '0.791 g/mL, lower explosive limit 6%', 0.791],
     ['the value after a solution\u2019s', '1.07 g/mL (10%); 0.98 g/mL (pure)', 0.98],
     ['the value before a solution\u2019s', '0.98 g/mL, 10% solution: 1.03 g/mL', 0.98],
@@ -105,6 +112,7 @@ describe('a density written with its thousands a space apart', () => {
     ['after its temperature with no brackets', 'Density at 20 \u00b0C 1 260 kg/m3', 1.26],
     ['at one end of a range', '1 250\u20131270 kg/m3', 1.25],
     ['with decimals', 'Density 1 230.5 kg/m\u00b3', 1.2305],
+    // (no source needed: the number is the one written in the text)
     ['before its temperature', '1 230 kg/m3 at 20 \u00b0C', 1.23],
   ])('is one number: %s', (_what, text, value) => {
     expect(readDensity([text])).toBe(value);
