@@ -214,13 +214,15 @@ const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | '
 /** Shapes that look the same flipped either way (a flip of one changes nothing to warn of). */
 const FLIP_SAME = new Set(['rect', 'roundRect', 'ellipse', 'flowChartProcess', 'flowChartAlternateProcess', 'octagon', 'plus', 'diamond', 'flowChartDecision', 'frame', 'donut', 'flowChartConnector']);
 const FLIP_WARNING = 'Some flipped shapes and pictures came in unflipped.';
-const STACKED_WARNING = 'Text stacked letter under letter (PowerPoint\'s Stacked text direction) is shown here running across. The direction is saved back with its box, unless the box is resized here.';
+const STACKED_WARNING = 'Text stacked letter under letter (PowerPoint\'s Stacked text direction) is shown here running across. The direction is saved back with its shape or box, unless a text box is resized here.';
 /**
  * The two text directions that stack one letter on top of another, which are shown here running
  * across (ECMA-376 Part 1, 20.1.10.82 ST_TextVerticalType: wordArtVert, and wordArtVertRtl, whose
  * columns go right to left). The rest of that list rotates the text, which this program can show.
  */
 const STACKED_VERTS = new Set(['wordArtVert', 'wordArtVertRtl']);
+/** A shape's text turned a quarter, which a shape (unlike a text box) shows running across here, and which is written back as the file had it. */
+const TURNED_SHAPE_WARNING = 'Text turned a quarter in a shape (PowerPoint\'s Rotate All Text 90° and 270°) is shown here running across. The direction is saved back with the shape, so PowerPoint still rotates it.';
 /**
  * The text directions that rotate a quarter turn clockwise: `vert`, `eaVert`, which stands East Asian
  * letters upright, and `mongolianVert`, which is `eaVert` with its lines going left to right
@@ -4092,6 +4094,7 @@ class Reader {
     const tags = this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'));
     // text running down or up: read as text in the box the other way round, turned a quarter more
     // (a placeholder's own, or its layout's: 19.3.1.36 ph)
+    const own = kid(sp, 'txBody', 'bodyPr')?.getAttribute('vert');
     const vert = [sp, ...(ph ? from : [])].map((e) => kid(e, 'txBody', 'bodyPr')?.getAttribute('vert')).find((v) => v);
     const quarter = ROTATED_VERTS.has(vert ?? '') ? 90 : vert === 'vert270' ? -90 : 0;
     const tbox = quarter ? { ...box, ...swapBox(box), rot: box.rot + quarter } : box;
@@ -4100,6 +4103,8 @@ class Reader {
     const asSaved = !!ours && this.savedCaptions.has(ours);
     let c = ours ?? turned(this.text(sp, tbox, ph, from), tbox);
     if (c && quarter) c = { ...c, dir: quarter > 0 ? 'vert' : 'vert270' };
+    // (a direction the slide itself gives a placeholder is its own, not its layout's: it keeps it through a change of layout)
+    if (c && ph && own) c = { ...c, ownDir: true };
     // a text box or placeholder of PowerPoint's: its frame as the file had it (size, place, anchor
     // and margins), kept while it isn't resized here (a placeholder placed by its layout has none of
     // its own, and one that comes back as this program saved it keeps the frame in its tag)
@@ -4301,8 +4306,13 @@ class Reader {
       return c ? { runs: c.runs, ...(c.paras ? { paras: c.paras } : {}) } : undefined;
     };
     // where PowerPoint puts the text in the shape: across (centred unless set) and up and down
-    const theirAlign = (): Pick<Shape, 'textAlign' | 'textValign'> => {
-      const out: Pick<Shape, 'textAlign' | 'textValign'> = {};
+    const theirAlign = (): Pick<Shape, 'textAlign' | 'textValign' | 'textDir'> => {
+      const out: Pick<Shape, 'textAlign' | 'textValign' | 'textDir'> = {};
+      // (the direction the file's text runs, kept for writing back: this program shows a shape's text across)
+      const vert = kid(sp, 'txBody', 'bodyPr')?.getAttribute('vert');
+      if (vert && vert !== 'horz' && TEXT_VERTS.includes(vert)) out.textDir = vert;
+      // (a shape shows its text across whichever direction the file gave it: the stacked ones are said above, the turned ones here)
+      if (out.textDir && !STACKED_VERTS.has(out.textDir)) this.warnings.add(TURNED_SHAPE_WARNING);
       const c = this.text(sp, box, null, []);
       if (c?.justify && c.justify !== 'center') out.textAlign = c.justify;
       const anchor = kid(sp, 'txBody', 'bodyPr')?.getAttribute('anchor');
@@ -4412,6 +4422,7 @@ class Reader {
           // (and where it sits, which may be all that was changed there: coordinators #231)
           delete sh.textAlign;
           delete sh.textValign;
+          delete sh.textDir;
           if (t) Object.assign(sh, theirAlign());
         } else if (sh.text && Array.isArray(sh.text.runs)) {
           // (its words and their look unchanged: links added, changed or taken away in PowerPoint
@@ -6828,7 +6839,7 @@ function roundRadius(spPr: Element | null, box: Pick<Shape, 'x1' | 'y1' | 'x2' |
 // (every field of Shape but those is listed, so a field added to Shape must be added here too)
 const PLAIN_SHAPE_FIELDS: { [K in Exclude<keyof Shape, 'id' | 'kind' | 'x1' | 'y1' | 'x2' | 'y2' | 'name' | 'hidden' | 'ring' | 'pin' | 'frame'>]-?: 'number' | 'string' | 'boolean' | 'object' } = {
   piece: 'number', ppt: 'boolean', pen: 'string', grp: 'number', grpPath: 'object', grpName: 'string', stack: 'number', poly: 'object', geo: 'string', adjust: 'object', orbital: 'string', orb: 'object',
-  text: 'object', textAlign: 'string', textValign: 'string', lineWidth: 'number', lineTransparency: 'number', transparency: 'number', rot: 'number', flipH: 'boolean', flipV: 'boolean', dashed: 'boolean',
+  text: 'object', textAlign: 'string', textValign: 'string', textDir: 'string', lineWidth: 'number', lineTransparency: 'number', transparency: 'number', rot: 'number', flipH: 'boolean', flipV: 'boolean', dashed: 'boolean',
   hashSpacing: 'number', dotted: 'boolean', filled: 'boolean', fill: 'string', fill2: 'string', gradAngle: 'number', gradRadial: 'boolean', shadeSteps: 'number',
   pattern: 'string', patternColor: 'string', patternSize: 'number', patternTransparency: 'number', patternClear: 'boolean', fillColor: 'string',
   fade: 'number', rounded: 'boolean', radius: 'number', shadow: 'boolean', shadowBetween: 'boolean', shadowSize: 'number', shadowColor: 'string',

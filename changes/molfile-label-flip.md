@@ -1,0 +1,1 @@
+Fixed: Canvas: A label between two bonds, such as CO2, in a structure opened or pasted from a Molfile is shown the other way round (O2C) after Flip or Rotate. It stayed CO2 with its two bonds crossed over it, which looked like the reverse ester; the molecule itself was right.

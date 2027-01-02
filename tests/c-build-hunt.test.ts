@@ -124,6 +124,10 @@ describe('the text over an arrow', () => {
     // (what may be a reagent is one)
     expect(await rows('N2, 1-4 M HCl')).toEqual(['Reagent: N2', 'Reagent: 1-4 M HCl']);
   });
+  it('has a reagent in brackets after a word for its amount or form in a row of its own', async () => {
+    for (const text of ['excess (MeOH)', 'sat. (NaHCO3)', 'aq. (HCl)', 'aq.(HCl)', 'cat. (Pd/C)', 'cat. (compound 3)', 'conc. (H2SO4)', 'dry (THF)', 'neat (MeOH)', 'neat (compound 3)', 'buffer (PBS)', 'aq. (HCl, 0 °C)', 'excess (H2, 1 atm)']) expect(await rows(`NaH, ${text}`), text).toEqual(['Reagent: NaH', `Reagent: ${text}`]);
+    for (const text of ['MW (150 W)', 'sealed tube (100 °C)', 'excess', 'quant. (by NMR)', 'argon (balloon)', 'dry (rt)', 'dry (argon)', 'aq. (pH 7)']) expect(await rows(`NaH, ${text}`), text).toEqual(['Reagent: NaH', `Conditions: ${text}`]);
+  });
   it('numbered i. ii. is a reagent for each step', () => {
     expect(reagentPieces('i. NaH, THF ii. MeI iii. HCl').map((p) => p.name)).toEqual(['NaH', 'THF', 'MeI', 'HCl']);
     // (a text under the arrow goes on with the second step; a volume is no step)

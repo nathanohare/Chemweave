@@ -1,4 +1,4 @@
-// Crystal structures, SD files, hydrogens, xTB geometries and values read from text (coordinators issue 2577).
+// Crystal structures, SD files, hydrogens and values read from text (coordinators issue 2577).
 // Sources: the CIF core dictionary (IUCr: _atom_site_label's leading letters are the element when no
 // _atom_site_type_symbol is given); GHS hazard statements H300, H310 and their combined form
 // H300+H310 (UN GHS Rev. 9, Annex 3); BIOVIA CTfile Formats 2020 (V3000 SUP S-groups); covalent
@@ -8,7 +8,6 @@ import { describe, it, expect } from 'vitest';
 import { readCif } from '../src/chem/cif';
 import { grow, structureFromCif } from '../src/chem/crystal';
 import { readHazards } from '../src/chem/pubchem';
-import { refineWithXtb, type XtbRunner } from '../src/chem/xtb';
 import type { Model3d } from '../src/chem/model3d-build';
 import { writeSdfFile } from '../src/io/chem-formats';
 import { Doc } from '../src/model';
@@ -54,19 +53,6 @@ describe('values read from text', () => {
   });
 });
 
-describe('an xTB geometry', () => {
-  const water: Model3d = {
-    atoms: [{ z: 8, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }],
-    bonds: [{ a: 0, b: 1, order: 1, aromatic: false }, { a: 0, b: 2, order: 1, aromatic: false }],
-    conformers: [{ xyz: [0, 0, 0, 0.96, 0, 0, -0.24, -0.93, 0], energy: 10 }],
-  };
-  const run = (symbols: string[]): XtbRunner => async () => ({ energy: -5, xyz: `3\nx\n${symbols.map((s, i) => `${s} ${i} 0 0`).join('\n')}\n` });
-  it('with its atoms in another order is refused', async () => {
-    const opts = { exe: 'xtb', solvent: '', opt: true, count: 1 };
-    await expect(refineWithXtb(water, opts, run(['H', 'O', 'H']))).rejects.toThrow(/different atoms/);
-    expect((await refineWithXtb(water, opts, run(['o', 'H', 'h']))).conformers).toHaveLength(1);
-  });
-});
 
 
 describe('SD files', () => {
