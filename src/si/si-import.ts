@@ -1607,6 +1607,7 @@ export function eeDiffer(textIn: string): boolean {
     const v = m.group('v'), minus = v ? minusBefore(text, m.index, v).includes('−') : m.group('s') && (/[=:]|of/.test(m[0]) || m.group('s')!.startsWith('−'));
     ees.push(Number(v ?? m.group('w')) * (minus ? -1 : 1));
   }
+  for (const m of finditer(EE_IN_WORDS, text)) { const v = m.group('v')!; if (v.endsWith('%')) ees.push(Number(v.replace(/[<≤>≥%\s]/g, ''))); else if (!BEFORE_ELUENT.test(text.slice(m.end, m.end + 60))) ratio(v); }
   // (an ee is worked from an er rounded to the last figure printed)
   return ers.some((v) => Math.abs(v - ers[0]) > 0.01) || ees.some((v) => v !== ees[0]) || (ers.length > 0 && ees.length > 0 && Math.abs(ers[0] - Math.abs(ees[0])) > 1);
 }
@@ -1646,6 +1647,80 @@ function eeOfAnother(text: string, at: number): boolean {
   const before = LABELLED_EE.exec(text.slice(Math.max(0, at - 300), at));
   return !!before && ofMaterial(before[2] + (/^[^()]{0,120}\)/.exec(text.slice(at, at + 122))?.[0] ?? ''), before[1]);
 }
+/**
+ * The ee or er a sentence says in words: its value right after its label, "The enantiomeric excess (of the product) was 95%", or after "determined (by chiral HPLC) to be", with nothing else
+ * between them, and nothing but a bracket or the method between it and the sentence's end. A number reached over other words (an eluent, a conversion, another material) isn't read: the box stays empty.
+ */
+const EE_STATED = rx('^\\s*(?:the\\s|its\\s)?enantiomeric\\s(?:excess|ratio)(?:\\s\\((?:ee|er|e\\.\\s?[er]\\.|S[:/]R|R[:/]S)\\)|\\s(?:S:R|R:S))?(?:\\sof\\sthe\\s(?:title\\s)?(?:product|compound))?(?:\\s(?:was|is))?(?:\\s?[=:]|\\sof)?\\s?'
+  + '(?:(?:determined|measured|found)\\s(?:(?:by|via|using)\\s(?:chiral\\s)?(?:U?HPLC|UPLC|SFC|GC)(?:\\sanalysis)?\\s(?:\\([^()]{0,160}\\)\\s)?)?to\\sbe\\s)?'
+  + '(?P<v>[<≤>≥]?\\s?\\d{1,3}(?:\\.\\d{1,2})?\\s?(?:%|:\\s?\\d{1,3}(?:\\.\\d{1,2})?))(?=(?:\\s?\\([^()]{0,160}\\)|\\s?\\[[^[\\]]{0,160}\\]|\\s(?:as\\sdetermined\\s)?by\\s(?:chiral\\s)?(?:U?HPLC|UPLC|SFC|GC)(?:\\sanalysis)?(?:\\s\\([^()]{0,160}\\))?)?\\s?$)', 'i');
+/** What follows a ratio that is an eluent's: two solvents, "90:10 (hexane/2-propanol)", "90:10 hexane/iPrOH", or "(v/v)"; not "97:3 (R/S)". */
+const BEFORE_ELUENT = /^\s?,?\s?[([]?\s?(?:v\s?[/:]\s?v\b|\d{1,2}(?:\.\d{1,3})?\s?mL\s?\/|(?!(?:[RS]|major|minor)\b)[A-Za-z\d][A-Za-z\d-]{1,20}\s?[/:]\s?[A-Za-z\d-]{0,8}[A-Za-z][A-Za-z\d-]{0,20}\s?(?:\)|[.,;]|$))/i;
+/** The ee or er a sentence states by EE_STATED, with the order of an er its brackets give; null where no sentence does, or two different ones. */
+function statedRatio(text: string): { value: string; order: string } | null {
+  const found: { value: string; order: string }[] = [];
+  for (const part of text.split(/[.;](?:\s|$)/)) {
+    const m = search(EE_STATED, part);
+    if (!m) continue;
+    const v = m.group('v')!.replace(/\s+/g, '');
+    // (brackets that speak of another material or time, "95% (99% after recrystallization)", and "90:10 (hexane/iPrOH)", the eluent)
+    if (ANOTHER_TIME.test(part) || (!v.endsWith('%') && BEFORE_ELUENT.test(part.slice(m.index).replace(/^.*?\d\s?:\s?[\d.]+/, '')))) return null;
+    const said = v.endsWith('%') ? null : /(?:^|[^A-Za-z\d,-])([SR])\s?[/:]\s?([SR])(?![A-Za-z)]{0,1}-)/.exec(part);
+    found.push({ value: v, order: said && said[1] !== said[2] ? ` (${said[1]}/${said[2]})` : '' });
+  }
+  return found.length && found.every((x) => x.value === found[0].value) ? found[0] : null;
+}
+/** An ee or er by its label in words, with nothing but its short name, its order or the method in brackets before the value: "Enantiomeric excess (HPLC): 95%"; not "(starting material): 60:40". */
+const EE_IN_WORDS = rx('\\benantiomeric\\s(?:excess|ratio)\\s?(?:(?:\\((?:ee|er|e\\.\\s?[er]\\.|[SR]\\s?[:/]\\s?[SR]|(?:by\\s|chiral\\s){0,2}(?:U?HPLC|UPLC|SFC|GC)(?:\\sanalysis)?)\\)\\s?)?[=:]\\s?|\\([SR][:/][SR]\\s?[=:]?\\s?)(?P<v>[<≤>≥]?\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:%|:\\s?\\d{1,3}(?:\\.\\d{1,3})?))', 'i');
+/** Words of another value beside an ee: after or before a recrystallization, or the starting material's. */
+const ANOTHER_TIME = /recrystalli[sz]|triturat|\b(?:before|after|starting\smaterial|substrate|precursor)\b/i;
+/** Whether what stands right after an ee or er says that it is not the last one: "90% ee (99% after recrystallization)". */
+const anotherTime = (text: string, end: number): boolean => {
+  const next = text.slice(end, end + 124), inside = /^\s?\([^()]{0,120}\)/.exec(next)?.[0] ?? '';
+  return /\bafter\b/i.test(inside) && /\d\s?(?:%|:\s?\d)/.test(inside);
+};
+/** Where "95/80% ee" or "95 and 80% ee" starts, given where its last number does: two values, of which neither is read. */
+const pairStart = (text: string, at: number): number => at - (/(?:(?:^|[.;]\s)(?=\d{1,3}(?:\.\d{1,2})?\s?%\sand\s)|(?:^|[\s(,;])(?!\d{1,3}(?:\.\d{1,2})?\s?%\sand))(\d{1,3}(?:\.\d{1,2})?(?:\s?%?\s?\/|\s?%?\sand|\s?:\s?\d{1,3}(?:\.\d{1,2})?(?:\s?\/|\sand))\s?)$/.exec(text.slice(Math.max(0, at - 20), at))?.[1].length ?? 0);
+/** What a text says plainly of another time or material: in brackets, "(starting material: 95% ee)", before an arrow, or "was 80:20 before recrystallization". */
+const TOLD_APART = /\([^()]{0,160}\b(?:crude:|before|prior|starting\smaterial|substrate|precursor|SM)(?![A-Za-z])[^()]{0,160}\)|(?:(?:ee|er|e\.\s?[er]\.)\s?[=:]?\s?[-−–]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%|:\s?\d{1,3}(?:\.\d{1,3})?)|[-−–]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%|:\s?\d{1,3}(?:\.\d{1,3})?)\s?(?:ee|er|e\.\s?[er]\.))\s\(?minor(?![A-Za-z])|^.{0,200}?(?:->|[→⟶⇒])|\d{1,3}(?:\.\d{1,3})?\s?(?:%|:\s?\d{1,3}(?:\.\d{1,3})?)(?:\s?[ed]\.?\s?[er]\.?)?\s(?:before\b|prior\sto\b|\(crude\))/gi;
+/** A percentage that is no ee: another quantity's, by the word after it or before it, or a solvent's share of an eluent, "10% i-PrOH in hexane". */
+const NO_EE_AFTER = /^\s?%?\s?(?:(?:per\s|\/\s?)min|[A-Za-z\d-]{2,15}\sin\s|(?:[a-z]{1,12}\s)?(?:yield|purity|pure|conversion|conv|brsm|de|es|cee|D|NMR)(?![A-Za-z])|(?:[a-z\d-]{0,4}-?PrOH|IPA|EtOH|MeOH|TFA|DEA|TEA|Et2NH|Et3N|AcOH|H2O|water|EtOAc|hexanes?|n-hexane|heptanes?|MeCN|CO2|[a-z\d-]{0,12}(?:propanol|ethanol|amine|acid|alcohol))(?![A-Za-z]))/i;
+const NO_EE_BEFORE = /(?:yield|[\s(,]c|purity(?:\s[^%;]{1,30})?|conv(?:ersion|\.)?|de|brsm|PrOH|IPA|EtOH|MeOH|TFA|hexanes?|heptanes?|propanol|ethanol|MeCN|CO2|\d\s?min|(?:^|[\s(])[AB]|\d\s?[–-]|^(?:U?HPLC|UPLC|SFC|GC)(?:\s?\([^()]{0,160}\))?)\s?(?:[=:(,]|of|was)?\s?[<≤>≥~]?\s?$/i;
+/** A ratio that is no er: a dr, rr or E/Z, or an eluent's, by a solvent or a column before it, or a solvent or a flow after it; or one listed by itself before the er, "10:1, 97:3 er". */
+const NO_ER_AFTER = /^\s?mixture|^\s?,\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?\s?e\.?\s?r|^\s?(?:[dr]\.?\s?r\b|rr\b|[EZ]\s?[/:]\s?[EZ]\b)|^\s?,?\s?(?:flow\s?(?:rate)?\s?[=:]?\s?)?\d{1,2}(?:\.\d{1,3})?\s?mL/i;
+const NO_ER_BEFORE = /(?:\b[dr]\.?\s?r\.?|[EZ]\s?[/:]\s?[EZ]|diastereomeric\sratio|[A-Za-z\d)][/:][A-Za-z(][A-Za-z\d().-]*|PrOH|IPA|EtOH|MeOH|hexanes?|heptanes?|propanol|ethanol|MeCN|CO2|eluent|phase|A[DSYZ](?:-3?R?H?)?|O[DJXZ](?:-3?R?H?)?|I[A-N](?:-3)?|column)\)?\s?(?:\(?v\s?[/:]\s?v\)?)?\s?[=:,(]?\s?(?:of\s)?[<≤>≥~]?\s?$/i;
+/** Whether brackets right after a label or a value name another material: "er (substrate): 95:5", "94% ee (recovered starting material)". */
+const OF_MATERIAL = /(?:(?:^|[^A-Za-z.])(?:e[er]|e\.\s?[er]\.)|enantiomeric\s(?:excess|ratio)|(?:e[er]|e\.\s?[er]\.|enantiomeric\s(?:excess|ratio))\s?[=:]?\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%|:\s?\d{1,3}(?:\.\d{1,3})?))\s?[([]\s?(?:of\s|for\s|the\s|recovered\s|remaining\s|unreacted\s)*(?:starting|substrate|precursor|reactant|recovered|SM)(?![A-Za-z])[^()[\]\d]{0,60}[)\]]/i;
+/** The brackets after a value that tell the run, "(SFC, OD-H, 15% B)" or "(90:10, Chiralpak AD-H)": their numbers with no label are the eluent's. Not one that speaks of another time. */
+const RUN_BRACKETS = /(\d\s?%?\s?(?:ee|er|e\.\s?[er]\.)?\s?)\((?=[^()]{0,160}(?:HPLC|UPLC|SFC|(?:^|[^A-Za-z])GC(?![A-Za-z])|Chiral|column|mL))(?![^()]{0,160}(?:\b(?:after|before|crude|recryst|from|to)\b|(?:^|[^A-Za-z])e\.?\s?[er](?![A-Za-z])))[^()]{1,160}\)/gi;
+/**
+ * Whether a text with one ee or er read from it says another number that may be one: which is the compound's isn't settled. Every percentage
+ * (for an ee) or ratio (for an er) counts that isn't told to be something else, whatever words stand by it.
+ */
+function severalEe(textIn: string, value: string): boolean {
+  // (a sentence after the value's, with no word of another time or material, is listed by itself: "95% ee (HPLC). 99% ee (GC).")
+  const isTold = ANOTHER_TIME.test(textIn) || /\b(?:crude|recryst|product|found|lit)\b|enantiomeric/i.test(textIn);
+  const text = (isTold ? textIn : sentencesOf(textIn)[0]).replace(TOLD_APART, ' ').replace(RUN_BRACKETS, '$1'), own = value.replace(/^[^\d]+|(?:%|\ser).*$/g, '').replace(/\s/g, '');
+  if (isApart(text)) return true;
+  const all = value.includes('%')
+    ? [...text.matchAll(/(\d{1,3}(?:\.\d{1,3})?)\s?(?=%|(?:\/|and\s|,)\s?\d{1,3}(?:\.\d{1,3})?\s?%)/g)].filter((m) => !/[\d.]$/.test(text.slice(0, m.index)) && !NO_EE_AFTER.test(text.slice(m.index + m[0].length)) && !NO_EE_BEFORE.test(text.slice(Math.max(0, m.index - 200), m.index))).map((m) => m[1])
+    : [...text.matchAll(/(\d{1,3}(?:\.\d{1,3})?)\s?:\s?(\d{1,3}(?:\.\d{1,3})?)/g)].filter((m) => { const after = text.slice(m.index + m[0].length); return !/[\d.:]$/.test(text.slice(0, m.index)) && !/^:/.test(after) && !BEFORE_ELUENT.test(after.replace(/^,/, '')) && !NO_ER_AFTER.test(after) && !NO_ER_BEFORE.test(text.slice(Math.max(0, m.index - 40), m.index)); }).map((m) => `${m[1]}:${m[2]}`);
+  return all.some((v) => v !== own);
+}
+/** An ee and an er with their labels that don't agree: "80% (crude), 99:1 er". */
+const isApart = (text: string): boolean => eeDiffer(text) && /\d\s?%/.test(text) && /\d\s?:\s?\d/.test(text);
+/** A reading without its value where severalEe says it isn't settled, or where brackets name another material (looked for in the text as `printed`). */
+const settledEe = (v: Values, text: string, into?: ImportedCompound, printed = text): Values => {
+  const isOther = OF_MATERIAL.test(printed);
+  if (!v.value || (!isOther && !severalEe(methodAside(selectivityText(oneSpace(text))), String(v.value)))) return v;
+  const { value: _, ...rest } = v;
+  into?.warnings.push(isOther ? OTHERS_EE : SEVERAL_EE);
+  return rest;
+};
+/** The start of a sentence about another material, up to its ee: "Starting material: ", "The starting alcohol had ". */
+const BEFORE_OTHERS = /(?:^|[.;(]\s?)(?:the\s)?(?:recovered\s|unreacted\s)?(?:starting\s|SM(?![A-Za-z])|substrate(?![A-Za-z])|precursor(?![A-Za-z])|recovered\s|prepared\sfrom\s)[^.;%\d]{0,60}$/i;
+const OTHERS_EE = 'ee: the text gives another material’s value, so none was saved. Type the compound’s own.';
+const SEVERAL_EE = 'ee: the text gives more than one value, so none was saved. Type the compound’s own.';
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
@@ -1657,7 +1732,7 @@ export function parseEe(textIn: string): Values {
   if (m && eeOfAnother(said, m.index)) m = null;
   // (over 100 is the end of a cut number, "98,555% ee": unread)
   if (m && parseFloat(m.group('v')!.replace(/^\D*/, '')) > 100) m = null;
-  else if (m) value.value = minusBefore(said, m.index, m.group('v')!) + '% ee';
+  else if (m && !anotherTime(said, m.end)) value.value = minusBefore(said, m.index, m.group('v')!) + '% ee';
   else {
     // (an ee's minus, for the other enantiomer: "ee = −94%"; a hyphen or a dash is one only after "=" or ":", "ee – 94%" has a dash)
     const signed = search(rx('\\b(?:ee|e\\.\\s?e\\.|enantiomeric\\s+excess)\\s*(?:(?:[=:]|of)\\s*(?P<w>[<≤>≥]?)\\s*[-−–]|−)\\s?(?P<v>\\d+(?:\\.\\d+)?)\\s*%'), said);
@@ -1667,12 +1742,18 @@ export function parseEe(textIn: string): Values {
     if (minus) value.value = `${minus.group('w') ?? ''}−${minus.group('v')}% ee`;
     m = minus ? null : plain
       ?? search(RATIO_ER, said)
-      ?? search(rx('enantiomeric\\s+(?:excess|ratio)\\b[^.;]*?(?:to\\s+be|=|:|of|was)\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', 'i'), said);
-    if (m) {
+      ?? search(EE_IN_WORDS, said);
+    const stated = minus || m ? null : statedRatio(said);
+    if (stated) value.value = stated.value.endsWith('%') ? `${stated.value} ee` : `${stated.value} er${stated.order}`;
+    if (m && !anotherTime(said, m.end)) {
       const v = m.group('v')!.replace(/\s+/g, '');
-      value.value = v.endsWith('%') ? `${v} ee` : `${v} er${erOrder(said, m.index, m.end)}`;
+      if (v.endsWith('%')) value.value = `${v} ee`;
+      else if (!/^enantiomeric/i.test(said.slice(m.index)) || !BEFORE_ELUENT.test(said.slice(m.end, m.end + 60))) value.value = `${v} er${erOrder(said, m.index, m.end)}`;
     }
   }
+  // ("(S)-1a of 99% ee … The enantiomeric excess was determined by HPLC to be 95%": two values, the first another material's)
+  const inWords = value.value ? statedRatio(said) : null;
+  if (inWords && !value.value!.toString().startsWith(inWords.value) && eeDiffer(`${inWords.value} ${inWords.value.endsWith('%') ? 'ee' : 'er'}, ${value.value}`)) delete value.value;
   const method = search(rx('\\b(U?HPLC|UPLC|SFC|GC)\\b'), text);
   if (method) value.method = method.group(1);
   const col = columnIn(text);
@@ -1901,15 +1982,15 @@ function drNow(own: { text: string; parts: string[]; at: number[] }): { value: V
   return after ? { value: { ...read.value, ...(after[1] && !read.value.method ? { method: after[1].trim() } : {}) }, left: '' } : read;
 }
 /** An ee or er with how it was measured; a purity after it, "97:3 er. Purity 98% by GC.", is not how. */
-function eeOf(piece: string): Values {
+function eeOf(piece: string, into?: ImportedCompound): Values {
   const after = afterEe(piece);
   const text = after.some((t) => t.purity.length) ? [sentencesOf(piece)[0], ...after.map((t) => t.rest)].filter(Boolean).join('. ') : piece, value = parseEe(text);
   // (an ee before recrystallization, or the starting material's, is not the compound's: "94% ee before recrystallization, 99% ee after")
   const own = value.value ? withoutAnother(text) : null;
-  if (!own?.parts.length) return value;
-  const got = parseEe(own.text);
+  if (!own?.parts.length) return settledEe(value, text, into);
+  const first = parseEe(own.text), got = settledEe(first, own.text, into, text);
   // (its label may stand before the earlier one only: "er = 90:10 before recrystallization, 97:3 after (HPLC, …)")
-  const later = got.value ? null : laterRatio(own);
+  const later = first.value ? null : laterRatio(own);
   return later ? parseEe(`${later.text}; ${later.labelled}`) : got;
 }
 /** The sentences after an ee that no box took ("Purity 98% by GC.", "Stored at −20 °C."): a purity always, as no box holds it. */
@@ -1983,7 +2064,7 @@ const sentenceStart = (text: string, at: number): number => at - (/[.;]\s((?:[A-
 export function itemSpans(textIn: string): [string, number, number][] {
   const text = selectivityText(plainNmrHeadings(textIn));
   const starts: [number, string][] = [];
-  for (const [kind, pattern] of KEYS) for (const m of finditer(pattern, text)) starts.push([kind === 'ee' ? eeStart(text, m.index) : kind === 'references' ? sentenceStart(text, m.index) : m.index, kind]);
+  for (const [kind, pattern] of KEYS) for (const m of finditer(pattern, text)) starts.push([kind === 'ee' ? eeStart(text, pairStart(text, m.index)) : kind === 'references' ? sentenceStart(text, m.index) : m.index, kind]);
   for (const m of finditer(OTHER_DATA, text)) starts.push([m.index, 'other']);
   starts.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
   // How deep in parentheses each character is: a value inside parentheses belongs to what they follow.
@@ -2120,7 +2201,10 @@ export function parseData(textIn: string, into: ImportedCompound, before = ''): 
     // ("…; lit. [α]D20 −12.5": a rotation that can be the literature's is left for the person to put in)
     const maybeCited = kind === 'rotation' && (isPublished(before + text.slice(0, start)) || PUBLISHED.test(/^[^\]]{0,20}\][^(+−–-]{0,40}/.exec(piece)?.[0] ?? ''));
     if (maybeCited && !into.values.rotation && !into.warnings.includes(ROTATION_CITED)) into.warnings.push(ROTATION_CITED);
-    if ((maybeCited || !parseItem(kind, piece, into, labelNext)) && piece) {
+    // ("Lit.: 99% ee", "Starting material: 99% ee": another's value is listed)
+    const isOthers = kind === 'ee' && !into.values.ee && (BEFORE_OTHERS.test(text.slice(Math.max(0, start - 100), start)) || /\blit\b[^\]]{0,90}$/i.test(text.slice(Math.max(0, start - 100), start)));
+    if (isOthers) into.warnings.push(OTHERS_EE);
+    if ((maybeCited || isOthers || !parseItem(kind, piece, into, labelNext)) && piece) {
       into.unrecognised.push(piece);
       if (kind === 'rotation' && !maybeCited && !into.values.rotation && /\d/.test(piece) && !into.warnings.includes(ROTATION_UNREAD)) into.warnings.push(ROTATION_UNREAD);
     }
@@ -2168,10 +2252,15 @@ function selectivity(into: ImportedCompound, textIn: string): string {
   pushAll(into.unrecognised, parts);
   const values = into.values, unclear = unclearRatios(text);
   if (unclear) into.unrecognised.push(unclear);
-  const ee = parseEe(text).value;
+  // (the yield before it is no ee)
+  const said = parseEe(text), ee = settledEe(said, text.replace(/^[^%]{0,80}\d\s?%(?!\s?(?:ee|e\.\s?e|\())/, ''), into, textIn).value;
   if (ee && !('ee' in values)) values.ee = { value: ee };
+  // (an ee or er beside that of another time, "90% ee (99% after recrystallization)": listed, as no box takes it)
+  const unsettled = !ee && !('ee' in values) ? /(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?%)?(?:\s?[:/]\s?\d{1,3}(?:\.\d{1,3})?|\sand\s\d{1,3})?\s?(?:%\s?ee|er)\b(?:\s?\([^()]{0,120}\))?[^,()]{0,80}/.exec(text) : null;
+  if (unsettled) into.unrecognised.push(strip(unsettled[0], ' ,;.'));
   const dr = parseDr(text);
   if (dr.value && !('dr' in values)) values.dr = dr;
+  if (said.value && !ee && !unsettled && !('ee' in values)) into.unrecognised.push(strip(textIn));
   return ee ?? '';
 }
 
@@ -2384,7 +2473,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
   }
   if (kind === 'ee') {
     // (what follows the ee in its piece, up to the next value: a dr, and sentences of their own)
-    const value = eeOf(piece), had = values.dr, dr = drBeside(withoutAnother(sentencesOf(piece)[0]).text);
+    const value = eeOf(piece, into), had = values.dr, dr = drBeside(withoutAnother(sentencesOf(piece)[0]).text);
     if (!eeItem(piece, value, into)) return false;
     if (dr && !had) values.dr = dr;
     if (!eeDiffer(withoutAnother(piece).text)) pushAll(into.unrecognised, unreadSelectivity(sentencesOf(piece)[0], values, false));

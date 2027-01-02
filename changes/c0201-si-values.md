@@ -1,0 +1,1 @@
+Fixed: SI Project: Import SI no longer reads the eluent's ratio as the er: "The enantiomeric excess was determined by HPLC (n-hexane/i-PrOH = 90:10)" used to give "90:10 er". A starting material's ee, or one of two values around a recrystallization, is listed, not saved.
