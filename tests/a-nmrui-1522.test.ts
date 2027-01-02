@@ -2,8 +2,7 @@
 //
 // Issues #1522 and #1551: NMR panel, Spectrum window, Properties section, Lab Calculator and Mass
 // Fragmentation fixes. One describe for each line of changes/a-nmrui-1522.md that isn't about the
-// desktop app's xtb (tested in src-tauri/src/xtb.rs), in its order; each has a test that fails on the
-// code before the fix.
+// desktop app's xtb (since removed), in its order; each has a test that fails on the code before the fix.
 //
 // The shifts the NMR panel "predicts" here are made up (every carbon and hydrogen of an element and
 // hydrogen count alike): what is checked is when the panel works and what it writes, not the values.

@@ -23,6 +23,8 @@ import { citationMapFor, linkCitations, type ImportedReference } from './si-impo
 import type { ImportedCompound, ImportedGP, ImportPlan } from './si-import';
 import type { ImportedCover, ImportedFigure, ImportedSection } from './si-import-text';
 import { hrmsSpecies } from './checks';
+import { settleAdduct } from './hrms-evidence';
+import { UNDECIDED_KEY, suggestedParts, suggestionOf } from './suggestions';
 import { rstrip } from './py';
 import { pastedMolfileQueries } from './live-si';
 import { sameFormula, type MolFacts } from './chem';
@@ -100,9 +102,11 @@ export interface ApplyResult {
   figures: number;
   tables: number;
   cover: string[];                    // cover values filled in
+  /** The values left empty for the person to decide, with a picture of their line when the SI was a PDF. */
+  undecided: { compound: string; field: string; part: string; picture?: Uint8Array }[];
 }
 
-const newResult = (): ApplyResult => ({ section_id: '', created: [], merged: {}, gps: [], notes: [], structures: { drawn: 0, cut: 0, picture: 0, had: 0 }, spectra: 0, sections: [], general: false, references: 0, references_known: 0, figures: 0, tables: 0, cover: [] });
+const newResult = (): ApplyResult => ({ section_id: '', created: [], merged: {}, gps: [], notes: [], structures: { drawn: 0, cut: 0, picture: 0, had: 0 }, spectra: 0, sections: [], general: false, references: 0, references_known: 0, figures: 0, tables: 0, cover: [], undecided: [] });
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 
 function usedKeys(compounds: ImportedCompound[], mode: PrintMode): string[] {
@@ -486,6 +490,7 @@ async function writeGps(project: SiProject, section: SiSection, gps: ImportedGP[
       result.notes.push(`The project already has a ${name} in another section, so the imported one was named ${String(gp.name)}. You can rename it on its page.`);
       name = String(gp.name);
     }
+    if (g.named_by?.length && low(name) !== low(g.name)) result.notes.push(`The text of ${g.named_by.join(', ')} still says ${g.name}, which is now ${name}: change it there.`);
     imported.add(low(name));
     await project.updateGeneralProcedure(id, { name, title: g.title, sentence: citerOf(g.sentence_of ?? g).cite(g.sentence) });
     await project.writeGpText(id, citerOf(g).cite(g.text));
@@ -622,7 +627,23 @@ async function setStructureImage(project: SiProject, comp: SiCompound, bytes: Ui
   }
 }
 
+/** Settle what the import wasn't sure of, now that its page is known: by its structure, or the one the page has already. */
+async function settle(project: SiProject, comp: SiCompound, c: ImportedCompound, sourceName: string, opts: ApplyOptions): Promise<void> {
+  if (!c.adduct_doubt) return;
+  const had = project.hasStructure(comp) ? await project.readStructure(comp) : '', mol = had || (c.use_structure ? c.structure : '');
+  settleAdduct(c, mol && opts.factsOf ? await opts.factsOf(mol).catch(() => null) : null, { file: sourceName });
+}
+
+/** What of `keys`, the fields just written, is left for the person to decide. */
+function noteUndecided(comp: SiCompound, c: ImportedCompound, keys: readonly string[], result: ApplyResult): void {
+  for (const field of keys) for (const part of suggestedParts(valuesOf(comp)[field])) {
+    const picture = field === 'hrms' && part === 'adduct' ? c.adduct_doubt?.picture : undefined;
+    result.undecided.push({ compound: comp.id, field, part, ...(picture ? { picture } : {}) });
+  }
+}
+
 async function fillCompound(project: SiProject, comp: SiCompound, c: ImportedCompound, gpIds: Map<string, string>, mode: PrintMode, sourceName: string, opts: ApplyOptions, citer: Citer, result: ApplyResult): Promise<void> {
+  await settle(project, comp, c, sourceName, opts);
   const linked = !!(c.gp_key && gpIds.has(c.gp_key));
   const values = valuesFor(c, citer);
   const v = valuesOf(comp);
@@ -637,6 +658,7 @@ async function fillCompound(project: SiProject, comp: SiCompound, c: ImportedCom
   await writeNotes(project, comp, c, sourceName);
   const got = await setStructure(project, comp, c, opts, result.notes);
   if (got) result.structures[got]++;
+  noteUndecided(comp, c, keys, result);
 }
 
 /**
@@ -656,6 +678,7 @@ const partlyTyped = (def: FieldDef, value: unknown): boolean => {
 /** Fill the existing compound's empty fields; the labels of those left as they were. */
 async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCompound, gpIds: Map<string, string>, mode: PrintMode, sourceName: string, opts: ApplyOptions, citer: Citer, result: ApplyResult): Promise<string[]> {
   const kept: string[] = [];
+  await settle(project, comp, c, sourceName, opts);
   const values = valuesFor(c, citer);
   const added: string[] = [];
   const v = valuesOf(comp);
@@ -667,11 +690,12 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
     const def = ALL_FIELDS.get(key)!;
     if (removed.has(key)) { kept.push(def.label); continue; }
     // (a value typed in is kept even when its field was taken off the page: removing a field keeps its value)
+    // (and a box left blank on purpose stays so)
     // (a field with only some of its boxes typed in is not empty either: the imported value would replace what was typed)
-    if (project.fieldFilled(comp, def) || partlyTyped(def, v[key])) { kept.push(def.label); continue; }
+    if (project.fieldFilled(comp, def) || partlyTyped(def, v[key]) || suggestedParts(v[key]).some((k) => suggestionOf(v[key], k)!.rejected)) { kept.push(def.label); continue; }
     // (as on a new page: what the import gives, and the boxes it doesn't give left empty, not the program's choices;
     // what the field keeps besides its boxes, such as the HRMS reports added and whether they print, stays)
-    const own = def.kind === 'parts' && isObj(v[key]) && isObj(value) ? Object.fromEntries(Object.entries(v[key]).filter(([k]) => !(def.parts ?? []).some((p) => p.key === k))) : null;
+    const own = def.kind === 'parts' && isObj(v[key]) && isObj(value) ? Object.fromEntries(Object.entries(v[key]).filter(([k]) => k !== UNDECIDED_KEY && !(def.parts ?? []).some((p) => p.key === k))) : null;
     v[key] = own ? { ...own, ...(value as Json) } : value;
     added.push(key);
   }
@@ -700,6 +724,7 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
     if (got) result.structures[got]++;
   }
   await writeNotes(project, comp, c, sourceName);
+  noteUndecided(comp, c, added, result);
   return kept;
 }
 

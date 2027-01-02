@@ -52,51 +52,13 @@ describe('NMR panel Spectrum window after the selection changes', () => {
   });
 });
 
-describe('3-D Model window conformer tip and xTB note', () => {
+describe('3-D Model window conformer tip', () => {
   it('gives this conformer\'s energy above the lowest, and names its own energy as that', async () => {
     const { conformerTip } = await import('../src/ui/viewer3d');
     // (no source needed: energies made up to check the wording)
     const tip = conformerTip('MMFF94s+', 12.5, 10);
     expect(tip).toContain('this one +2.50 kcal/mol');
     expect(tip).toContain('its own energy 12.50 kcal/mol');
-  });
-
-  it('says a single-point xTB run worked out energies, not that it re-optimized', async () => {
-    const { xtbFoundText } = await import('../src/ui/viewer3d');
-    expect(xtbFoundText(5, 'GFN2-xTB single points')).not.toMatch(/re-optimized/);
-    expect(xtbFoundText(5, 'GFN2-xTB')).toBe('The lowest 5 re-optimized with GFN2-xTB.');
-  });
-
-  // Review of the fix above: the note named the method twice, in nested brackets, and the message at
-  // the end and the help still said a single-point run refined or re-optimized the conformers.
-  it('names a single-point run once, and says what it did at the end and in the help', async () => {
-    const { xtbFoundText, xtbDoneText, TIER_TIPS } = await import('../src/ui/viewer3d');
-    const note = xtbFoundText(5, 'GFN2-xTB (ALPB water) single points');
-    expect(note.match(/GFN2-xTB/g)).toHaveLength(1);
-    expect(note).not.toMatch(/\([^)]*\(/);
-    expect(xtbDoneText(5, 'GFN2-xTB single points')).not.toMatch(/[Rr]efined/);
-    expect(xtbDoneText(5, 'GFN2-xTB single points', true)).not.toMatch(/[Rr]efined/);
-    expect(xtbDoneText(5, 'GFN2-xTB')).toBe('Refined 5 conformers with GFN2-xTB; ranked again by their xTB energies.');
-    expect(TIER_TIPS.xtb).toMatch(/Optimize each conformer/);
-    const src = readFileSync('src/ui/viewer3d.ts', 'utf8');
-    expect(src.slice(src.indexOf("'xTB Refine: "), src.indexOf("'xTB Refine: ") + 300)).toMatch(/Optimize each conformer/);
-  });
-
-  // Outside review: the note said the energies were at MMFF94s+ shapes, which a molecule with no
-  // MMFF parameters (most metals) doesn't have; the help named the checkbox "Optimize off", which
-  // no control reads, and said "energies" twice in one sentence.
-  it('names the checkbox as it reads, and does not say the shapes came from MMFF94s+', async () => {
-    const { xtbFoundText, TIER_TIPS } = await import('../src/ui/viewer3d');
-    expect(xtbFoundText(5, 'GFN2-xTB single points')).not.toMatch(/MMFF/);
-    const src = readFileSync('src/ui/viewer3d.ts', 'utf8');
-    const label = /label: '(Optimize each conformer)[^']*', value: String\(p\.opt\)/.exec(src)?.[1];
-    expect(label).toBe('Optimize each conformer');
-    const help = src.slice(src.indexOf("'xTB Refine: "), src.indexOf("'xTB Refine: ") + 300);
-    for (const text of [TIER_TIPS.xtb, help]) {
-      expect(text).toContain(`"${label}"`);
-      expect(text).not.toMatch(/Optimize off/);
-    }
-    expect(TIER_TIPS.xtb.match(/energ/g)).toHaveLength(1);
   });
 });
 

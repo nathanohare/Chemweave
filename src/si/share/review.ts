@@ -10,8 +10,9 @@
 // One card is one thing as the page has it: a compound's field, a figure, a section's text.
 // Nothing here knows of the screen or of how compounds are numbered (`Names`).
 
+import { suggestedParts, suggestionOf, UNDECIDED_KEY } from '../suggestions';
 import { pushAll } from '../../io/min-max';
-import { fieldDef, nucleusLabel, partText, type FieldDef } from '../fields';
+import { fieldDef, nucleusLabel, partText, withUnit, type FieldDef } from '../fields';
 import { plainMarkup } from '../markup';
 import { decPath, define, jsonValue, ownerOf, pathOf, type BlobValue } from '../merge/items';
 import { flagIn, hasSeen, shownText, type Conflict, type Entry, type Put, type State, type Ver, type View } from '../merge/engine';
@@ -284,11 +285,12 @@ export class Reviewer {
     let before = '';
     for (const p of parts ?? []) {
       const t = partText(v[p.key]).trim(), shown = named(p.choiceLabels ?? {}, t) ?? t;
-      // (a unit says nothing without its number)
-      if (t && !(/unit$/.test(p.key) && !before)) put(p.suffix && !shown.includes(p.suffix) ? `${shown}${p.suffix === '%' ? '' : ' '}${p.suffix}` : shown, /unit$/.test(p.key) ? ' ' : ', ');
+      // (a unit says nothing without its number, or after one that has it, "28.4 mg")
+      if (t && !(/unit$/.test(p.key) && (!before || (p.key === 'mass_unit' && !withUnit(before, 'mg')[1])))) put(p.suffix && !shown.includes(p.suffix) ? (p.suffix === '%' ? `${shown}%` : withUnit(shown, p.suffix).map((x, i) => (i === 1 && x ? ` ${x}` : x)).join('')) : shown, /unit$/.test(p.key) ? ' ' : ', ');
       before = t;
     }
-    const known = new Set(['id', 'file', 'nucleus', ...(parts ?? []).map((p) => p.key)]);
+    for (const part of suggestedParts(v)) put(`${parts?.find((p) => p.key === part)?.label ?? part}: ${suggestionOf(v, part)!.rejected ? 'left blank' : 'not decided'}`, ', ');
+    const known = new Set(['id', 'file', 'nucleus', UNDECIDED_KEY, ...(parts ?? []).map((p) => p.key)]);
     for (const [k, x] of Object.entries(v)) if (!known.has(k)) { const t = this.sayField(null, x); if (t) put(isObj(x) ? t : k === 'text' ? t : `${plainName(k)}: ${t}`, ', '); }
     return out;
   }

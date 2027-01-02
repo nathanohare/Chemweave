@@ -33,7 +33,8 @@ import { GRID_KEYS, TooManyCells, isOneOfTwo, mergeWhole, type Merged, type Told
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, leadMarkerKept, liftCaptions, storedCaption } from './object-captions';
 import { mergeTrees, replaceContents, same, takeOutside } from './outside-change';
 import { PREVIEW_FORMAT_FILE, parsePreviewFormats, previewFormatVersion, previewFormatsJson } from './preview-format';
-import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, markAdductTyped, partText, type FieldDef, type FieldEntry } from './fields';
+import { DEFAULT_NMR_NUCLEI, DEFAULT_SECTION_FIELDS, emptyValue, fieldDef, isFilled, markAdductTyped, partText, sameAdduct, type FieldDef, type FieldEntry } from './fields';
+import { withTyped } from './suggestions';
 import { MAX_EDITED_CELLS, tableSize } from './tables';
 import { checkIds, type IdReport } from './compound-ids';
 import { NEW_PROJECT_PER_PAGE, defaultsJson, sectionDefaults, type SpectrumLayout } from './spectra';
@@ -455,8 +456,8 @@ export class SiProject {
   authorName: () => string = () => '';
   /** The name edits are recorded under: the lock's user, else the author's name. */
   private get who(): string { return this.lock?.user || this.authorName(); }
-  /** Who a record (a flag, a comment, a dismissal, a deletion) says made it: never blank, so a record of a project with no name set (the web version before Edit ▸ Settings has one) still names someone. */
-  private get byName(): string { return this.who || 'Unnamed'; }
+  /** Who a record (a flag, a comment, a dismissal, a deletion, a decision) says made it: never blank, so a record of a project with no name set (the web version before Edit ▸ Settings has one) still names someone. */
+  get byName(): string { return this.who || 'Unnamed'; }
   /** What the project is known by (linked documents, open tabs): its file, else its folder. */
   get key(): string { return this.file ?? this.folder.where; }
 
@@ -2839,7 +2840,7 @@ export class SiProject {
       for (const [k, x] of Object.entries(v)) { if (before.includes(k) && !(part in out)) out[part] = text; out[k] = x; }
       v = out;
     }
-    v[part] = text;
+    v = withTyped(v, part, text, key === 'hrms' ? sameAdduct : undefined);
     // (typed or chosen on the page, so never taken for the [M+H]+ earlier versions stored: Import SI and the assistant leave it)
     if (key === 'hrms' && part === 'adduct') markAdductTyped(v);
     await this.setValue(c, key, v);
