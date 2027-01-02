@@ -170,7 +170,10 @@ export function bondRoom(doc: Doc, ids: Iterable<number>, memo = roomMemo()): Ma
   for (const [id, n] of by) {
     const a = doc.atoms.get(id)!;
     // (an atom with no place in space, drawn on since or a ligand's middle, is not one the turn moved)
-    if (a.depth !== undefined && Math.hypot(n.dx, n.dy) > 1e-3) updates.set(id, { x: a.x + n.dx, y: a.y + n.dy, nudge: n });
+    if (a.depth === undefined || Math.hypot(n.dx, n.dy) <= 1e-3) continue;
+    // (room it was already given adds to this, so that its place in space is the same either way)
+    const had = a.nudge ?? { dx: 0, dy: 0 };
+    updates.set(id, { x: a.x + n.dx, y: a.y + n.dy, nudge: { dx: had.dx + n.dx, dy: had.dy + n.dy } });
   }
   return updates;
 }

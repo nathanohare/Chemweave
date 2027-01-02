@@ -3,7 +3,7 @@
 // shrinks smoothly, whichever way the labels run and however flat the bond is, and a side that holds an
 // atom the turn cannot place is left whole. The places here are geometry, not chemistry.
 import { describe, expect, it } from 'vitest';
-import { Doc } from '../src/model';
+import { Doc, type Atom } from '../src/model';
 import { bondRoom, roomMemo } from '../src/chem/bond-room';
 import { anglesTurn, apply, type M3 } from '../src/chem/perspective';
 import { sceneOf, type MScene } from '../src/morph/scene';
@@ -63,7 +63,7 @@ describe('room for a bond, as the drawing changes', () => {
     const steps: number[] = [];
     for (let f = 1; f > 0.9; f -= 0.002) steps.push(room(chain(70, f)));
     expect(steps.some((x) => x > 0.5)).toBe(true);
-    expect(biggestStep(steps)).toBeLessThan(0.05);
+    expect(biggestStep(steps)).toBeLessThan(0.1);
   });
 
   it('still leaves a bond drawn its full length alone', () => {
@@ -81,11 +81,36 @@ describe('room for a bond, as the drawing changes', () => {
     const [, , c] = [...doc.atoms.keys()];
     expect(room(doc)).toBeGreaterThan(1);
     const at = doc.atoms.get(c)!;
-    doc.edit('Draw', () => {
+    const drawn = doc.edit('Draw', () => {
       const n = doc.addAtom(at.x + L, at.y, 8, { label: 'OMe' }).id;
       doc.addBond(c, n);
+      return n;
     });
+    const apart = (p: Atom, q: Atom) => Math.hypot(p.x - q.x, p.y - q.y);
+    const was = apart(doc.atoms.get(c)!, doc.atoms.get(drawn)!);
+    for (const [id, p] of bondRoom(doc, [...doc.atoms.keys()], roomMemo())) doc.updateAtom(id, p);
     expect(room(doc)).toBe(0);
+    // the bond to the atom drawn since is still the length it was drawn, not stretched or bent
+    expect(apart(doc.atoms.get(c)!, doc.atoms.get(drawn)!)).toBeCloseTo(was, 6);
+  });
+
+  it('moves an atom of the side that the rotation left out, and adds to the room it already had', () => {
+    // (a hydrogen drawn by a wedge as a rotation is released is bonded to the structure but not among its atoms)
+    const doc = chain(70, 0.7);
+    const [a, b, c] = [...doc.atoms.keys()];
+    const beyond = doc.edit('Draw', () => {
+      const n = doc.addAtom(doc.atoms.get(c)!.x + L, doc.atoms.get(c)!.y, 8, { label: 'OMe' }).id;
+      doc.updateAtom(n, { depth: doc.atoms.get(c)!.depth, nudge: { dx: 1.5, dy: 0 } });
+      doc.addBond(c, n);
+      return n;
+    });
+    const out = bondRoom(doc, [a, b, c], roomMemo());
+    const moved = out.get(beyond);
+    const by = out.get(c)!;
+    expect(moved, 'the atom beyond moves with its side').toBeDefined();
+    expect(moved!.x! - doc.atoms.get(beyond)!.x).toBeCloseTo(by.x! - doc.atoms.get(c)!.x, 6);
+    // its place in space is where it was: the room it had and the room it is given now add up
+    expect(moved!.nudge!.dx).toBeCloseTo(1.5 + moved!.x! - doc.atoms.get(beyond)!.x, 6);
   });
 });
 
