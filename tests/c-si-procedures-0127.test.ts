@@ -3,6 +3,10 @@
 import { describe, expect, it } from 'vitest';
 import { parseMarkup } from '../src/si/markup';
 import * as I from '../src/si/si-import';
+import { applyPlan } from '../src/si/si-import-apply';
+import { MemoryFolder } from '../src/si/folder';
+import { JournalFolder } from '../src/si/journal';
+import { SiProject } from '../src/si/project';
 import * as Rd from '../src/si/si-import-read';
 
 const para = (markup: string): Rd.Para => ({ ...Rd.newPara(Rd.mergeRuns(parseMarkup(markup)[0]?.runs ?? [])) });
@@ -26,7 +30,28 @@ describe('a general procedure cited by a compound', () => {
   it('in its first sentence is linked as before, also where it cites another one later', () => {
     const one = linked('**General Procedure A**', BODY, '**Toluene (1)**', 'Prepared according to General Procedure A from benzaldehyde. The product was dried.', DATA);
     expect([one.compounds[0].gp_key, one.warnings.filter((w) => LATER.test(w))]).toEqual([one.gps[0].key, []]);
-    const two = linked('**General Procedure A**', BODY, '**General Procedure B**', BODY, '**Toluene (1)**', 'Prepared according to General Procedure B from benzaldehyde. The product was deprotected according to General Procedure A.', DATA);
-    expect([two.gps.find((g) => g.key === two.compounds[0].gp_key)?.label, two.warnings.filter((w) => LATER.test(w))]).toEqual(['B', []]);
+  });
+  it('after another one, or after a reference’s number, is not linked to either', () => {
+    for (const steps of ['Prepared according to General Procedure B from benzaldehyde. The product was deprotected according to General Procedure A.', 'Made from benzaldehyde instead of following General Procedure B. The product was deprotected according to General Procedure A.', 'Benzaldehyde was stirred with hydroxylamine.^{3} The crude oxime was reduced according to General Procedure A.']) {
+      const plan = linked('**General Procedure A**', BODY, '**General Procedure B**', BODY, '**Toluene (1)**', steps, DATA);
+      expect([plan.compounds[0].gp_key, plan.compounds[0].procedure, plan.gps[0].named_by], steps).toEqual(['', steps, ['1']]);
+    }
+  });
+  it('leaves the other compounds’ sentences as they were with it', () => {
+    const first = (amount: string) => `General Procedure A was followed with the bromide (${amount} mmol) and K2CO3 (2.0 equiv).`;
+    const late = 'The bromide was dried. General Procedure A was followed with the bromide (1.5 mmol) and K2CO3 (2.0 equiv).';
+    const plan = linked('**General Procedure A**', BODY, '**Toluene (1)**', first('1.0'), DATA, '**Ethylbenzene (2)**', first('1.0'), DATA, '**Cumene (3)**', late, DATA);
+    const [one, two, three] = plan.compounds;
+    expect([one.gp_key, two.gp_key, three.gp_key, three.procedure]).toEqual([plan.gps[0].key, plan.gps[0].key, '', late]);
+    // (the amount differs in the three sentences, so it is a blank of the shared one, filled for each)
+    expect(plan.gps[0].sentence).toMatch(/the bromide \(\{value\} mmol\) and K2CO3 \(2\.0 equiv\)/);
+    expect([one, two, three].map((c) => c.gp_values)).toEqual([{ value: '1.0' }, { value: '1.0' }, {}]);
+  });
+  it('is told where its name in the text is no longer the procedure’s', async () => {
+    const p = await SiProject.create(new JournalFolder(new MemoryFolder('P')), 'P');
+    const plan = (id: string) => linked('**General Procedure A**', BODY, `**Toluene (${id})**`, 'Nitrobenzene was reduced with iron. The aniline was acetylated according to General Procedure A.', DATA);
+    expect((await applyPlan(p, plan('1'), 'a.docx', { sectionName: 'One' })).notes.join()).not.toContain('still says');
+    const { notes } = await applyPlan(p, plan('2'), 'b.docx', { sectionName: 'Two' });
+    expect(notes).toContainEqual(expect.stringMatching(/^The text of 2 still says General Procedure A, which is now General Procedure B: change it there\.$/));
   });
 });
