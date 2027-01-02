@@ -1,0 +1,71 @@
+// An SI project's warnings of a compound: correct data in the ways papers print them get none. The compounds are textbook ones; the peak lists are made up
+// to have the right number of signals. A carbon on boron is often not seen in ¹³C NMR: B. Wrackmeyer, Prog. Nucl. Magn. Reson. Spectrosc. 1979, 12, 227.
+import { createRequire } from 'node:module';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { parseAdduct as analysisAdduct } from '../src/chem/hrms';
+import { molFacts } from '../src/si/chem';
+import { allWarnings, compoundHrms } from '../src/si/checks';
+import type { Json } from '../src/si/project';
+import { openProject } from './review-batch06-helpers';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
+
+/** The compound's warnings of one check, and its calculated m/z or what is said in its place. */
+async function check(smiles: string, key: string, values: Json, which: string): Promise<[string[], string]> {
+  const { p } = await openProject(), c = p.compounds[0], m = RDKit.get_mol(smiles);
+  c.data.fields = [{ key: 'structure' }, { key }];
+  c.data.values = { [key]: values } as typeof c.data.values;
+  const facts = molFacts(RDKit, m.get_molblock());
+  m.delete();
+  const [got, problem] = key === 'hrms' ? compoundHrms(p, c, facts) : [null, ''];
+  return [allWarnings(p, c, p.idReport(), facts).filter((w) => w.check === which).map((w) => w.message), got ? got.matched!.mz.toFixed(4) : problem];
+}
+const nmr = (smiles: string, nucleus: string, peaks: string) => check(smiles, 'nmr', [{ id: 'a', nucleus, text: `${nucleus} NMR (400 MHz, CDCl3) δ ${peaks}.` }] as unknown as Json, nucleus === '1H' ? 'h1' : 'c13').then((x) => x[0]);
+const BOC = 'CC(C)(C)OC(=O)N1CCCC1', GLUCOSIDE = 'CC(=O)OC[C@H]1O[C@@H](OC)[C@H](OC(C)=O)[C@@H](OC(C)=O)[C@@H]1OC(C)=O', BPIN = 'CC1(C)OB(OC1(C)C)c1ccccc1';
+
+describe('the warnings of a compound in an SI project', () => {
+  it('say nothing of a missing integral where two shifts of rotamers share one', async () => {
+    for (const t of ['1.46 and 1.41 (2 × s, 9H, rotamers)', '1.46/1.41 (2s, 9H)', '1.46, 1.41 (2 × s, 9H)', '1.46 & 1.41 (s, 9H)']) expect(await nmr(BOC, '1H', `3.35–3.28 (m, 4H), 1.90–1.80 (m, 4H), ${t}`), t).toEqual([]);
+    for (const t of ['1.46, 1.41 (s, 9H)', '1.46; 1.41 (s, 9H)']) expect((await nmr(BOC, '1H', `3.35–3.28 (m, 4H), 1.90–1.80 (m, 4H), ${t}`)).join(), t).toContain('1.46');
+  });
+  it('count two carbons for a (2C) where that makes every carbon listed', async () => {
+    const list = '170.8, 170.4, 169.6, 169.5, 101.7, 73.0, 71.9, 71.4, 68.5, 62.0, 57.1, 20.9, 20.8, ';
+    expect(await nmr(GLUCOSIDE, '13C', `${list}20.7 (2C)`)).toEqual([]);
+    expect(await nmr(GLUCOSIDE, '13C', `${list}20.7`)).toHaveLength(1);
+    expect(await nmr('OCc1ccccc1', '13C', '141.0, 128.7 (2C), 127.8, 127.1 (2C), 65.5')).toEqual([]);
+  });
+  it('let the carbon on boron be left out', async () => {
+    expect(await nmr(BPIN, '13C', '134.9, 131.4, 127.8, 83.9, 25.0')).toEqual([]);
+    expect(await nmr(BPIN, '13C', '134.9, 131.4, 128.5, 127.8, 83.9, 25.0')).toEqual([]);
+    expect(await nmr(BPIN, '13C', '134.9, 131.4, 127.8, 83.9')).toHaveLength(1);
+  });
+  it('allow for the last digit of a small mass, and a thousands comma', async () => {
+    // (4-methoxyacetophenone, C9H10O2, 150.18 g/mol)
+    const said = async (mass: string, percent: string, mmol: string): Promise<number> => {
+      const { p } = await openProject(), c = p.compounds[0], m = RDKit.get_mol('COc1ccc(C(C)=O)cc1');
+      c.data.fields = [{ key: 'yield' }, { key: 'scale' }];
+      c.data.values = { yield: { percent, mass, mass_unit: 'mg' }, scale: { value: mmol, unit: 'mmol' } };
+      const facts = molFacts(RDKit, m.get_molblock());
+      m.delete();
+      return allWarnings(p, c, p.idReport(), facts).filter((w) => w.check === 'yield').length;
+    };
+    for (const [mass, pct, mmol] of [['1.4', '91', '0.01'], ['1,426', '95', '10'], ['28,5', '95', '0.2'], ['28.5', '95', '0.20']]) expect(await said(mass, pct, mmol), mass).toBe(0);
+    for (const [mass, pct, mmol] of [['1.4', '85', '0.01'], ['1,426', '85', '10'], ['28.5', '92', '0.20']]) expect(await said(mass, pct, mmol), mass).toBe(1);
+  });
+});
+
+describe('an adduct that loses a group by its name', () => {
+  // (exact masses: C 12, H 1.00783, N 14.00307, O 15.99491, less an electron's 0.00055; IUPAC atomic masses 2016)
+  it('is calculated as the group’s formula is', async () => {
+    for (const [a, mz] of [['[M−Boc+2H]+', '72.0808'], ['[M−tBu+2H]+', '116.0706'], ['[M−t-Bu+2H]⁺', '116.0706'], ['[M−tBu]+', '114.0550'], ['[M−C4H8+H]+', '116.0706']]) expect((await check(BOC, 'hrms', { adduct: a, found: mz }, 'hrms'))[1], a).toBe(mz);
+    expect(analysisAdduct('[M−Boc+2H]+').parts.map((p) => p.formula)).toEqual(['Boc', 'H']);
+  });
+  it('is refused, with what to write, where it would leave a radical by mistake', async () => {
+    const [, said] = await check(BOC, 'hrms', { adduct: '[M−Boc+H]+', found: '72.0808' }, 'hrms');
+    expect(said).toContain('[M-Boc+2H]+');
+    expect(() => analysisAdduct('[M−Boc+H]+')).toThrow('2H');
+    expect((await check(BOC, 'hrms', { adduct: '[M−tBu+H]+•', found: '115.0628' }, 'hrms'))[1]).toBe('115.0628');
+  });
+});

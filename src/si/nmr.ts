@@ -53,6 +53,8 @@ export interface Peak {
   end: number | null;
   /** What was in the brackets: "m, 5H" / "d, J = 8.3 Hz, 1H" / "2C". */
   details: string;
+  /** Whether the next peak's brackets are its too: 4.32 in "4.32 and 4.22 (2 × s, 9H, rotamers)". */
+  shared?: true;
 }
 // (the part that is a multiplicity wherever it stands, as Check NMR Data reads it: "(9H, s)", "(2H, d,
 // J = 8 Hz)", "(1H, broad s)" is "br s"; with none, '')
@@ -700,6 +702,7 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     if (!overlong && (carbon || ofCarbon ? Math.min(a, b) < -50 || Math.max(a, b) > MAX_CARBON : ofProton && Math.max(a, b) > 20 && standsAsShift(data, m.index, m.index + m[1].length))) { if (standsAsShift(data, m.index, m.index + m[1].length)) range.push(m[2] ? `${m[1]}–${m[2]}` : m[1]); }
     else if (!overlong) { readAt.push([m.index, mEnd]); out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details }); }
   }
+  for (let k = 0; k + 1 < out.length; k++) if (!out[k].details && out[k + 1].details && pairedBy(data.slice(readAt[k][1], readAt[k + 1][0]), out[k + 1].details)) out[k].shared = true;
   const shifts = out.flatMap((p) => (p.end === null ? [p.shift] : [p.shift, p.end]));
   return { peaks: out, note: longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(data, readAt, text), squares: carbon ? squaresOf(out, text) : [], carbon: headings.length ? headings.every((h) => isCarbon(h[1])) : carbon }) };
 }
@@ -784,10 +787,14 @@ export function couplings(text: string): Coupling[] {
 
 /** Listed ¹³C signals (a "(2C)" note still counts as one). */
 export const carbonSignalCount = (text: string, read: readonly Peak[] = peaks(text)): number => read.length;
+/** The carbons of the listed signals, a "(2C)" as two. */
+export const carbonCount = (read: readonly Peak[]): number => read.reduce((n, p) => n + (peakCount(p.details, 'C') ?? 1), 0);
+/** Whether what stands between two shifts joins them as one peak's: "4.32 and 4.22 (…)", or a comma where the brackets tell of two, "1.46, 1.41 (2 × s, 9H)". */
+const pairedBy = (between: string, details: string): boolean => /^\s{0,3}(?:and|&|\/)\s{0,3}$/.test(between) || (/^\s{0,3},\s{0,3}$/.test(between) && /^(?:2|two)\s{0,2}[×x]?\s{0,2}(?:br\s{0,2})?[sdtqm]|rotamer/i.test(details));
 /** Sum of the integrations: "(m, 5H)" + "(d, 1H)" = 6. */
 export const protonCount = (text: string, read: readonly Peak[] = peaks(text)): number => read.reduce((n, p) => n + (integration(p) ?? 0), 0);
 /** The peaks with no integration: 0 H each in protonCount. */
-export const noIntegral = (read: readonly Peak[]): Peak[] => read.filter((p) => integration(p) === null);
+export const noIntegral = (read: readonly Peak[]): Peak[] => read.filter((p) => !p.shared && integration(p) === null);
 
 // ---------------------------------------------------------------- solvent and impurity peaks
 
