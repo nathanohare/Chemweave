@@ -20,7 +20,7 @@ const looksIn = (text: string): [string, string][] => text.split(';').flatMap((d
 
 /** The rules for classes in a style sheet, by their first class. */
 function classRules(sheet: string): Map<string, Rule[]> {
-  const rules = new Map<string, Rule[]>(), css = sheet.replace(/<!--|-->/g, ' ').split('/*').map((part, i) => (i ? part.slice((part.indexOf('*/') + 1 || part.length - 1) + 1) : part)).join(' ');
+  const rules = new Map<string, Rule[]>(), css = sheet.replaceAll('<!--', ' ').replaceAll('-->', ' ').split('/*').map((part, i) => (i ? part.slice((part.indexOf('*/') + 1 || part.length - 1) + 1) : part)).join(' ');
   let order = 0;
   for (let at = 0; at < css.length;) { // bounded: each step goes past a brace
     const open = css.indexOf('{', at);

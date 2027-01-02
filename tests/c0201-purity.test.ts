@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { Doc, type Caption } from '../src/model';
 import { stoichRows } from '../src/chem/stoich-rows';
-import { stoichiometryBook, type StoichRow } from '../src/chem/stoichiometry';
+import { hasOddNumber, stoichiometryBook, type StoichRow } from '../src/chem/stoichiometry';
 import { plainMeasure, rolesOf, schemeItems } from '../src/chem/reaction';
 import { stepMembers, type StepMember } from '../src/chem/species';
 
@@ -179,5 +179,19 @@ describe('a reagent’s strength', () => {
     expect((await rows('NaOH (1 equiv), 50 wt%', 'Starting material'))[0].percent).toBe('50 wt%');
     expect(stoichiometryBook(r, 1).sheets[0].value(1, 6)).toBe('');
     expect((await rows('NaH (1 equiv), 60% (disp. in mineral oil)', 'Starting material'))[0].percent).toBe('60% (disp. in mineral oil)');
+  });
+});
+
+describe('a long text in brackets after a yield', () => {
+  it('is read at once, whatever it repeats', () => {
+    // (each of these words could be split into the yield's own words in two ways, so a text of them took twice as long with each one more)
+    for (const word of ['enmeren', 'dr.', ' NMR', 'after a.', 'enantiomer']) {
+      const start = performance.now();
+      expect(hasOddNumber(`85% (en${word.repeat(Math.floor(270 / word.length))} 7)`)).toBe(true);
+      expect(performance.now() - start, word).toBeLessThan(1000);
+    }
+    expect(hasOddNumber('85% (single enantiomer, white solid)')).toBe(false);
+    expect(hasOddNumber('85% (crude, by ¹H NMR, d.r. = 3:1)')).toBe(false);
+    expect(hasOddNumber('85% (after col. chromatography)')).toBe(false);
   });
 });
