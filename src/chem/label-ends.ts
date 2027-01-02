@@ -3,11 +3,12 @@
 // each bond says which end it is at, from the step that gave the label its bonds on (Bond.beginEnd), and is read there wherever it is drawn. Every command's
 // step comes through here as it ends (Doc.commit): the text is shown turned round where the page would say otherwise, O2C, for the reader and for files.
 
+import { sub, type Vec } from '../geom';
 import { Doc, isWedge, type Atom, type Bond } from '../model';
 import { endBonds, endLetters, groupText, labelBridge, leftAsSaid, leftOnPage, saidAndShown, type LabelBridge } from './diatomic-bridge';
 import { atomLabelGraph, type MiniGraph } from './labels';
 import { arrowStart } from './label-sides';
-import { cutSaysOther, drawOutCut } from './expand-bridge';
+import { cutSaysOther, drawOutCut, endOfOne } from './expand-bridge';
 
 /** Whether a label's first atom has something of its own beside the text, which would go to another atom with the label typed from its other end. */
 const onFirst = (a: Atom): boolean => !!a.isotope || a.mapNo !== undefined || !!a.ownNumber || !!a.atomNumber || !!a.enhStereo;
@@ -224,7 +225,13 @@ export function drawOutCutLabels(doc: Doc, before: ReadonlyMap<string, unknown>)
     if (key[0] === 'a') look.add(Number(key.slice(1)));
     else if (key[0] === 'b') for (const b of [was as Bond | null, doc.bonds.get(Number(key.slice(1)))]) if (b) look.add(b.a1).add(b.a2);
   }
-  for (const id of look) drawOutIfCut(doc, id);
+  const placeOf = (id: number) => (before.get(`a${id}`) ?? doc.atoms.get(id)) as Atom | undefined;
+  for (const id of look) {
+    // (where the bond it lost went, before the step)
+    const gone = [...before].flatMap(([key, was]) => { const b = key[0] === 'b' ? was as Bond | null : null, now = b && doc.bonds.get(b.id); return b && (b.a1 === id || b.a2 === id) && !(now && (now.a1 === id || now.a2 === id)) ? [b.a1 === id ? b.a2 : b.a1] : []; });
+    const at = placeOf(id), to = gone.length === 1 ? placeOf(gone[0]) : undefined;
+    drawOutIfCut(doc, id, at && to ? sub(to, at) : undefined);
+  }
 }
 
 /** The end of its text that the only bond of a label is at, where that was said while it had two. */
@@ -233,10 +240,16 @@ function cutAt(doc: Doc, id: number): 'L' | 'R' | undefined {
   return said && said.slice(2) === a!.label ? said[0] as 'L' | 'R' : undefined;
 }
 
-/** The same for one label: the atoms it became, none for any other. */
-export function drawOutIfCut(doc: Doc, id: number): number[] {
+/** The same for one label, whose lost bond `went` there from it: the atoms it became, none for any other. */
+export function drawOutIfCut(doc: Doc, id: number, went?: Vec): number[] {
   const end = cutAt(doc, id);
-  return end ? drawOutCut(doc, id, end) : [];
+  return end ? drawOutCut(doc, id, end, went) : [];
+}
+
+/** Say the end that the one bond of a label just put down is at, as it is read, before it is given another. */
+export function sayOnly(doc: Doc, id: number): void {
+  const a = doc.atoms.get(id)!, [b] = a.label ? endBonds(doc, a) : [], end = b && !endOfBond(doc, a, b.id) ? endOfOne(doc, a) : undefined;
+  if (end) sayOne(doc, a, b.id, end);
 }
 
 /** Whether a label that lost one of its two bonds says another molecule than it is, and couldn't be drawn out: one with an isotope or a ring in it. */

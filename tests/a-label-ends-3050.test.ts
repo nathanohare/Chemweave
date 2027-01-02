@@ -11,7 +11,7 @@ import { drawingOfMany, structures } from '../src/cli/ops';
 import { Editor } from '../src/editor/editor';
 import { mirrorX, snapshot, transform } from '../src/editor/arrange';
 import { Doc, type Atom, type Contents } from '../src/model';
-import { parseOwnTemplates, placeTemplate, templateFromAtoms } from '../src/chem/templates';
+import { atomPlacements, parseOwnTemplates, placeTemplate, templateFromAtoms } from '../src/chem/templates';
 import { endLetters, groupText, labelBridge, leftOnPage } from '../src/chem/diatomic-bridge';
 import { atomWarnings } from '../src/chem/warnings';
 import { arrowStart } from '../src/chem/label-sides';
@@ -32,7 +32,8 @@ import { buildVariant, genericSites } from '../src/chem/markush';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 import { pushArrow, pushPins } from '../src/chem/mechanism';
 import { alignLabels, labelAlignPatch } from '../src/chem/label-align';
-import { readCdxml } from '../src/io/cdxml';
+import { expandBetween } from '../src/chem/expand-bridge';
+import { INNER_ISOTOPE_NOTE, readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { plainMeasure } from '../src/chem/reaction';
 import { Renderer } from '../src/render/renderer';
@@ -1102,6 +1103,59 @@ describe('a label whose bonds or spelling change', () => {
     }
   });
 
+  it('keeps R and S as the atom on its other side is erased, or left out of a copy, by where that was', async () => {
+    // no source needed: the same erased from the drawing with the label drawn out
+    const wedged = (label: string, [p, q, r, f]: string[], side: number, wedge: string) => `<CDXML><page><fragment id="8"><n id="1" p="${p}"/><n id="2" p="${q}" NodeType="Fragment"><t><s>${label}</s></t></n><n id="3" p="${r}"/><n id="6" p="${f}" Element="9"/>`
+      + `<b id="4" B="2" E="1"${side ? ` Display="${wedge}"` : ''}/><b id="5" B="2" E="3"${side ? '' : ` Display="${wedge}"`}/><b id="7" B="3" E="6"/></fragment></page></CDXML>`;
+    const PLACES = [['100 100', '120 110', '140 100', '160 110'], ['100 110', '120 100', '140 110', '160 100'], ['100 110', '110 127', '130 127', '140 110']];
+    let chiral = 0;
+    for (const label of ['CH2CH(OH)', 'CH(OH)CH2', 'CHCl', 'CH2CHCl']) for (const places of PLACES) for (const side of [0, 1]) for (const wedge of ['WedgeBegin', 'WedgedHashBegin']) {
+      const file = wedged(label, places, side, wedge), name = `${label} ${places[1]} ${side} ${wedge}`, { doc } = readCdxml(file), { doc: drawn } = readCdxml(file);
+      const sorted = (d: Doc) => [...d.atoms.values()].sort((a, b) => a.x - b.x).map((a) => a.id), ids = sorted(doc), lose = side ? ids.slice(2) : ids.slice(0, 1);
+      const was = await inchi(doc), [, mid] = sorted(drawn), gone = side ? sorted(drawn).slice(2) : sorted(drawn).slice(0, 1);
+      step(drawn, () => { expandBetween(drawn, mid); });
+      expect(await inchi(drawn), name).toBe(was);
+      step(drawn, () => { for (const id of gone) drawn.removeAtom(id); });
+      const want = await inchi(drawn), keep = new Set(ids.filter((id) => !lose.includes(id)));
+      if (/\/t/.test(want)) chiral++;
+      const copy = copiedDrawing(doc, { ...allOf(doc), atoms: keep, bonds: new Set([...doc.bonds.values()].filter((b) => keep.has(b.a1) && keep.has(b.a2)).map((b) => b.id)) });
+      expect(await inchi(copy), `${name} copied`).toBe(want);
+      step(doc, () => { for (const id of lose) doc.removeAtom(id); });
+      expect(await inchi(doc), `${name} erased`).toBe(want);
+    }
+    expect(chiral).toBeGreaterThan(8);
+  });
+
+  it('has its mass number on the same of two like atoms as one side is erased', async () => {
+    // no source needed: the two parts written out
+    for (const [label, mass, ...left] of [['NHNH', { z: 7, isotope: 15 }, '[15NH2]NCF', 'CCC[15NH]N'], ['CH2CH2', { isotope: 13 }, '[13CH3]CCF', 'CCC[13CH2]C']] as const) for (const side of [0, 1]) for (const opened of [false, true]) {
+      const first = await between(label);
+      step(first.doc, () => first.doc.updateAtom(first.id, mass));
+      const { doc, id } = opened ? reopened(first.doc) : first;
+      step(doc, () => doc.removeAtom(byX(doc, id)[side].id));
+      expect(await piece(doc, id), `${label} ${side} ${opened}`).toBe(await only(left[side]));
+    }
+  });
+
+  it('joins at its last atom as the one label of a template put on a structure, on either side', async () => {
+    // no source needed: each written out
+    const pair = async (): Promise<{ doc: Doc; at: Atom[] }> => { const { doc } = await drawingOfMany([{ text: 'CC', kind: 'smiles' }]); return { doc, at: [...doc.atoms.values()].sort((a, b) => a.x - b.x) }; };
+    for (const [label, want] of [['CONH', 'CCNC(C)=O'], ['CO2', 'CCOC(C)=O'], ['NHCO', 'CCC(=O)NC'], ['OCH2', 'CCCOC']]) for (const on of [0, 1]) for (const dir of [{ x: on ? 1 : -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }]) for (const k of [0, 1]) {
+      const own = await pair(), page = await pair();
+      step(own.doc, () => own.doc.updateAtom(own.at[0].id, { label }));
+      const t = templateFromAtoms(own.doc, own.doc.atoms.keys(), 'Example', 'own-9')!, pl = atomPlacements(t, page.at[on], dir, own.doc.style.bondLength, true)[k];
+      step(page.doc, () => placeTemplate(page.doc, t, pl, { bondFrom: page.at[on].id }));
+      expect(await inchi(page.doc), `${label} ${on} ${JSON.stringify(dir)} ${k}`).toBe(await only(want));
+    }
+  });
+
+  it('says so where a file has a mass number only inside it', () => {
+    const file = (label: string, mass: string) => `<CDXML><page><fragment id="8"><n id="1" p="100 100"/><n id="2" p="120 110" NodeType="Fragment"><fragment id="20"><n id="21" p="118 110" NumHydrogens="1"/><n id="22" p="124 110" Element="7"${mass}/><n id="23" p="100 100" NodeType="ExternalConnectionPoint"/>`
+      + `<n id="24" p="140 100" NodeType="ExternalConnectionPoint"/><b id="25" B="21" E="22" Order="2"/><b id="26" B="23" E="21"/><b id="27" B="22" E="24"/></fragment><t><s>${label}</s></t></n><n id="3" p="140 100"/><b id="4" B="1" E="2"/><b id="5" B="2" E="3"/></fragment></page></CDXML>`;
+    expect(readCdxml(file('CH=N', ' Isotope="15"')).stats.otherNotes).toContain(INNER_ISOTOPE_NOTE);
+    expect(readCdxml(file('CH=N', '')).stats.otherNotes ?? []).not.toContain(INNER_ISOTOPE_NOTE);
+  });
+
   it('keeps an isotope a file has inside it that its text doesn\'t say', async () => {
     for (const label of ['CONH', 'CO2', 'SO2NH']) for (const turn of ['nudge', 'flip']) {
       const { doc } = await between(label), file = writeCdxml(doc), marked = file.replace(/(<fragment[^>]*>(?:(?!<fragment)[\s\S])*?<n [^>]*Element="8")/, '$1 Isotope="18"');
@@ -1110,7 +1164,7 @@ describe('a label whose bonds or spelling change', () => {
       if (turn === 'flip') editorOf(d).flip('h'); else step(d, () => { for (const a of [...d.atoms.values()]) d.updateAtom(a.id, { x: a.x + 3 }); });
       const now = writeCdxml(d);
       expect(now, `${label} ${turn}`).toContain('Isotope="18"');
-      expect(readCdxml(now).stats.notes ?? [], `${label} ${turn}`).toEqual([]);
+      expect(readCdxml(now).stats.notes ?? [], `${label} ${turn}`).toEqual([INNER_ISOTOPE_NOTE]);
     }
   });
 

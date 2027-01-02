@@ -184,10 +184,10 @@ export function expandBetween(doc: Doc, id: number, stay?: number): number[] {
   return ids;
 }
 
-/** A label with one bond, at the `end` of its text it is at, given the bond it lost: to an atom across from the other. Returns that atom. */
-function capped(doc: Doc, id: number, end: 'L' | 'R'): { cap: Atom; lost: Bond; far: Atom } {
+/** A label with one bond, at the `end` of its text it is at, given the bond it lost: to an atom where that went (`lost`, from the label), else across from the other. Returns that atom. */
+function capped(doc: Doc, id: number, end: 'L' | 'R', went?: Vec): { cap: Atom; lost: Bond; far: Atom } {
   const a = doc.atoms.get(id)!, [b] = endBonds(doc, a), far = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
-  const cap = doc.addAtom(2 * a.x - far.x, 2 * a.y - far.y, 6);
+  const to = went ?? sub(a, far), cap = doc.addAtom(a.x + to.x, a.y + to.y, 6);
   return { cap, far, lost: doc.addBond(id, cap.id, 1, 'solid', { beginEnd: `${end === 'L' ? 'R' : 'L'}:${a.label}` }) };
 }
 
@@ -195,10 +195,16 @@ function capped(doc: Doc, id: number, end: 'L' | 'R'): { cap: Atom; lost: Bond; 
  * Whether a label with one of its two bonds lost, read from its first atom as with any one bond, says another molecule than it is: CO2 with only the bond at
  * its O left is a formate, not an acid. `end`: which end of its text the bond it has is at.
  */
-export function cutSaysOther(doc: Doc, a: Atom, end: 'L' | 'R'): boolean {
+export const cutSaysOther = (doc: Doc, a: Atom, end: 'L' | 'R'): boolean => readFromEnd(doc, a, end) === false;
+
+/** The end of its text the one bond of a label is at as it is read, from its first atom. Undefined for a label that isn't read by its ends. */
+export const endOfOne = (doc: Doc, a: Atom): 'L' | 'R' | undefined => (endBonds(doc, a).length === 1 ? (['L', 'R'] as const).find((end) => readFromEnd(doc, a, end)) : undefined);
+
+/** Whether a label with one bond, at this end of its text, is read as what it is there. Undefined where it has no two ends. */
+function readFromEnd(doc: Doc, a: Atom, end: 'L' | 'R'): boolean | undefined {
   // (without its charge or radical, and a hydrogen or dative bond on it, which change nothing of which end is which)
   const [b] = endBonds(doc, a), bare = { charge: 0, radical: undefined }, one = atomLabelGraph({ ...a, ...bare }), part = new Doc();
-  let other = false;
+  let fits: boolean | undefined;
   part.bulk(() => {
     for (const x of [b.a1, b.a2]) { const p = doc.atoms.get(x)!; part.addAtom(p.x, p.y, p.z, { ...structuredClone(p), ...(x === a.id ? bare : {}) }); }
     part.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
@@ -206,16 +212,24 @@ export function cutSaysOther(doc: Doc, a: Atom, end: 'L' | 'R'): boolean {
     const { lost } = capped(part, a.id, end), link = labelBridge(part, part.atoms.get(a.id));
     // (the hydrogens left out: an end's own depend on its bonds)
     const met = (g: MiniGraph, k: number) => groupText({ ...g, atoms: g.atoms.map((x) => ({ ...x, hCount: undefined })) }, -1, k, 0);
-    other = !!link?.at && !!one && met(link.graph, link.second === lost.id ? 0 : link.at) !== met(one, 0);
+    if (!link?.at || !one) return;
+    const at = link.second === lost.id ? 0 : link.at;
+    // (a mass number, a map number and the like are its first atom's, the bond at another that reads the same, NHNH)
+    fits = met(link.graph, at) === met(one, 0) && (!at || !(a.isotope || a.mapNo !== undefined || a.ownNumber || a.atomNumber));
   });
-  return other;
+  return fits;
 }
 
-/** Draw out such a label, with hydrogens in place of the bond it lost: the atoms it became, none where its text says the same or it can't be drawn out. Call inside an edit. */
-export function drawOutCut(doc: Doc, id: number, end: 'L' | 'R'): number[] {
+/**
+ * Draw out such a label, with hydrogens in place of the bond it lost: the atoms it became, none where its text says the same or it can't be drawn out. One with a
+ * wedge is drawn out in any case, as one bond fewer leaves nothing for its groups to be seen by. `went`: where the lost bond went, from the label. Call inside an edit.
+ */
+export function drawOutCut(doc: Doc, id: number, end: 'L' | 'R', went?: Vec): number[] {
   // (a hydrogen or dative bond on it would have to follow one of the atoms, which the drawing doesn't say)
-  if (doc.adj.get(id)!.length > 1 || !cutSaysOther(doc, doc.atoms.get(id)!, end)) return [];
-  const { cap, far } = capped(doc, id, end), a = doc.atoms.get(id)!, { isotope } = a, g = labelBridge(doc, a)?.graph;
+  const wedged = doc.adj.get(id)!.some((b) => wedgeEnd(doc, doc.bonds.get(b)!)?.at === id);
+  // (nor one whose wedge is read by where the lost bond went, which isn't known)
+  if (doc.adj.get(id)!.length > 1 || !(wedged || cutSaysOther(doc, doc.atoms.get(id)!, end)) || (wedged && !went)) return [];
+  const { cap, far } = capped(doc, id, end, went), a = doc.atoms.get(id)!, { isotope } = a, g = labelBridge(doc, a)?.graph;
   // (its mass number is one of its atoms')
   const marked = isotope && g ? labelIsotopeAtom(a.label!, a.z, g.atoms.map((x) => x.z), isotope) : -1;
   if (marked >= 0) doc.updateAtom(id, { isotope: 0 });

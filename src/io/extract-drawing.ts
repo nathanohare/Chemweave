@@ -3,6 +3,7 @@
 
 import { acceptorsOf, bracketsAlone, hydrogensHeldBy, turnedAsDrawn, withoutAcceptors, type Held } from '../chem/held-ligand';
 import { sigmaBonds } from '../chem/orbital-follow';
+import { sub } from '../geom';
 import { Doc, applyBase, carryStereo, isMetalAtom, usedStereoGroups, type Shape } from '../model';
 import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
@@ -259,7 +260,11 @@ export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<S
   out.reserveIds(maxId);
   // (one that its text would now say another molecule for is drawn out; its new atoms have ids the drawing has none of)
   const cut = [...atoms].filter((id) => out.atoms.get(id)?.label && out.degree(id) === 1 && doc.degree(id) > 1);
-  if (cut.length) { out.reserveIds(doc.idMark - 1); out.bulk(() => { for (const id of cut) drawOutIfCut(out, id); }); }
+  if (cut.length) { out.reserveIds(doc.idMark - 1); out.bulk(() => { for (const id of cut) {
+    // (where the bond it is copied without goes)
+    const a = doc.atoms.get(id)!, gone = doc.adj.get(id)!.filter((b) => !out.bonds.has(b)).map((b) => doc.bonds.get(b)!), to = gone.length === 1 ? doc.atoms.get(gone[0].a1 === id ? gone[0].a2 : gone[0].a1) : undefined;
+    drawOutIfCut(out, id, to && sub(to, a));
+  } }); }
   // ChemDraw objects kept but not shown (bracketed groups, chemical properties) go with the things
   // they name: the CDXML writer points them at what is copied. A copy of part of the drawing takes
   // only those naming something copied (ids stay the same in the copy), or, naming nothing, the ones of a

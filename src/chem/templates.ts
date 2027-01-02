@@ -18,7 +18,7 @@ import { bondHapto } from './hapto';
 import { atomLabelGraph } from './labels';
 import { inRing } from './engine-guard';
 import { labelBridge, shownTurned } from './diatomic-bridge';
-import { endOfBond, keepLabelEnds } from './label-ends';
+import { endOfBond, keepLabelEnds, sayOnly } from './label-ends';
 
 /**
  * x, y, element, then charge and a text label (such as CH2OH) when there is one, then the atom's
@@ -749,6 +749,8 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     }
     keepLabelEnds(doc, before, (id) => id >= firstNew);
   }
+  // (a label with one bond in the template, the CONH of an acetamide, gets its second here)
+  if (opts.bondFrom !== undefined && ids[t.attach] >= firstNew) sayOnly(doc, ids[t.attach]);
   if (opts.bondFrom !== undefined && !doc.bondBetween(opts.bondFrom, ids[t.attach])) doc.addBond(opts.bondFrom, ids[t.attach], 1, 'solid', extra);
   // A shared atom takes the template's H mark only when it is still a carbon with one hydrogen
   // (three bonds, as a ring-fusion CH: IUPAC 2006 ST-1.11, H-Dot/H-Dash mark that hydrogen), and its

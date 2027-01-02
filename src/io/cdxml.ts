@@ -830,6 +830,10 @@ function innerCharges(frag: Element): [number, number, boolean][] {
           // (in an abbreviation, the S of OTs, there is no symbol to write it before: it stays in formulas and files, and is said)
           else if (at > 0 && !labelSpec(atom.z, txt, 0, atom.isotope, 1, 1)?.isotope && !(stats.otherNotes ?? []).includes(HIDDEN_ISOTOPE_NOTE)) other(HIDDEN_ISOTOPE_NOTE);
           if (elsewhere) atom.isotope = 0;
+        } else if (inner && !atom.isotope && !atom.group && !(stats.otherNotes ?? []).includes(INNER_ISOTOPE_NOTE)) {
+          // (or only inside, where the label's text says none)
+          const g = labelGraph(txt), heavy = kids(inner).filter((k) => k.nodeName === 'n' && num(k, 'Isotope', 0) && num(k, 'Element', 6) !== 1);
+          if (g && heavy.some((k) => !g.atoms.some((x) => x.z === num(k, 'Element', 6) && x.iso))) other(INNER_ISOTOPE_NOTE);
         }
         // the label's inner fragment as ChemDraw has it (written back while the label is unchanged)
         const innerEl = kids(n).find((k) => k.nodeName === 'fragment');
