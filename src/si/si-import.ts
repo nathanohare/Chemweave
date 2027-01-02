@@ -1502,6 +1502,9 @@ function eluentIn(line: string): { eluent: string; left: string } {
   // (the conditions are what stands with the method, or the column, in its sentence and its brackets, to the next method)
   const before = text.slice(0, m.index), starts = [...before.matchAll(/\b(?:U?HPLC|UPLC|SFC|GC)\b/g)].pop();
   let from = starts ? starts.index : col && at < m.index ? at : Math.max(0, before.lastIndexOf('('));
+  // ("determined by HPLC analysis to be 95%. Chiralpak IB, 5% iPrOH": a sentence of the column's own)
+  const ahead = starts && col && at > from && at < m.index ? /^[^()]*\.\s+(?=$)/.exec(text.slice(from, at))?.[0] : undefined;
+  if (ahead && !search(ELUENT_PART, ahead)) from = at;
   const open = /^[A-Z]{2,5}(?:\sanalysis)?\s?\(/.exec(text.slice(from));
   if (open && closes(text.slice(from + open[0].length)) >= m.index - from - open[0].length) from += open[0].length;
   const to = from + closes(text.slice(from)), on = m.index + eluent.length, after = text.slice(on, to).split(/\.\s+(?=[A-Z])|\b(?:U?HPLC|UPLC|SFC|GC)\b(?!\sgrade)/)[0];
