@@ -3658,14 +3658,17 @@ const page3d = { at: 0, of: '' };
 /** The atom last drawn or changed when the window last followed. */
 let edited3d: number | null = null;
 /** What each atom was then, with its bonds: one that differs now was edited, whichever tool did it. */
-let atoms3d: { in: object; was: Map<number, string> } | null = null;
+let atoms3d: { in: object; version: number; was: Map<number, string> } | null = null;
+/** An atom of the structure last shown, or that had no model to show. */
+let root3d: { in: object; id: number } | null = null;
 /** The atoms drawn or changed since the window last followed (moved ones aren't): none the first time in a drawing. */
 function changed3d(): number[] {
+  if (atoms3d?.in === doc.contentsKey && atoms3d.version === doc.version) return [];
   const now = new Map<number, string>();
   for (const a of doc.atoms.values()) now.set(a.id, `${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}:${a.radical ?? ''}:${a.hDot ?? ''}:${a.attach ?? ''}`);
   for (const b of doc.bonds.values()) for (const id of [b.a1, b.a2]) now.set(id, `${now.get(id)}|${b.id}:${b.a1}:${b.order}:${b.display}`);
   const was = atoms3d?.in === doc.contentsKey ? atoms3d.was : null;
-  atoms3d = { in: doc.contentsKey, was: now };
+  atoms3d = { in: doc.contentsKey, version: doc.version, was: now };
   return was ? [...now].filter(([id, a]) => was.get(id) !== a).map(([id]) => id) : [];
 }
 let follow3dTimer = 0;
@@ -3696,7 +3699,12 @@ const pagesOf = (roots: readonly number[]): string => roots.map((id) => [...doc.
 function command3d(): void {
   const roots = roots3d();
   Object.assign(page3d, { at: 0, of: pagesOf(roots) });
-  void show3dModel(false, roots[0] ?? null, roots.length);
+  // (what is edited from here on is what the window follows)
+  changed3d();
+  edited3d = editor.lastEdited !== null && doc.atoms.has(editor.lastEdited) ? editor.lastEdited : null;
+  const root = roots[0] ?? edited3d;
+  root3d = root === null ? null : { in: doc.contentsKey, id: root };
+  void show3dModel(false, root, roots.length);
 }
 
 /** Show what is selected, or with nothing selected the structure last drawn (else the one showing). `asked`: even when not following. */
@@ -3707,7 +3715,9 @@ function follow3d(asked = false): void {
   const last = editor.lastEdited !== null && doc.atoms.has(editor.lastEdited) ? editor.lastEdited : null;
   const changed = new Set(changed3d());
   if (!roots.length) {
-    const kept = shown3d?.in === doc.contentsKey ? shown3d.ids.find((id) => doc.atoms.has(id)) : undefined;
+    const kept = (shown3d?.in === doc.contentsKey ? shown3d.ids.find((id) => doc.atoms.has(id)) : undefined)
+      // (a structure too large to build unasked, or with no model)
+      ?? (!shown3d && root3d?.in === doc.contentsKey && doc.atoms.has(root3d.id) ? root3d.id : undefined);
     // (several structures changed at once, as an undo can: the one showing, if it is one of them)
     const edited = last !== null && (last !== edited3d || changed.has(last)) ? last
       : shown3d?.in === doc.contentsKey && shown3d.ids.some((id) => changed.has(id)) ? kept : [...changed].pop();
@@ -3721,7 +3731,7 @@ function follow3d(asked = false): void {
   if (of !== page3d.of) { page3d.of = of; page3d.at = 0; }
   page3d.at = roots.length ? (page3d.at + roots.length) % roots.length : 0;
   viewer3d.page(page3d.at, roots.length);
-  if (roots.length) void show3dModel(true, roots[page3d.at]);
+  if (roots.length) { root3d = { in: doc.contentsKey, id: roots[page3d.at] }; void show3dModel(true, roots[page3d.at]); }
   else { shown3d = null; shapes3d.stop(); viewer3d.showProblem('3-D Model', WHY.model3d); }
   view3dBtn.setAttribute('aria-pressed', 'true');
 }
@@ -3776,7 +3786,7 @@ async function show3dModel(following = false, at: number | null = null, of = 1):
   // (edited while the window was first loading: the structure as it is now, if any of it is left)
   if (doc.contentsKey === drawing && doc.version !== version) {
     const left = doc.atoms.has(root) ? root : ids.find((id) => doc.atoms.has(id));
-    if (left === undefined) no(WHY.model3d); else await show3dModel(following, left, of);
+    if (of > 1) command3d(); else if (left === undefined) no(WHY.model3d); else await show3dModel(following, left);
     return;
   }
   const building = viewer3d.showBusy('3-D Model', following);
@@ -3784,8 +3794,13 @@ async function show3dModel(following = false, at: number | null = null, of = 1):
   if (!following) viewer3d.page(0, Math.max(1, of));
   shown3d = { in: drawing, ids, map: ex.owners.map((id) => (ids.includes(id) ? id : -1)), was: new Set([was3d]), places: () => drawn(), building: true };
   // (as the structure stands whenever the window asks, placed, undone or dragged since; with another
-  // drawing showing, or atoms of it deleted, as it was last seen whole)
-  const drawn = () => (shown3d?.ids === ids && shown3d.in === doc.contentsKey && ids.every((id) => doc.atoms.has(id)) ? seen = places() : seen);
+  // drawing showing, or the structure deleted, as it was last seen whole)
+  const drawn = () => {
+    if (shown3d?.ids !== ids || shown3d.in !== doc.contentsKey || !ids.some((id) => doc.atoms.has(id))) return seen;
+    const now = places();
+    if (ids.every((id) => doc.atoms.has(id))) seen = now;
+    return now;
+  };
   try {
     viewer3d.tools = conformerTools(ex.molblock, shapes3d);
     const m = await shapes3d.build(ex.molblock, 12, 1, (first) => { if (request === model3dRequest) { viewer3d!.showFirst(building, first, drawn); mark3d(); } }, (text) => { if (request === model3dRequest) viewer3d!.buildProgress(building, text); });
@@ -3836,7 +3851,7 @@ async function show3dModel(following = false, at: number | null = null, of = 1):
     if (shown3d?.ids === ids) shown3d.building = false;
     const why = (e as Error).message || 'Could not build a 3-D model of this structure.';
     // (said in the window, which remembers the structure, so it isn't tried again at every change of the selection)
-    if (following) { viewer3d.showProblem('3-D Model', why); return; }
+    if (following || of > 1) { viewer3d.showProblem('3-D Model', why); return; }
     viewer3d.close();
     flash(why);
   }

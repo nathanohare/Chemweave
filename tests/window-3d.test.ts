@@ -441,6 +441,18 @@ describe('following the selection', () => {
     follow3d();
     expect(s.shows.at(-1)).toBe(a[0]);
   });
+  it('a structure with no model to show is still the one followed', () => {
+    const { d, a, b } = three(), { s, follow3d } = following(d);
+    s.editor.lastEdited = a[0];
+    follow3d(true);
+    d.edit('x', () => d.removeAtom(b[1]));
+    follow3d();
+    expect(s.shows.at(-1)).toBe(b[0]);
+    // (too large to build unasked: Build Model, or a move, is still about it)
+    s.shown3d = null;
+    follow3d(true);
+    expect(s.shows.at(-1)).toBe(b[0]);
+  });
   it('says to select a structure on an empty page, and waits while a search runs or following is off', () => {
     const { s, follow3d } = following(new Doc());
     follow3d();
@@ -648,6 +660,25 @@ describe('following the selection', () => {
     follow3d();
     await later();
     expect(builds).toHaveLength(1);
+    // (nor does it close when the first one's model can't be built)
+    s.editor.sel.atoms = new Set([b[0], a[0]]);
+    command3d();
+    await later();
+    builds.at(-1)!.fail(new Error('No shape.'));
+    await later();
+    expect(said.at(-1)).toBe('No shape.');
+    expect(s.viewer3d!.close).not.toHaveBeenCalled();
+    expect(s.viewer3d!.page).toHaveBeenLastCalledWith(0, 2);
+  });
+  it('3-D Model follows the edits made after it, and none from before', async () => {
+    const d = new Doc(), a = chain(0, 0, 3, d).ids, b = chain(0, 90, 4, d).ids, { s, builds, command3d, follow3d } = app(d);
+    s.editor.lastEdited = b[0];
+    command3d();
+    await later();
+    d.edit('x', () => d.removeAtom(a[2]));
+    follow3d();
+    await later();
+    expect(builds.map((x) => readMolfile(x.mb)!.atoms.length)).toEqual([4, 2]);
   });
   it('a structure deleted or changed while the window first loads is not shown as it was', async () => {
     const { d, ids } = chain(0, 0, 3), { s, builds, command3d } = app(d);
@@ -673,6 +704,9 @@ describe('following the selection', () => {
     builds[0].done(water());
     await later();
     const was = s.viewer3d!.shownAs!();
+    // (an atom of it deleted has no place, so a click on it in the model finds the next one)
+    d.edit('x', () => d.removeAtom(ids[2]));
+    expect(s.viewer3d!.shownAs!()).toEqual([was[0], was[1], null]);
     s.view3dPrefs.follow = false;
     d.edit('x', () => { for (const id of ids) d.removeAtom(id); });
     follow3dSoon();
