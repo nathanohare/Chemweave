@@ -38,7 +38,15 @@ export const ALIASES: Record<string, string> = {
   // their acids, lost from a salt drawn with the acid ([M−TsOH]+): never H + O + Ts
   TfOH: 'CHF3O3S', HOTf: 'CHF3O3S', TsOH: 'C7H8O3S', HOTs: 'C7H8O3S', MsOH: 'CH4O3S', HOMs: 'CH4O3S',
   HNTf2: 'C2HF6NO4S2', AcOH: 'C2H4O2', HOAc: 'C2H4O2',
+  // groups a compound loses, as in [M−Boc+2H]+ and [M−tBu]+
+  Boc: 'C5H9O2', Cbz: 'C8H7O2', Fmoc: 'C15H11O2', tBu: 'C4H9', Bu: 'C4H9', iPr: 'C3H7', Me: 'CH3', Et: 'C2H5', Ph: 'C6H5', Bn: 'C7H7',
+  TMS: 'C3H9Si', TES: 'C6H15Si', TBS: 'C6H15Si', TBDMS: 'C6H15Si', TIPS: 'C9H21Si',
 };
+/** Those of them that leave as a radical, one bond cut. */
+export const LOST_GROUPS: ReadonlySet<string> = new Set(['Boc', 'Cbz', 'Fmoc', 'tBu', 'Bu', 'iPr', 'Me', 'Et', 'Ph', 'Bn', 'TMS', 'TES', 'TBS', 'TBDMS', 'TIPS']);
+
+/** A group's name with its hyphen left out, −t-Bu as −tBu, and each run of spaces as one. */
+export const plainGroupNames = (adduct: string): string => adduct.replace(/ {2,}/g, ' ').replace(/([+\-−–]\s?\d?)\s?([ti])[-−–‐‑](?=(?:Bu|Pr)(?![a-z]))/g, '$1$2');
 
 /** An alias's formula, or the text itself (an own key only: "constructor" is not an alias). */
 export const unalias = (formula: string): string => (Object.hasOwn(ALIASES, formula) ? ALIASES[formula] : formula);
@@ -51,6 +59,14 @@ const ION_CHARGE: Record<string, number> = {
   OTF: -1, OTS: -1, OMS: -1, BARF: -1, CF3SO3: -1, C7H7SO3: -1, CH3SO3: -1, C2F6NO4S2: -1,
   BF4: -1, PF6: -1, SbF6: -1, AsF6: -1, ClO4: -1, NO3: -1,
 };
+
+/** Whether an atom with an isotope label can leave with a group lost by name, by the elements of the compound's labels: which atoms leave isn't worked out, so such an ion gets no mass. */
+export const labelMayLeave = (lost: readonly string[], labeled: Iterable<string>): string | null => {
+  const marked = new Set(labeled);
+  return lost.find((g) => LOST_GROUPS.has(g) && (ALIASES[g].match(/[A-Z][a-z]?/g) ?? []).some((el) => marked.has(el))) ?? null;
+};
+/** What a group lost by name takes from the charge the other parts bring: one, as a hydrogen added takes its place, [M−Boc+2H]⁺. */
+export const takenByLoss = (sign: string, count: number, formula: string): number => (sign === '-' && LOST_GROUPS.has(formula) ? -count : 0);
 
 /** The charge a part of an adduct brings when it is added: its formula as written (an isotope's mass number, plain in brackets or raised, left out). */
 export const partCharge = (formula: string): number => { const bare = formula.replace(/\[\d+([A-Z][a-z]?)\]/g, '$1').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, ''); return Object.hasOwn(ION_CHARGE, bare) ? ION_CHARGE[bare] : 0; };
@@ -126,7 +142,7 @@ export function countedSigns(typed: string): string {
 export function parseAdduct(text: string): Adduct {
   // (no adduct is this long: a cap keeps a long run of raised digits from slowing the reading below)
   if (text.replace(/\s+/g, '').length > MAX_ADDUCT_LENGTH) throw new Error(`“${text.slice(0, 20)}…” is too long to be an adduct. Write it like “[M+H]+”.`);
-  text = countedSigns(text);
+  text = plainGroupNames(countedSigns(text));
   // (a charge raised as ⁺ ⁻ ² … is read as + − 2 …)
   const raised: Record<string, string> = { '⁺': '+', '⁻': '-', '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' };
   const plain = (d: string) => d.replace(/[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => raised[c]!);
@@ -159,10 +175,12 @@ export function parseAdduct(text: string): Adduct {
   const parts: Adduct['parts'] = [];
   let ionCharge = 0;
   const written = m[4] ? (m[3] ? Number(m[3]) : 1) * (m[4] === '+' ? 1 : -1) : null, lost = { count: 0, others: 0 };
+  let taken = 0;
   const pieces = [...m[2].matchAll(/([+-])(\d*)((?:\[\d+[A-Z][a-z]?\]|[A-Za-z])(?:\[\d+[A-Z][a-z]?\]|[A-Za-z0-9])*)/g)];
   for (const p of pieces) {
     const n = p[2] ? Number(p[2]) : 1;
-    if (p[1] === '-' && p[3] === 'TFA') lost.count += n; else lost.others += (p[1] === '+' ? n : -n) * partCharge(p[3]);
+    if (p[1] === '-' && p[3] === 'TFA') lost.count += n; else lost.others += (p[1] === '+' ? n : -n) * partCharge(p[3]) + takenByLoss(p[1], n, p[3]);
+    taken += takenByLoss(p[1], n, p[3]);
   }
   for (const p of pieces) {
     const sign = p[1] === '+' ? 1 : -1;
@@ -178,7 +196,7 @@ export function parseAdduct(text: string): Adduct {
   let z: number;
   if (written !== null) z = written;
   else if (m[3]) throw new Error(`Add + or − after the charge in ${text}.`);
-  else z = ionCharge;
+  else z = taken ? Math.max(0, ionCharge + taken) : ionCharge;
   if (z === 0) throw new Error(`“${text}” has no charge. Write the charge after it, like “[M+H]+”.`);
   // (an isotope written back raised: [M+⁷Li]+)
   const up = (d: string) => d.replace(/\d/g, (c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(c)]);
@@ -201,5 +219,5 @@ export function ionMz(exactMass: number, adduct: Adduct | string): number {
 }
 
 /** The adducts offered in lists, most used first. */
-export const COMMON_ADDUCTS = ['[M+H]+', '[M+Na]+', '[M+K]+', '[M+NH4]+', '[M]+', '[M+2H]2+', '[2M+H]+', '[2M+Na]+', '[M+H-H2O]+', '[M-H]+',
+export const COMMON_ADDUCTS = ['[M+H]+', '[M+Na]+', '[M+K]+', '[M+NH4]+', '[M]+', '[M+2H]2+', '[2M+H]+', '[2M+Na]+', '[M+H-H2O]+', '[M-Boc+2H]+', '[M-tBu+2H]+', '[M-H]+',
   '[M-Cl]+', '[M-Br]+', '[M-I]+', '[M-BF4]+', '[M-PF6]+', '[M-OTf]+', '[M-OTs]+', '[M-NTf2]+', '[M-H]-', '[M+Cl]-', '[M+HCOO]-'];

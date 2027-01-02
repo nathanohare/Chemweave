@@ -14131,6 +14131,11 @@ function loadSiMode(): Promise<SiMode> {
       reloadFile: (p) => reloadSiFile(p),
       saveWithoutHistory: (p) => saveSiWithoutHistory(p),
       siFacts: (mols) => siFactsOf(mols),
+      // (read by the name reader in the program: nothing goes to the internet)
+      nameFacts: async (name) => {
+        const r = await names.read(name), mol = r.ok && r.smiles ? await chem.smilesToMol(r.smiles) : null;
+        return mol ? (await siFactsOf([mol]))[0] ?? null : null;
+      },
       sizeOf: (c) => figures.size(c, siStyleNow()),
       siStyle: () => siStyleNow(),
       openDocuments: () => ws.tabs.filter((t) => t.mode === 'document' && t.document && !t.windowOf).map((t) => ({ name: t.name, bytes: async () => { t.document!.printLayout(); return notedDocx(t.document!.t, t.name); } })),
