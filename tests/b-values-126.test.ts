@@ -105,8 +105,8 @@ describe('HRMS formulas', () => {
 });
 
 describe('eluents', () => {
-  it('reads the second solvent of an eluent after "and" or "&"', () => {
-    for (const e of ['5% iPrOH and hexane', '5% iPrOH & 95% hexane', '95% hexane and iPrOH']) expect(parseEe(`94% ee (HPLC, OD-H, ${e}, 1.0 mL/min)`).eluent, e).toBe(e);
-    expect(parseEe('94% ee (HPLC, 5% iPrOH and detected at 254 nm)').eluent).toBe('5% iPrOH');
+  it('are not saved, with a second solvent after "and" or "&" or without', () => {
+    for (const e of ['5% iPrOH and hexane', '5% iPrOH & 95% hexane', '95% hexane and iPrOH']) expect(parseEe(`94% ee (HPLC, OD-H, ${e}, 1.0 mL/min)`), e).toEqual({ value: '94% ee', method: 'HPLC', column: 'OD-H', flow: '1.0' });
+    expect(parseEe('94% ee (HPLC, 5% iPrOH and detected at 254 nm)').eluent).toBeUndefined();
   });
 });

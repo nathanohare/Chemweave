@@ -84,7 +84,7 @@ describe('text stacked letter under letter', () => {
     const sp = `<p:sp><p:nvSpPr><p:cNvPr id="3" name="TextBox 2"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xf(40, 40, 60, 200)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr vert="${vert}" wrap="square"/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="1800"/><a:t>Stacked</a:t></a:r></a:p></p:txBody></p:sp>`;
     return readPptx(pptDeck(sp));
   };
-  const SAID = 'Text stacked letter under letter (PowerPoint\'s Stacked text direction) is shown here running across. The direction is saved back with its box, unless the box is resized here.';
+  const SAID = 'Text stacked letter under letter (PowerPoint\'s Stacked text direction) is shown here running across. The direction is saved back with its shape or box, unless a text box is resized here.';
 
   it('says that it is shown running across', () => {
     for (const vert of ['wordArtVert', 'wordArtVertRtl']) expect([...stacked(vert).warnings], vert).toContain(SAID);

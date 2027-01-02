@@ -294,6 +294,8 @@ export class Renderer {
   hiddenCaption: number | null = null;
   /** An atom whose label is being typed (the typing box shows it instead). */
   hiddenLabel: number | null = null;
+  /** Structures not painted because something is shown in their place (Editor.showInPlace). */
+  hiddenParts: { atoms: ReadonlySet<number>; shapes: ReadonlySet<number> } | null = null;
   /**
    * Lines of multiple bonds coloured on their own (Animate Reaction's Whole Scheme): for each bond,
    * how many of its extra lines (its π bonds, counted from the outermost) and their colour. The
@@ -1184,7 +1186,7 @@ export class Renderer {
     const checks = this.showWarnings ? this.checks : null;
     const runs = doc.onlyHighlights ? null : this.stackRuns(doc);
     // (the structures drawn in a hidden figure go with it: figureHeld)
-    const heldAtoms = figureHeld(doc).hidden.atoms;
+    const gone = this.hiddenParts, held = figureHeld(doc).hidden.atoms, heldAtoms = gone ? { has: (id: number) => held.has(id) || gone.atoms.has(id) } : held;
     if (!runs) {
       // the usual layers: shapes behind the structures (filled boxes first), then arrows and text
       this.drawShapeList(ctx, doc, shapes, vis, warns, checks);
@@ -1231,8 +1233,9 @@ export class Renderer {
   private stackDoc: Doc | null = null;
 
   private drawShapeList(ctx: CanvasRenderingContext2D, doc: Doc, list: Iterable<Shape>, vis: Rect, warns: Rect[] = [], checks: Renderer['checks'] | null = null): void {
-    const st = doc.style;
+    const st = doc.style, gone = this.hiddenParts?.shapes;
     for (const s of list) {
+      if (gone?.has(s.id)) continue;
       // (all it paints: a tall shape's reflection reaches tiles far below its box)
       const b = s.kind === 'table' ? this.tableBox(s) : paintedBox(s, st.lineWidth);
       if (b.x2 < vis.x1 || b.x1 > vis.x2 || b.y2 < vis.y1 || b.y1 > vis.y2) continue;

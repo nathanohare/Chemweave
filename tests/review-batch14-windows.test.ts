@@ -460,9 +460,9 @@ describe('F741: an older conformer search cannot take the place of the newest', 
     const waits: ((v: NewmanConformer[]) => void)[] = [];
     const host = {
       list: vi.fn(() => new Promise<NewmanConformer[]>((r) => { waits.push(r); })),
-      drawn: vi.fn(), stop: vi.fn(), xtb: true,
+      drawn: vi.fn(), stop: vi.fn(),
     } as unknown as NewmanHost;
-    const start = { kind: 'newman', source: 'conformers', method: 'xtb', reversed: false, index: 0, turn: 0, ideal: false, wedges: false, rs: false, mark: false, linked: false, text: { auto: true } } as unknown as NewmanChoice;
+    const start = { kind: 'newman', source: 'conformers', method: 'engine', reversed: false, index: 0, turn: 0, ideal: false, wedges: false, rs: false, mark: false, linked: false, text: { auto: true } } as unknown as NewmanChoice;
     void askNewman(start, host, false);
     await tick(5);
     const d = document.querySelector('dialog.newman-dialog')!;

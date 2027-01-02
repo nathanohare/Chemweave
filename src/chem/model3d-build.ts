@@ -3,8 +3,8 @@
 //
 // Two tiers here: Quick (a dozen likely conformers, the default) and Conformer Search (hundreds
 // of starting points, each relaxed, duplicates dropped by their fitted heavy-atom RMSD, ranked
-// within an energy window with Boltzmann populations). xTB refining and Gaussian/ORCA input are
-// in xtb.ts and qm-input.ts.
+// within an energy window with Boltzmann populations). Refining with the 3-D engine and
+// Gaussian/ORCA input are in engine3d/engine-refine.ts and qm-input.ts.
 
 import { Molecule, ConformerGenerator, ForceFieldMMFF94 } from 'openchemlib';
 import { axisSenses, keepsHand, readMol, type AxisRanks, type AxisSense } from './axial';
@@ -144,15 +144,19 @@ export interface Model3d {
   /** Single bonds drawn as a chiral axis (a hindered biaryl's), by their two atoms. */
   axes?: [number, number][];
   conformers: Conformer[];
-  /** What the shapes and energies are from: 'MMFF94s+' (the default), 'GFN2-xTB' (refined with xTB), or NOT_RELAXED (no energies). */
+  /** What the shapes and energies are from: 'MMFF94s+' (the default), '3-D engine' (refined by it), or NOT_RELAXED (no energies). */
   method?: string;
   /**
-   * The spin multiplicity (2S+1) the conformers were refined at, when chosen (xTB Refine), or 3 for a
+   * The spin multiplicity (2S+1) the conformers were refined at, when chosen, or 3 for a
    * structure drawn as a triplet carbene (drawnMultiplicity); left out, the lowest for the electron count.
    */
   multiplicity?: number;
   /** None of the shapes found has the hand drawn at an axis that can't turn (axes). */
   otherHand?: true;
+  /** Why the 3-D engine that refines shapes wasn't used for these (shape-source.ts), when there is one and it doesn't cover the molecule. */
+  unrefined?: string;
+  /** The note is of something that may not happen again (a download that failed, a worker that stopped, a Stop): the model isn't kept to go back to, so asking again tries again. */
+  transient?: true;
   /** For a conformer search: how many starting points were relaxed. */
   starts?: number;
   /** Heavy atoms that are stereocentres, and sp3 CH2 carbons whose two hydrogens are diastereotopic (for the NMR CH2 split). */
@@ -463,7 +467,7 @@ function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape:
     const c = alike ? { ...as, xyz: alike(as.xyz) } : as, core = how instanceof Map ? how.get(as.xyz) : undefined;
     if (core && how instanceof Map) how.set(c.xyz, core);
     const close = (k: Conformer) => k.energy === null || c.energy === null || Math.abs(k.energy - c.energy) < 0.1;
-    // (`refined`: conformers optimized again (xTB) that come out as one shape keep the most equivalent
+    // (`refined`: conformers optimized again (by the 3-D engine) that come out as one shape keep the most equivalent
     // forms any of them was found in: each one's degeneracy may already count the others' forms,
     // so they aren't added)
     const same = kept.find((k) => close(k) && alikeAll(k.xyz, c.xyz));
@@ -487,7 +491,7 @@ function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape:
 }
 
 /**
- * Conformers of a model optimized again (by xTB), each shape once, by the search's own test (the
+ * Conformers of a model optimized again (by the 3-D engine), each shape once, by the search's own test (the
  * same shape within its RMSD, a mirror image or equivalent atoms swapped), lowest energy first, with
  * their shares worked out again. The threshold is the search's (DEFAULT_SEARCH.rmsd), as for the
  * conformers the search itself lists: these are its conformers, moved by the new optimization.
@@ -565,8 +569,11 @@ function drawnMultiplicity(mol: Molecule): { multiplicity?: number } {
   return triplets === 1 && !others ? { multiplicity: 3 } : {};
 }
 
-/** Conformers of a molecule, each relaxed with MMFF94s+, duplicates (same shape) dropped. */
-export function buildModel(molblock: string, count: number, seed: number): Model3d | null {
+/**
+ * Conformers of a molecule, each relaxed with MMFF94s+, duplicates (same shape) dropped. `first` is told of the first
+ * shape with the hand drawn as soon as there is one, to show while the rest are built (it is not always the lowest).
+ */
+export function buildModel(molblock: string, count: number, seed: number, first?: (m: Model3d) => void): Model3d | null {
   const mol = drawnMolecule(molblock);
   if (!mol.getAllAtoms()) return null;
   const { core, ions } = withoutLoneIons(mol);
@@ -581,6 +588,10 @@ export function buildModel(molblock: string, count: number, seed: number): Model
     relaxed ||= conformer.energy !== null;
     shape ??= c;
     conformers.push(conformer);
+    if (first) {
+      const early = drawnHands(hands, [conformer]);
+      if (!early.otherHand) { first({ ...describe(c), conformers: early.shapes, method: relaxed ? 'MMFF94s+' : NOT_RELAXED }); first = undefined; }
+    }
   }
   if (!shape || !conformers.length) return null;
   // minimising often brings two starting points to the same shape: each is listed once

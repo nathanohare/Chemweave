@@ -656,7 +656,7 @@ function within(f: Frame, s: Lewis, sys: Set<number>): boolean {
 const bondsMoved = (a: Lewis, b: Lewis): number => a.pi.reduce((t, n, k) => t + Math.abs(n - b.pi[k]), 0);
 
 /** Write a drawing's 1½ bonds as alternating single and double ones; false, with nothing changed, where they can't be. */
-function writeAlternating(d: Doc): boolean {
+export function writeAlternating(d: Doc): boolean {
   const half = new Set([...d.bonds.values()].filter((b) => b.order === 1.5).map((b) => b.id));
   if (!half.size) return true;
   // (a ring's 1½ bond with none beside it is no part of one that alternates: which it stands for can't be told)

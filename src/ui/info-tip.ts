@@ -90,6 +90,8 @@ function placeTip(icon: HTMLElement, pinned: boolean): void {
   pop.className = 'info-pop';
   pop.setAttribute('role', 'tooltip');
   if (!pinned) pop.classList.add('info-hover');
+  // (a tip of several lines keeps them)
+  if (icon.classList.contains('info-lines')) pop.classList.add('info-lines');
   pop.textContent = macKeys(icon.dataset.tip ?? '');
   // the pointer may move from the "i" onto its tip (to select the words) without it closing
   pop.addEventListener('pointerenter', () => clearTimeout(hideTimer));

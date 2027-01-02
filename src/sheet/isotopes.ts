@@ -6,7 +6,7 @@
 // The pattern is the one the Analysis panel shows (src/chem/analysis.ts): isotopologues one mass
 // unit apart are summed into one peak at their mean m/z, as a mass spectrometer shows them.
 
-import { isotopePattern, peakWindow, ionCounts, formulaCounts, isotopesOf, labeledCounts, tooManyForPattern, type IsotopePeak } from '../chem/analysis';
+import { isotopePattern, peakWindow, groupTakesLabel, ionCounts, formulaCounts, isotopesOf, labeledCounts, tooManyForPattern, type IsotopePeak } from '../chem/analysis';
 export { labeledCounts };
 import { parseAdduct, type Adduct } from '../chem/hrms';
 import { writtenIon } from './cell-text';
@@ -160,6 +160,7 @@ export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (Isot
       return ERR.value((e as Error).message);
     }
   }
+  if (groupTakesLabel(counts, adduct)) return ERR.na('The ion loses atoms of an isotope label that can\'t be weighed');
   const ion = ionCounts(counts, adduct);
   if (!ion) return ERR.value(`${adduct.label} removes atoms the molecule does not have, or every atom of it`);
   const key = [...ion].sort().map(([e, n]) => `${e}${n}`).join('') + `|${adduct.z}`;

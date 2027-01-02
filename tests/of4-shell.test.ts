@@ -23,7 +23,7 @@ import { Library, type LibraryPlace } from '../src/library/library-store';
 import { emptyLibrary, libraryText, parseLibrary } from '../src/library/library';
 import { blankRef } from '../src/document/references';
 import { structureKey } from '../src/design/newman';
-import { PerDrawing, newmanBasis, newmanAfterWait } from '../src/ui/shell-guards';
+import { PerDrawing, newmanBasis, newmanAfterWait, newmanMethodOf } from '../src/ui/shell-guards';
 import { AssistantBar, type AssistantHost } from '../src/ui/assistant-bar';
 import { clearRequestLog, type SendItem } from '../src/ai/assistant';
 import type { AiPrefs } from '../src/ai/link';
@@ -67,7 +67,7 @@ describe('Newman Projection: two recalculations overlap and a group is added mea
     };
     const redoNewman = runnable<(id: number) => Promise<void>>(mainFunction('redoNewman'), 'redoNewman', {
       doc, structureKey, fragmentKey, newmanStep: new PerDrawing(), newmanRedo: new PerDrawing(), newmanRuns: new PerDrawing(),
-      newmanBasis, newmanAfterWait, newmanWork, conformerTools: () => ({}), newmanWhenShown: () => {}, lookChoice: () => ({}), flash: () => {}, editor,
+      newmanBasis, newmanAfterWait, newmanMethodOf, newmanWork, conformerTools: () => ({}), newmanWhenShown: () => {}, lookChoice: () => ({}), flash: () => {}, editor,
       newmanData: (w: { ids: number[] }) => ({ kind: 'newman', link: { atoms: w.ids, front: a, back: b, key: structureKey(doc, w.ids) }, method: 'as drawn', source: 'drawn', turn: 0, look: 'plain' }),
     });
     // the structure is edited, and its recalculation begins (it takes a while)
@@ -459,10 +459,10 @@ describe('SI Project: a file named with a backslash in a project saved from the 
 describe('Newman Projection: editing one whose saved method is not text', () => {
   it('starts with the default method instead of failing', async () => {
     const { newmanMethodOf } = await import('../src/ui/shell-guards');
-    for (const damaged of [12, true, {}, ['MMFF94s+']]) expect(newmanMethodOf(damaged as never, 'xtb')).toBe('xtb');
+    for (const damaged of [12, true, {}, ['MMFF94s+']]) expect(newmanMethodOf(damaged as never, 'engine')).toBe('engine');
     expect(newmanMethodOf(7 as never, 'mmff')).toBe('mmff');
-    expect(newmanMethodOf('MMFF94s+', 'xtb')).toBe('mmff');
-    expect(newmanMethodOf('GFN2-xTB', 'mmff')).toBe('xtb');
+    expect(newmanMethodOf('MMFF94s+', 'engine')).toBe('mmff');
+    expect(newmanMethodOf('3-D engine', 'mmff')).toBe('engine');
   });
 });
 

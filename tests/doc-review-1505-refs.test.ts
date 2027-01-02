@@ -283,7 +283,7 @@ describe('a title that ends in a question or exclamation mark', () => {
     expect(shown({})).toBe('Doe, J. What Is Aromaticity? J. Chem. Educ. 2020, 97, 1–2.');
     expect(shown({ title: 'Water!.' })).toBe('Doe, J. Water! J. Chem. Educ. 2020, 97, 1–2.');
     expect(shown({ title: 'What Is “Aromatic?”' })).toContain('“Aromatic?” J. Chem.');
-    expect(shown({ type: 'chapter', publisher: 'Example Press' })).toBe('Doe, J. What Is Aromaticity? In J. Chem. Educ; Example Press, 2020; pp 1–2.');
+    expect(shown({ type: 'chapter', publisher: 'Example Press' })).toBe('Doe, J. What Is Aromaticity? In J. Chem. Educ; Example Press, 2020; Vol. 97, pp 1–2.');
     expect(shown({ type: 'thesis', publisher: 'Example University' })).toBe('Doe, J. What Is Aromaticity? Ph.D. Thesis, Example University, 2020.');
     expect(shown({ type: 'web', url: 'https://example.org' })).toBe('Doe, J. What Is Aromaticity? https://example.org');
     // (a comma stays, and other titles are as they were)

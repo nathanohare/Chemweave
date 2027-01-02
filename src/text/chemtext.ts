@@ -24,7 +24,7 @@ const UNITS_READ = formulaUnits(ELEMENTS, ALKYL_MARKS);
 // Ligands written in lower case: part of a formula inside brackets (Pd2(dba)3, Ni(cod)2,
 // [Ir(cod)Cl]2); "pin" also straight after B (B2pin2).
 const LIGANDS = ['dba', 'cod', 'nbd', 'bpy', 'bipy', 'dtbbpy', 'dtbpy', 'ppy', 'phen', 'py', 'acac',
-  'pin', 'cat', 'dppf', 'dppe', 'dppp', 'dppb', 'tmeda'];
+  'pin', 'cat', 'dppf', 'dppe', 'dppp', 'dppb', 'tmeda', 'o-tol', 'p-tol'];
 const BARE_LIGANDS = ['pin'];
 
 const alternatives = (words: string[]) => [...words].sort((a, b) => b.length - a.length).join('|');
@@ -40,9 +40,10 @@ const ITEM = `(?:${UNIT}\\d*|(?:${alternatives(BARE_LIGANDS).replace('p', PIN_MA
 
 // Words that look like formulas but are not: SN1/SN2 mechanisms, transition states, IC50
 // values, photosystems, optical density, supplementary labels, protein and cell-line names.
-const EXCEPTION_WORDS = /S[NE][12]|TS\d+|IC\d+|CC\d+|[IL]D\d+|PS[12]|OD\d+|SI\d+|NIH3T3|COVID\d*|HCT\d+|HT\d+|PC\d+|PI3K\w*|CDK\d+|CDC\d+|CYP\w+|CB\d+|P2[XY]\d+|INT\d+|HSP\d+|NS\d+|HIV\d*|NK\d+|SH[23]|PDK\d+|CK\d+|TBK\d+|U2OS|UV\d*|Ho2C/;
+const EXCEPTION_WORDS = /S[NE][12]|TS\d+|IC\d+|CC\d+|[IL]D\d+|PS[12]|OD\d+|SI\d+|NIH3T3|COVID\d*|HCT\d+|HT\d+|PC\d+|PI3K\w*|CDK\d+|CDC\d+|CYP\w+|CB\d+|P2[XY]\d+|INT\d+|HSP\d+|NS\d+|HIV\d*|NK\d+|SH[23]|PDK\d+|CK\d+|TBK\d+|U2OS|UV\d*|Ho2C|H\d{1,2}N1|H3N2|H7N9|B16F\d+/;
 // (U2OS, UV\d* and Ho2C: read as elements once U, V and Ho became elements: the U2OS cell line, UV
-// lamps and UV wavelengths (UV254), and HO2C (the carboxyl group) written with a lower-case o;
+// lamps and UV wavelengths (UV254), and HO2C (the carboxyl group) written with a lower-case o; H1N1, H5N1, H3N2
+// and H7N9, strains of influenza (others, H2N2, can be formulas); the B16F10 cell line;
 // names such as HAdV5 and TrCP1, readable as Ad and Tr with elements, are told apart by formulaUnits)
 const FORMULA_EXCEPTIONS = EXCEPTION_WORDS.source;
 
@@ -72,6 +73,8 @@ const FORMULA = notAfter(new RegExp(
   + `(?!(?:${FORMULA_EXCEPTIONS})(?![A-Za-z0-9${MARKS}]))`
   + `(?:(?=[A-Za-z${MARKS}()\\[\\]-]*\\d)(?:${ITEM}{2,}`
   + `|\\[(?:${INNER}\\d*|${PAREN}){2,}\\]\\d*${ITEM}*)`
+  // oxalyl chloride, the one reagent that is a group counted in brackets and no more: any other, (VOCs)4, may be a word with the number of a reference
+  + '|\\(COCl\\)2'
   + `|(?:${SINGLE_ELEMENT.join('|')}))`
   + `(?![A-Za-z0-9${MARKS}])`, 'g'), /[A-Za-z0-9\uFDD0-\uFDD4]/);
 
@@ -144,7 +147,9 @@ export interface Found { start: number; end: number; text: string }
 /** The formulas in a text, with the context rules applied. Words in `leave` (lower case) are skipped. */
 export function formulaMatches(text: string, leave: ReadonlySet<string> = new Set()): Found[] {
   const out: Found[] = [];
-  for (const m of markFormulaLetters(text, true).matchAll(FORMULA)) {
+  // (the 5 of CuSO4·5H2O counts the water after it: no part of a word)
+  const words = text.replace(/([A-Za-z\d)\]][·⋅•])(\d{1,3}(?:\.\d{1,3})?)(?=[A-Z])/g, (_, before: string, n: string) => before + ' '.repeat(n.length));
+  for (const m of markFormulaLetters(words, true).matchAll(FORMULA)) {
     const word = text.slice(m.index, m.index! + m[0].length);
     const start = m.index!;
     if (leave.has(word.toLowerCase())) continue;
@@ -430,6 +435,8 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
     for (const m of formulaMatches(upto, leave)) {
       // (a core and its shell are one word, Fe3O4@SiO2: the core goes with it, but not the name in an e-mail address)
       if (m.start >= wordStart && upto[m.end] === '@' && !/^\S*\.\p{L}/u.test(text.slice(m.end))) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
+      // (and a salt with its water, CuSO4·5H2O)
+      if (m.start >= wordStart && m.end < end && /^[·⋅•]/.test(upto.slice(m.end))) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
       if (m.end <= wordStart && !before.has(m.start)) for (let i = m.start; i < m.end; i++) if (/\d/.test(upto[i])) digits.push(i);
     }
     // (the sign that ends the word says what the number after a bracket is: [SO4]2-)
@@ -466,8 +473,8 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
 
 // ------------------------------------------------------------------ compound numbers and stereodescriptors
 
-/** CIP and double-bond descriptors in parentheses in front of a name: (S)-, (R,R)-, (2E,4Z)-, (1R*,2S*)-, (1RS,2SR)-, (1r,4r)-. */
-const STEREO_PREFIX = /(?:^|[\s([{\[–—])\(((?:\d{0,3}(?:RS|SR|[RSEZrs]\*?))(?:,\s?\d{0,3}(?:RS|SR|[RSEZrs]\*?))*)\)$/;
+/** CIP and double-bond descriptors in parentheses in front of a name: (S)-, (R,R)-, (2E,4Z)-, (1R*,2S*)-, (1RS,2SR)-, (1r,4r)-, (3aR,7aS)-, (1'R)-. */
+const STEREO_PREFIX = /(?:^|[\s([{\[–—])\(((?:(?:\d{1,3}[a-z]?['′″]{0,2})?(?:RS|SR|[RSEZrs]\*?))(?:,\s?(?:\d{1,3}[a-z]?['′″]{0,2})?(?:RS|SR|[RSEZrs]\*?))*)\)$/;
 /** A compound number in parentheses: (4), (4a), (12b), (4a,b), (4a–c), (3,4). Not years (2019) or amounts (5%). */
 const NUMBER_IN_BRACKETS = /(?:^|[\s[{–—])\((\d{1,3}[a-z]?(?:\s?[,–]\s?(?:\d{1,3}[a-z]?|[a-z]))*)$/;
 /** A compound number after "compound" or "compounds": compound 4, compounds 4a. */
@@ -525,7 +532,9 @@ export function stereoLetters(text: string, from = 0, to = text.length): number[
   for (const m of text.matchAll(DESCRIPTOR_SET)) {
     const start = m.index! + 1;
     const tokens = m[1].split(',');
-    if (!tokens.every((t) => DESCRIPTOR.test(t.trim()))) continue;
+    // (and two or more of small r and s with their locants before a name, (1r,4r)-4-methylcyclohexanol: one alone may be a time or an orbital, (2s)-)
+    const pseudo = text[m.index! + m[0].length] === '-' && tokens.length > 1 && tokens.every((t) => /^\d{1,3}[a-z]?['′″]{0,2}[RSrs]$/.test(t.trim()));
+    if (!pseudo && !tokens.every((t) => DESCRIPTOR.test(t.trim()))) continue;
     // (R) and (S) are descriptors wherever they stand ("the (S) isomer"); a lone E, Z, P or M only
     // when a name follows it, "(E)-" but not "panel (E)"
     const named = text[m.index! + m[0].length] === '-' || /\d/.test(m[1]) || tokens.length > 1 || /^(?:rel|rac|[RS]\*?|[RS][ap]|RS|SR|a[RS])$/.test(m[1].trim());
@@ -535,7 +544,7 @@ export function stereoLetters(text: string, from = 0, to = text.length): number[
       // a locant stays upright, its letter too (the 3a of 3aR, the 11a of 11aRa), as IUPAC prints
       // (3aR,7aS)-octahydro-1H-indole and (11aRa)-… in P-93.5.4.1
       // (https://iupac.qmul.ac.uk/BlueBook/P9.html); a token with no digits (aR, Ra, rel) is all descriptor
-      const locant = /^\s*\d+[a-z]?/.exec(t)?.[0].length ?? 0;
+      const locant = pseudo ? t.trimEnd().length - 1 : /^\s*\d+[a-z]?/.exec(t)?.[0].length ?? 0;
       for (let i = locant; i < t.length; i++) if (/[A-Za-z]/.test(t[i])) { const k = at + i; if (inside(k)) out.push(k); }
       at += t.length + 1;
     }

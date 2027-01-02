@@ -147,6 +147,7 @@ export const COMMAND_ICONS: Record<string, string> = {
   'hapto-bond': svg('<polygon points="5,6 12,3.5 19,6 16.5,9 7.5,9"/><path d="M12 6.5V17"/>' + txt(12, 22.5, 'M', 7, 700)),
   'name-to-structure': svg(txt(6.5, 9, 'abc', 7) + '<path d="M6 11v4M4.5 13.5L6 15l1.5-1.5"/>' + hex(15.5, 15, 5)),
   'check-structure': svg(hex(11, 12.5, 8) + '<path d="M14.5 17.5l2.5 2.5 5-6"/>'),
+  'review-suggestions': svg('<circle cx="10.5" cy="10.5" r="7.5"/><path d="M8.3 8.6a2.3 2.3 0 1 1 3.3 2.1c-.8.4-1.1.8-1.1 1.6M10.5 14.4v.2"/><path d="M17 21.5h5M19.7 19l2.5 2.5-2.5 2.5"/>'),
   'review-warnings': svg('<path d="M10.5 4L19 18.5H2z"/><path d="M10.5 9.5v4M10.5 15.7v.3"/><path d="M17 21.5h5M19.7 19l2.5 2.5-2.5 2.5"/>'),
   'periodic-table': ICONS.element ?? svg(txt(12, 15, 'Pt', 9)),
   // ---- text tied under a structure
