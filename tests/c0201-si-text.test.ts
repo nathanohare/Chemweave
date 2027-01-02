@@ -31,6 +31,12 @@ describe('the text made from a compound’s boxes', () => {
     expect(says('ea', { calcd: 'Calcd for C12H13NO: C, 76.98; H, 7.00', found: 'Found: C, 76.80; H, 7.05' })).toBe('Anal. Calcd for C12H13NO: C, 76.98; H, 7.00. Found: C, 76.80; H, 7.05.');
     expect(says('ea', { calcd: 'C, 65.21; H, 5.47.', found: 'C, 65.03; H, 5.52.' })).toBe('Anal. Calcd: C, 65.21; H, 5.47. Found: C, 65.03; H, 5.52.');
   });
+  it('has it once where a note stands after the unit, and keeps the analysis’s formula', () => {
+    expect(says('ir', { bands: '2925 (w), 1715 cm-1 (C=O)' })).toBe('IR νmax 2925 (w), 1715 cm-1 (C=O).');
+    expect(says('mp', { value: '250 (dec.) °C dec.' })).toBe('mp 250 (dec.) °C dec.');
+    expect(says('mp', { value: '187–189 °C dec.' })).toBe('mp 187–189 °C dec.');
+    expect(says('ea', { formula: 'C2H6O', calcd: 'Calcd: C, 52.14; H, 13.13', found: 'C, 52.10; H, 13.20' })).toBe('Anal. Calcd for C2H6O: C, 52.14; H, 13.13. Found: C, 52.10; H, 13.20.');
+  });
   it('has the unit of a melting point before its note', () => {
     expect(says('mp', { value: '>300 (dec.)' })).toBe('mp >300 °C (dec.).');
     expect(says('mp', { value: '187-189 dec.' })).toBe('mp 187–189 °C dec.');

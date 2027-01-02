@@ -331,14 +331,16 @@ function partsSentence(c: SiCompound, def: FieldDef, o: BlockOptions): Run[] {
     }
     case 'ea': {
       if (!v.calcd && !v.found) return [];
-      const runs: Run[] = /^anal/i.test(v.calcd) ? [] : [R('Anal.')];
+      // ("Calcd: C, 76.98" says no formula: it is written as from the boxes)
+      const calcd = v.calcd.replace(/^(?:anal(?:ysis|\.)?\s?)?calc(?:d|ulated)?\.?\s?:\s?/i, '');
+      const runs: Run[] = /^anal/i.test(calcd) ? [] : [R('Anal.')];
       // ("Calcd for C12H13NO: C, 76.98" and "Found: C, 76.80", pasted with their labels)
-      if (/^(?:anal\.?\s?)?calc/i.test(v.calcd)) runs.push(...(runs.length ? [R(' ')] : []), V('calcd'));
+      if (/^(?:anal\.?\s?)?calc/i.test(calcd)) runs.push(...(runs.length ? [R(' ')] : []), V('calcd'));
       else if (v.calcd) {
         runs.push(R(' Calcd'));
         if (v.formula) runs.push(R(' for '), ...tag(typedFormulaRuns(v.formula), srcOf('formula')));
         else if (o.facts?.info) runs.push(R(' for '), ...formulaRuns(o.facts.info.formula));
-        runs.push(R(': '), V('calcd'));
+        runs.push(R(': '), V('calcd', calcd));
       }
       if (v.calcd && v.found && !/[.;]$/.test(v.calcd)) runs.push(R('.'));
       if (v.found) runs.push(R(/^found/i.test(v.found) ? ' ' : ' Found: '), V('found'));

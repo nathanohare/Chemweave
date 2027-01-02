@@ -150,8 +150,9 @@ const NOTE_START = /\s?\(|[,;]?\s(?:lit|dec|subl)/i;
  */
 export function withUnit(value: string, unit: string): [string, string, string] {
   const said = UNITS_SAID[unit], at = value.search(NOTE_START), head = at > 0 ? value.slice(0, at) : value, tail = value.slice(head.length);
-  // (the unit after the note, "2925 (w), 1715 (s) cm⁻¹" or "250 (dec.) °C")
-  if (!said || said.test(head) || (tail && said.test(`0${tail.slice(tail.lastIndexOf(')') + 1)}`) && !/\b(?:lit|dec|subl)/i.test(tail.slice(tail.lastIndexOf(')') + 1)))) return [value, said ? '' : unit, ''];
+  // (what is in brackets or after "lit." or "dec." is a note: "2925 (w), 1715 cm⁻¹ (C=O)" and "250 (dec.) °C" have their unit)
+  const bare = value.replace(/\([^()]*\)/g, ' ').replace(/\s+/g, ' ').replace(/[,;]?\s(?:lit|dec|subl).*$/i, '');
+  if (!said || said.test(bare)) return [value, said ? '' : unit, ''];
   return tail && unit === '°C' ? [head, unit, /^[\s,;]/.test(tail) ? tail : ` ${tail}`] : [value, unit, ''];
 }
 
