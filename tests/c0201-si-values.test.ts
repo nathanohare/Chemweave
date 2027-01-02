@@ -51,6 +51,7 @@ describe('an ee or er', () => {
     const H = 'HPLC (Chiralpak AD-H, 1.0 mL/min)';
     for (const [s, v] of [[`Enantiomeric excess was determined by ${H} with a mobile phase of 10% i-PrOH in hexane to be 95%.`, '95% ee'], [`Enantiomeric ratio was determined by ${H}, 90:10 (hexane/iPrOH), to be 97:3.`, '97:3 er'], ['The enantiomeric ratio was measured by SFC (Hex/IPA = 80:20) to be 98:2.', '98:2 er'], ['Enantiomeric excess: 95% (HPLC).', '95% ee'],
       ['Enantiomeric excess was determined by chiral HPLC: 95%.', '95% ee'], ['Enantiomeric excess of 95% was determined by HPLC.', '95% ee'], ['The enantiomeric ratio (S/R) was determined by HPLC to be 3:97.', '3:97 er (S/R)'], ['The enantiomeric ratio (R:S) was 97:3.', '97:3 er (R/S)'],
+      ['The enantiomeric excess was 95% (Chiralpak AD-H, n-hexane/i-PrOH = 90:10, 1.0 mL/min).', '95% ee'], ['The enantiomeric excess was 95% based on HPLC analysis.', '95% ee'], ['The enantiomeric ratio, determined by HPLC, was 97:3.', '97:3 er'], ['The enantiomeric excess of the starting material was 99%.', undefined], ['The enantiomeric excess was 90% and, after recrystallization, 99%.', undefined],
       ['The enantiomeric ratio was 90:10 (hexane/iPrOH).', undefined], ['Enantiomeric ratio was measured by SFC, Hex/IPA = 80:20.', undefined], ['Enantiomeric excess was determined by HPLC with a mobile phase of 10% i-PrOH in hexane.', undefined]]) expect(I.parseEe(s!).value, s).toBe(v);
   });
 });
@@ -58,11 +59,14 @@ describe('an ee or er', () => {
 describe('the reaction scale', () => {
   const scales = (a: string, b: string) => plan(...[a, b].map((x) => `General Procedure A was followed ${x}`));
   it('is never the amount of two reagents, one of an amino acid or a concentration', () => {
-    for (const [a, b] of [['with the bromide (1mmol) and K2CO3 (2mmol).', 'with the bromide (2mmol) and K2CO3 (4mmol).'], ['with 1.0 mmol L-alanine and K2CO3 (2.0 mmol).', 'with 1.5 mmol L-alanine and K2CO3 (2.0 mmol).'], ['with a solution of the bromide (0.20 mmol/mL).', 'with a solution of the bromide (0.20 mmol/mL).'], ['with the bromide and gave the product (0.83 mmol).', 'with the bromide and gave the product (0.83 mmol).']]) {
+    for (const [a, b] of [['with the bromide (1mmol) and K2CO3 (2mmol).', 'with the bromide (2mmol) and K2CO3 (4mmol).'], ['with 1.0 mmol L-alanine and K2CO3 (2.0 mmol).', 'with 1.5 mmol L-alanine and K2CO3 (2.0 mmol).'], ['with a solution of the bromide (0.20 mmol/mL).', 'with a solution of the bromide (0.20 mmol/mL).'], ['with the bromide in THF (0.1 mmol mL^{−1}).', 'with the bromide in THF (0.1 mmol mL^{−1}).'], ['with the bromide and gave the product (0.83 mmol).', 'with the bromide and gave the product (0.83 mmol).']]) {
       const p = scales(a!, b!);
       expect(p.compounds.map((c) => c.values.scale), a).toEqual([undefined, undefined]);
       expect(p.gps[0]?.sentence ?? '', a).not.toContain('{scale}');
     }
-    expect(scales('with the bromide (1mmol).', 'with the bromide (2mmol).').compounds.map((c) => c.values.scale?.value)).toEqual(['1', '2']);
+    for (const [a, b] of [['with the bromide (1mmol).', 'with the bromide (2mmol).'], ['with the bromide (1 mmol).', 'with the bromide (2 mmol).'], ['on a 1 mmol scale with K2CO3 (3.0 mmol).', 'on a 2 mmol scale with K2CO3 (3.0 mmol).'], ['with the bromide (1 mmol) and Pd(OAc)2 (10 mol-%).', 'with the bromide (2 mmol) and Pd(OAc)2 (10 mol-%).']]) {
+      const p = scales(a!, b!);
+      expect([p.gps[0].sentence.includes('{scale}'), ...p.compounds.map((c) => c.values.scale)], a).toEqual([true, { value: '1', unit: 'mmol' }, { value: '2', unit: 'mmol' }]);
+    }
   });
 });
