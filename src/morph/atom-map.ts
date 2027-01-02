@@ -17,6 +17,8 @@ import { HINT_LIMIT, resolve } from './mapping';
 import { matchBonds, matchEquivalent, type NodeMap } from './match';
 import { mapColour } from '../render/atom-marks';
 
+import { byMechanism } from './rearrangements';
+
 export { chemMap } from './bond-pairs';
 
 export interface AtomMap {
@@ -136,7 +138,7 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     if (cfg.exact && cfg.pairs) nmap = sameElement(doc, hint);
     else {
       const found = pairByBonds(doc, A, B, hint, cfg.pairs);
-      nmap = found.nmap;
+      nmap = found.large ? found.nmap : byMechanism(doc, A, B, found.nmap, new Map(cfg.pairs ?? []));
       if (found.large && !cfg.pairs?.length) out.byBonds = (out.byBonds ?? 0) + 1;
     }
     const bmap = matchBonds(A, B, nmap);

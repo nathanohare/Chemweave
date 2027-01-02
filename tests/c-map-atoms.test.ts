@@ -478,6 +478,27 @@ describe('Map Atoms on rearrangements that counting bonds cannot decide', () => 
     }
   }));
 
+  it('keeps to the mechanism with N2 or CO2 left out, ammonia, labeled atoms and two of one kind', arial(() => {
+    // (the same chapters) 1-diazo-2-butanone: the ethyl group moves, the C=O's carbon becomes the acid's
+    for (const products of [['CCCC(=O)O', 'N#N'], ['CCCC(=O)O']]) {
+      mapped(['CCC(=O)C=[N+]=[N-]', 'O'], products);
+      expect([products.length, becomes(0), becomes(1), becomes(4), becomes(3)]).toEqual([products.length, 'C(C)', 'C(C C)', 'C(C C)', 'O(=C)']);
+      alike(5);
+    }
+    // the Carroll rearrangement with its CO2 not drawn: the allyl group's far carbon joins the CH2 between the two C=O
+    mapped(['CC(=O)CC(=O)OCC=C'], ['CC(=O)CCC=C']);
+    expect([becomes(3), becomes(9), becomes(7)]).toEqual(['C(C C)', 'C(C C)', 'C(=C)']);
+    // ammonia's nitrogen, not one of the N2, in the amide
+    mapped(['[N-]=[N+]=CC(=O)c1ccccc1', 'N'], ['NC(=O)Cc1ccccc1', 'N#N']);
+    expect([becomes(11), becomes(2)]).toEqual(['N(C)', 'C(C C)']);
+    // a 13C stays itself
+    mapped(['C=C[13CH2]OCc1ccccc1'], ['C=C[13CH2]C(O)c1ccccc1']);
+    expect(becomes(2)).toBe('C(C C)');
+    // both ends of a bis(diazo ketone)
+    mapped(['[N-]=[N+]=CC(=O)CCCCC(=O)C=[N+]=[N-]', 'O', 'O'], ['OC(=O)CCCCCCC(=O)O', 'N#N', 'N#N']);
+    expect([3, 9].map(becomes)).toEqual(['C(=O C O)', 'C(=O C O)']);
+  }));
+
   it('puts the nitrogen on the carbon of the C=O in the Fischer indole synthesis', arial(() => {
     // Clayden, Greeves and Warren: the chapter on the synthesis of aromatic heterocycles: the Fischer indole synthesis. (Carbon 9 of the two starting materials is cyclohexanone's C=O)
     for (const ring of ['O=C1CCCCC1', 'O=C1CCCC1']) {

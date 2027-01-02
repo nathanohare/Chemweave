@@ -10,7 +10,8 @@ import { linearSumAssignment } from './assign';
 import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, matchFrom, keepWhole, changedAt, motion, tooManyToPair, tooManyToPlace, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
 import { orderOf, type MNode, type MScene } from './scene';
-import { atTheAcyl, byMechanism, exchange, offTheAcyl, oxoHops, usesAll, keepsAcyl, pairByBonds } from './bond-pairs';
+import { atTheAcyl, exchange, offTheAcyl, usesAll, keepsAcyl, pairByBonds } from './bond-pairs';
+import { byMechanism } from './rearrangements';
 import type { Doc } from '../model';
 import type { Vec } from '../geom';
 
@@ -348,14 +349,11 @@ const WEIGH_LIMIT = 120 * 120;
 function fewerChanged(doc: Doc, A: MScene, B: MScene, own: NodeMap, other: NodeMap): NodeMap {
   const bonded = (sc: MScene, k: string) => Math.round((sc.nbr.get(k) ?? []).reduce((n, v) => n + orderOf(sc, k, v), 0));
   const carbon = (sc: MScene, k: string) => /^6(?:\^|$)/.test(sc.nodes.get(k)!.el);
-  if (other.size < own.size || !usesAll(A, own, other)) return own;
+  if (other.size < own.size || !usesAll(A, own, other) || !keepsAcyl(doc, A, B, own, other)) return own;
   const changes = (m: NodeMap) => {
     const kept = matchBonds(A, B, m), stay = new Set(kept.values());
     return [...[...A.bonds].filter(([k]) => !kept.has(k)).map(([, b]) => [A, b] as const), ...[...B.bonds].filter(([k]) => !stay.has(k)).map(([, b]) => [B, b] as const)];
   };
-  // (the Wolff rearrangement, which does part an acyl group: no atom without a partner, and no more changed)
-  if (other.size === A.nodes.size && oxoHops(doc, A, B, own, true) && !oxoHops(doc, A, B, other, true) && changes(other).length <= changes(own).length + other.size - own.size) return other;
-  if (!keepsAcyl(doc, A, B, own, other)) return own;
   const cost = (m: NodeMap): [number, number, number, number] => {
     const changed = changes(m);
     return [changed.length, [...m].filter(([a, b]) => carbon(A, a) && bonded(A, a) !== bonded(B, b)).length, changed.filter(([sc, b]) => carbon(sc, b.b) && carbon(sc, b.e)).length, offTheAcyl(doc, A, changed.filter(([sc]) => sc === A).map(([, b]) => b))];
@@ -453,8 +451,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false, do
     const like = [...forced].every(([a, b]) => P.nodes.get(a)?.el.split('^')[0] === B.nodes.get(b)?.el.split('^')[0]);
     if (doc && !equiv && like && P.nodes.size * B.nodes.size <= WEIGH_LIMIT) {
       const other = notCrossed(P, B, pairByBonds(doc, P, B, nmap, [...forced]).nmap, forced);
-      const pinned = new Set(forced.keys());
-      nmap = unlessMoved(nmap, byMechanism(doc, P, B, atTheAcyl(doc, P, B, fewerChanged(doc, P, B, nmap, other), pinned), pinned));
+      nmap = unlessMoved(nmap, byMechanism(doc, P, B, atTheAcyl(doc, P, B, fewerChanged(doc, P, B, nmap, other), new Set(forced.keys())), forced));
     }
   }
   if (!(cfg.exact && cfg.pairs)) nmap = withTurned(P, B, nmap);
