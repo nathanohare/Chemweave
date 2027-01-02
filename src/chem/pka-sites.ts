@@ -189,11 +189,35 @@ export function withDrawnIons(json: string, answer: PkaAnswer): PkaAnswer {
   const of = <T extends { kind: 'acid' | 'base'; atom: number; alike: number[] }>(s: T): T & { ionized?: number[] } => {
     if (s.kind !== 'acid') return s;
     if (chg(s.atom) > 0 && hs(s.atom)) return { ...s, kind: 'base' };
-    const ionized = s.alike.filter((a) => chg(a) < 0), atom = s.alike.find((a) => hs(a));
-    return ionized.length && atom !== undefined ? { ...s, atom, ionized } : s;
+    const atom = s.alike.find((a) => hs(a));
+    if (atom === undefined) return s;
+    // (the same acid's other oxygens that have lost theirs, whether or not the source counts them as alike)
+    const ionized = [...new Set([...s.alike, ...acidOxygens(j.molecules[0], atom)])].filter((a) => a !== atom && chg(a) < 0);
+    return ionized.length ? { ...s, atom, ionized } : s;
   };
   const sites = answer.sites.map(of);
   return { ...answer, sites, leftOut: answer.leftOut.map(of).filter((o) => !sites.some((s) => s.kind === o.kind && s.alike.includes(o.atom))) };
+}
+
+/** The atoms on the atom that bears an acid's OH, its oxygens among them: of a hydrogen sulfate, all four. None on a charged atom, whose O⁻ (a nitric acid's) has lost no H⁺. */
+const acidOxygens = (m: { atoms: { chg?: number }[]; bonds: { atoms: [number, number] }[] }, atom: number): number[] => bondedTo(m, atom).filter((c) => !m.atoms[c].chg).flatMap((c) => bondedTo(m, c));
+
+/** What the ion left after an acid's first H⁺ is called: its pKa is not the acid's own. */
+const ION_NAMES: Record<string, string[]> = {
+  'sulfuric acid': ['hydrogen sulfate ion'], 'sulfurous acid': ['hydrogen sulfite ion'], 'carbonic acid': ['hydrogen carbonate ion'],
+  'phosphoric acid': ['dihydrogen phosphate ion', 'hydrogen phosphate ion'],
+};
+/** The answer with the name of each acid salt's site as the ion's: 1.99 is the hydrogen sulfate ion's, and sulfuric acid's is about −3. */
+export function withIonNames(json: string, answer: PkaAnswer): PkaAnswer {
+  const j = JSON.parse(json), m = j.molecules[0];
+  const named = <T extends { atom: number; group: string; ionized?: number[] }>(s: T): T => {
+    const names = ION_NAMES[s.group], near = acidOxygens(m, s.atom), lost = (s.ionized ?? []).filter((a) => near.includes(a));
+    if (!lost.length) return s;
+    // (an ester's or a phosphonic acid's has no such name of its own)
+    const whole = near.every((a) => bondedTo(m, a).every((x) => (m.atoms[x].z ?? j.defaults?.atom?.z ?? 6) === 1 || bondedTo(m, s.atom).includes(x)));
+    return { ...s, group: (whole && names?.[lost.length - 1]) || `${s.group} (anion)` };
+  };
+  return { ...answer, sites: answer.sites.map(named), leftOut: answer.leftOut.map(named) };
 }
 
 /** Whether an ammonium (or the like) drawn in the same piece loses its H⁺ before this site does: its conjugate base as drawn is never there. */

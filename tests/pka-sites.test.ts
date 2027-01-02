@@ -188,6 +188,17 @@ describe('values from a source of their own', () => {
     expect(given('[NH2+]=C(N)C', answer([['acid', [2], 'x', 27, { solvent: 'DMSO' }]])).pka[0].noPreview).toBe(true);
     expect(given('[NH3+]CC(=O)O', answer([['acid', [4], 'x', 2.3]])).pka[0].noPreview).toBeUndefined();
   });
+  it.each([
+    // no source needed: names and which oxygens have lost their H⁺ only. (The source may count the charged oxygen as alike, or not.)
+    ['[O-]S(=O)(=O)O', 4, [4], [0], 'hydrogen sulfate ion'], ['[O-]P(=O)(O)O', 3, [3, 4], [0], 'dihydrogen phosphate ion'],
+    ['[O-]P(=O)([O-])O', 4, [0, 3, 4], [0, 3], 'hydrogen phosphate ion'], ['[O-]C(=O)O', 3, [3], [0], 'hydrogen carbonate ion'],
+    ['CP(=O)([O-])O', 4, [4], [3], 'phosphonic acid (anion)'], ['COP(=O)([O-])O', 5, [5], [4], 'phosphoric acid (anion)'],
+    ['OS(=O)(=O)O', 4, [0, 4], undefined, 'sulfuric acid'], ['OC(=O)CC(=O)[O-]', 0, [0], undefined, 'carboxylic acid'],
+  ] as const)('names %s’s site as the ion’s where it has lost an H⁺', (smiles, atom, alike, ionized, group) => {
+    const [site] = given(smiles, answer([['acid', [...alike], 'x', 2]])).pka;
+    expect([alike.includes(site.atom as never), site.ionized, site.group]).toEqual([true, ionized, group]);
+    expect(atom).toBeGreaterThanOrEqual(0);
+  });
   it('shows what was measured for the whole compound on its own line, and no site as measured', () => {
     // no source needed: made-up values
     const html = htmlFor('NCC(=O)O', { ...answer([['acid', [4], 'x', 2.1], ['base', [0], 'x', 9.5]]), compound: [{ name: 'Glycine', solvent: 'water', values: [2.25, 9.75], paper: 'A paper', approx: false }] });

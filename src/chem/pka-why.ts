@@ -472,7 +472,11 @@ export function groupHint(json: string, atom: number, kind: Kind): string | null
     if (!next.length) return 'water';
     if (beside(8).length) return next.some((x) => to(g, x).some((y) => isCarbonyl(g, y))) ? 'peroxy acid' : 'peroxide OH';
     if (beside(14).length) return 'silanol OH';
-    if (beside(15).some((x) => to(g, x).length === 4 && to(g, x).every((y) => g.z[y] === 8))) return 'phosphoric acid';
+    for (const x of beside(15)) {
+      const on = to(g, x), c = on.filter((y) => g.z[y] === 6).length;
+      if (on.length === 4 && on.every((y) => [6, 8].includes(g.z[y])) && c < 3) return ['phosphoric acid', 'phosphonic acid', 'phosphinic acid'][c];
+    }
+    if (beside(6).some((x) => to(g, x).length === 3 && to(g, x).every((y) => g.z[y] === 8 && to(g, y).length === 1))) return 'carbonic acid';
     if (next.some((x) => HALOGEN.has(g.z[x]))) return 'halogen oxyacid';
     const n = beside(7).find((x) => terminalO(g, x).length);
     if (n !== undefined && next.length === 1 && to(g, n).every((x) => g.z[x] === 8)) return terminalO(g, n).length > 1 ? 'nitric acid' : 'nitrous acid';
