@@ -1365,7 +1365,7 @@ const BRACKETS_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\](?![^()]{0,24}(?:[+\-−–
  */
 const PUBLISHED = /(?:^|[^A-Za-z])(?:litt?|literature|reported|published|previously|known|refs?|references?|cf(?!\d)|natural|authentic)(?![A-Za-z])/i;
 /** The same in brackets after a value, with no other value there: "−12.5 (lit.)", "(lit.^{14}, c 1.0, CHCl3)"; not "−12.5 (lit. −12.0)". */
-const PUBLISHED_ALONE = /[([](?:[^()[\]]{0,80}[^A-Za-z()[\]])?(?:litt?|literature|reported|published|previously|known|refs?|references?|natural|authentic)(?![A-Za-z])(?!\.?:?\s?(?:values?:?\s)?\d{1,4}\.\d|[^()[\]]{0,80}(?:[+\-−–]\s?\d|\d\s?°(?!\s?C)))/i;
+const PUBLISHED_ALONE = /[([](?:[^()[\]]{0,80}[^A-Za-z()[\]])?(?:litt?|literature|reported|published|previously|known|refs?|references?|natural(?!\sproduct:)|authentic)(?![A-Za-z])(?!\.?:?\s?(?:values?:?\s)?\d{1,4}\.\d|[^()[\]]{0,80}(?:[+\-−–]\s?\d|\d\s?°(?!\s?C)))/i;
 /**
  * All that may stand between "[α]" and the value, with its markup, "=" and ":" taken out: a temperature (or "rt") and a line, in either order. Anything else (a sign, a
  * second number, a word) can be the value itself or a part of it, "[α]D −12.5, ±0.5", so nothing is read.
