@@ -10,4 +10,3 @@ Added: Files: Opening or pasting a drawing says so where the text of a label bet
 Fixed: Canvas: Drawing a second bond to a label such as CO2 or CONH at the left end of a chain no longer moves the chain to the label's other atom: the new bond goes to the free end.
 Fixed: Canvas: Erasing a third bond drawn to a label between two bonds by mistake no longer reverses the label if the structure was rotated or flipped in between.
 Fixed: Canvas: Erasing or copying away one side of an ester, an amide or a similar label no longer leaves another molecule. Where the label's text would say one (the CO2 left on an ethyl group reads as propanoic acid, not ethyl formate), what is left is drawn out as atoms. A label that can't be drawn out has a warning.
-Fixed: Files: An isotope that a ChemDraw file has on an atom inside a label is no longer lost when the label is moved and the drawing saved.
