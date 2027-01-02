@@ -456,6 +456,8 @@ describe('Map Atoms on metatheses of more than one pair of C=C bonds, or with on
     // (every C=O of a peptide may go to every N of it: each way was looked at, for 23 s)
     const peptide = (end: string) => `N${'CC(=O)N'.repeat(49)}CC(=O)${end}`, before = performance.now();
     expect(mapped([peptide('OC'), 'OCC=C'], [peptide('OCC=C'), 'CO'], true)).toEqual({ made: 'C3–O2', broken: 'C3–O2', unmatched: 0 });
+    // (and a metathesis at its end is still found)
+    expect(mapped([peptide('OCC=C'), 'C=CC(=O)OC'], [peptide('OCC=CC(=O)OC'), 'C=C'], true)).toEqual({ made: 'C1=C1 C2=C2', broken: 'C1=C2 C1=C2', unmatched: 0 });
     expect(performance.now() - before).toBeLessThan(10_000); // budget: 0.5 s alone, 10 s on a busy machine
   }));
 

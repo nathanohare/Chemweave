@@ -10,9 +10,9 @@ import { turnedBonds } from './condense';
 import { massOf, matchBonds, type NodeMap } from './match';
 import { MScene, orderOf } from './scene';
 
-/** How many metatheses one step may have, and how much is looked at: atoms, each as often as its name is worked out. */
+/** How many metatheses one step may have, and how much is looked at for each kind of step: atoms, each as often as its name is worked out. */
 const MOST_AT_ONCE = 4, MOST_WORK = 400_000;
-/** What is left of the work one step may take. */
+/** What is left of it. */
 interface Work { left: number }
 
 /** A structure as its atoms, each with the order of its bond to each neighbor. */
@@ -123,7 +123,9 @@ function laidOn(doc: Doc, A: MScene, net: Net, got: readonly Part[], B: MScene, 
  * A product may be left out, the ethylene most often. A Cope rearrangement or an acyl transfer that gives them comes first. Pairs in `forced` are kept.
  */
 export function byMetathesis(doc: Doc, A: MScene, B: MScene, own: NodeMap, forced: NodeMap): NodeMap | null {
-  const from = netOf(A), to = netOf(B), isCarbon = (k: string) => doc.atoms.get(Number(k))?.z === 6, names = new Map<string, number>(), work: Work = { left: MOST_WORK };
+  const from = netOf(A), to = netOf(B), isCarbon = (k: string) => doc.atoms.get(Number(k))?.z === 6, names = new Map<string, number>();
+  // (each kind of step has its own: a peptide has too many acyl groups to go through them all, and may still have a metathesis)
+  let work: Work = { left: MOST_WORK };
   const whole = (u: string, v: string): boolean => { const key = A.bondBetween(u, v); return !key || !A.bonds.get(key)!.delocal; };
   // (an atom paired by hand is itself only)
   const tag = new Map([...forced].flatMap(([a, b], i) => [[`A${a}`, `#${i}`], [`B${b}`, `#${i}`]]));
@@ -138,18 +140,20 @@ export function byMetathesis(doc: Doc, A: MScene, B: MScene, own: NodeMap, force
   if (isAmong(goal, start)) return null;
   // (an acyl group that goes from one allylic alcohol to another gives the same products as their metathesis)
   for (const move of transfers(from, (k) => doc.atoms.get(Number(k))?.z)) {
-    if (work.left <= 0) return null;
+    if (work.left <= 0) break;
     const net = changed(from, move), got = partsOf(net, a, names, work);
     if (!isAmong(goal, namesOf(got))) continue;
     // (the pairing found stays where each carbon in it keeps its hydrogens: it knows cis from trans)
     return [...own].every(([x, y]) => !isCarbon(x) || sum(from, x) === sum(to, y)) ? null : laidOn(doc, A, net, got, B, goal, own, forced);
   }
+  work = { left: MOST_WORK };
   if (isomers) for (const move of copes(from, isCarbon)) {
-    if (work.left <= 0) return null;
+    if (work.left <= 0) break;
     const net = changed(from, move), got = partsOf(net, a, names, work);
     if (isAmong(goal, namesOf(got))) return laidOn(doc, A, net, got, B, goal, own, forced);
   }
   const seen = new Set([start.join(';')]);
+  work = { left: MOST_WORK };
   let level = [from];
   for (let round = 0; round < MOST_AT_ONCE && level.length; round++) {
     const next: Net[] = [];
