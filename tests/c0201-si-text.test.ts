@@ -1,0 +1,36 @@
+// The sentences an SI Project writes from a compound's boxes, when a value was typed or pasted with its
+// unit or its label: each is printed once. (The values are made up; only how they print is checked.)
+import { describe, expect, it } from 'vitest';
+import { generatedParagraphs, type BlockOptions } from '../src/si/blocks';
+import type { SiCompound, SiProject } from '../src/si/project';
+
+const project = { compoundGp: () => null, settings: {}, compoundText: () => '' } as unknown as SiProject;
+const says = (key: string, value: Record<string, string>): string => generatedParagraphs(project, { id: 'c1', data: { fields: [{ key }], values: { [key]: value } } } as unknown as SiCompound, { facts: null, helpers: true } as BlockOptions)
+  .map((p) => p.runs.map((r) => r.text).join('')).join('\n');
+
+describe('the text made from a compound’s boxes', () => {
+  it('has a unit once where the value was pasted with it', () => {
+    for (const v of ['102-104', '102–104 °C', '102-104 ºC', '102–104°C']) expect(says('mp', { value: v }).replace(/\s/g, '').replace('º', '°'), v).toBe('mp102–104°C.');
+    expect(says('ir', { method: 'ATR', bands: '2925, 1715 cm⁻¹' })).toBe('IR (ATR) νmax 2925, 1715 cm⁻¹.');
+    expect(says('ir', { method: 'ATR', bands: '2925, 1715 cm-1' })).toBe('IR (ATR) νmax 2925, 1715 cm-1.');
+    expect(says('ir', { method: 'ATR', bands: '2925, 1715' })).toBe('IR (ATR) νmax 2925, 1715 cm−1.');
+    expect(says('ee', { value: '94% ee', method: 'HPLC', flow: '1.0 mL/min', wavelength: '254 nm', t_major: '12.3 min', t_minor: '14.8' })).toBe('94% ee. HPLC (1.0 mL/min, 254 nm): tR (major) = 12.3 min, tR (minor) = 14.8 min.');
+    expect(says('yield', { percent: '92', mass: '28.4 mg', mass_unit: 'mg' })).toBe('Yield: 28.4 mg, 92%.');
+  });
+  it('has a label once where the value was pasted with it', () => {
+    expect(says('dr', { value: '10:1' })).toBe('d.r. = 10:1.');
+    expect(says('dr', { value: '10:1 dr' })).toBe('10:1 dr.');
+    expect(says('dr', { value: 'd.r. >20:1', method: 'by 1H NMR' })).toBe('d.r. >20:1 (by 1H NMR).');
+    expect(says('dr', { value: 'single diastereomer' })).toBe('single diastereomer.');
+    expect(says('xray', { ccdc: 'CCDC 2345678' })).toBe('CCDC 2345678.');
+    expect(says('rf', { value: 'Rf = 0.35' })).toBe('Rf = 0.35.');
+    expect(says('mp', { value: 'mp 102–104 °C' })).toBe('mp 102–104 °C.');
+    expect(says('ea', { calcd: 'C, 65.21; H, 5.47.', found: 'C, 65.03; H, 5.52.' })).toBe('Anal. Calcd: C, 65.21; H, 5.47. Found: C, 65.03; H, 5.52.');
+  });
+  it('has the unit of a melting point before its note', () => {
+    expect(says('mp', { value: '>300 (dec.)' })).toBe('mp >300 °C (dec.).');
+    expect(says('mp', { value: '187-189 dec.' })).toBe('mp 187–189 °C dec.');
+    expect(says('mp', { value: '−12 to −10' })).toBe('mp −12 to −10 °C.');
+    expect(says('mp', { value: '102–104 °C (from EtOH)' })).toBe('mp 102–104 °C (from EtOH).');
+  });
+});

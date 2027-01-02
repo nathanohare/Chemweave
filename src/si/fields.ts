@@ -133,6 +133,20 @@ export function eeWithUnit(value: string): string {
 /** A yield's percent as it prints: "94" → "94%"; words ("quant.", as Import SI keeps it) and a value with its own % sign as they are. */
 export const percentText = (value: string): string => (/\d/.test(value) && !value.includes('%') ? `${value}%` : value);
 
+/** The units a value may have been typed or pasted with, by the unit that the program writes after it. */
+const UNITS_SAID = {
+  '°C': /(?:[°º˚o]\s?C|℃|\d\s?C)(?![A-Za-z])/,
+  'cm−1': /cm\s?(?:\^?\{?\s?[-−–]\s?1|⁻¹)/,
+  'mL/min': /\bm[Ll]\s?(?:\/|[\s·]?min)/,
+  nm: /\dnm\b|\snm\b/,
+  min: /\d\s?min\b/,
+  mass: /\d\s?(?:mg|g|[µμ]g|kg)\b/,
+} as const;
+/** Whether a typed value has its unit already ("102–104 °C", pasted from a paper): the program then writes none of its own. */
+export const unitSaid = (value: string, unit: keyof typeof UNITS_SAID): boolean => UNITS_SAID[unit].test(value);
+/** `unitSaid` for the unit shown after a part's box (false for one that a value isn't typed with). */
+export const partUnitSaid = (value: string, suffix: string): boolean => Object.hasOwn(UNITS_SAID, suffix) && unitSaid(value, suffix as keyof typeof UNITS_SAID);
+
 const num = (key: string, label = '', more: Partial<Part> = {}): Part => ({ key, label, kind: 'number', ...more });
 const text = (key: string, label = '', more: Partial<Part> = {}): Part => ({ key, label, kind: 'text', ...more });
 
