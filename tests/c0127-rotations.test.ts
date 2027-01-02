@@ -37,4 +37,20 @@ describe('an optical rotation in Import SI', () => {
   it('is read as of old where a reference’s number stands after its brackets', () => {
     for (const t of ['[α]_{D}^{20} +12.5 (c 1.0, CHCl3)^{14}', '[α]_{D}^{20} = +12.5 (c 1.0, CHCl3) 12', '[α]_{D}^{20} 12.5 (c 1.0, CHCl3)^{14}']) expect(read(t)[0], t).toMatchObject({ temperature: '20', c: '1.0', solvent: 'CHCl3' });
   });
+  it('has none of a reference’s raised number, a sign apart from it, or a temperature in its value', () => {
+    for (const t of ['[α]_{D}^{20} = +12.5^{14} (c 1.0, CHCl3)', '[α]_{D}^{20} +12.5°^{14,15} (c 1.0, CHCl3)', '[α]_{D}^{20}+ 12.5 (c 1.0, CHCl3)']) expect(read(t), t).toEqual([ALL, '']);
+    expect(read('[α]_{D}^{20} = −12^{14} (c 1.0, CHCl3)')[0]).toEqual({ ...ALL, value: '-12' });
+    expect(read('[α]_{D}^{20}- 12.5 (c 1.0, CHCl3)')[0]).toEqual({ ...ALL, value: '-12.5' });
+    for (const t of ['[α]D 20 (c 1.0, CHCl3) −12.5', '[α]D 20 (c 1.0, CHCl3) 12.5']) expect(read(t)[0], t).toBeUndefined();
+  });
+  it('keeps its wavelength where the raised temperature stands apart, and no concentration with a comma that can be the thousands’', () => {
+    for (const t of ['[α]²⁰ ₅₄₆ +12.5 (c 1.0, CHCl3)', '[α] ²⁰ ₅₄₆ = +12.5 (c 1.0, CHCl3)', '[α]^{20} _{546} +12.5 (c 1.0, CHCl3)']) expect(read(t)[0], t).toEqual({ ...ALL, wavelength: '546' });
+    const [r, left] = read('[α]_{D}^{20} +12.5 (c 1,000 mg/L, CHCl3)');
+    expect(r).toEqual({ value: '+12.5', temperature: '20', solvent: 'CHCl3' });
+    expect(left).toContain('c 1,000 mg/L');
+  });
+  it('is never the literature’s, also where the compound’s own can’t be read', () => {
+    for (const t of ['[α]_{D}^{20} −1,250 (c 1.0, CHCl3); lit. [α]_{D}^{20} −12.5 (c 1.0, CHCl3)', '[α]_{D}^{20} +112 → +52.7 (c 1.0, H2O), lit.^{14} [α]_{D}^{20} +52.7 (c 1.0, H2O)', 'Lit. [α]_{D}^{20} −12.5 (c 1.0, CHCl3)']) expect(read(t)[0], t).toBeUndefined();
+    expect(read('[α]_{D}^{20} +12.5 (c 1.0, CHCl3); lit. [α]_{D}^{20} −13.0 (c 1.0, CHCl3)')[0]).toEqual(ALL);
+  });
 });

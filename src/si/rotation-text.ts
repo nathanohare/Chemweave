@@ -117,7 +117,9 @@ function decimalPoints(text: string): string {
     // ("c 1,95% EtOH": 1 in ethanol of 95%, as it is sold; any other is a decimal comma, "c 0,95% EtOH", "c 1,50% MeOH")
     const isOf = parts.length === 2 && parts[0] !== '0' && /^9[569]$/.test(parts[1]) && /^\s?%\s?(?:aq(?:ueous|\.)?\s)?(?:EtOH|ethanol)(?![A-Za-z])/i.test(text.slice(i + run[0].length, i + run[0].length + 20));
     const isC = /(?:^|[\s;,])c\s?[=:]?\s?$|^C\s?[=:]?\s?$/.test(out.slice(-12));
-    if (isC && isOf) out += `${parts[0]}; ${parts[1]}`;
+    // ("c 1,000 mg/L" can be a thousand, or 1.000)
+    if (parts.length === 2 && parts[0] !== '0' && parts[1].length === 3) out += run[0];
+    else if (isC && isOf) out += `${parts[0]}; ${parts[1]}`;
     else if (isC && (named || parts.length > 2)) {
       const name = /^[^\s;,()]{0,60}/.exec(text.slice(i + run[0].length, i + run[0].length + 60))![0];
       const one = SOLVENT.has(`${parts.slice(1).join(',')}${name}`.toLowerCase()), two = SOLVENT.has(`${parts.slice(2).join(',')}${name}`.toLowerCase());
