@@ -145,8 +145,19 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
       const read = await smiles(forms.flat());
       if (!read) return null;
       const then = forms.map((_f, k) => read.slice(2 * k, 2 * k + 2));
-      // (a structure of the file the engine says nothing of may be the entry's own)
-      if ([...whole, ...read].some(silent)) for (const c of entries) { unanswered.add(c.id); partly.add(c.id); silentFile.add(c.id); }
+      // (a structure of the file the engine says nothing of may be the entry's own, but only one of the entries it could be:
+      //  a structure written with a compound number is only the entries written with that number, one written without it is any of them)
+      const quiet = new Set(got.filter((_f, k) => silent(whole[k])).concat(older.filter((_o, k) => then[k].some(silent)).map((o) => o.of)));
+      if (quiet.size) {
+        const numbers = [...quiet].map((f) => f.label?.trim() ?? ''), anyEntry = numbers.some((n) => !n);
+        // (the numbers of this file's records that were read: a number the file doesn't use, or one saved from another file, says nothing about which record is which)
+        const read = new Set(got.filter((f) => !quiet.has(f)).map((f) => f.label?.trim() ?? '').filter(Boolean));
+        for (const c of entries) {
+          const number = (c.files.find((f) => f.path === path)?.label || c.label || '').trim();
+          if (!anyEntry && number && read.has(number) && !numbers.includes(number)) continue;
+          unanswered.add(c.id); partly.add(c.id); silentFile.add(c.id);
+        }
+      }
       const places = older.map((o) => placed(o.of.older!, o.of.atoms));
       // (by what older versions saved each as: an entry looks only at those that may be it)
       const savedAs = new Map<string, { o: (typeof older)[number]; k: number }[]>();
