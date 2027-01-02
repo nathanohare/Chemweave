@@ -783,7 +783,8 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       if (sp.manual && info) {
         let auto: HrmsSpecies | null = null;
         try { auto = hrmsSpecies(facts, { ...value, formula: '' }); } catch { auto = null; }
-        if (auto && !chem.sameFormula(auto.info.counts, sp.info.counts)) out.push(w('hrms', 'hrms', `The typed M formula (${sp.info.formula}) differs from the structure's (${auto.info.formula}).`, 'hrms:formula-differs', f, old));
+        // (a salt's free amine or acid, and the whole salt, are what is drawn too)
+        if (auto && !chem.isDrawnM(sp.info, facts!) && !chem.sameFormula(auto.info.counts, sp.info.counts)) out.push(w('hrms', 'hrms', `The typed M formula (${sp.info.formula}) differs from the structure's (${auto.info.formula}).`, 'hrms:formula-differs', f, old));
       }
     }
     // a found m/z typed by hand that the report files don't back up (§13n.3a); `reportMatch`: the reports' value, read by the caller

@@ -95,11 +95,12 @@ describe('an HRMS line with no adduct', () => {
     expect(isUndecided(hrms(c), 'adduct')).toBe(true);
   });
   // the line, the structure on the page, the name's structure, and the adduct filled in (null: asked about)
-  const PHENYL = 'CC(O)c1ccccc1', BENZOIC = 'O=C(O)c1ccccc1';
+  const PHENYL = 'CC(O)c1ccccc1', BENZOIC = 'O=C(O)c1ccccc1', BENZOATE = 'O=C([O-])c1ccccc1.[Na+]';
   it.each<[string, string, string, string, string | null, string[]]>([
     // (masses: AME2020, doi:10.1088/1674-1137/abddaf, added up, less the electron’s; no source needed: the SMILES are inputs)
     ['the mass calculated is M’s own, and the one found tells the ion', 'HRMS (ESI) m/z: calcd for C8H9ClO 156.0342, found 157.0418.', CHLORO, '', '[M+H]+', []],
-    ['the same, with nothing but the formula', 'HRMS (ESI) m/z: calcd for C8H8O2 136.0524, found 137.0599.', '', '', '[M+H]+', []],
+    ['the same, with nothing but the formula', 'HRMS (ESI) m/z: calcd for C8H8O2 136.0524, found 137.0599.', '', '', null, ['[M+H]+']],
+    ['EI with nothing known: the ion can be a fragment', 'HRMS (EI) m/z: calcd for C8H8 104.0621, found 104.0622.', '', '', null, ['[M]+•']],
     ['the found mass is the sodium ion’s, the calculated one the protonated', 'HRMS (ESI) m/z: calcd for C8H10ClO+ 157.0415, found 179.0236.', CHLORO, '', null, ['[M+H]+', '[M+Na]+']],
     ['a sodium ion of a compound without sodium', 'HRMS (ESI) m/z: calcd for C8H8NaO2+ 159.0417, found 159.0420.', 'COC(=O)c1ccccc1', '', '[M+Na]+', []],
     ['the same with no structure: both readings are asked about', 'HRMS (ESI) m/z: calcd for C8H8NaO2+ 159.0417, found 159.0420.', '', '', null, ['[M+Na]+', '[M+H]+']],
@@ -120,6 +121,12 @@ describe('an HRMS line with no adduct', () => {
     // (masses: AME2020, doi:10.1088/1674-1137/abddaf, added up, less the electron’s; no source needed: the SMILES are inputs)
     ['the strongest peak of two bromines, in EI', 'HRMS (EI) m/z: calcd for C6H4Br2 235.8654, found 235.8655.', 'Brc1ccc(Br)cc1', '', '[M]+•', []],
     ['the same in ESI', 'HRMS (ESI) m/z: calcd for C7H7Br2O 266.8838, found 266.8840.', 'OCc1cc(Br)cc(Br)c1', '', '[M+H]+', []],
+    // (masses: AME2020, doi:10.1088/1674-1137/abddaf, added up, less the electron’s; no source needed: the SMILES are inputs)
+    ['a carboxylate’s own mass and its sodium ion', 'HRMS (ESI+) m/z: calcd for C7H5NaO2 144.0187, found 167.0081.', BENZOATE, '', '[M+Na]+', []],
+    ['an ion that is the salt’s or its acid’s', 'HRMS (ESI+) m/z: calcd for C7H6NaO2+ 145.0260, found 145.0262.', BENZOATE, '', null, ['[M+Na]+', '[M+H]+']],
+    ['a carboxylate’s anion', 'HRMS (ESI−) m/z: calcd for C7H5O2 121.0295, found 121.0290.', BENZOATE, '', '[M]−', []],
+    ['only the compound’s own mass', 'HRMS (ESI) m/z: calcd for C8H8O 120.0575.', 'CC(=O)c1ccccc1', '', null, ['[M+H]+']],
+    ['a boronic acid with methoxide', 'HRMS (ESI−) m/z: calcd for C7H10BO3− 153.0728, found 153.0725.', 'OB(O)c1ccccc1', '', '[M+OCH3]−', []],
     ['a negative ion in a line that says positive mode', 'HRMS (ESI+) m/z: calcd for C7H5O2 121.0295, found 121.0290.', BENZOIC, '', null, []],
   ])('%s', (_what, line, structure, name, adduct, asked) => {
     const c = read(line, { name: 'Example' });
@@ -159,6 +166,15 @@ describe('an HRMS line with no adduct', () => {
     Object.assign(hrms(typed), { adduct: '[M+Na]+', adduct_typed: true });
     settleAdduct(typed, factsOf(CHLORO));
     expect([hrms(typed).adduct, hrms(typed).formula]).toEqual(['[M+Na]+', undefined]);
+    // (the one offered, and one that wasn't but gives the printed mass, get their M)
+    for (const [adduct, formula] of [['[M+H]+', 'C8H7Cl'], ['[M−H2O+H]+', 'C8H9ClO']]) {
+      const x = read(LINE);
+      settleAdduct(x, null);
+      Object.assign(hrms(x), { adduct, adduct_typed: true });
+      settleAdduct(x, null);
+      expect(hrms(x)).toMatchObject({ adduct, formula });
+      expect(x.warnings.join(' ')).not.toContain('Review Suggestions');
+    }
   });
   it('leaves an adduct typed in the import window alone', () => {
     const c = read(LINE);
@@ -182,6 +198,12 @@ describe('a suggestion', () => {
     // (typed out, it is the same as accepted, its formula too)
     expect(withTyped(v, 'adduct', '[M+H]⁺', sameAdduct)).toMatchObject({ adduct: '[M+H]⁺', formula: 'C8H7Cl' });
     expect(withTyped(yes, 'adduct', '[M+Na]+', sameAdduct).formula).toBeUndefined();
+    // (a formula typed by hand stays, even when it is the reading's)
+    for (const formula of ['C8H7Cl', 'C8H9ClO']) {
+      let own: Json = { ...v, formula };
+      for (const adduct of ['[M+H]+', '[M+Na]+', '', '[M+H]+']) own = withTyped(own, 'adduct', adduct, sameAdduct);
+      expect(own).toMatchObject({ adduct: '[M+H]+', formula });
+    }
     const no = rejected(v, 'adduct', 'Researcher', '2027-01-02T00:00:00');
     expect(hrmsAdduct(no)).toBe('');
     expect(suggestionOf(no, 'adduct')).toMatchObject({ rejected: { by: 'Researcher' } });

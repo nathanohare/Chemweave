@@ -2808,7 +2808,7 @@ export class SiMode {
     this.review?.share(p, null);
     const k = this.keptOf.get(p);
     if (!k) return;
-    for (const u of k.urls) URL.revokeObjectURL(u);
+    for (const u of [...k.urls, ...k.lines.values()]) URL.revokeObjectURL(u);
     clearTimeout(k.timer);
     this.keptOf.delete(p);
   }
@@ -8555,7 +8555,6 @@ export class SiMode {
       const k = this.kept(target);
       for (const x of result.undecided) if (x.picture) {
         const url = URL.createObjectURL(new Blob([x.picture as BlobPart], { type: 'image/png' }));
-        k.urls.push(url);
         k.lines.set(`${x.compound}/${x.field}/${x.part}`, url);
       }
       const n = result.undecided.length, unsure = n ? [`${n} ${n === 1 ? 'value isn’t' : 'values aren’t'} certain and ${n === 1 ? 'was' : 'were'} left blank: accept, reject or edit ${n === 1 ? 'it' : 'them'} in Review Suggestions.`] : [];

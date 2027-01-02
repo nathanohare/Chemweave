@@ -33,6 +33,8 @@ export interface Suggestion {
   source?: SuggestionSource;
   /** Something known speaks against the readings, or the ion is a rare one: not among those accepted together. */
   doubtful?: true;
+  /** The other boxes its accepted reading filled: emptied again with its own box. What was typed in them stays. */
+  filled?: string[];
   rejected?: { by: string; at: string };
 }
 
@@ -54,6 +56,7 @@ export function suggestionOf(value: unknown, part: string): Suggestion | null {
     readings: (Array.isArray(s.readings) ? s.readings : []).map(readingOf).filter((r): r is Reading => !!r?.set[part]?.trim()),
     ...(from ? { source: { text: str(from.text), ...(str(from.file) ? { file: str(from.file) } : {}), ...(Number(from.page) > 0 ? { page: Number(from.page) } : {}), ...(str(from.mark) ? { mark: str(from.mark) } : {}) } } : {}),
     ...(s.doubtful === true ? { doubtful: true as const } : {}),
+    ...(Array.isArray(s.filled) ? { filled: s.filled.filter((k): k is string => typeof k === 'string') } : {}),
     ...(no ? { rejected: { by: str(no.by), at: str(no.at) } } : {}),
   };
 }
@@ -70,8 +73,9 @@ export function setSuggestion(value: Json, part: string, s: Suggestion | null): 
 
 /** The field's value with a reading accepted. Another box it fills (an HRMS formula) is left as it is when something is typed there. */
 export function accepted(value: Json, part: string, r: Reading): Json {
-  const next = cloneJson(value) as Json;
-  for (const [k, t] of Object.entries(r.set)) if (k === part || !str(next[k]).trim()) next[k] = t;
+  const next = cloneJson(value) as Json, s = suggestionOf(next, part), filled: string[] = [];
+  for (const [k, t] of Object.entries(r.set)) if (k === part) next[k] = t; else if (!str(next[k]).trim()) { next[k] = t; filled.push(k); }
+  if (s) setSuggestion(next, part, { ...s, filled });
   return next;
 }
 
@@ -83,8 +87,9 @@ export function withTyped(value: Json, part: string, text: string, isSame: (a: s
   const s = suggestionOf({ ...value, [part]: '' }, part), next = { ...value, [part]: text };
   if (!s) return next;
   const was = str(value[part]).trim(), same = (t: string) => s.readings.find((r) => t && isSame(r.set[part], t)), old = same(was), now = same(text.trim());
-  if (old && old !== now) for (const [k, t] of Object.entries(old.set)) if (k !== part && next[k] === t) delete next[k];
-  return now ? { ...accepted(next, part, now), [part]: text } : next;
+  if (old && old !== now) for (const [k, t] of Object.entries(old.set)) if (s.filled?.includes(k) && next[k] === t) delete next[k];
+  if (!now || now === old) return next;
+  return { ...accepted({ ...next, [part]: '' }, part, now), [part]: text };
 }
 
 /** The value with its suggestion rejected: the box stays empty. */

@@ -969,3 +969,18 @@ export function genericAtoms(molblock: string): string[] {
 
 /** Index of the automatic M of a salt: the largest piece that isn't a common counter-ion (else the largest). */
 export const mainSpecies = (pieces: Piece[]): number => Math.max(0, pieces.findIndex((p) => !p.counterIon));
+
+/** An N–H⁺ salt's free amine, or a carboxylate's acid: what its ion is reported as, however the salt is drawn. */
+export function neutralOf(info: MolInfo): MolInfo | null {
+  if (Math.abs(info.charge) !== 1 || !(info.charge > 0 ? /\[(?:N|n)H\d?\+/ : /\[O-\]|\[S-\]/).test(info.smiles)) return null;
+  const counts = new Map(info.counts);
+  counts.set('H', (counts.get('H') ?? 0) - info.charge);
+  return infoFromCounts(counts);
+}
+/** Whether two M are one: the same atoms and charge. */
+export const isSameM = (a: MolInfo, b: MolInfo): boolean => a.charge === b.charge && sameFormula(a.counts, b.counts);
+/** Whether an M is what is drawn, whole or a piece, or the free amine or acid of a salt drawn as ions. */
+export function isDrawnM(m: MolInfo, facts: MolFacts): boolean {
+  const own = [facts.info, ...facts.pieces.map((p) => p.info)];
+  return [...own, ...own.map((i) => i && neutralOf(i))].some((i) => !!i && isSameM(i, m));
+}

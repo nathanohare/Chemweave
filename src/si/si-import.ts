@@ -2189,7 +2189,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     const doubt = (why: string, readings: Reading[], more: Partial<AdductDoubt> = {}): void => {
       const minus = '-−'.includes((formula ?? '').slice(-1) || 'x'), plus = (formula ?? '').endsWith('+');
       into.adduct_doubt = { why, readings, ion: rstrip(rstrip(formula ?? '', '+-−'), SUP_DIGITS), sign: minus ? -1 : plus ? 1 : 0, calcd: calcd ?? '', text: piece,
-        mark: calcAt >= 0 && calcEnd > calcAt ? piece.slice(calcAt, calcEnd) : calcd || piece, warnings: into.warnings.slice(said), ...more };
+        mark: calcAt >= 0 && calcEnd > calcAt ? piece.slice(calcAt, calcEnd) : calcd || piece, warnings: into.warnings.slice(said).filter((w) => /^HRMS: (?:no adduct is printed|the formula printed)/.test(w)), ...more };
     };
     const said = into.warnings.length, isAdductPrinted = !!value.adduct;
     const reading = (adduct: string, f: string, note: string): Reading => ({ label: chem.adductDisplay(adduct), note, set: { adduct, formula: f } });
