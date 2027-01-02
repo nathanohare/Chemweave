@@ -1284,7 +1284,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // (a file shows the drawing as drawn: none of these charges and dative bonds for the engine)
   if (!files) for (const id of ids) {
     const a = doc.atoms.get(id)!;
-    const c = metalCarbonyl(doc, a) ?? metalIsocyanide(doc, a);
+    const c = metalCarbonyl(doc, a, inSet) ?? metalIsocyanide(doc, a, inSet);
     if (!c || !inSet.has(c.id)) continue;
     charged.set(id, 1);
     charged.set(c.id, -1);

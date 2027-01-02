@@ -2059,7 +2059,12 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     // (and an isocyanide's, drawn as usual without its charges, M–C≡N–R: read as a carbonyl is)
     const isocyanide = !carbonyl && a.z === 6 && doc.neighbors(id).some((n) => metalIsocyanide(doc, n) === a && holdsGroup(doc, n));
     if (carbonyl || isocyanide || nhcCarbon(doc, a, plain) || fischerCarbon(doc, a, plain)) {
-      for (const b of plain) add(metalOf(b), { name: carbonyl ? 'CO' : isocyanide ? 'CNR' : nhcCarbon(doc, a, plain) ? 'NHC' : 'carbene', l: 1, x: 0, z: 0 });
+      const name = carbonyl ? 'CO' : isocyanide ? 'CNR' : nhcCarbon(doc, a, plain) ? 'NHC' : 'carbene';
+      // (one bridging two metals or more has one pair to give them, not a pair each: each metal
+      // counts one electron of it, as a bridging carbonyl is counted. Miessler, Fischer and Tarr,
+      // Inorganic Chemistry, 5th ed., §13.4.3: in Co2(CO)8 the two bridging CO leave each cobalt 18)
+      if (new Set(plain.map(metalOf)).size > 1) for (const b of plain) add(metalOf(b), { name: `μ-${name}`, l: 0.5, x: 0, z: 0 });
+      else for (const b of plain) add(metalOf(b), { name, l: 1, x: 0, z: 0 });
       continue;
     }
     const off = all.filter((b) => !toMetal.includes(b)), end = off.length === 1 ? doc.atoms.get(off[0].a1 === id ? off[0].a2 : off[0].a1)! : null;
