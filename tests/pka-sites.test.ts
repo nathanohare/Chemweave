@@ -144,6 +144,7 @@ describe('values from a source of their own', () => {
   });
   it.each([
     // no source needed: names of groups only
+    ['O[N+](=O)[O-]', 0, 'acid', 'nitric acid'], ['ON=O', 0, 'acid', 'nitrous acid'], ['OCl', 0, 'acid', 'halogen oxyacid'], ['N=[N+]=[N-]', 0, 'acid', 'hydrazoic acid'], ['CC(N)=N', 2, 'acid', 'amidine N–H'],
     ['N', 0, 'acid', 'ammonia N–H'], ['Cl', 0, 'acid', 'hydrogen halide'], ['O', 0, 'acid', 'water'], ['OO', 0, 'acid', 'peroxide OH'], ['CC(=O)OO', 4, 'acid', 'peroxy acid'],
     ['N#CCC#N', 2, 'acid', 'activated C–H'], ['CC(=O)CC(C)=O', 3, 'acid', '1,3-dicarbonyl C–H'], ['CS(=O)O', 3, 'acid', 'sulfinic acid'], ['OS(=O)(=O)O', 0, 'acid', 'sulfuric acid'],
     ['C#N', 0, 'acid', 'hydrogen cyanide'], ['CC#C', 2, 'acid', 'alkyne C–H'], ['C1=CCC=C1', 2, 'acid', 'C–H'], ['CCO', 2, 'acid', 'alcohol OH'], ['CCS', 2, 'acid', 'thiol SH'],

@@ -436,6 +436,9 @@ export function groupHint(json: string, atom: number, kind: Kind): string | null
     if (!next.length) return 'water';
     if (beside(8).length) return next.some((x) => to(g, x).some((y) => isCarbonyl(g, y))) ? 'peroxy acid' : 'peroxide OH';
     if (beside(14).length) return 'silanol OH';
+    if (next.some((x) => HALOGEN.has(g.z[x]))) return 'halogen oxyacid';
+    const n = beside(7).find((x) => terminalO(g, x).length);
+    if (n !== undefined && next.length === 1 && to(g, n).every((x) => g.z[x] === 8)) return terminalO(g, n).length > 1 ? 'nitric acid' : 'nitrous acid';
     if (s !== undefined) return oxo(s) < 2 ? 'sulfinic acid' : to(g, s).filter((x) => g.z[x] === 8 && g.hs[x]).length > 1 ? 'sulfuric acid' : null;
     return next.some((x) => g.z[x] === 6 && !g.arom.has(x) && !acyl && doubled(x, 6)) ? 'enol OH' : null;
   }
@@ -446,7 +449,8 @@ export function groupHint(json: string, atom: number, kind: Kind): string | null
     if (beside(16).some((x) => oxo(x) === 2)) return 'sulfonamide N–H';
     if (acyl) return acyl > 1 ? 'imide N–H' : 'amide N–H';
     if (next.some((x) => doubled(x, 16))) return 'thioamide N–H';
-    if (next.some((x) => doubled(x, 7))) return 'amidine N–H';
+    if (beside(7).some((x) => doubled(x, 7) && to(g, x).length === 2)) return next.length === 1 && g.hs[atom] === 1 ? 'hydrazoic acid' : 'N–H';
+    if (next.some((x) => g.z[x] === 6 && doubled(x, 7))) return 'amidine N–H';
     return aryl.length ? (heteroaryl ? 'amino N–H' : 'aniline N–H') : 'N–H';
   }
   if (z !== 6) return null;
