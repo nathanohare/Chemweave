@@ -172,6 +172,9 @@ export function knownGroup(g: Graph, x: number, from: number, home: ReadonlySet<
   return key ? { key, def: GROUPS[key], atoms: atomsOf(g, x, from, key) } : null;
 }
 
+/** Whether the group at `x` is an alkyl group: carbon and hydrogen only. Every rule that calls something one asks here. */
+export const isAlkyl = (g: Graph, x: number, from: number, home: ReadonlySet<number> = NONE) => ['Me', 'alkyl'].includes(knownGroup(g, x, from, home)?.key ?? '');
+
 /** Whether the O, N or S at `x` gives its lone pair to what `from` is part of, with nothing else on it that competes for it. */
 export const givesPair = (g: Graph, x: number, from: number, home: ReadonlySet<number> = NONE) => knownGroup(g, x, from, home)?.def.donor === 'plain' && !HALOGENS.has(g.z[x]);
 
@@ -201,7 +204,6 @@ export function unknownNear(g: Graph, a: number, kind: 'acid' | 'base', own: Rea
   const sys = new Set([...cyclic, ...aromaticSystem(g, [...(ring ?? [a]), ...cyclic])]);
   // ---- the ring system, one or two rings, and all that is on it
   if (sys.size > (cyclic.length ? 13 : 10)) bad.push(a);
-  const alkyl = (x: number, from: number) => ['Me', 'alkyl'].includes(knownGroup(g, x, from, home)?.key ?? '');
   for (const c of sys) {
     // (a positive ring nitrogen is known beside the C–H of a thiazolium or an imidazolium only)
     if (g.chg[c] && !(g.z[c] === 7 && g.chg[c] === 1 && z === 6 && sys.has(a) && to(g, a).includes(c))) bad.push(c);
@@ -209,7 +211,7 @@ export function unknownNear(g: Graph, a: number, kind: 'acid' | 'base', own: Rea
       if (sys.has(x) || own.has(x)) continue;
       if (coreOnly && sp3Carbon(g, x)) continue;
       // (only on the site's own six-membered ring is it known what ortho, meta and para do)
-      if (ring?.includes(c) && !cyclic.length ? !knownGroup(g, x, c, home) : !alkyl(x, c)) bad.push(x);
+      if (ring?.includes(c) && !cyclic.length ? !knownGroup(g, x, c, home) : !isAlkyl(g, x, c, home)) bad.push(x);
     }
   }
   // (2- and 4-hydroxypyridine are mostly the N–H form, another compound)

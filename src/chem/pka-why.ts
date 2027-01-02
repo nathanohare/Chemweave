@@ -14,7 +14,7 @@
 
 import { HAMMETT } from '../kb/hammett';
 import { AMINE_INC, G, SIGMA } from './pka';
-import { HALOGENS, SYMBOL, aromaticSystem, givesPair, graphOf, groupDef, knownGroup, order, sp3Carbon, to, unknownNear, type Graph } from './pka-known';
+import { HALOGENS, SYMBOL, aromaticSystem, givesPair, graphOf, groupDef, isAlkyl, knownGroup, order, sp3Carbon, to, unknownNear, type Graph } from './pka-known';
 
 export type FactorClass = 'atom' | 'resonance' | 'induction' | 'orbital' | 'aromaticity' | 'charge' | 'hydrogen bond' | 'solvation';
 
@@ -179,6 +179,8 @@ function oxyName(g: Graph, same: Group[]): [string, string] {
   const name = all((c) => sp3Carbon(g, c) && g.hs[c] === 3) ? 'methoxy' : all((c) => g.arom.has(c)) ? 'aryloxy' : 'alkoxy';
   return [`${name} group`, `${name} groups`];
 }
+/** What a group is called in the compounds it is in: a protonated amine with carbon on its nitrogen is no NH₃⁺. */
+const namesOf = (key: string, ...at: [Site, Group[]][]): [string, string] | undefined => (key === 'NH3' && at.some(([s, l]) => l.some((q) => s.g.nb[q.atoms[0]].length > 1)) ? ['protonated amine', 'protonated amines'] : groupDef(key)?.names);
 const isCharged = (key: string) => !!groupDef(key)?.charged;
 const NUMBER = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 const many = (n: number, [one, more]: [string, string]) => (n === 1 ? `the ${one}` : `the ${NUMBER[n] ?? n} ${more}`);
@@ -322,7 +324,7 @@ export function siteKind(json: string, atom: number, kind: Kind): string {
 /** Whether all that is bonded to `atom` beyond `part` is alkyl. */
 export function alkylOnly(json: string, atom: number, part: readonly number[]): boolean {
   const g = graphOf(json);
-  return to(g, atom).every((x) => part.includes(x) || sp3Carbon(g, x));
+  return to(g, atom).every((x) => part.includes(x) || isAlkyl(g, x, atom, new Set(part)));
 }
 
 /** Whether the group at `atom` is across a C=C from another polar group, where cis and trans differ (maleic and fumaric acid). */
@@ -635,7 +637,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
   {
     // (several alike, all nearer in one than in the other: told once, together)
     for (const key of new Set(more.map((q) => q.key))) {
-      const mine = more.filter((q) => q.key === key), theirs = fewer.filter((q) => q.key === key), words = groupDef(key)?.names;
+      const mine = more.filter((q) => q.key === key), theirs = fewer.filter((q) => q.key === key), words = namesOf(key, [t, mine], [r, theirs]);
       if (mine.length < 2 || mine.length !== theirs.length || !words || key === 'Me' || key === 'alkyl' || key === 'vinyl' || key === 'aryl' || !(r.family === t.family || isCharged(key))) continue;
       if ([...mine, ...theirs].some((q) => typeof q.place !== 'number')) continue;
       const pull = (s: Site, l: Group[]) => l.reduce((sum, q) => sum + pullOf(s, q).sigma, 0), pq = pull(t, mine), po = pull(r, theirs), nearer = Math.abs(pq) > Math.abs(po);
@@ -647,7 +649,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
       const o = r.family === t.family || isCharged(q.key) ? fewer.find((x) => x.key === q.key && x.place !== q.place && typeof x.place === typeof q.place) : undefined;
       if (!o || more.filter((x) => x.key === q.key).length > 1) continue;
       const pq = pullOf(t, q), po = pullOf(r, o);
-      const name = groupDef(q.key)?.names?.[0];
+      const name = namesOf(q.key, [t, [q]], [r, [o]])?.[0];
       if (!name) continue;
       more = more.filter((x) => x !== q);
       fewer = fewer.filter((x) => x !== o);
@@ -670,7 +672,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     if (!o) continue;
     more = more.filter((x) => x !== q);
     fewer = fewer.filter((x) => x !== o);
-    const name = groupDef(q.key)?.names?.[0] ?? 'group';
+    const name = namesOf(q.key, [t, [q]], [r, [o]])?.[0] ?? 'group';
     add('resonance', pullOf(t, q).pi - pullOf(r, o).pi, `In ${q.twisted ? target.name : ref.name}, the groups on both sides of the ${name} twist it out of the plane of the ring. Resonance requires the two to be coplanar, so the ${name} delocalizes less of the ${acid ? 'negative charge' : 'lone pair'}${q.twisted ? '' : ' there than it does here'}.`, q.atoms);
   }
   const byKind = (groups: Group[]) => { const m = new Map<string, Group[]>(); for (const q of groups) { const k = `${q.key}|${typeof q.place === 'number' ? 'chain' : q.place}|${q.twisted}`; m.set(k, [...(m.get(k) ?? []), q]); } return [...m.values()]; };
@@ -679,8 +681,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     const lostH = !acid && same[0].key === 'CO2H' && s.family === 'amine' && target.pka > 6;
     const q = same[0], n = same.length, words = lostH ? groupDef('O-')?.names
       : q.key === 'aza' && !s.g.arom.has(s.a) ? ['ring nitrogen', 'ring nitrogens'] as [string, string]
-        : q.key === 'NH3' && same.some((x) => s.g.nb[x.atoms[0]].length > 1) ? ['protonated amine', 'protonated amines'] as [string, string]
-          : q.key === 'OR' ? oxyName(s.g, same) : groupDef(q.key)?.names;
+        : q.key === 'OR' ? oxyName(s.g, same) : namesOf(q.key, [s, same]);
     if (!words) return;
     // an alkyl group for a hydrogen along a chain is counted under solvation, below
     if ((q.key === 'Me' || q.key === 'alkyl') && typeof q.place === 'number') return;
@@ -774,12 +775,15 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     // (on nitrogen only alkyl carbons push: the ring of an aniline is its resonance, and a second one as well)
     const onN = (s: Site) => to(s.g, s.a).filter((x) => sp3Carbon(s.g, x)).length + (s.family === 'aniline' ? 1 : 0);
     const ct = acid ? carbons(t) : onN(t), cr = acid ? carbons(r) : onN(r);
+    // (a CF₃ or a CH₂CN is a carbon too, but pulls: only plain alkyl groups are said to push, and only plain ones and phenyl to be in the way)
+    const alkyls = (s: Site) => to(s.g, base(s)).filter((x) => !s.own.has(x) && isAlkyl(s.g, x, base(s), s.own));
+    const plain = (s: Site) => to(s.g, base(s)).every((x) => s.own.has(x) || ['Me', 'alkyl', 'aryl'].includes(knownGroup(s.g, x, base(s), s.own)?.key ?? ''));
     if (acid && ct !== cr && t.family === 'COOH') {
       // (a carbonic acid or a carbamic acid has an O or N there, not a hydrogen)
       const fewer = ct > cr ? r : t;
-      if (fewer.g.hs[base(fewer)]) add('induction', ct - cr, `${cap(ct > cr ? target.name : ref.name)} has a carbon group on the carboxylate where ${ct > cr ? ref.name : target.name} has only a hydrogen. The carbon group donates a little electron density, which slightly destabilizes the conjugate base.`, ct > cr ? to(t.g, base(t)).filter((x) => !t.own.has(x)) : []);
+      if (fewer.g.hs[base(fewer)] && alkyls(ct > cr ? t : r).length) add('induction', ct - cr, `${cap(ct > cr ? target.name : ref.name)} has an alkyl group on the carboxylate where ${ct > cr ? ref.name : target.name} has only a hydrogen. The alkyl group donates a little electron density, which slightly destabilizes the conjugate base.`, ct > cr ? to(t.g, base(t)).filter((x) => !t.own.has(x)) : []);
     } else if (acid && ct !== cr) {
-      add('solvation', ct - cr, `${ct > cr ? 'The conjugate base' : cap(ion(ref))} is more sterically hindered around its negatively charged oxygen, so the solvent stabilizes it less effectively.`, ct > cr ? to(t.g, base(t)).filter((x) => x !== t.a) : []);
+      if (plain(t) && plain(r)) add('solvation', ct - cr, `${ct > cr ? 'The conjugate base' : cap(ion(ref))} is more sterically hindered around its negatively charged oxygen, so the solvent stabilizes it less effectively.`, ct > cr ? to(t.g, base(t)).filter((x) => x !== t.a) : []);
     } else if (acid && t.family === 'COOH') {
       // longer or branched chains beside the carboxylate: a small effect, and only when nothing else differs
       const chain = (s: Site) => { const c = to(s.g, base(s)).find((x) => !s.own.has(x) && sp3Carbon(s.g, x)); return c === undefined ? 0 : to(s.g, c).filter((x) => sp3Carbon(s.g, x)).length; };
@@ -787,8 +791,8 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
       if (d && !all.length) add('solvation', d * 0.15, `${cap(d > 0 ? target.name : ref.name)} has a bulkier carbon chain on the carboxylate, so the solvent stabilizes its conjugate base slightly less effectively.`);
     } else if (!acid && ct !== cr) {
       const d = ct - cr;
-      const weak = t.family === 'aniline' ? 0.3 : 1, alkyls = (s: Site | null) => (s ? to(s.g, s.a).filter((x) => sp3Carbon(s.g, x)) : []);
-      add('induction', d * 1.1 * weak, `${cap(d > 0 ? target.name : ref.name)} has more alkyl groups on nitrogen. They donate electron density inductively, which stabilizes the conjugate acid.`, alkyls(d > 0 ? t : within ? r : null), { dipoles: alkyls(d > 0 ? t : within ? r : null).map((x) => [x, (d > 0 ? t : r).a] as [number, number]) });
+      const weak = t.family === 'aniline' ? 0.3 : 1, da = alkyls(t).length - alkyls(r).length, pushing = d > 0 ? alkyls(t) : within ? alkyls(r) : [];
+      if (da * d > 0) add('induction', da * 1.1 * weak, `${cap(d > 0 ? target.name : ref.name)} has more alkyl groups on nitrogen. They donate electron density inductively, which stabilizes the conjugate acid.`, pushing, { dipoles: pushing.map((x) => [x, (d > 0 ? t : r).a] as [number, number]) });
       // each N–H lost is a hydrogen bond to water lost by the ammonium ion; it tells most on the last
       const loss = [0, 0.1, 1.1, 3.2];
       add('solvation', -(loss[ct - (weak < 1 ? 1 : 0)] - loss[cr - (weak < 1 ? 1 : 0)]) * weak, `The conjugate acid of ${d > 0 ? target.name : ref.name} has fewer N–H bonds, so it forms fewer hydrogen bonds to water and is stabilized less by solvation.`, d > 0 ? [t.a] : []);

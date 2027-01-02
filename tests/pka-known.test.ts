@@ -96,3 +96,26 @@ it('the same molecule gives the same reasons however its atoms are numbered, and
     for (const [s, at] of forms) expect(words(explainPka(from(s, at, 5), from(s, at, 5), kind))).toEqual(['same', [], [], []]);
   }
 });
+
+// no source needed: what is said, not a value. The values are made up, on both sides of the parent's
+describe('words that must fit the group', () => {
+  const words = (plain: string, pka: number, kind: 'acid' | 'base', s: string, atom = 0) => [-2, 2].map((d) => all(explainPka(subject(plain, pka), subject(s, pka + d, atom), kind)).map((f) => f.text).join(' ')).join(' ');
+  it('calls only carbon and hydrogen an alkyl group, on nitrogen, a carbinol and a carboxylate', () => {
+    for (const x of ['C(F)(F)F', 'C(F)F', 'CF', 'CC#N', 'CC(F)(F)F', 'CO', 'CC(=O)O']) {
+      for (const [p, v, s] of [['Nc1ccccc1', 4.6, `N(${x})c1ccccc1`], ['NCC', 10.6, `N(${x})CC`], ['NCC', 10.6, `N(${x})(${x})CC`], ['N', 9.2, `N${x}`]] as const) expect([s, words(p, v, 'base', s)]).toEqual([s, expect.not.stringMatching(/alkyl|donates? electron density/)]);
+      expect([x, words('OC=O', 3.75, 'acid', `OC(=O)${x}`)]).toEqual([x, expect.not.stringMatching(/alkyl|donates/)]);
+      expect([x, words('OCC', 15.9, 'acid', `OC(${x})${x}`)]).toEqual([x, expect.not.stringMatching(/hindered/)]);
+    }
+    // (and still does for a real one)
+    expect(words('NCC', 10.6, 'base', 'N(C)CC')).toMatch(/has more alkyl groups on nitrogen/);
+    expect(words('Nc1ccccc1', 4.6, 'base', 'N(C)c1ccccc1')).toMatch(/has more alkyl groups on nitrogen/);
+    expect(words('OC=O', 3.75, 'acid', 'OC(=O)C')).toMatch(/alkyl group on the carboxylate/);
+    expect(words('OCC', 15.9, 'acid', 'OC(C)(C)C')).toMatch(/sterically hindered/);
+  });
+  it('calls an ammonium NH₃⁺ only when it has three hydrogens', () => {
+    // aspartic acid's two acids: the amine is nearer to one than to the other
+    const near = (n: string) => [1, -1].map((d) => all(explainPka(subject(`OC(=O)CC(${n})C(=O)O`, 3), subject(`OC(=O)C(${n})CC(=O)O`, 3 - d), 'acid')).map((f) => f.text).join(' ')).join(' ');
+    expect(near('N')).toMatch(/The NH₃⁺ group is closer/);
+    for (const n of ['NC', 'N(C)C', '[NH2+]C', '[NH+](C)C']) expect([n, near(n)]).toEqual([n, expect.stringMatching(/^(?!.*NH₃⁺).*protonated amine is closer/)]);
+  });
+});
