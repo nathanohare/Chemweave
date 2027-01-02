@@ -452,6 +452,14 @@ describe('Map Atoms on metatheses of more than one pair of C=C bonds, or with on
     }
   }));
 
+  it('leaves the C=C bonds of aromatic rings out of it, of five atoms and fused ones too', arial(() => {
+    const two = { made: 'C1=C1 C1=C1 C2=C2 C2=C2', broken: 'C1=C2 C1=C2 C1=C2 C1=C2', unmatched: 0 };
+    expect(mapped(['CC(C)(C)OC(=O)n1cccc1C=C', 'C=Cc1cccs1', 'C=CCCCC=C'], ['CC(C)(C)OC(=O)n1cccc1C=CCCCC=Cc1cccs1', 'C=C', 'C=C'], true)).toEqual(two);
+    expect(mapped(['C=Cc1ccc2cc3ccccc3cc2c1', 'C=Cc1cc2ccccc2o1', 'C=CCCCC=C'], ['c1ccc2cc3cc(C=CCCCC=Cc4cc5ccccc5o4)ccc3cc2c1', 'C=C', 'C=C'], true)).toEqual(two);
+    // (cyclopentadiene's are alkenes)
+    expect(mapped(['C1=CCC=C1', 'C=C'], ['C=CCC=CC=C'], true)).toMatchObject({ unmatched: 0 });
+  }));
+
   it('looks at the exchanges of a long peptide for a short time only', { timeout: 30_000 }, arial(() => {
     // (every C=O of a peptide may go to every N of it: each way was looked at, for 23 s)
     const peptide = (end: string) => `N${'CC(=O)N'.repeat(49)}CC(=O)${end}`, before = performance.now();

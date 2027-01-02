@@ -63,17 +63,30 @@ function isAmong(few: string[], many: string[]): boolean {
   return few.every((x) => { const n = left.get(x) ?? 0; left.set(x, n - 1); return n > 0; });
 }
 
-/** Whether a C=C is one of a benzene ring's, drawn with single and double bonds in turn: no catalyst exchanges it. */
-function inBenzene(net: Net, u: string, v: string): boolean {
-  const go = (at: string, path: string[]): boolean => [...net.get(at)!].some(([w, order]) => order === (path.length % 2 ? 2 : 1)
-    && (path.length === 6 ? w === u : !path.includes(w) && go(w, [...path, w])));
-  return [...net.get(v)!].some(([w, order]) => order === 1 && w !== u && go(w, [u, v, w]));
+/** The rings of five or six atoms a bond is in, each from u round to v. */
+function smallRings(net: Net, u: string, v: string): string[][] {
+  const out: string[][] = [];
+  const go = (path: string[]): void => {
+    for (const w of net.get(path[path.length - 1])!.keys()) {
+      if (w === u) { if (path.length > 4) out.push(path); } else if (path.length < 6 && !path.includes(w)) go([...path, w]);
+    }
+  };
+  go([u, v]);
+  return out;
+}
+/**
+ * Whether a C=C is one of an aromatic ring's, which no catalyst exchanges: each atom of a ring of five or six has a double bond in such a ring (a benzene, pyridine
+ * or fused ring, drawn either way), but for the one N, O, S or Se that a ring of five has (pyrrole, furan, thiophene, indole). Cyclopentadiene and quinones have others.
+ */
+function isAromatic(net: Net, z: (k: string) => number | undefined, u: string, v: string): boolean {
+  const isIn = (k: string): boolean => [...net.get(k)!].some(([w, order]) => order === 2 && smallRings(net, k, w).length > 0);
+  return smallRings(net, u, v).some((ring) => { const rest = ring.filter((k) => !isIn(k)); return ring.length === 6 ? !rest.length : rest.length === 1 && [7, 8, 16, 34].includes(z(rest[0])!); });
 }
 
 /** What one metathesis can do to the C=C and C≡C bonds: each two of an order exchange their ends, either way round; an enyne's C≡C becomes the single bond between two new C=C. */
-function metatheses(net: Net, isCarbon: (k: string) => boolean, whole: (u: string, v: string) => boolean): [string, string, number][][] {
+function metatheses(net: Net, z: (k: string) => number | undefined, isCarbon: (k: string) => boolean, whole: (u: string, v: string) => boolean): [string, string, number][][] {
   const bonds: [string, string, number][] = [], out: [string, string, number][][] = [];
-  for (const [u, at] of net) for (const [v, order] of at) if (u < v && (order === 2 || order === 3) && isCarbon(u) && isCarbon(v) && whole(u, v) && !inBenzene(net, u, v)) bonds.push([u, v, order]);
+  for (const [u, at] of net) for (const [v, order] of at) if (u < v && (order === 2 || order === 3) && isCarbon(u) && isCarbon(v) && whole(u, v) && !isAromatic(net, z, u, v)) bonds.push([u, v, order]);
   bonds.forEach(([a1, a2, a], i) => {
     for (const [b1, b2, b] of bonds.slice(i + 1)) for (const [x, y] of [[b1, b2], [b2, b1]]) {
       if (a1 === x || a2 === y || a1 === y || a2 === x || net.get(a1)!.has(x) || net.get(a2)!.has(y)) continue;
@@ -123,7 +136,7 @@ function laidOn(doc: Doc, A: MScene, net: Net, got: readonly Part[], B: MScene, 
  * A product may be left out, the ethylene most often. A Cope rearrangement or an acyl transfer that gives them comes first. Pairs in `forced` are kept.
  */
 export function byMetathesis(doc: Doc, A: MScene, B: MScene, own: NodeMap, forced: NodeMap): NodeMap | null {
-  const from = netOf(A), to = netOf(B), isCarbon = (k: string) => doc.atoms.get(Number(k))?.z === 6, names = new Map<string, number>();
+  const from = netOf(A), to = netOf(B), z = (k: string) => doc.atoms.get(Number(k))?.z, isCarbon = (k: string) => z(k) === 6, names = new Map<string, number>();
   // (each kind of step has its own: a peptide has too many acyl groups to go through them all, and may still have a metathesis)
   let work: Work = { left: MOST_WORK };
   const whole = (u: string, v: string): boolean => { const key = A.bondBetween(u, v); return !key || !A.bonds.get(key)!.delocal; };
@@ -139,7 +152,7 @@ export function byMetathesis(doc: Doc, A: MScene, B: MScene, own: NodeMap, force
   const goal = namesOf(partsOf(to, b, names, work)), start = namesOf(partsOf(from, a, names, work));
   if (isAmong(goal, start)) return null;
   // (an acyl group that goes from one allylic alcohol to another gives the same products as their metathesis)
-  for (const move of transfers(from, (k) => doc.atoms.get(Number(k))?.z)) {
+  for (const move of transfers(from, z)) {
     if (work.left <= 0) break;
     const net = changed(from, move), got = partsOf(net, a, names, work);
     if (!isAmong(goal, namesOf(got))) continue;
@@ -158,7 +171,7 @@ export function byMetathesis(doc: Doc, A: MScene, B: MScene, own: NodeMap, force
   for (let round = 0; round < MOST_AT_ONCE && level.length; round++) {
     const next: Net[] = [];
     let best: NodeMap | null = null, fewest = Infinity;
-    for (const at of level) for (const move of metatheses(at, isCarbon, whole)) {
+    for (const at of level) for (const move of metatheses(at, z, isCarbon, whole)) {
       if (work.left <= 0) return best;
       const net = changed(at, move), got = partsOf(net, a, names, work), key = namesOf(got).join(';');
       // (two ring systems can have one name: each that has the products' is laid on them; and of an E and a Z alkene, the one whose C=C bonds stay as drawn reacts)
