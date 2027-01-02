@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { molFacts } from '../src/si/chem';
 import { compoundHrms } from '../src/si/checks';
-import { settleAdduct } from '../src/si/hrms-evidence';
+import { fitsDoubt, settleAdduct } from '../src/si/hrms-evidence';
 import { rowFields } from '../src/si/ms-parse';
 import type { Json } from '../src/si/project';
 import * as I from '../src/si/si-import';
@@ -33,7 +33,7 @@ describe('an adduct printed with the group it loses', () => {
   });
   it('is asked about when it can’t be read, never taken for another', () => {
     // (also where the ion's mass is that of the structure's [M+H]+: proline without its stereo)
-    for (const a of ['[M−isobutene+H]+', '[M−OtBu]+', '[M+nBu4N]+', '[M−(t-Bu)+2H]⁺', '(M−isobutene+H)+']) for (const smiles of ['CC(C)(C)OC(=O)N1CCCC1', 'OC(=O)C1CCCN1']) {
+    for (const a of ['[M−isobutene+H]+', '[M−OtBu]+', '[M+nBu4N]+', '[M−(t-Bu)+2H]⁺', '(M−isobutene+H)+', '[M−t-BuOH+H]+', '[M–i-PrOH+H]+']) for (const smiles of ['CC(C)(C)OC(=O)N1CCCC1', 'OC(=O)C1CCCN1']) {
       const { hrms, warnings } = imported(a, smiles);
       expect([hrms.adduct, hrms.formula, hrms.undecided?.adduct?.why], a).toEqual([undefined, undefined, `The adduct printed, ${a}, can’t be read`]);
       expect(warnings.join(), a).toContain('left empty');
@@ -42,6 +42,13 @@ describe('an adduct printed with the group it loses', () => {
     for (const t of ['[M+H (35Cl)]+', '[M+H+2]+']) expect(I.parseHrms(`HRMS (ESI) m/z: ${t} found 116.0707`)[0].adduct, t).toBe('[M+H]+');
     // (with no charge written, and with none printed at all, as before)
     expect(I.parseHrms('HRMS (ESI) m/z: [M+H] found 116.0707')[0].adduct).toBe('[M+H]+');
+  });
+  it('is never filled in by Accept All, and says nothing of which drawing is the compound', () => {
+    const c = I.newCompound('1', 'Example');
+    I.parseData('HRMS (ESI) m/z: [M−isobutene+H]+ calcd for C5H10NO2+ 116.0706, found 116.0707.', c);
+    for (const smiles of ['OC(=O)C1CCCN1', 'CC(C)(C)OC(=O)N1CCCC1']) expect(fitsDoubt(c, factsOf(smiles)), smiles).toBeNull();
+    settleAdduct(c, null);
+    expect((c.values.hrms as { undecided?: { adduct?: { doubtful?: boolean } } }).undecided?.adduct?.doubtful).toBe(true);
   });
   it('doesn’t take the place of an HRMS read before it', () => {
     const line = 'HRMS (ESI) m/z: [M+H]+ calcd for C9H18NO2 172.1332, found 172.1331; HRMS (ESI) m/z: [M−isobutene+H]+ calcd for C5H10NO2 116.0706, found 116.0707.';
@@ -68,6 +75,12 @@ describe('a salt whose compound loses a group too', () => {
     }
     for (const a of ['[M−Cl−Boc+H]+', '[M−HCl−Boc+2H]+']) expect(await mz(`${AMMONIUM}.[Cl-]`, a), a).toBe('101.1073');
     expect(await mz(AMINE, '[M−TFA−Boc+2H]+')).toContain('removes atoms');
+  });
+  it('keeps the compound’s own chlorine or acetate when a metal is taken on, or the acid is drawn with no charge', async () => {
+    // Source: added up by hand from the IUPAC atomic masses (Pure Appl. Chem. 2021, 93, 573), less an electron:
+    // C3H9ClN2Na⁺ 131.0346, C5H13N2O2⁺ 133.0972
+    expect(await mz('CC(C)(C)OC(=O)NC(CCl)CN.Cl', '[M−HCl−Boc+H+Na]+')).toBe('131.0346');
+    expect(await mz('CCOC(=O)C(N)CNC(=O)OC(C)(C)C.CC(=O)O', '[M−OAc−Boc+H]+')).toBe('133.0972');
   });
   it('keeps the water or alcohol of a solvate for the compound to lose', async () => {
     // Source: added up by hand from the IUPAC atomic masses (Pure Appl. Chem. 2021, 93, 573), less an electron:

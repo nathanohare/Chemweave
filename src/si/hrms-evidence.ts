@@ -198,7 +198,8 @@ function printedM(d: AdductDoubt, adduct: string, p: Printed): string {
 /** Whether a structure can be the compound of an HRMS line with no adduct printed: one of its ions has the mass. Null when the line has none to go by. */
 export function fitsDoubt(c: ImportedCompound, facts: MolFacts | null): boolean | null {
   const d = c.adduct_doubt, hrms = c.values.hrms as Record<string, unknown> | undefined;
-  if (!d || !hrms || !facts?.info || !(d.calcd || partText(hrms.found))) return null;
+  // (an adduct that can't be read says nothing of it)
+  if (!d || d.unread || !hrms || !facts?.info || !(d.calcd || partText(hrms.found))) return null;
   return !weigh(d, facts, printedOf(d, hrms)).isAgainst;
 }
 
@@ -227,7 +228,7 @@ export function settleAdduct(c: ImportedCompound, facts: MolFacts | null, from: 
   // (a name changed since says something else)
   const known = facts?.info ? facts : d.named?.name === c.name ? d.named.facts : null, p = printedOf(d, hrms);
   const got = weigh(d, known, p);
-  let { fill, ask } = got, isAgainst = !!got.isAgainst, why = d.unread ? d.why : got.isAgainst ? `The printed ion doesn’t fit the ${facts?.info ? 'structure' : 'name'}` : got.why ?? d.why;
+  let { fill, ask } = got, isAgainst = !!got.isAgainst || !!d.unread, why = d.unread ? d.why : got.isAgainst ? `The printed ion doesn’t fit the ${facts?.info ? 'structure' : 'name'}` : got.why ?? d.why;
   if (fill) {
     const m = infoOfReading(fill);
     if (m && !agrees(peaksOf(m, fill.set.adduct), p)) {

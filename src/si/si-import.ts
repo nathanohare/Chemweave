@@ -965,7 +965,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
   const any = ANY_ADDUCT.exec(text), first = search(ADDUCT, text);
   // (only the charge or a part of one that isn't read: none of it is; an isotope's peak, "[M+H (35Cl)]+" or "[M+H+2]+", is that ion's)
   const inside = any ? strip(any[0].slice(1, any[0].lastIndexOf(any[0].startsWith('[') ? ']' : ')')).replace(/\s?(?:\(\d{1,3}[A-Z][a-z]?\)|\+\s?\d)$/, '')) : '';
-  const isUnread = !!any && (!first || (first.index > any.index && strip(first[0]) !== inside) || (/[a-z](?:Bu|Pr)/.test(any[0]) && !isReadable(any[0]))), a = isUnread ? null : first;
+  const isUnread = !!any && (!first || (first.index > any.index && strip(first[0]) !== inside) || (/[a-z][-−–‐‑]?(?:Bu|Pr)/.test(any[0]) && !isReadable(any[0]))), a = isUnread ? null : first;
   if (isUnread) adductUnread.set(value, strip(any[0]));
   // (M• with no charge written is the ion the ionization says: negative EI gives the radical anion)
   if (a) value.adduct = /^(?:M|[[(]\s*M\s*[\])])\s*[•·]$/.test(a[0]) && eiIonization(value.ionization ?? '') ? (negativeIonization(value.ionization ?? '') ? '[M]−•' : '[M]+•') : adductIn(a[0]);

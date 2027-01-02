@@ -208,16 +208,27 @@ export function hrmsSpecies(facts: MolFacts | null, value: Json): HrmsSpecies | 
 
 // ---- salts that lose a counter-ion drawn with them ([M−Br]+, [M−OTf]+, [M−2Br]2+…)
 
-/** What an adduct only takes away ({Br: 1} for [M−Br]+, and for [M−Br−Boc+H]+, whose compound has lost a group too); null when it adds anything, takes nothing away or can't be read. */
+const ALKALI = new Set(['Li', 'Na', 'K', 'Rb', 'Cs']);
+
+/** What an adduct only takes away ({Br: 1} for [M−Br]+, and for [M−Br−Boc+H]+, whose compound has lost a group too); null when it adds anything else than the metal that gives it its charge, takes nothing away or can't be read. */
 function adductLosses(adduct: string): chem.Counts | null {
   return adductLoss(adduct)?.loss ?? null;
 }
+/** An alkali metal taken on, [M−HCl+Na]+, is counted off: what goes is the same as in [M−HCl+H]+, and `charge` is that without the metal. */
 function adductLoss(adduct: string): { loss: chem.Counts; charge: number; multimer: number } | null {
   let a: chem.Adduct;
   try { a = chem.parseAdduct(adduct.trim() || '[M+H]+'); } catch (e) { if (e instanceof ChemError) return null; throw e; }
   const out: chem.Counts = new Map();
-  for (const [k, d] of a.delta) { const n = d + (a.swapped.get(k) ?? 0); if (n > 0) return null; if (n < 0) out.set(k, -n); }
-  return out.size ? { loss: out, charge: a.charge, multimer: a.multimer } : null;
+  let metals = 0;
+  for (const [k, d] of a.delta) {
+    const n = d + (a.swapped.get(k) ?? 0);
+    if (n > 0 && ALKALI.has(k)) metals += n;
+    else if (n > 0) return null;
+    else if (n < 0) out.set(k, -n);
+  }
+  // (hydrogens alone, [M−H+2Na]+, are the compound's own)
+  if (metals && ![...out.keys()].some((k) => k !== 'H')) return null;
+  return out.size ? { loss: out, charge: a.charge - metals, multimer: a.multimer } : null;
 }
 
 const timesCounts = (c: chem.Counts, n: number): chem.Counts => new Map([...c].map(([k, v]) => [k, v * n]));
@@ -236,8 +247,11 @@ const ownIon = (info: MolInfo, adduct: string): string => {
   return chem.adductDisplay(`[M]${Math.abs(charge) > 1 ? Math.abs(charge) : ''}${charge < 0 ? '-' : '+'}`);
 };
 
+/** Acetate and formate too, which a compound's own ester loses as often: they are no sign that a counter-ion is missing. */
+const isAnion = (counts: chem.Counts): boolean => (namedIon(counts)?.[1] ?? 0) < 0 || ['C2H3O2', 'CHO2'].includes(chem.hillFormula(counts));
+
 /** Whether `n` of a neutral piece are the anions taken away with a proton each: CF₃CO₂H for CF₃CO₂⁻. Only of a usual counter-ion: the water of a hydrate is none. */
-const isAcidOf = (p: chem.Piece, n: number, loss: chem.Counts): boolean => [...loss.values()].every((v) => v % n === 0) && (namedIon(new Map([...loss].map(([k, v]) => [k, v / n])))?.[1] ?? 0) < 0 && chem.sameFormula(timesCounts(p.info.counts, n), new Map(loss).set('H', (loss.get('H') ?? 0) + n));
+const isAcidOf = (p: chem.Piece, n: number, loss: chem.Counts): boolean => [...loss.values()].every((v) => v % n === 0) && isAnion(new Map([...loss].map(([k, v]) => [k, v / n]))) && chem.sameFormula(timesCounts(p.info.counts, n), new Map(loss).set('H', (loss.get('H') ?? 0) + n));
 
 /**
  * True when the adduct takes away whole pieces drawn in the structure: [M−Br]+ with a Br⁻ drawn
