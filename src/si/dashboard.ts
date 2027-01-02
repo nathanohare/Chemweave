@@ -12,7 +12,7 @@
 // differ from the standard ones).
 
 import { compoundName, compoundsOf, defaultFieldsOf, fieldsOf, flagsOf, pageFlagKeys, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from './project';
-import { CORE_FIELDS, LIBRARY_FIELDS, NUCLEI, SPECTRUM_TYPES, DEFAULT_NMR_NUCLEI, fieldDef, nucleusLabel, partText, partUnitSaid, percentText, reportNucleus, requiredParts, type FieldDef, type FieldEntry } from './fields';
+import { CORE_FIELDS, LIBRARY_FIELDS, NUCLEI, SPECTRUM_TYPES, DEFAULT_NMR_NUCLEI, fieldDef, nucleusLabel, partText, percentText, reportNucleus, requiredParts, withUnit, type FieldDef, type FieldEntry } from './fields';
 import { parseMarkup } from './markup';
 import { pushAll } from '../io/min-max';
 import { ppmText } from './checks';
@@ -297,16 +297,19 @@ export function fieldSummary(p: SiProject, c: SiCompound, def: FieldDef, f: Dash
     let before = false; // (a unit goes with the value just before it, and only when that one is there)
     for (const part of def.parts ?? []) {
       const t = partText(v[part.key]).trim();
-      if (part.key.endsWith('unit')) { if (before && t) pieces[pieces.length - 1] += ` ${t}`; before = false; continue; }
+      if (part.key.endsWith('unit')) { if (before && t && (part.key !== 'mass_unit' || withUnit(pieces[pieces.length - 1], 'mg')[1])) pieces[pieces.length - 1] += ` ${t}`; before = false; continue; }
       before = false;
       if (!t || (part.default && t === part.default && !need.includes(part.key))) continue;
       before = true;
-      pieces.push(part.suffix === '%' ? percentText(t) : t + (!part.suffix || partUnitSaid(t, part.suffix) ? '' : part.suffix === '°C' ? part.suffix : ` ${part.suffix}`));
+      pieces.push(part.suffix === '%' ? percentText(t) : part.suffix ? unitOnce(t, part.suffix) : t);
     }
     return pieces.join(' · ').replace(/\s+/g, ' ');
   }
   return '';
 }
+
+/** A value with its unit after it once, "102–104°C", "1.0 mL/min". */
+const unitOnce = (t: string, suffix: string): string => { const [value, unit, note] = withUnit(t, suffix); return `${value}${unit && suffix !== '°C' ? ' ' : ''}${unit}${note}`; };
 
 /** The rows of a dashboard: every compound of the scope, with a cell for every field. */
 export function buildRows(p: SiProject, scope: Scope, f: DashboardFacts): Row[] {

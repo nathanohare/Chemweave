@@ -15,22 +15,28 @@ describe('the text made from a compound’s boxes', () => {
     expect(says('ir', { method: 'ATR', bands: '2925, 1715 cm-1' })).toBe('IR (ATR) νmax 2925, 1715 cm-1.');
     expect(says('ir', { method: 'ATR', bands: '2925, 1715' })).toBe('IR (ATR) νmax 2925, 1715 cm−1.');
     expect(says('ee', { value: '94% ee', method: 'HPLC', flow: '1.0 mL/min', wavelength: '254 nm', t_major: '12.3 min', t_minor: '14.8' })).toBe('94% ee. HPLC (1.0 mL/min, 254 nm): tR (major) = 12.3 min, tR (minor) = 14.8 min.');
+    for (const f of ['1.0mL/min', '1.0 mL min⁻¹', '1.0 ml/min']) expect(says('ee', { value: '94% ee', method: 'HPLC', flow: f }), f).toBe(`94% ee. HPLC (${f}).`);
+    for (const u of ['cm⁻1', 'cm−¹', 'cm^{-1}', 'cm‑1']) expect(says('ir', { bands: `2925 (w), 1715 (s) ${u}` }), u).toBe(`IR νmax 2925 (w), 1715 (s) ${u}.`);
     expect(says('yield', { percent: '92', mass: '28.4 mg', mass_unit: 'mg' })).toBe('Yield: 28.4 mg, 92%.');
   });
   it('has a label once where the value was pasted with it', () => {
     expect(says('dr', { value: '10:1' })).toBe('d.r. = 10:1.');
     expect(says('dr', { value: '10:1 dr' })).toBe('10:1 dr.');
     expect(says('dr', { value: 'd.r. >20:1', method: 'by 1H NMR' })).toBe('d.r. >20:1 (by 1H NMR).');
-    expect(says('dr', { value: 'single diastereomer' })).toBe('single diastereomer.');
+    expect(says('dr', { value: 'single diastereomer' })).toBe('Single diastereomer.');
+    expect(says('dr', { value: '3:1 (two diastereomers)' })).toBe('d.r. = 3:1 (two diastereomers).');
     expect(says('xray', { ccdc: 'CCDC 2345678' })).toBe('CCDC 2345678.');
     expect(says('rf', { value: 'Rf = 0.35' })).toBe('Rf = 0.35.');
     expect(says('mp', { value: 'mp 102–104 °C' })).toBe('mp 102–104 °C.');
+    expect(says('ea', { calcd: 'Calcd for C12H13NO: C, 76.98; H, 7.00', found: 'Found: C, 76.80; H, 7.05' })).toBe('Anal. Calcd for C12H13NO: C, 76.98; H, 7.00. Found: C, 76.80; H, 7.05.');
     expect(says('ea', { calcd: 'C, 65.21; H, 5.47.', found: 'C, 65.03; H, 5.52.' })).toBe('Anal. Calcd: C, 65.21; H, 5.47. Found: C, 65.03; H, 5.52.');
   });
   it('has the unit of a melting point before its note', () => {
     expect(says('mp', { value: '>300 (dec.)' })).toBe('mp >300 °C (dec.).');
     expect(says('mp', { value: '187-189 dec.' })).toBe('mp 187–189 °C dec.');
     expect(says('mp', { value: '−12 to −10' })).toBe('mp −12 to −10 °C.');
+    // (a unit in the note is not the value's)
+    for (const [v, want] of [['187-189 (lit. 188 °C)', '187–189 °C (lit. 188 °C)'], ['187-189, lit. 188 °C', '187–189 °C, lit. 188 °C'], ['250 (dec. above 260 °C)', '250 °C (dec. above 260 °C)'], ['250 (dec.) °C', '250 (dec.) °C'], ['187-189 °C (lit. 188)', '187–189 °C (lit. 188)'], ['>300(dec.)', '>300 °C (dec.)'], ['120 deg C', '120 deg C']]) expect(says('mp', { value: v }), v).toBe(`mp ${want}.`);
     expect(says('mp', { value: '102–104 °C (from EtOH)' })).toBe('mp 102–104 °C (from EtOH).');
   });
 });

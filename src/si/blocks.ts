@@ -10,7 +10,7 @@
 // generated text exactly as typed.
 
 import { CITE, parseMarkup, type Paragraph, type Run } from './markup';
-import { eeWithUnit, fieldDef, hrmsAdduct, hrmsFormulaStyle, hrmsLineFormat, partText, NUCLEI, percentText, reportNucleus, unitSaid, type FieldDef } from './fields';
+import { eeWithUnit, fieldDef, hrmsAdduct, hrmsFormulaStyle, hrmsLineFormat, partText, NUCLEI, percentText, reportNucleus, withUnit, type FieldDef } from './fields';
 import { fieldKeys, fieldsOf, valuesOf, printedName, type Json, type SiCompound, type SiProject } from './project';
 import { hrmsCalc, hrmsSpecies, hrmsTolerance, monoisotopic, outOfTolerance, parseNumber, ppmText, printedIonLabel } from './checks';
 import { ChemError, parseAdduct, ppmError, type MolFacts } from './chem';
@@ -217,7 +217,7 @@ export function typedFormulaRuns(t: string): Run[] {
 }
 
 /** The unit that the program writes after a value, unless the value has it. */
-const unit = (value: string, u: Parameters<typeof unitSaid>[1]): Run[] => (unitSaid(value, u) ? [] : [R(` ${u}`)]);
+const unitAfter = (value: string, u: string): Run[] => (withUnit(value, u)[1] ? [R(` ${u}`)] : []);
 
 /** "99% ee. HPLC (Chiralpak ID, …): tR (major) = 12.3 min, tR (minor) = 14.8 min." */
 export function eeSentence(v: Record<string, string>, fmt: (runs: Run[]) => Run[] = (r) => r, srcOf: (part: string) => string | undefined = () => undefined): Run[] {
@@ -229,11 +229,11 @@ export function eeSentence(v: Record<string, string>, fmt: (runs: Run[]) => Run[
   const conditions: Run[][] = [];
   if (v.column) conditions.push([V('column')]);
   if (v.eluent) conditions.push([V('eluent')]);
-  if (v.flow) conditions.push([V('flow'), ...unit(v.flow, 'mL/min')]);
-  if (v.wavelength) conditions.push([V('wavelength'), ...unit(v.wavelength, 'nm')]);
+  if (v.flow) conditions.push([V('flow'), ...unitAfter(v.flow, 'mL/min')]);
+  if (v.wavelength) conditions.push([V('wavelength'), ...unitAfter(v.wavelength, 'nm')]);
   const times: Run[][] = [];
   for (const [which, k] of [['major', 't_major'], ['minor', 't_minor']]) {
-    if (v[k]) times.push([R('t', { italic: true }), R('R', { valign: 'sub' }), R(` (${which}) = `), V(k), ...unit(v[k], 'min')]);
+    if (v[k]) times.push([R('t', { italic: true }), R('R', { valign: 'sub' }), R(` (${which}) = `), V(k), ...unitAfter(v[k], 'min')]);
   }
   const method = v.method ?? '';
   if (!conditions.length && !times.length) return endSentence([...valueRun, ...(method ? [R(' ('), V('method'), R(')')] : [])]);
@@ -255,7 +255,7 @@ export function stateAndYield(c: SiCompound): Run[] {
   // (each typed value its own run, so the Live Preview knows which part it is)
   const Y = (part: string, text: string): Run => R(text, { src: compoundSrc(c.id, 'yield', part) });
   const join = (parts: Run[][], sep: string): Run[] => parts.filter((x) => x.length).flatMap((x, i) => (i ? [R(sep), ...x] : x));
-  const massRuns = mass ? (unit && !unitSaid(mass, 'mass') ? [Y('mass', mass), R(' '), Y('mass_unit', unit)] : [Y('mass', mass)]) : [];
+  const massRuns = mass ? (unit && withUnit(mass, 'mg')[1] ? [Y('mass', mass), R(' '), Y('mass_unit', unit)] : [Y('mass', mass)]) : [];
   let amounts = join([massRuns, pct ? [Y('percent', pct), ...(percentText(pct) !== pct ? [R('%')] : [])] : []], ', ');
   if (note) amounts = pct ? [...amounts, R(' '), Y('note', note)] : join([amounts, [Y('note', note)]], ', ');
   let runs: Run[];
@@ -301,14 +301,13 @@ function partsSentence(c: SiCompound, def: FieldDef, o: BlockOptions): Run[] {
     }
     case 'mp': {
       if (!v.value) return [];
-      // (the unit goes before a note, "187 °C (dec.)")
-      const text = dashRanges(v.value), note = unitSaid(text, '°C') ? null : /^([^A-Za-z()]*\d(?:\s?to\s[^A-Za-z()]*\d)?)(\s?\(.*|\s(?:dec|subl).*)$/i.exec(text);
-      const value = note ? [V('value', note[1]), R(' °C'), V('value', note[2])] : [V('value', text), ...unit(text, '°C')];
+      const [text, deg, note] = withUnit(dashRanges(v.value), '°C');
+      const value = [V('value', text), ...(deg ? [R(` ${deg}`)] : []), ...(note ? [V('value', note)] : [])];
       return endSentence([...(/^m\.?\s?p/i.test(text) ? [] : [R('mp'), R(' ')]), ...value, ...fmt(v.solvent ? [R(' ('), V('solvent'), R(')')] : [])]);
     }
     case 'ir': {
       if (!v.bands) return [];
-      return endSentence([R('IR', { bold: true }), ...(v.method ? [R(' ('), V('method'), R(')')] : []), R(' '), ...(/^(?:ν|[vu]\s?_?max)/i.test(v.bands) ? [] : [R('ν', { italic: true }), R('max', { valign: 'sub' }), R(' ')]), V('bands'), ...(unitSaid(v.bands, 'cm−1') ? [] : [R(' cm'), R('−1', { valign: 'super' })])]);
+      return endSentence([R('IR', { bold: true }), ...(v.method ? [R(' ('), V('method'), R(')')] : []), R(' '), ...(/^(?:ν|[vu]\s?_?max)/i.test(v.bands) ? [] : [R('ν', { italic: true }), R('max', { valign: 'sub' }), R(' ')]), V('bands'), ...(withUnit(v.bands, 'cm−1')[1] ? [R(' cm'), R('−1', { valign: 'super' })] : [])]);
     }
     case 'rotation': {
       if (!v.value) return [];
@@ -324,21 +323,25 @@ function partsSentence(c: SiCompound, def: FieldDef, o: BlockOptions): Run[] {
     case 'ee': return eeSentence(v, fmt, srcOf);
     case 'dr': {
       if (!v.value) return [];
-      // ("10:1 dr", "dr = 10:1" and "single diastereomer" say what they are)
-      let runs = [...(/\bd\.?\s?r\b|diastereo/i.test(v.value) ? [] : [R('d.r. = ')]), V('value')];
+      // ("10:1 dr" and "dr = 10:1" say what they are, and so do the words "single diastereomer")
+      const isWords = /diastereo/i.test(v.value) && !/\d\s?[:/]\s?\d/.test(v.value), isSaid = isWords || /(?:^|[^A-Za-z])d\.?\s?r(?![A-Za-z])/i.test(v.value);
+      let runs = [...(isSaid ? [] : [R('d.r. = ')]), V('value', isWords ? v.value[0].toUpperCase() + v.value.slice(1) : v.value)];
       if (v.method) runs = [...runs, R(/^(?:determined\s|by\s)/i.test(v.method) ? ' (' : ' (determined by '), ...(o.helpers ? formatNmr([V('method')], o.leave) : [V('method')]), R(')')];
       return endSentence(runs);
     }
     case 'ea': {
       if (!v.calcd && !v.found) return [];
-      const runs = [R('Anal.')];
-      if (v.calcd) {
+      const runs: Run[] = /^anal/i.test(v.calcd) ? [] : [R('Anal.')];
+      // ("Calcd for C12H13NO: C, 76.98" and "Found: C, 76.80", pasted with their labels)
+      if (/^(?:anal\.?\s?)?calc/i.test(v.calcd)) runs.push(...(runs.length ? [R(' ')] : []), V('calcd'));
+      else if (v.calcd) {
         runs.push(R(' Calcd'));
         if (v.formula) runs.push(R(' for '), ...tag(typedFormulaRuns(v.formula), srcOf('formula')));
         else if (o.facts?.info) runs.push(R(' for '), ...formulaRuns(o.facts.info.formula));
-        runs.push(R(': '), V('calcd'), ...(v.found && !v.calcd.endsWith('.') ? [R('.')] : []));
+        runs.push(R(': '), V('calcd'));
       }
-      if (v.found) runs.push(R(' Found: '), V('found'));
+      if (v.calcd && v.found && !/[.;]$/.test(v.calcd)) runs.push(R('.'));
+      if (v.found) runs.push(R(/^found/i.test(v.found) ? ' ' : ' Found: '), V('found'));
       return endSentence(runs);
     }
     case 'xray': return v.ccdc ? endSentence([...(/^CCDC/i.test(v.ccdc) ? [] : [R('CCDC ')]), V('ccdc')]) : [];

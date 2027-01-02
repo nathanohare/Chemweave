@@ -134,18 +134,26 @@ export function eeWithUnit(value: string): string {
 export const percentText = (value: string): string => (/\d/.test(value) && !value.includes('%') ? `${value}%` : value);
 
 /** The units a value may have been typed or pasted with, by the unit that the program writes after it. */
-const UNITS_SAID = {
-  '°C': /(?:[°º˚o]\s?C|℃|\d\s?C)(?![A-Za-z])/,
-  'cm−1': /cm\s?(?:\^?\{?\s?[-−–]\s?1|⁻¹)/,
-  'mL/min': /\bm[Ll]\s?(?:\/|[\s·]?min)/,
-  nm: /\dnm\b|\snm\b/,
-  min: /\d\s?min\b/,
-  mass: /\d\s?(?:mg|g|[µμ]g|kg)\b/,
-} as const;
-/** Whether a typed value has its unit already ("102–104 °C", pasted from a paper): the program then writes none of its own. */
-export const unitSaid = (value: string, unit: keyof typeof UNITS_SAID): boolean => UNITS_SAID[unit].test(value);
-/** `unitSaid` for the unit shown after a part's box (false for one that a value isn't typed with). */
-export const partUnitSaid = (value: string, suffix: string): boolean => Object.hasOwn(UNITS_SAID, suffix) && unitSaid(value, suffix as keyof typeof UNITS_SAID);
+const UNITS_SAID: Record<string, RegExp> = {
+  '°C': /(?:[°º˚o]\s?C|℃|\d\s?C|deg\.?\s?C)(?![A-Za-z])/,
+  'cm−1': /cm\s?(?:\^?\{?\s?[-‐‑−–⁻]\s?[1¹])/,
+  'mL/min': /(?:^|[^A-Za-z])(?:m|[µμu])[Ll]\s?(?:\/|[\s·]?min)/,
+  nm: /(?:\d|\s)nm\b/,
+  min: /\d\s?min(?:s|utes?)?\b/,
+  mg: /\d\s?(?:mg|g|[µμ]g|kg)\b/,
+};
+/** Where a note starts in a value: "(dec.)", " dec.", ", lit. 188 °C". */
+const NOTE_START = /\s?\(|[,;]?\s(?:lit|dec|subl)/i;
+/**
+ * A typed value with its unit once: [the value, the unit to write after it, the rest]. A value pasted with its unit, "102–104 °C", gets none;
+ * a melting point's goes before its note, ">300 °C (dec.)". A unit in a note, "187–189 (lit. 188 °C)", is the note's, not the value's.
+ */
+export function withUnit(value: string, unit: string): [string, string, string] {
+  const said = UNITS_SAID[unit], at = value.search(NOTE_START), head = at > 0 ? value.slice(0, at) : value, tail = value.slice(head.length);
+  // (the unit after the note, "2925 (w), 1715 (s) cm⁻¹" or "250 (dec.) °C")
+  if (!said || said.test(head) || (tail && said.test(`0${tail.slice(tail.lastIndexOf(')') + 1)}`) && !/\b(?:lit|dec|subl)/i.test(tail.slice(tail.lastIndexOf(')') + 1)))) return [value, said ? '' : unit, ''];
+  return tail && unit === '°C' ? [head, unit, /^[\s,;]/.test(tail) ? tail : ` ${tail}`] : [value, unit, ''];
+}
 
 const num = (key: string, label = '', more: Partial<Part> = {}): Part => ({ key, label, kind: 'number', ...more });
 const text = (key: string, label = '', more: Partial<Part> = {}): Part => ({ key, label, kind: 'text', ...more });
