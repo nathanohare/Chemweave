@@ -1314,6 +1314,8 @@ export class PkaNet {
         const info = map.get(name);
         if (!info) throw said`The pKa network file lacks tensor ${ours(name)}`;
         const count = info.shape.reduce((a, b) => a * b, 1);
+        // (a file cut short is said so, not read as zeros)
+        if (base + info.offset + 2 * count > buf.byteLength) throw new Error('The pKa network file is incomplete. Download it again.');
         return { a: half(new Uint16Array(buf.slice(base + info.offset, base + info.offset + 2 * count))), shape: info.shape };
       };
       const lin = (prefix: string, bias = true): Dense => {
