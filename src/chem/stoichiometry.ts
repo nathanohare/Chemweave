@@ -98,6 +98,9 @@ export function hasOddNumber(text: string): boolean {
   const bare = t.replace(/(\d\s?%)\s?\(([^()]*)\)/g, (all, n: string, inside: string) => (YIELD_WORDS.test(withoutOrdinary(inside)) || /\d\s?:\s?\d/.test(inside) ? n : all));
   return /\d/.test(withoutOrdinary(bare.replace(YIELD_ALONE, ' ')));
 }
+/** Whether a piece is a strength in a word and then only how it was done: "conc.", "conc. at 0 °C", "sat. aq. solution, rt"; not "aq. workup" or "sat. NaHCO3". */
+export const startsWithStrength = (text: string): boolean =>
+  /^\(?(?:(?:conc|concentrated|dil|dilute|sat|satd|saturated|fuming|glacial|aq|aqueous)\.?(?:\s|(?=[),;])|$)){1,3}(?:(?:solution|soln)\.?)?\s?(?:$|[),;]|(?:at|for|in|to|then)\s|[−–+-]?\d|r\.?t\b|reflux|heat)/i.test(`${oneSpace(text).trim().slice(0, 120)}`);
 /** Whether a piece starts with such a number and then names nothing but its solution: "25% solution in MeOH", "4 M in 1,4-dioxane", "(500 mM)", "500 g/kg"; not "1 M HCl" or "10% Pd/C". */
 export const isNumberAlone = (text: string): boolean => text.length < 120 && hasOddNumber(text)
   // redos-ok: under 120 characters

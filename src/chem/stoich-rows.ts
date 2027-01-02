@@ -11,7 +11,7 @@
 import type { Atom, Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
 import { chargedWithRepeats, chargeWithRepeats, chemText, ionCharge, ionWithCount, NO_REAGENT, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
-import { hasOddNumber, isConcentrationAlone, isCondition, isNumberAlone, isStepResult, isStrengthAlone, reagentPieces, saysPercent, saysStrength, strength, type ReagentPiece, type StoichRow } from './stoichiometry';
+import { hasOddNumber, startsWithStrength, isConcentrationAlone, isCondition, isNumberAlone, isStepResult, isStrengthAlone, reagentPieces, saysPercent, saysStrength, strength, type ReagentPiece, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { isPolymer } from './polymer-smiles';
 import { REPEAT_COUNT_MAX, visibleRepeatGroups, withoutIons } from './polymer';
@@ -72,7 +72,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     at.push(rows.length); mols.push({ molblock: ex.molblock, map: ex.map }); rows.push(row);
   };
   // (the boxes over and under an arrow as they are read, from top to bottom: "(30% aq., 5 equiv)" below "H2O2" is about it)
-  const boxes = members.filter((w) => w.role === 'Conditions' && w.cap), down = boxes.every((w) => Number.isFinite(w.cap!.y)) ? [...boxes].sort((a, b) => a.cap!.y - b.cap!.y) : boxes;
+  const boxes = members.filter((w) => (w.role === 'Conditions' || w.role === 'Reagent') && w.cap), down = boxes.every((w) => Number.isFinite(w.cap!.y)) ? [...boxes].sort((a, b) => a.cap!.y - b.cap!.y) : boxes;
   const inOrder = members.map((w) => (boxes.includes(w) ? down[boxes.indexOf(w)] : w));
   for (const w of inOrder) {
     // (as chemistry reads text boxes: a 4 set as subscript and 2− raised make SO₄²⁻, not SO42−)
@@ -87,7 +87,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
       // (a number that no row took and that is no ordinary one of a step, hasOddNumber, is asked about at the reagent before it, never dropped)
       const toConditions = (piece: ReagentPiece): void => {
         conditions.push(piece.name);
-        const row = rows.filter((x) => x.role === 'Reagent').pop(), isAsked = hasOddNumber(piece.name) || !!piece.percent || (piece.conc !== undefined && saysPercent(piece.name));
+        const row = rows.filter((x) => x.role === 'Reagent').pop(), isAsked = hasOddNumber(piece.name) || startsWithStrength(piece.name) || !!piece.percent || (piece.conc !== undefined && saysPercent(piece.name));
         if (!row || !isAsked || row.conc !== undefined || row.purity !== undefined) return;
         row.percent ??= [piece.name, piece.percent, piece.conc && `${piece.conc} M`].filter(Boolean).join(', ');
         row.equiv ??= piece.equiv;
@@ -122,7 +122,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
           continue;
         }
         // ("HCl (2 equiv), 500 mM": of the reagent or the solvent just before it)
-        if (!counted && (isConcentrationAlone(piece.name) || (isNumberAlone(piece.name) && !isCondition(bare) && !isStepResult(piece.name) && !strength(piece.name)))) {
+        if (!counted && (isConcentrationAlone(piece.name) || startsWithStrength(piece.name) || (isNumberAlone(piece.name) && !isCondition(bare) && !isStepResult(piece.name) && !strength(piece.name)))) {
           const row = rows.filter((x) => x.role === 'Reagent').pop();
           if (row && row.conc === undefined && row.purity === undefined) { row.percent ??= piece.name; row.equiv ??= piece.equiv; }
           conditions.push(piece.name);
