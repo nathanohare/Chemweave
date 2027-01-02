@@ -380,7 +380,7 @@ export class KnowledgeBaseWindow {
     this.wrap.addEventListener('scroll', () => { const w = this.wrap; if (w.scrollTop + w.clientHeight > w.scrollHeight - 600) this.moreRows?.(); }, { passive: true });
     // the sources sit behind a button by the row count (UI rule 2): a card, since they are links
     this.sources = el('div', { className: 'info-pop kb-sources', hidden: true });
-    this.sourcesBtn = button('Sources', 'Where this table\'s values come from', () => { this.sources.hidden = !this.sources.hidden; this.sourcesBtn.setAttribute('aria-expanded', String(!this.sources.hidden)); });
+    this.sourcesBtn = button('Sources', 'Where this table\'s values come from', () => { this.sources.hidden = !this.sources.hidden; if (!this.sources.hidden) this.fitSources(); this.sourcesBtn.setAttribute('aria-expanded', String(!this.sources.hidden)); });
     this.sourcesBtn.classList.add('kb-sources-btn');
     this.sourcesBtn.setAttribute('aria-expanded', 'false');
     d.addEventListener('pointerdown', (e) => { if (!this.sources.hidden && !(e.target as Element).closest('.kb-sources, .kb-sources-btn')) { this.sources.hidden = true; this.sourcesBtn.setAttribute('aria-expanded', 'false'); } });
@@ -408,7 +408,10 @@ export class KnowledgeBaseWindow {
           button('Copy Table', 'Copy the rows showing, to paste into a sheet, a document table, Word or Excel', () => void this.copy()))),
     );
     addCloseX(d, d.querySelector<HTMLElement>('.refs-head')!);
-    d.addEventListener('close', () => { this.hideStructurePop(); window.removeEventListener('blur', hidePop); this.closeDraw(true); d.remove(); this.d = null; });
+    // (the card's room changes with the window: it is measured again while it stands open)
+    const refit = () => { if (!this.sources.hidden) this.fitSources(); };
+    window.addEventListener('resize', refit);
+    d.addEventListener('close', () => { this.hideStructurePop(); window.removeEventListener('blur', hidePop); window.removeEventListener('resize', refit); this.closeDraw(true); d.remove(); this.d = null; });
     document.body.append(d);
     this.showList();
     this.showTable();
@@ -417,6 +420,18 @@ export class KnowledgeBaseWindow {
     windowOpened(d);
     this.search.focus();
     if (query) this.searchChanged();
+  }
+
+  /**
+   * The Sources card opens upward from its button, so in a short window its first lines would stand above the
+   * window itself, where nothing can scroll to them. It is given the room there is between the window's top and
+   * the button, and scrolls inside that.
+   */
+  private fitSources(): void {
+    this.sources.style.maxHeight = '';
+    if (!this.d) return;
+    const room = Math.round(this.sourcesBtn.getBoundingClientRect().top - this.d.getBoundingClientRect().top - 12);
+    if (room > 0) this.sources.style.maxHeight = `${room}px`;
   }
 
   close(): void { this.d?.close(); }

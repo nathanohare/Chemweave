@@ -193,13 +193,24 @@ const isCondition = (t: string, at: number, end: number, unit: string, boiling =
  * lower pressure is worked out at 1 atm (`boilingAtOneAtm`) and marked as an estimate. A flash
  * point measured in a closed cup is taken before an open-cup one.
  */
+/**
+ * A triple point is never where the compound boils, and the pressure written with it is the triple point's own, far from
+ * the 1 atm a boiling point is read at: a clause that is nothing but a triple point goes out of the boiling point and out
+ * of its note, which would otherwise name a pressure that belongs to no value shown ("Sublimes at 3642 °C; triple point
+ * (graphite-liquid-gas), 4492 °C at a pressure of 101.325 kPa"). A melting point keeps it, since for a solid melting
+ * under its own vapor the triple point IS the melting point to a fraction of a degree, and sources list it in that
+ * column ("−56.558 °C (triple point)" is carbon dioxide's melting point).
+ */
+const withoutTriplePoint = (text: string): string => text.replace(/(?:^|;) ?(?:the )?triple[ -]point\b[^;]*/gi, '').split(';').filter((part) => part.trim()).join(';').trim();
+
 export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' = 'mp'): ValueNote | null {
   const boiling = kind === 'bp';
   if (!text) return null;
-  const t = text.replace(/\s+/g, ' ').trim();
+  const whole = boiling ? withoutTriplePoint(text) : text;
+  const t = whole.replace(/\s+/g, ' ').trim();
   if (!t) return null;
   // the text as read: tolerances out ("326 +/- 4 °C" is 326), "ca.78" as "ca 78"
-  const plain = plainDegrees(boiling ? withoutVaporLines(text).replace(/\s+/g, ' ').trim() : t), own = kind === 'flash' ? ownFlash(plain) : withoutSolutions(plain);
+  const plain = plainDegrees(boiling ? withoutVaporLines(whole).replace(/\s+/g, ' ').trim() : t), own = kind === 'flash' ? ownFlash(plain) : withoutSolutions(plain);
   const near = own.replace(TOLERANCE, '').replace(/\bca\.(?=\d)/gi, 'ca '), spelled = boiling ? pressureUnits(joinedMinus(near)) : near, p = boiling ? onePressureEach(spelled) : near;
   type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; /** The pressure of a range's second temperature. */ mmHgEnd: number | null; closed: boolean; unread: boolean; breaks: boolean; melts: boolean; changes: boolean };
   const hits: Hit[] = [];
