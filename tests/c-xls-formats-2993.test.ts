@@ -46,6 +46,14 @@ describe('A number format an .xls file writes out itself', () => {
     });
   });
 
+  it('says nothing of a built-in number where no cell uses the format written out', async () => {
+    const { book } = readXls(one([...FORMAT(164, DOLLARS), ...FORMAT(165, 'm/d/yyyy'), ...XF(7), ...XF(14)], [...NUMBER(0, 0, 0, 12), ...NUMBER(1, 0, 1, 45000)]));
+    const styles = strFromU8(unzipSync(await writeXlsx(book, deps))['xl/styles.xml']);
+    expect(styles).toMatch(/<xf[^>]*numFmtId="7"/);
+    expect(styles).toMatch(/<xf[^>]*numFmtId="14"/);
+    expect(styles).not.toContain('formatCode=');
+  });
+
   it('keeps a date code of its own out of the built-in numbers too', async () => {
     const { book } = readXls(one([...FORMAT(165, 'm/d/yyyy'), ...XF(165)], [...NUMBER(0, 0, 0, 45000)]));
     const styles = strFromU8(unzipSync(await writeXlsx(book, deps))['xl/styles.xml']);

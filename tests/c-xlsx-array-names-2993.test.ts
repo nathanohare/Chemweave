@@ -21,7 +21,12 @@ async function saved(names: { name: string; formula: string }[], inputs: string[
 describe('A formula that uses a name standing for more than one cell', () => {
   it('is saved as a dynamic array formula where the name sorts or makes a block', async () => {
     expect(await saved([{ name: 'sorted', formula: '=SORT(Sheet1!$A$1:$A$3)' }, { name: 'made', formula: '=SEQUENCE(3)' }],
-      ['=SUM(ROW(sorted))', '=SUM(ROW(made))'])).toEqual(['array: SUM(ROW(sorted))', 'array: SUM(ROW(made))']);
+      ['=SUM(TRANSPOSE(sorted))', '=SUM(TRANSPOSE(made))'])).toEqual(['array: SUM(TRANSPOSE(sorted))', 'array: SUM(TRANSPOSE(made))']);
+  });
+
+  it('is left as it was for the rows of cells that INDEX finds, one number in an older file', async () => {
+    expect(await saved([{ name: 'part', formula: '=INDEX(Sheet1!$A$1:$B$3,0,1)' }, { name: 'pick', formula: '=INDEX(Sheet1!$A$1:$A$3,2)' }],
+      ['=SUM(ROW(part))', '=SUM(COLUMN(part))', '=SUM(ROW(pick))'])).toEqual(['SUM(ROW(part))', 'SUM(COLUMN(part))', 'SUM(ROW(pick))']);
   });
 
   it('is saved as one where the name is a block, as before', async () => {

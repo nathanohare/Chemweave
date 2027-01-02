@@ -64,9 +64,10 @@ function calcArray(name: string, k: number): InArray {
  */
 function valueBlocks(n: Node, value: boolean, out: number[], old: false | 'excel' | 'calc' = false, inArray: InArray = false, /** Is it a place in a table or sheet that is asked for, one number? */ place = false, /** Is it in an argument that takes a block, as SUM's do? */ among = false, /** The names that stand for blocks, in capitals. */ names?: ReadonlySet<string>, /** In a formula as it is here: is it in an argument the old way works out as an array, where it would put no @ of its own? */ asArray = false): void {
   const isBlockName = (x: Node): boolean => x.t === 'name' && !!names?.has(nameParts(x.v).name.toUpperCase());
-  // (a name that gives an array worked out, =SORT(A1:A3) or =SEQUENCE(3), is a block to ROW, COLUMN
-  // and TRANSPOSE, which the old way gave one number for; anywhere else it keeps the @ it is written
-  // with, since BlockNames.arrays holds names for one cell too, =INDEX(A1:A3,2))
+  // (a name that gives an array worked out, =SORT(A1:A3) or =SEQUENCE(3), is a block to TRANSPOSE,
+  // which the old way gave an error for. Not to ROW and COLUMN: they take cells, not an array, and a
+  // name for cells found by INDEX gave one number in an older file, which stays. Anywhere else it keeps
+  // the @ it is written with, since BlockNames.arrays holds names for one cell too, =INDEX(A1:A3,2))
   const isArrayName = (x: Node): boolean => isBlockName(x) || (x.t === 'name' && names instanceof BlockNames && names.arrays.has(nameParts(x.v).name.toUpperCase()));
   switch (n.t) {
     case 'name': if (value && !inArray && isBlockName(n)) out.push(n.i ?? 0); return;
@@ -96,7 +97,7 @@ function valueBlocks(n: Node, value: boolean, out: number[], old: false | 'excel
         else v = takesOneValue(name, k);
         // (the old way gave one row number for ROW(A1:A5) and an error for TRANSPOSE inside another function: =SUM(ROW(A1:A5)))
         if (!old && !inArray && k === 0 && a.t === 'ref' && a.i !== undefined && (name === 'TRANSPOSE' || ((name === 'ROW' || name === 'COLUMN') && a.v.kind !== 'cell'))) out.push(a.i);
-        if (!old && !inArray && k === 0 && isArrayName(a) && ['ROW', 'COLUMN', 'TRANSPOSE'].includes(name)) out.push(0);
+        if (!old && !inArray && k === 0 && (name === 'TRANSPOSE' ? isArrayName(a) : (name === 'ROW' || name === 'COLUMN') && isBlockName(a))) out.push(0);
         // (=SUM(ROW(INDIRECT("1:5"))*1) as well; where the one row number is what is asked for, as in INDEX(A:A,ROW(OFFSET(…))), it is as good, but not for
         // the cells that a sum of them goes over: =SUM(INDEX(A1:A10,ROW(INDIRECT("1:5")))); a TRANSPOSE gave an error there)
         if (!old && (!place || name === 'TRANSPOSE') && k === 0 && a.t === 'fn' && (a.name === 'INDIRECT' || a.name === 'OFFSET') && ['ROW', 'COLUMN', 'TRANSPOSE'].includes(name)) out.push(0);

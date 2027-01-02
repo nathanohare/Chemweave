@@ -593,6 +593,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   let ansi = WIN1252, linkText = WIN1252;
   const sst: string[] = [];
   const formats = new Map<number, string>(Object.entries({ ...BUILTIN_FORMATS, ...MONEY_FORMATS }).map(([k, v]) => [Number(k), v]));
+  // (the number formats the cell looks use: a code written out for a format of no use here says nothing of them)
+  const used = new Set(globals.filter((g) => g.id === R.XF && g.data.length >= 4).map((g) => u16(g.data, 2)));
   const said = new Set<number | string>(), excelStyles: ExcelStyles = {};
   const fonts: { bold: boolean; italic: boolean; underline: boolean }[] = [];
   const xfs: (CellStyle | undefined)[] = [];
@@ -630,8 +632,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         // keeps an .xlsx file's the same way)
         // (a cell on a built-in number of the same code follows it, since a style holds the code
         // alone: the written-out one is what this program shows, so it is the one to keep)
-        said.add(code);
-        if (!(id in BUILTIN_FORMATS) && Object.values(BUILTIN_FORMATS).includes(code)) (excelStyles.numFmts ??= []).push(code);
+        if (used.has(id)) said.add(code);
+        if (used.has(id) && !(id in BUILTIN_FORMATS) && Object.values(BUILTIN_FORMATS).includes(code)) (excelStyles.numFmts ??= []).push(code);
         formats.set(id, code);
         break;
       }
