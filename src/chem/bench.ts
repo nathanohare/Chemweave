@@ -4,7 +4,7 @@
 // shows (the mass and volume of 0.5 mmol, say).
 
 import { oneSpace } from '../text/space-runs';
-import { SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherDensity, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterBoils, waterVapor, withLeadingZero, withoutSolutions, gasAlone, gasInUnit, meltsNot, HEATING_RATE, plainDegrees, qualifier, type Change } from './source-values';
+import { strengthIn, strengthsJoined, SAME_IN_BRACKETS, SLASH_REMARK, WITH_DENIED, deniedAt, anotherDensity, changeAt, startsValue, closedCup, densityText, hasPowerOfTen, PER_AMOUNT, inPowerOfTen, isBulk, isGasDensity, joinedMinus, ownPart, ownPressure, pastConditions, readVaporPressure, solutionDensity, toCelsius, waterBoils, waterVapor, withLeadingZero, withoutSolutions, gasAlone, gasInUnit, meltsNot, HEATING_RATE, plainDegrees, qualifier, type Change } from './source-values';
 
 // A number, with its sign; a number written right after a digit, or after a decimal point, is
 // never one (in "0.86-0.88 g/cm3" or "10-12 mm Hg" the hyphen joins a range, it is not a minus
@@ -416,12 +416,12 @@ function toKpa(v: number, unit: string): number {
   return v * 100; // bar
 }
 
-/** A solution's strength anywhere in a text, "1.3442 at 20 °C, 10% solution"; "100% solution" is the compound itself. */
-const OF_STRENGTH = /(?:^|[^\d.])(?!100(?:\.0+)? ?(?:wt\.? ?)?(?:%|per))\d{1,3}(?:\.\d{1,3})? ?(?:wt\.? ?)?(?:%|per ?cent\b)[^;]{0,30}\b(?:solutions?|solns?|aq|aqueous|in water)\b/i;
+/** A solution's strength anywhere in a text, "1.3442 at 20 °C, 10% solution" or "10% solution, 1.3442"; "100% solution" is the compound itself, and 90% or more written before the solution word is how pure it is, "purity 99%". */
+const OF_STRENGTH = /(?:^|[^\d.])(?!100(?:\.0+)? ?(?:(?:wt|mass)\.? ?)?(?:%|per))\d{1,3}(?:\.\d{1,3})? ?(?:(?:wt|mass)\.? ?)?(?:%|per ?cent\b)[^;]{0,30}\b(?:solutions?|solns?|aq|aqueous|in water)\b|\b(?:solutions?|solns?|aq|aqueous)\b(?:(?!solub|dissolv|miscib)[^;]){0,30}(?:^|[^\d.])(?!(?:9\d|100)(?:\.\d{1,3})? ?(?:(?:wt|mass)\.? ?)?(?:%|per))\d{1,3}(?:\.\d{1,3})? ?(?:(?:wt|mass)\.? ?)?(?:%|per ?cent\b)/i;
 /** The same after an index: "1.3330 for 70%", "1.3330 for solution of 70-72% w/w at 20 °C", "1.3330 for 70% w/w (NTP, 1992)"; not how pure it is, "for 99%", "for 95-99%", "purity of 85%", nor a grade or an isomer, "for 80% cis", "for 80%, cis isomer". */
-const INDEX_OF_SOLUTION = /\bfor (?:an? )?(?:(?:solutions?|solns?\.?) of )?(?!(?:9\d|100)(?:\.\d{1,3})?(?: ?[-–] ?\d{1,3}(?:\.\d{1,3})?)? ?(?:(?:wt|vol)\.? ?)?(?:%|per))\d{1,2}(?:\.\d{1,3})?(?: ?[-–] ?\d{1,2}(?:\.\d{1,3})?)? ?(?:(?:wt|vol)\.? ?)?(?:%|per ?cent\b)(?: ?\(?(?:w\/[wv]|v\/v|by (?:weight|volume))\)?)? ?(?:at\b|@|,(?! ?(?:[a-z()±+-]{1,20}[ -])?(?:cis|trans|[ez]|syn|anti|endo|exo|threo|erythro|meso|racemic|racemate|mix(?:ed|ture)|isomers?|diastereomers?|enantiomers?|ee|de|tech(?:nical)?|commercial|practical|reagent|analytical|lab(?:oratory)?|grade|pure|purity|purum|assay|min(?:imum)?)\b)|\.?$|\((?:(?:at |@ ?)?\d|[a-z]{2,}[^()]{0,20}\d{4}\)))/i;
+const INDEX_OF_SOLUTION = /\bfor (?:an? )?(?:(?:solutions?|solns?\.?) of )?(?!(?:9\d|100)(?:\.\d{1,3})?(?: ?[-–] ?\d{1,3}(?:\.\d{1,3})?)? ?(?:(?:wt|vol|mass)\.? ?)?(?:%|per))\d{1,2}(?:\.\d{1,3})?(?: ?[-–] ?\d{1,2}(?:\.\d{1,3})?)? ?(?:(?:wt|vol|mass)\.? ?)?(?:%|per ?cent\b)(?: ?\(?(?:w\/[wv]|v\/v|by (?:weight|volume))\)?)? ?(?:at\b|@|,(?! ?(?:[a-z()±+-]{1,20}[ -])?(?:cis|trans|[ez]|syn|anti|endo|exo|threo|erythro|meso|racemic|racemate|mix(?:ed|ture)|isomers?|diastereomers?|enantiomers?|ee|de|tech(?:nical)?|commercial|practical|reagent|analytical|lab(?:oratory)?|grade|pure|purity|purum|assay|min(?:imum)?)\b)|\.?$|\((?:(?:at |@ ?)?\d|[a-z]{2,}[^()]{0,20}\d{4}\)))/i;
 /** And by its molarity: "1.3442 of a 1 M solution", "1.3442 for 1 mol/L SOLUTION". */
-const INDEX_OF_MOLAR = /\b\d{1,3}(?:\.\d{1,3})? ?(?:[MN]|mol ?\/ ?L|mol dm-3|molar) (?:[Aa][Qq](?:ueous|UEOUS|\.)? )?(?:[Ss]olution|[Ss]oln|SOLUTION|SOLN)\b/;
+const INDEX_OF_MOLAR = /\b\d{1,3}(?:\.\d{1,3})? ?(?:[MN]|mol ?\/ ?L|mol dm-3|molar) (?:[Aa][Qq](?:ueous|UEOUS|\.)? )?(?:[Ss]olution|[Ss]oln|SOLUTION|SOLN)\b|\b\d{1,3}(?:\.\d{1,3})? ?(?:M|mol ?\/ ?L) [Aa]q\b/;
 /** Where the next index starts, whose strength is its own: the comma of "1.4500 (pure), 1.3442 for 70% w/w". */
 const NEXT_INDEX = /(;|(?:, ?(?:and )?| and )(?=1\.[3-7]\d{1,4}\b(?! ?(?:atm|bar))))/;
 /** A text's indices, each with what is said of it. A solution's strength before the next one, "10% solution, 1.3442" or "1.4500, 10% solution, 1.3442", may be either's, so those stay together and neither is read. */
@@ -430,7 +430,7 @@ const eachIndex = (text: string): string[] => {
   // (every second one is the mark between two parts)
   for (let k = 0; k < split.length; k += 2) {
     const mark = split[k - 1];
-    if (mark && mark !== ';' && (OF_STRENGTH.test(out[out.length - 1]) || INDEX_OF_MOLAR.test(out[out.length - 1]))) out[out.length - 1] += mark + split[k];
+    if (mark && mark !== ';' && (OF_STRENGTH.test(out[out.length - 1]) || INDEX_OF_MOLAR.test(out[out.length - 1]) || strengthIn(out[out.length - 1]))) out[out.length - 1] += mark + split[k];
     else out.push(split[k]);
   }
   return out;
@@ -440,8 +440,10 @@ export function readRefractiveIndex(texts: string[]): number | null {
   for (const all of texts) {
     // (what it dissolves in says nothing of what was measured: "1.4500 (99% purity, insoluble in water)"; and a strength
     // alone after a ";" is of the value before it, "1.3442; 10% solution")
-    const said = all.replace(/\b(?:(?:in|un)?soluble|miscible|dissolves) (?:in|with) (?:cold |hot )?water\b/gi, ' ').replace(/; ?(?=(?!100 ?(?:wt|%|per))\d{1,3}(?:\.\d{1,3})? ?(?:(?:wt\.? ?)?(?:%|per ?cent)|M) (?:aq(?:ueous|\.)? )?(?:solution|soln\.?) ?(?:;|$))/gi, ', ');
-    const t = eachIndex(withoutSolutions(said)).filter((part) => !OF_STRENGTH.test(part) && !INDEX_OF_SOLUTION.test(part.trim()) && !INDEX_OF_MOLAR.test(part)).join(';');
+    const water = all.replace(/\b(?:(?:in|un)?soluble|miscible|dissolves) (?:in|with) (?:cold |hot )?water\b/gi, ' ');
+    // (a part after a ";" that gives no index of its own, only what a solution it was measured on was, belongs to the index before it: "1.3442; 10% aq.")
+    const said = strengthsJoined(water);
+    const t = eachIndex(withoutSolutions(said)).filter((part) => !OF_STRENGTH.test(part) && !INDEX_OF_SOLUTION.test(part.trim()) && !INDEX_OF_MOLAR.test(part) && !strengthIn(part)).join(';');
     // (not the pressure, wavelength, temperature or density written with it, "at 1.01 atm: 1.3330")
     const m = /(?:^|[^\d.]|[^\d]\.)(1\.\d{2,5})\b(?!\s{0,2}(?:[°×]|x ?10|deg|(?:atm(?:ospheres?)?|m?bars?|mb|[hkm]?Pa|torr|mm|[nµμu]m|microns?|g)\b))/i.exec(t);
     if (m) return Number(m[1]);
