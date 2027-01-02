@@ -44,6 +44,7 @@ export interface ImportedGP {
   text: string;           // its text (markup)
   label: string;          // "A", "1", … ("" when it has none)
   sentence: string;       // the compound sentence worked out from its compounds
+  named_by?: string[];    // the compounds that cite it only in their own text, as printed
   sentence_of?: ImportedCompound; // the compound whose own sentence it is made from, for the reference list its citations are to
   original: string;       // as printed (plain), for the review window
   keep: boolean;
@@ -2833,17 +2834,39 @@ function blankName(before: string, after: string, vals: string[], comps: Importe
 }
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+/** Said of compounds that cite a procedure after other sentences: its own would stand first, and turn the order of the steps round. */
+const CITED_LATER = (name: string, ids: string): string => `${ids} ${ids.includes(',') ? 'cite' : 'cites'} ${name} after other sentences: the text is kept as printed and not linked to it.`;
+/** A reference's raised number between a full stop and the next sentence. */
+const AFTER_REFERENCE = /\.\s?\^\{[^{}]{1,40}\}\s+(?=[A-Z])/;
 const TOO_DIFFERENT = (name: string): string => `The compounds made by ${name} cite it in sentences too different to share one compound sentence: they keep their own text and are not linked to it.`;
 
 /** Find each compound's sentence citing a general procedure, work out the GP's compound sentence from them, and link the compounds whose sentence fits it. */
 export function linkGeneralProcedures(plan: ImportPlan): void {
-  const onlyOne = plan.gps.length === 1;
+  const onlyOne = plan.gps.length === 1, asPrinted = new Set<ImportedCompound>();
   for (const gp of plan.gps) {
-    const users: [ImportedCompound, string][] = [];
+    const users: [ImportedCompound, string][] = [], later = new Map<ImportedCompound, { procedure: string; scaled: boolean }>();
     for (const c of plan.compounds) {
-      if (c.gp_key) continue;
-      for (const s of sentences(c.procedure)) if (citesGp(s, gp, onlyOne)) { users.push([c, s]); break; }
+      if (c.gp_key || asPrinted.has(c)) continue;
+      const own = sentences(c.procedure), at = own.findIndex((s) => citesGp(s, gp, onlyOne));
+      if (at < 0) continue;
+      users.push([c, own[at]]);
+      // (what stands before it can be a step in any words, "We reduced nitrobenzene with iron."; a reference's raised number hides the end of a sentence)
+      if (at > 0 || own[at].split(AFTER_REFERENCE).findIndex((s) => citesGp(s, gp, onlyOne)) > 0) later.set(c, { procedure: c.procedure, scaled: 'scale' in c.values });
     }
+    // (a compound that cites it later helps to make its sentence, as the others' sentences depend on it, and then keeps its own text)
+    const unlink = (): void => {
+      const cids = [...later].filter(([c]) => c.gp_key === gp.key).map(([c, had]) => {
+        c.gp_key = c.gp_sentence = '';
+        c.gp_values = {};
+        c.procedure = had.procedure;
+        if (!had.scaled) delete c.values.scale;
+        asPrinted.add(c);
+        return c.cid;
+      });
+      if (!cids.length) return;
+      gp.named_by = cids;
+      plan.warnings.push(CITED_LATER(gp.name, cids.join(', ')));
+    };
     if (!users.length) continue;
     gp.sentence_of = users[0][0];
     const texts = users.map(([, s]) => strip(s));
@@ -2857,6 +2880,7 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
       }
       gp.sentence = gpPlaceholder(sentence, gp);
       link(comps[0], gp, texts[0], {});
+      unlink();
       continue;
     }
     const induced = induceTemplate(texts);
@@ -2908,6 +2932,7 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
       });
       link(c, gp, texts[i], own);
     });
+    unlink();
   }
 }
 
