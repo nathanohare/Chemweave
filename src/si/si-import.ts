@@ -1352,15 +1352,58 @@ function solventOnly(inside: string): { solvent: string; said: string } {
 
 export const parseRotation = (text: string): Values => readRotation(text).value;
 
+/** The unit of a specific rotation written out, up to its brackets: "deg cm3 g−1 dm−1", "deg·mL/(g·dm)"; signs and digits may be raised. */
+const ROTATION_UNIT = /^\s?(?:°|º|deg(?:rees?)?\.?)?[\s·∙⋅•]?(?:cm(?:\^\{|<sup>)?[3³](?:\}|<\/sup>)?|m[lL])(?:\s?\/\s?\(\s?(?:g[\s·∙⋅•]?dm|dm[\s·∙⋅•]?g)\s?\)|(?:[\s·∙⋅•]?(?:g|dm)(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?){2})(?=\s?[([,;.]|\s?$)/;
+/** The same with centimeters, "10^{−1} deg cm^{2} g^{−1}" in any order and spelling: the number before it is the usual one. */
+const TENTH_UNIT = /^\s?[×x·∙⋅•*]?\s?10(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?[\s·∙⋅•]{0,2}\(?(?:(?:°|º|deg(?:rees?)?|cm(?:\^\{|<sup>)?[2²](?:\}|<\/sup>)?|g(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?|\/\s?g)[\s·∙⋅•.]{0,2}){3}\)?(?=\s?[([,;.]|\s?$)/;
+/** A rotation's brackets before its value, "[α]D20 (c 1.0, CHCl3) = +12.5", and a temperature in brackets there, "[α]D (20 °C) = −7.5". */
+const BRACKETS_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\](?![^()]{0,24}(?:[+\-−–]\s?\d|\s\d+(?:\.\d+)?\s?°?\s?\([^()]{0,84}\)(?!\s?[=:])))[^[\]=:()]{0,24}?)\s?\((c\s?[=:]?\s?\d[^()]{2,80})\)\s?(?=[=:+\-−–])[=:]?\s?([+\-−–]?\s?\d{1,4}(?:[.,]\d{1,3})?)(?![\d.,]*\d)\s?°?(?:[⁰¹²³⁴⁵⁶⁷⁸⁹][⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉᶠ,– -]{0,15})?(?=\s?(?:$|[;,.]\s?$))/, WARM_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\][^[\]=:()\d]{0,24}?)\s?\(\s?(\d{1,3}(?:\.\d)?)\s?°\s?C\s?\)\s?[=:]?(?=\s?[+\-−–\d])/;
+
+/** What says that a value can be the literature's. */
+const PUBLISHED = /(?:^|[^A-Za-z])(?:litt?|literature|reported|published|previously|known|refs?|references?|cf(?!\d)|natural|authentic)(?![A-Za-z])/i;
+/** Words that lead in the literature's values, "Literature data (ref 3): …", not its way of making the compound, "by the published procedure: …". */
+const PUBLISHED_DATA = /(?:^|[^A-Za-z])(?:litt?|literature|reported|published|previously|known|refs?|references?|natural|authentic)(?![A-Za-z])(?![^.;:]{0,60}(?:procedure|method|protocol|route|conditions))[^.;:]{0,60}:/i;
+/**
+ * Whether what stands before a rotation says that it can be the literature's: in the same clause, "White solid, reported [α]D …", or as a lead-in with a colon anywhere before it,
+ * "Literature data: mp 100 °C; [α]D …". Not in the brackets of another value, "mp 99–101 °C (lit. 100 °C). [α]D …", nor in an earlier sentence, "The data matched those reported."
+ */
+function isPublished(before: string): boolean {
+  // (twice, for brackets in brackets; the last ones stay where they have no number: "(lit.) [α]D …")
+  const less = (t: string): string => t.replace(/[([][^()[\]]{0,200}[)\]]/g, (b: string, at: number) => (/\d/.test(b) || t.slice(at + b.length, at + b.length + 200).trim() ? ' ' : b));
+  const own = less(less(before)).replace(/(^|[^A-Za-z])(litt?|refs?|cf)\./gi, '$1$2');
+  return PUBLISHED_DATA.test(own) || PUBLISHED.test(own.split(/[.;](?:\s|$)/).pop()!);
+}
+/** The same in brackets after a value, with no other value there: "−12.5 (lit.)", "(lit.^{14}, c 1.0, CHCl3)"; not "−12.5 (lit. −12.0)". */
+const PUBLISHED_ALONE = /[([](?:[^()[\]]{0,80}[^A-Za-z()[\]])?(?:litt?|literature|reported|published|previously|known|refs?|references?|natural(?!\sproduct:)|authentic)(?![A-Za-z])(?!\.?:?\s?(?:values?:?\s)?\d{1,4}\.\d|[^()[\]]{0,80}(?:[+\-−–]\s?\d|\d\s?°(?!\s?C)))/i;
+/**
+ * All that may stand between "[α]" and the value, with its markup, "=" and ":" taken out: a temperature (or "rt") and a line, in either order. Anything else (a sign, a
+ * second number, a word) can be the value itself or a part of it, "[α]D −12.5, ±0.5", so nothing is read.
+ */
+const ROTATION_LINE = /^(?:at )?(?:(?:\d{1,2}(?:\.\d)?(?: ?[°º] ?C)?|rt|RT)?[ ,;/]{0,2}(?:(?:Na)?D|Na|\d{3}(?:\.\d{1,2})?(?: ?nm)?)?|(?:(?:Na)?D|Na|\d{3}(?:\.\d{1,2})?(?: ?nm)?)[ ,;/]{0,2}(?:\d{1,2}(?:\.\d)?(?: ?[°º] ?C?)?|rt|RT))$/;
+/** Brackets after a value that speak of the literature before anything of the measurement, unless its value is next: not "(lit. −12.0)", but "(lit., J. Example 2015, 80, 1234)" and "(lit. for the enantiomer, c 1.0, CHCl3)". */
+const PUBLISHED_FIRST = /^[^()[\]]{0,40}[([]\s?(?:litt?|literature|reported|published|previously|known|refs?|references?)(?![A-Za-z])(?!(?:\.|,|:|\s|\^\{[^{}]{1,12}\}|[⁰¹²³⁴⁵⁶⁷⁸⁹]|values?|\[\s?[αa]\s?\]\s?_?\{?[D\d_^{}]{0,8}\}?|=){0,8}(?:[+\-−–]\s?\d|\d{1,4}\.\d))/i;
+/** A second value right after the first, "−12.5, −13.0" or "−12.5–+13.0": which one is the compound's is not known. */
+const SECOND_VALUE = /^\s?°?\s?(?:[,;–—-]|and|or|to)?\s?[+\-−–]\s?\d|^\s?°?\s?,\s\d{1,4}\.\d{1,3}\s?°?\s?(?:\(|$)/;
+/** The value again after brackets, "20 (c 1.0, CHCl3) 12.5°": the first number is none then. */
+const VALUE_AGAIN = /^\s?°?\s?[([][^()[\]]{0,80}[)\]]\s?[=:]?\s?(?:[+\-−–]\s?\d|\d{1,4}\.\d|\d{1,4}\s?°(?!\s?C))/;
+/** An optical rotation that wasn't read, by the kind of piece it is. */
+const ROTATION_UNREAD = 'An optical rotation is written in a way that is not read for certain, so its box stays empty. Its text is under Not recognized: type the value in.';
+const ROTATION_CITED = 'The text before the optical rotation speaks of the literature or a reference, so the value can be a published one: its box stays empty. If it is this compound’s own, type it in.';
+
 /** A rotation, and what stands after it that no box holds (", lit. +12.0 (c 1.0, CHCl3)"). */
 function readRotation(textIn: string): { value: Values; left: string } {
   const none = { value: {}, left: '' };
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
   // ("[α]λ=546 +10" and "[α]λ 546": the λ says what the number after it is)
-  // (subscript and superscript digits as plain ones, those of each apart: "[α]₅₄₆²⁰"; and "[α]546, 20 °C = −12.3" as "[α]546 20 = −12.3")
-  const text = oneSpace(textIn).replace(/(\[\s?[αa]\s?\])([₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹D]{1,12})/, (_, head: string, digits: string) => head + digits.replace(/[₀-₉]+|[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (run) => `_${subToDigits(run).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUP_DIGITS.indexOf(c)))}`))
+  // (subscript and superscript digits as plain ones, those of each apart: "[α]₅₄₆²⁰", "[α] ²⁰ ₅₄₆"; and "[α]546, 20 °C = −12.3" as "[α]546 20 = −12.3")
+  const text = oneSpace(textIn).replace(/(\[\s?[αa]\s?\])\s?([₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹D](?:\s?[₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹D]){0,11})/, (_, head: string, digits: string) => head + digits.replace(/\s/g, '').replace(/[₀-₉]+|[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (run) => `_${subToDigits(run).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUP_DIGITS.indexOf(c)))}`))
     .replace(/(\[\s?[αa]\s?\][^=:\s(]{0,40}?)λ\s?=?\s?(?=\d)/, '$1')
-    .replace(/(\[\s?[αa]\s?\]\s?[^=:\s(,]{0,40}),?\s(\d{1,3}(?:\.\d)?)\s?°\s?C(?=\s?[=:+\-−–]|\s\d)/, '$1 $2');
+    // ("[α]λ=546²⁰": the temperature raised after it)
+    .replace(/(\[\s?[αa]\s?\])\s?(\d{3})([⁰¹²³⁴⁵⁶⁷⁸⁹]{2})(?![⁰¹²³⁴⁵⁶⁷⁸⁹])/, (_, head: string, nm: string, warm: string) => `${head}_${nm}_${[...warm].map((c) => SUP_DIGITS.indexOf(c)).join('')}`)
+    .replace(/(\[\s?[αa]\s?\]\s?[^=:\s(,]{0,40}),?\s(\d{1,3}(?:\.\d)?)\s?°\s?C(?=\s?[=:+\-−–]|\s\d)/, '$1 $2')
+    // ("[α]D20- 12.5": the sign is the value's)
+    .replace(/^([^[\]]{0,40}\[\s?[αa]\s?\][^=:\s(]{0,30}[D\d])([+\-−–])\s(?=\d)/, '$1 $2')
+    .replace(BRACKETS_FIRST, '$1 = $3 ($2)').replace(WARM_FIRST, '$1 $2 =');
   // (the temperature and line, "D20", "20D", "^{20}_{D}" or "D 20", then "=", ":", a space or the
   // sign before the value: "[α]D20 +12.3" is +12.3, not a temperature "D20 +12." and a value "3";
   // a temperature with decimals only before "=" or ":", "[α]D 22.5 = +10.2")
@@ -1368,8 +1411,17 @@ function readRotation(textIn: string): { value: Values; left: string } {
   if (!m) return none;
   // (what is read must be all of the value: a number with a unit of temperature or length, a range, or another "=" and
   // number after it is no value read, and the text is kept; a degree sign after the value is its unit)
-  const rest = text.slice(m.end);
-  if (/^(?:\s?°\s?[CF](?![a-z])|\s?(?:K|nm)(?![A-Za-z])|[.,]\d|\s?[-–—−]\s?\d|[^(]{0,40}[=:]\s?[+\-−–]?\d)/.test(rest)) return none;
+  // (a reference's raised number after it, "−12¹⁴", is none of its digits)
+  const rest = text.slice(m.end).replace(/^(\s?°)?,{0,2}[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[ᵃᵇᶜᵈᵉᶠ]?(?:\s?[,–−-]{1,2}\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[ᵃᵇᶜᵈᵉᶠ]?){0,4}(?:,{1,2}(?=\s|$))?/, '$1').replace(TENTH_UNIT, '');
+  // ("[α]D 20 (c 1.0, CHCl3) −12.5" and "[α] 20 546 −12.5": a number with no sign, and one with a sign after it, is the temperature or the wavelength)
+  if (/^\d/.test(m.group('v')!) && /^\s?°?\s?(?:[([][^()[\]]{0,80}[)\]]\s?)?[=:]?\s?(?:[+\-−–]\s?\d|\d{1,4}\.\d{1,3}\s?°?\s?\.?$)/.test(rest)) return none;
+  if (/^(?:\s?[°ºo]\s?[CF](?![a-z])|\s?(?:K|nm)(?![A-Za-z])|[.,]\d|\s?[-–—−]\s?\d|[^(]{0,40}[=:]\s?[+\-−–]?\d)/.test(rest)) return none;
+  // (nor is the number before a power of ten, "−1.2 × 10²", before an arrow, "+112 → +52.7", or with a comma that can be the thousands', "−1,250")
+  if (/^\s?°?\s?[×x·∙⋅•*]\s?10(?!\d?[.,]\d)|^\s?°?\s?(?:→|⟶|->|(?:to|and|or|\/)\s?[+\-−–]?\s?\d)/.test(rest) || /[1-9]\d{0,2},\d{3}$/.test(m.group('v')!)) return none;
+  const line = oneSpace(text.slice(m.index + text.slice(m.index).indexOf(']') + 1, m.end - m.group('v')!.length).replace(/<\/?su[bp]>|[_^{}=:()]/g, ' ')).trim();
+  // (nor is a number cut in two, "−12·5", "+12 .5", "+1 250", or the first of a mutarotation, "+112 (10 min) → +52.7 (24 h)")
+  if (/^\s?[.·∙⋅•]\s?\d|^\s\d/.test(rest) || /^[^[\]]{0,60}(?:→|⟶|->)/.test(rest)) return none;
+  if (!ROTATION_LINE.test(line) || VALUE_AGAIN.test(rest) || SECOND_VALUE.test(rest) || PUBLISHED_ALONE.test(rest) || PUBLISHED_FIRST.test(rest)) return none;
   const value: Values = { value: m.group('v')!.replaceAll(' ', '').replaceAll('−', '-').replaceAll('–', '-').replace(',', '.') };
   // (with no D, a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", and so is one from 200 up to
   // 272, too hot to be the temperature; 589 is the D line, which the empty box means. What can't be told is kept as
@@ -1386,11 +1438,15 @@ function readRotation(textIn: string): { value: Values; left: string } {
   if (high.length && (!rotationWavelength(high[0]) || (Number(high[0]) >= 273 && Number(high[0]) < 300))) return none;
   if (high.length) value.wavelength = high[0];
   if (temps.length) value.temperature = temps[0];
-  const after = lstrip(rest.replace(/^\s?(?:°|º|deg\b\.?)/, ''), ' ,');
+  // ("−12.5 ± 0.5 (c 1.0, CHCl3)": the error has no box; "+12.5 at 20 °C (c 1.0, CHCl3)")
+  const unit = rest.replace(ROTATION_UNIT, '').replace(/^\s?(?:[°º◦˚∘]|deg(?:rees?)?\b\.?|o(?=\s?(?:[([,;.]|$)))/, ''), spread = /^\s?(?:±|\+\/[-−–])\s?\d{1,3}(?:[.,]\d{1,3})?\s?°?(?=\s?\()/.exec(unit)?.[0] ?? '';
+  const warm = temps.length ? null : /^\s?(?:,\s)?at\s(\d{1,3}(?:\.\d)?)\s?°\s?C(?=\s?\()/.exec(unit);
+  if (warm) value.temperature = warm[1];
+  const after = lstrip(unit.slice(spread.length || (warm?.[0].length ?? 0)).replace(/^(\s?)\[(c\s?[=:]?\s?\d[^()[\]]{2,80})\]/, '$1($2)'), ' ,');
   const [within, end] = paren(after, 0);
   const { left: aside, ...said } = within ? readRotationBrackets(within, { isD, temperature: value.temperature as string | undefined, wavelength: value.wavelength as string | undefined }) : { left: [] as string[] };
   Object.assign(value, said);
-  return { value, left: [...aside, strip(after.slice(end), ' ,;.')].filter(Boolean).join('; ') };
+  return { value, left: [strip(spread), ...aside, strip(after.slice(end), ' ,;.')].filter(Boolean).join('; ') };
 }
 
 export function parseEa(textIn: string): Values {
@@ -2021,8 +2077,8 @@ function asPrinted(raw: string, at: number, own: string): string {
   return raw.slice(a, b).trim();
 }
 
-/** Sort one data paragraph's values into the compound's fields (as printed); what is not recognized goes into `into.unrecognised`. */
-export function parseData(textIn: string, into: ImportedCompound): void {
+/** Sort one data paragraph's values into the compound's fields (as printed); what is not recognized goes into `into.unrecognised`. `before`: the procedure before it in its paragraph. */
+export function parseData(textIn: string, into: ImportedCompound, before = ''): void {
   const values = into.values;
   // (spaces a PDF puts inside parentheses: "7.47 ( d, J = 8.5 Hz, 2H )")
   const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(plainNmrHeadings(withoutOuterSquares(textIn)))));
@@ -2080,7 +2136,13 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     // (one with brackets, "Minor rotamer (25 °C):", only before an NMR report: "TLC (hexanes): Rf" keeps its eluent)
     if (lm && kind !== 'references' && (spans[k + 1]?.[0] === 'nmr' || !lm.group('label')!.includes('('))) { nextLabel = lm.group('label')!; piece = rstrip(piece.slice(0, lm.index)); }
     piece = rstrip(piece, ' ;,');
-    if (!parseItem(kind, piece, into, labelNext) && piece) into.unrecognised.push(piece);
+    // ("…; lit. [α]D20 −12.5": a rotation that can be the literature's is left for the person to put in)
+    const maybeCited = kind === 'rotation' && (isPublished(before + text.slice(0, start)) || PUBLISHED.test(/^[^\]]{0,20}\][^(+−–-]{0,40}/.exec(piece)?.[0] ?? ''));
+    if (maybeCited && !into.values.rotation && !into.warnings.includes(ROTATION_CITED)) into.warnings.push(ROTATION_CITED);
+    if ((maybeCited || !parseItem(kind, piece, into, labelNext)) && piece) {
+      into.unrecognised.push(piece);
+      if (kind === 'rotation' && !maybeCited && !into.values.rotation && /\d/.test(piece) && !into.warnings.includes(ROTATION_UNREAD)) into.warnings.push(ROTATION_UNREAD);
+    }
     else if (alone) pushAll(into.unrecognised, saidAfter(piece));
     labelNext = nextLabel;
   }
@@ -2441,19 +2503,25 @@ export function parseCompound(cid: string, name: string, paras: Para[]): Importe
   c.original = paras.map(paraMarkup).join('\n');
   let dataSeen = false;
   const procedure: string[] = [];
+  // (a paragraph that ends "Literature data:" says whose the next one's are)
+  let last = '', cited = '';
   for (const p of paras) {
     const text = paraText(p);
     if (!text) continue;
+    // ("Literature data:" holds for every paragraph of the compound after it)
+    if (/:\s*$/.test(last) && PUBLISHED.test(last.slice(-120))) cited = last.slice(-120);
+    const led = /:\s*$/.test(last) ? last.slice(-120) : cited;
+    last = text;
     if (!dataSeen) {
       const cut = dataStart(text);
       if (cut) {     // the procedure, then the data, in one paragraph
         procedure.push(runsMarkup(splitRuns(p.runs, cut)[0]));
         dataSeen = true;
-        parseData(text.slice(cut), c);
+        parseData(text.slice(cut), c, `${led} ${text.slice(0, cut)}`);
         continue;
       }
     }
-    if (isData(text)) { dataSeen = true; parseData(text, c); } else if (!dataSeen) procedure.push(paraMarkup(p));
+    if (isData(text)) { dataSeen = true; parseData(text, c, led); } else if (!dataSeen) procedure.push(paraMarkup(p));
     else c.unrecognised.push(text);
   }
   c.procedure = procedure.join('\n');
