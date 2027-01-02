@@ -25,7 +25,7 @@ import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
 import { DEFAULT_SEARCH, NOT_RELAXED, type SearchOptions } from '../chem/conformer-rank';
 import { ENGINE_NAME } from '../chem/engine3d/engine-refine';
-import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
+import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, basisGap, methodFor, offeredMethod, usualMethod, type QmOptions, type QmProgram } from '../chem/qm-input';
 import { keyForWindowOver } from './window-drop';
 import { conformerEnergyUnit, fromKcal } from '../energy-unit';
 import { onAnalysisPrefs } from '../chem/analysis-prefs';
@@ -45,7 +45,7 @@ export interface ConformerTools {
   /** Stop a search. */
   stop(): void;
   /** Settings kept between sessions. */
-  prefs: { qm: Partial<QmOptions>; save(): void };
+  prefs: { qm: Partial<QmOptions> & { /** The method remembered is only what was offered, so the next molecule is offered its own. */ isUsual?: boolean }; save(): void };
   /** Save these input files (one file, or several in a zip). */
   /** Saves the files (one, or several in a zip); the name saved as, or null when nothing was saved. */
   saveFiles(files: { name: string; text: string }[], ext: string): Promise<string | null>;
@@ -1211,7 +1211,7 @@ export class Viewer3d {
     let shown: QmProgram = program;
     const run = this.run, got = await ask('Gaussian/ORCA Input', [
       { name: 'program', label: 'Program', value: program, options: [{ value: 'orca', label: 'ORCA (.inp)' }, { value: 'gaussian', label: 'Gaussian (.gjf)' }] },
-      { name: 'method', label: 'Method', value: q.method ?? QM_METHODS[program][0], type: 'text', suggestions: [...QM_METHODS.orca, ...QM_METHODS.gaussian],
+      { name: 'method', label: 'Method', value: offeredMethod(program, m, q.isUsual ? undefined : q.method), type: 'text', suggestions: [...QM_METHODS.orca, ...QM_METHODS.gaussian],
         // picking the other program swaps an ORCA spelling for Gaussian's usual method (and back) in the box itself; a method typed by hand after that is left alone
         follow: (v, changed) => {
           if (changed !== 'program') return undefined;
@@ -1219,7 +1219,7 @@ export class Viewer3d {
           // (what was in the box is kept for the program it was for: going back to that program brings it back)
           kept[shown] = v.method;
           shown = now;
-          return methodFor(now, kept[now] ?? v.method);
+          return methodFor(now, kept[now] ?? v.method, m);
         }, help: 'As Chemweave writes it: "B3LYP D3BJ def2-SVP" for ORCA, "B3LYP/def2SVP EmpiricalDispersion=GD3BJ" for Gaussian.' },
       { name: 'job', label: 'Job', value: q.job ?? 'opt freq', options: [{ value: 'opt freq', label: 'Optimize, then frequencies' }, { value: 'opt', label: 'Optimize' }, { value: 'sp', label: 'Single point' }, { value: 'freq', label: 'Frequencies' }] },
       { name: 'solvent', label: 'Solvent (SMD)', value: q.solvent ?? '', type: 'text', placeholder: 'none (gas phase)', suggestions: ['water', 'methanol', 'acetonitrile', 'dichloromethane', 'chloroform', 'thf', 'toluene', 'dmso', 'dmf'] },
@@ -1232,7 +1232,7 @@ export class Viewer3d {
     if (!got || this.replaced(run)) return;
     const prog = got.program === 'gaussian' ? 'gaussian' : 'orca';
     // a method spelled for the other program is swapped for this one's usual one
-    const method = methodFor(prog, got.method);
+    const method = methodFor(prog, got.method, m);
     // (a safety net: the Method box already follows the Program box, so this only catches a method typed in the other program's spelling)
     if (got.method.trim() && method !== got.method.trim()) this.flash(`“${got.method.trim()}” is not spelled for ${prog === 'gaussian' ? 'Gaussian' : 'ORCA'}: wrote ${method} instead. Type another method in Method to change it.`);
     const o: QmOptions = {
@@ -1240,7 +1240,8 @@ export class Viewer3d {
       solvent: got.solvent.trim().replace(/[^\w,-]/g, ''), charge: 0, multiplicity: 1,
       cores: Math.max(1, Math.round(parseFloat(got.cores) || 1)), memory: Math.max(1, Math.round(parseFloat(got.memory) || 4)), title: '',
     };
-    Object.assign(t.prefs.qm, { program: o.program, method: o.method, job: o.job, solvent: o.solvent, cores: o.cores, memory: o.memory });
+    // (the usual method depends on the molecule's elements, so it isn't taken for one chosen)
+    Object.assign(t.prefs.qm, { program: o.program, method: o.method, isUsual: o.method === usualMethod(prog, m), job: o.job, solvent: o.solvent, cores: o.cores, memory: o.memory });
     t.prefs.save();
     // (a charge and multiplicity that no molecule of these atoms can have: Gaussian and ORCA stop on them at the start;
     // the other settings are kept first)
@@ -1264,8 +1265,12 @@ export class Viewer3d {
     });
     const saved = await t.saveFiles(files, prog === 'gaussian' ? 'gjf' : 'inp');
     // (a label neither table of nuclide masses has is written as a plain atom: said once saved)
-    const plain = qmUnwrittenIsotopes(m);
-    if (saved && plain.length) this.flash(`Saved ${saved}. No mass is known for ${plain.join(', ')}, so ${plain.length > 1 ? 'they are' : 'it is'} written as ${plain.length > 1 ? 'plain atoms' : 'a plain atom'}.`);
+    const plain = qmUnwrittenIsotopes(m), gap = basisGap(m, prog, method);
+    // (said, not refused: a basis set of one's own may be added to the file by hand)
+    const offered = basisGap(m, prog, 'B3LYP/def2SVP') ? 'SDD' : 'def2SVP';
+    const stops = gap ? ` Gaussian’s ${gap.basis} basis sets don’t cover ${gap.elements.join(', ')}, so Gaussian will stop on this file. Choose another basis set in Method, such as ${offered}.` : '';
+    if (saved && gap && !plain.length) this.flash(`Saved ${saved}.${stops}`);
+    if (saved && plain.length) this.flash(`Saved ${saved}. No mass is known for ${plain.join(', ')}, so ${plain.length > 1 ? 'they are' : 'it is'} written as ${plain.length > 1 ? 'plain atoms' : 'a plain atom'}.${stops}`);
   }
 
   private async copyMol(): Promise<void> {
