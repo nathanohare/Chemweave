@@ -27,7 +27,7 @@ export interface Difference {
 }
 
 /** Fields not compared: the reader's own bookkeeping of where something came from. */
-const SKIP = new Set(['id', 'fileLabel', 'cdxInner', 'ole', 'ppt']);
+const SKIP = new Set(['id', 'fileLabel', 'cdxInner', 'ole', 'ppt', 'beginEnd', 'endEnd']);
 /** Fields that number a group or piece: compared by which things share a number, not the number. */
 const SHARED = new Set(['grp', 'piece']);
 /**

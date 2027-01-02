@@ -6,7 +6,7 @@ import { minOf } from '../io/min-max';
 import { flagOwners } from './chiral-flag';
 import { SYMBOLS } from './elements';
 import { metalZ } from './given-pairs';
-import { shownTurned } from './diatomic-bridge';
+import { endBonds, labelBridge, shownTurned } from './diatomic-bridge';
 import { atomLabelGraph } from './labels';
 import { sideBonds } from './molfile';
 import { keptRepeatGroups } from './polymer';
@@ -65,6 +65,9 @@ export function acceptorsOf(doc: Doc, ids: ReadonlySet<number>, leftOut?: Readon
     const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !leftOut?.has(b.id)), far = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
     const away = bonds.filter((b) => !ids.has(far(b)) && (holdsLonePair(doc, id, b) || contactBond(b) && !!doc.atoms.get(id)!.label));
     if (!away.length || !isPyramidal(doc, id)) continue;
+    // (one at an end of a label between two bonds, M–CH2PMe–R: without its bond the label would be read from its first atom, whichever the other bond is at)
+    const ends = labelBridge(doc, doc.atoms.get(id)!) ? endBonds(doc, doc.atoms.get(id)!) : [];
+    if (away.some((b) => ends.includes(b))) continue;
     for (const b of away) outside.add(far(b));
     // (the O or N of the ligand that a sulfur has an arrow to, S→O, is a group of it)
     const pairs = bonds.filter((b) => holdsLonePair(doc, id, b) && (!ids.has(far(b)) || isMetalAtom(doc.atoms.get(far(b))))), others = bonds.filter((b) => !contactBond(b) && b !== pairs[0]);
@@ -86,7 +89,8 @@ export function turnedAsDrawn(doc: Doc, out: Doc, ids: Iterable<number>, leftOut
   const turn: [number, 'left' | 'right'][] = [];
   for (const id of ids) {
     const a = doc.atoms.get(id), b = a?.label ? out.atoms.get(id) : undefined;
-    if (!a || !b || !(doc.adj.get(id) ?? []).some((bid) => !out.bonds.has(bid) && !leftOut?.has(bid))) continue;
+    // (one drawn out in the copy has no text to turn)
+    if (!a || !b?.label || !(doc.adj.get(id) ?? []).some((bid) => !out.bonds.has(bid) && !leftOut?.has(bid))) continue;
     const was = shownTurned(doc, a);
     if (was !== shownTurned(out, b)) turn.push([id, was ? 'left' : 'right']);
   }
