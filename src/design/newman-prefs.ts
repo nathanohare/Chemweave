@@ -86,6 +86,9 @@ export const NEWMAN_LOOK: NewmanLook = {
   rs: false,
 };
 
+/** Where a Newman projection's conformer energies come from: the MMFF94s+ force field, or the built-in 3-D engine on its shapes. */
+export type NewmanMethod = 'mmff' | 'engine';
+
 /** Settings ▸ Newman Projections: how new projections and torsion charts look. */
 export interface NewmanPrefs {
   look: NewmanLook;
@@ -93,8 +96,8 @@ export interface NewmanPrefs {
   /** Mark the viewing direction on the structure (eye and dotted arrow), and its colour. */
   mark: boolean;
   markColor: string;
-  /** Where conformer energies come from: MMFF94s+ in the app, or GFN2-xTB (the desktop app runs the person's xtb). */
-  method: 'mmff' | 'xtb';
+  /** Where conformer energies come from. */
+  method: NewmanMethod;
   chart: { unit: 'kcal/mol' | 'kJ/mol'; insets: 'all' | 'minima' | 'none'; names: 'textbook' | 'klyne' | 'none'; barriers: boolean; barrierColor: string; layout: 'rows' | 'follow' };
 }
 
@@ -135,7 +138,8 @@ export function parseNewmanPrefs(raw: unknown): NewmanPrefs {
     kind: pick(r.kind, ['newman', 'sawhorse'], D.kind),
     mark: typeof r.mark === 'boolean' ? r.mark : D.mark,
     markColor: isColour(r.markColor) ? r.markColor : D.markColor,
-    method: pick(r.method, ['mmff', 'xtb'], D.method),
+    // (GFN2-xTB, which earlier versions offered, is now the 3-D engine)
+    method: r.method === 'xtb' ? 'engine' : pick(r.method, ['mmff', 'engine'], D.method),
     chart: {
       unit: pick(c.unit, ['kcal/mol', 'kJ/mol'], D.chart.unit),
       insets: pick(c.insets, ['all', 'minima', 'none'], D.chart.insets),
