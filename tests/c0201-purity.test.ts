@@ -130,7 +130,11 @@ describe('a reagent’s strength', () => {
     expect((await rows('n-BuLi (2.5 M in hexanes, 2 equiv), NaH (60% in mineral oil, 2 equiv), MeI, conc.')).map((x) => [x.conc, x.purity, x.percent])).toEqual([[2.5, undefined, undefined], [undefined, 60, undefined], [undefined, undefined, 'conc.'], [undefined, undefined, undefined]]);
   });
   it('written with a compound’s name empties no other mass, and a word that may be a name keeps its row', async () => {
-    for (const t of ['1 M HCl', 'sat. NaHCO3', 'sat. aq. NH4Cl', '10% Pd/C (5 mol%)', '1 M TBAF', '1 M L-Selectride', 'AcOH (aq.)', 'n-BuLi 2.5 M', 'Novozym 435', 'HF·pyridine (70% HF)', 'brine', 'aq. workup']) expect((await rows(`MeI (2 equiv), ${t}`))[0].percent, t).toBeUndefined();
+    for (const t of ['1 M HCl', 'sat. NaHCO3', 'sat. aq. NH4Cl', '10% Pd/C (5 mol%)', '1 M TBAF', '1 M L-Selectride', 'AcOH (aq.)', 'n-BuLi 2.5 M', 'Novozym 435', 'HF·pyridine (70% HF)', '1.2 equiv NaH (60%)', 'Amberlyst 15 (50 wt%)', '10 mM Tris buffer', 'brine', 'aq. workup']) expect((await rows(`MeI (2 equiv), ${t}`))[0].percent, t).toBeUndefined();
+    for (const t of ['80 oC', '−78 oC', 'DMF, 100 oC, 12 h', '0 C, 2 h', '85%, 20:1 dr', '95:5 er', '10:1 E/Z', 'Yield: 85%', 'Conv. 95%', 'THF, 0 °C, 0.1 M', 'DCE, 0.1 M', '1,4-dioxane, 0.2 M', 'dioxane/water, 0.1 M']) expect((await rows(`MeI (2 equiv), ${t}`)).filter((x) => x.percent), t).toEqual([]);
+    // (a compound's number, and a count before a formula)
+    for (const t of ['5 (1.2 equiv)', '2 LiCl', '3 DBU']) expect((await rows(`MeI (2 equiv), ${t}`)).map((x) => [x.role, x.percent]), t).toEqual([['Reagent', undefined], ['Reagent', undefined]]);
+    expect((await rows('NaH, 1.2 equiv (60%)'))[0].percent).toBe('1.2 equiv (60%)');
     for (const t of ['37% formaldehyde', 'sat. rochelle salt']) expect((await rows(`MeI (2 equiv), ${t}`)).map((x) => [x.name, x.percent]), t).toEqual([['MeI', t], [t, t]]);
   });
   it('is read over the boxes of a real drawing, as the app finds them', async () => {

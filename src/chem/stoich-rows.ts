@@ -44,19 +44,26 @@ function namesNoReagent(name: string): boolean {
   return (inside ?? '').split(/[,;]/).every(none) || !(OF_A_REAGENT.test(word) || readReagent(inside));
 }
 
+/** Whether a name is a solvent reactions are run in. */
+const isReactionSolvent = (name: string): boolean => isSolventName(name.trim()) || /^(?:1,[24]-)?(?:dioxane|DCE|DME|DMA|NMP|MTBE|TBME|CPME|PhMe|PhH|PhF|PhCl|PhCF3|MeCN|[in]-?PrOH|t-?BuOH|HFIP|TFE|xylenes?|2-?MeTHF|DMPU|HMPA|(?:di)?glyme|MeNO2|EtOAc|AcOH)$/i.test(name.trim());
+
 /**
  * Whether a strength in a text over an arrow is of no compound that the text names: 'none' where it names none ("30% aq.", "conc. dropwise at 0 °C"), 'maybe'
  * where a word may be one ("sat. rochelle salt", "added as an aq. solution"), 'named' where there is no strength, or one written with its reagent ("1 M HCl").
  */
 function looseStrength(p: ReagentPiece, isUnread: boolean, names: readonly string[]): 'none' | 'maybe' | 'named' {
-  if (isStrengthAlone(p.name, p.equiv !== undefined, names) || strength(p.name) === 'bare' || isConcentrationAlone(p.name) || (!isStepResult(p.name) && !strength(p.name) && isNumberAlone(p.name))) return 'none';
+  // ("5 (1.2 equiv)" is compound 5)
+  if (/^\d+[a-z]?$/.test(p.name) || strength(p.name) === 'named') return 'named';
+  // ("NaH, 1.2 equiv (60%)")
+  if (/^(?:\d+(?:[.,]\d+)?|[.,]\d+) ?(?:equiv|eq)\.? ?\(/.test(p.name) && saysPercent(p.name)) return 'none';
+  if (isStrengthAlone(p.name, p.equiv !== undefined, names) || strength(p.name) === 'bare' || isConcentrationAlone(p.name) || (!isStepResult(p.name) && isNumberAlone(p.name))) return 'none';
   if (!isUnread) return 'named';
   const isNone = isCondition(p.name) || isStepResult(p.name) || namesNoReagent(p.name);
   if (isNone) return hasOddNumber(p.name) || saysBareStrength(p.name) || !!p.percent || (p.conc !== undefined && saysPercent(p.name)) ? 'none' : 'named';
   return saysBareStrength(p.name) || (saysStrength(p.name) && hasOddNumber(p.name)) ? afterStrength(p.name) : 'named';
 }
 
-/** What the chemistry engine says of each/** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
+/** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
 export type StoichAnalyze = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: ({ formula: string; mw: number; smiles?: string; props?: { unknownAtoms?: boolean }; error?: string } | undefined)[] } | null>;
 
 /** The charge a label ends with in raised signs, NMe3⁺ or SO3⁻, on a group of a larger structure too (ionCharge reads the signs on the line). */
@@ -93,7 +100,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
       // (the arrow's Results line, "85%, 96% ee", names no reagent: kept as text with the conditions,
       // as stepMembers says)
       if (w.cap?.results) { const text = name.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).join(', '); if (text) conditions.push(text); continue; }
-      let isYieldSaid = false, last = '';
+      let isYieldSaid = false, isAfterSolvent = false;
       const pieces = reagentPieces(name, true), names = pieces.map((p) => p.name);
       for (const piece of pieces) {
         // (brackets alone, "(30% aq., 5 equiv)" below "H2O2")
@@ -105,10 +112,8 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         // (a purity after a yield is the product's, "85% yield, 98% purity")
         if (isYieldSaid && /\b(?:purity|pure|assay)\b/i.test(piece.name) && saysPercent(piece.name) && piece.equiv === undefined) { conditions.push(piece.name); continue; }
         isYieldSaid ||= isStepResult(piece.name) && !hasOddNumber(piece.name);
-        const solvent = last;
-        last = piece.name;
-        // ("THF, 0.1 M" and "dioxane/water, 0.1 M" are the mixture's concentration)
-        if (solvent && solvent.split('/').every(isSolventName) && /^\d*\.?\d+ ?m?M$/.test(piece.text ?? '')) { conditions.push(piece.name); continue; }
+        // ("THF, 0 °C, 0.1 M" and "dioxane/water, 0.1 M" are the mixture's concentration)
+        if (isAfterSolvent && /^(?:\d+(?:[.,]\d+)?|[.,]\d+) ?m?M$/.test(piece.text ?? '')) { conditions.push(piece.name); continue; }
         const sp = w.cap?.chem === false ? null : readReagent(piece.name) ?? counted?.ion;
         const isNone = (!counted && isCondition(bare)) || isStepResult(piece.name) || (!sp && piece.equiv === undefined && piece.conc === undefined && namesNoReagent(piece.name));
         const whose = counted ? 'named' : looseStrength(piece, isNone || !sp, names);
@@ -117,6 +122,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         // (nor is "MW", "sealed tube" or "quant." a reagent; N2, which may be one, is)
         if (isNone) { conditions.push(piece.name); continue; }
         isYieldSaid = false;
+        isAfterSolvent = piece.name.replace(/\([^()]*\)$/, '').split('/').every(isReactionSolvent);
         const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}), ...strengthOf(piece) };
         if (!sp) { rows.push(row); continue; }
         if (counted && row.equiv === undefined) row.equiv = counted.n;
@@ -155,6 +161,8 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     read({ role: w.role, name, ...(equivNote ? { equivNote } : {}), ...(w.role !== 'Product' && pieces.length ? beside(pieces) : {}) }, drawnOutMolfile(doc, w.atoms, { species: w.species }), w.atoms);
   }
   if (loose.length) for (const row of rows) if (row.role === 'Reagent' && row.conc === undefined && row.purity === undefined) row.percent ??= loose.join(', ');
+  // (at an arrow with no reagent, "30% (aq.)" stands for one)
+  if (!rows.some((x) => x.role === 'Reagent')) for (const said of loose) if (strength(said) === 'bare') { conditions.splice(conditions.indexOf(said), 1); rows.push({ role: 'Reagent', name: said, percent: said }); }
   if (conditions.length) rows.push({ role: 'Conditions', name: conditions.join(', ') });
   const res = mols.length ? await analyze(mols).catch(() => null) : null;
   at.forEach((r, i) => {
