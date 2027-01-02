@@ -37,6 +37,7 @@ const groups = {};
 const papers = [], paperAt = new Map();
 const seen = new Set();
 let n = 0;
+const noNear = new Set(JSON.parse(fs.readFileSync(path.join(ROOT, 'src/kb/pka-sites.json'), 'utf8')).rows.filter((e) => e.near === false).map((e) => e.name));
 for (const v of lib.PKA_VALUES) { // bounded: one pass over the table
   if (v.solvent !== 'Water') continue;
   const mol = RD.get_mol(v.smiles);
@@ -48,6 +49,8 @@ for (const v of lib.PKA_VALUES) { // bounded: one pass over the table
     const answer = lib.predictPka(mol.get_json(), RD);
     for (const s of answer?.sites ?? []) { // bounded: the compound's sites
       if (s.solvent !== 'water' || s.from.how !== 'measured') continue;
+      // (a curated value that overlaps another site's, or belongs to an ion, is no comparison)
+      if (s.from.coupled || noNear.has(s.from.name)) continue;
       if (!paperAt.has(s.from.paper)) { paperAt.set(s.from.paper, papers.length); papers.push(s.from.paper); }
       (groups[s.group] ??= []).push([s.from.name, v.smiles, s.atom, s.kind === 'base' ? 1 : 0, Math.round(s.value * 100) / 100, paperAt.get(s.from.paper)]);
       n++;

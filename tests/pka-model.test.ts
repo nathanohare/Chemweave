@@ -389,8 +389,14 @@ describe('pKa values of a drawn molecule', () => {
     const ox = answer('OC(=O)C(=O)O').sites.find((x) => x.solvent === 'water')!;
     expect(ox).toMatchObject({ value: 1.23, alike: [0, 5] });
     expect(ox.from.how === 'measured' && ox.from.later).toEqual([4.19]);
-    // dihydrogen phosphate: phosphoric acid 1.97, 6.82, 12.5 (Williams): its O⁻ a base at 1.97, its O–H an acid at 6.82
-    expect(val('OP(=O)(O)[O-]')).toEqual([['acid', 0, 6.82, 'measured'], ['base', 4, 1.97, 'measured']]);
+    // dihydrogen phosphate: phosphoric acid 2.12, 7.21, 12.32 (Bjerrum et al., Stability Constants, thermodynamic):
+    // its O⁻ a base at 2.12, its O–H an acid at 7.21
+    expect(val('OP(=O)(O)[O-]')).toEqual([['acid', 0, 7.21, 'measured'], ['base', 4, 2.12, 'measured']]);
+    // barbituric acid's N-anion is a minor form, so it gets none of the table's values
+    expect(answer('O=C1CC(=O)[N-]C(=O)N1').sites.some((x) => x.value === 3.9 || x.value === 12.5)).toBe(false);
+    // cysteine's COOH carries no note about the S–H and NH₃⁺ overlap
+    const cooh = answer('N[C@@H](CS)C(=O)O').sites.find((x) => x.value === 1.71)!;
+    expect(cooh.from.how === 'measured' && cooh.from.note).toBeFalsy();
     // barbituric acid 3.9, 12.5 (Williams): the first step is the C5–H's
     expect(answer('O=C1CC(=O)NC(=O)N1').sites.find((x) => x.value === 3.9)?.atom).toBe(2);
     // histidine 1.82, 6.0, 9.17 (Dawson et al.): the imidazole's lone-pair N a base at 6.0, whichever N carries the H
@@ -407,19 +413,32 @@ describe('pKa values of a drawn molecule', () => {
     expect(val('CC(O)C(=O)O')).toEqual([['acid', 5, 3.86, 'measured']]);
   });
 
-  it('every curated entry reads, and each value is a row of the compound\'s in the water table', () => {
-    const sites = JSON.parse(readFileSync('src/kb/pka-sites.json', 'utf8')) as { papers: string[]; rows: { name: string; smiles: string; steps: [number, number][]; papers: number[]; basis: string; cited?: boolean }[] };
+  it('every curated entry reads, and each value is a row of the water or Key pKa Values table with its paper', () => {
+    const sites = JSON.parse(readFileSync('src/kb/pka-sites.json', 'utf8')) as { papers: string[]; rows: { name: string; smiles: string; steps: [number, number, number][]; papers: number[]; basis: string; cited?: boolean }[] };
+    const key = JSON.parse(readFileSync('src/kb/pka-key.json', 'utf8')) as { papers: string[]; rows: [number, string, string, string, number[]][] };
+    const tabled = (v: number, paper: string) => PKA_VALUES.some((r) => r.solvent === 'Water' && r.papers.includes(paper) && r.pka.replace(/~/g, '').split(',').map(Number).some((x) => Math.abs(x - v) < 1e-9))
+      || key.rows.some((r) => Number(r[3]) === v && r[4].some((i) => key.papers[i] === paper));
+    // (the two the tables lack, cited from PubChem's HSDB records; no other entry may skip the check)
+    const citedOnly = new Set(['Tyrosine', 'Methionine']);
     for (const e of sites.rows) {
-      const m = RDKit.get_mol(e.smiles);
+      const m = RDKit.get_mol(e.smiles.replace(/:\d+\]/g, ']'));
       expect(m?.is_valid(), e.name).toBe(true);
+      const atoms = JSON.parse(m!.get_json()).molecules[0].atoms as { impHs?: number }[];
       m?.delete();
-      for (const [n] of e.steps) expect(e.smiles.includes(`:${n}]`), `${e.name} site ${n}`).toBe(true);
-      for (const i of e.papers) expect(sites.papers[i], e.name).toBeTruthy();
-      expect(['paper', 'gap', 'symmetry']).toContain(e.basis);
-      // (an entry the table lacks, as tyrosine, cites its values itself)
-      if (e.cited) { expect(e.papers.length, e.name).toBeGreaterThan(0); continue; }
-      const rows = PKA_VALUES.filter((v) => v.name === e.name && v.solvent === 'Water').map((v) => v.pka.replace(/~/g, '').split(',').map(Number));
-      expect(rows.some((r) => r.length === e.steps.length && r.every((v, i) => Math.abs(v - e.steps[i][1]) < 1e-9)), e.name).toBe(true);
+      // (each mapped atom, as the entry's own reading of its SMILES finds it, has an H for each of its steps)
+      const tokens = [...e.smiles.matchAll(/\[[^\]]+\]|Br|Cl|[BCNOPSFIbcnops]/g)].map((x) => x[0]);
+      expect(tokens.length, `${e.name}: atoms`).toBe(atoms.length);
+      for (const [n] of e.steps) {
+        const i = tokens.findIndex((x) => x.endsWith(`:${n}]`));
+        expect(i, `${e.name} site ${n}`).toBeGreaterThanOrEqual(0);
+        expect(atoms[i].impHs ?? 0, `${e.name} site ${n} H`).toBeGreaterThanOrEqual(e.steps.filter((x) => x[0] === n).length);
+      }
+      expect(['paper', 'gap', 'symmetry', 'single']).toContain(e.basis);
+      expect(!!e.cited, e.name).toBe(citedOnly.has(e.name));
+      for (const [, v, p] of e.steps) {
+        expect(sites.papers[p], e.name).toBeTruthy();
+        if (!e.cited) expect(tabled(v, sites.papers[p]), `${e.name} ${v}`).toBe(true);
+      }
     }
   });
 
