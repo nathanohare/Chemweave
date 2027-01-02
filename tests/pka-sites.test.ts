@@ -129,7 +129,7 @@ describe('values from a source of their own', () => {
     ['CCC(=O)Nc1ccccc1', 4, /acetanilide, is 21\.5 in DMSO/], ['CNc1ccccc1', 1, /aniline, is 30\.6 in DMSO/],
     // (two such groups, an acid's own C–H, or a nitro group: nothing simple stands for it)
     ['CC(=O)CC(C)=O', 3, null], ['CCC(=O)O', 1, null], ['CC[N+](=O)[O-]', 1, null], ['CCC(=O)[O-]', 1, null],
-    // (a thioamide or an amidine is no aniline)
+    // (a thioamide or an amidine is no aniline; no source needed: nothing is named)
     ['CC(=S)Nc1ccccc1', 3, null], ['CC(=N)Nc1ccccc1', 3, null],
   ])('%s, atom %i: names the simplest compound of a weak acid\'s kind', (smiles, atom, says) => {
     const why = given(smiles, answer([], [{ kind: 'acid', atom, alike: [atom], group: 'x', why: 'Too weak.' }])).pkaLeftOut![0].why;
