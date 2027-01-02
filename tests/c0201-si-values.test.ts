@@ -68,7 +68,7 @@ describe('an ee or er', () => {
     for (const [s, v] of [[`Enantiomeric excess was determined by ${H} with a mobile phase of 10% i-PrOH in hexane to be 95%.`, undefined], [`Enantiomeric ratio was determined by ${H}, 90:10 (hexane/iPrOH), to be 97:3.`, undefined], ['The enantiomeric ratio was measured by SFC (Hex/IPA = 80:20) to be 98:2.', '98:2 er'], ['Enantiomeric excess: 95% (HPLC).', '95% ee'],
       ['Enantiomeric excess was determined by chiral HPLC: 95%.', undefined], ['Enantiomeric excess of 95% was determined by HPLC.', undefined], ['The enantiomeric ratio (S/R) was determined by HPLC to be 3:97.', '3:97 er (S/R)'], ['The enantiomeric ratio (R:S) was 97:3.', '97:3 er (R/S)'],
       ['The enantiomeric excess was 95% (Chiralpak AD-H, n-hexane/i-PrOH = 90:10, 1.0 mL/min).', '95% ee'], ['The enantiomeric excess was 95% based on HPLC analysis.', undefined], ['The enantiomeric ratio, determined by HPLC, was 97:3.', undefined], ['The enantiomeric excess of the starting material was 99%.', undefined], ['The enantiomeric excess was 90% and, after recrystallization, 99%.', undefined],
-      ['The enantiomeric ratio was 90:10 (hexane/iPrOH).', undefined], ['Enantiomeric ratio was measured by SFC, Hex/IPA = 80:20.', undefined], ['Enantiomeric excess was determined by HPLC with a mobile phase of 10% i-PrOH in hexane.', undefined]]) expect(I.parseEe(s!).value, s).toBe(v);
+      ['The enantiomeric ratio was 90:10 (hexane/iPrOH).', undefined], ['The enantiomeric ratio was 90:10 (hexane/2-propanol).', undefined], ['The enantiomeric ratio was 80:20 (CO2/MeOH).', undefined], ['Enantiomeric ratio (HPLC conditions): 90:10 hexane/i-PrOH.', undefined], ['er = 97:3 (R/S).', '97:3 er (R/S)'], ['er = 97:3 (HPLC, Chiralpak AD-H, hexane/i-PrOH = 90:10).', '97:3 er'], ['Enantiomeric ratio was measured by SFC, Hex/IPA = 80:20.', undefined], ['Enantiomeric excess was determined by HPLC with a mobile phase of 10% i-PrOH in hexane.', undefined]]) expect(I.parseEe(s!).value, s).toBe(v);
   });
 });
 
@@ -94,9 +94,13 @@ describe('the reaction scale', () => {
       expect(p.compounds.map((c) => c.values.scale), a).toEqual([undefined, undefined]);
       expect(p.gps[0]?.sentence ?? '', a).not.toContain('{scale}');
     }
-    for (const [a, b] of [['on a 1 mmol scale with K2CO3 (3.0 mmol).', 'on a 2 mmol scale with K2CO3 (3.0 mmol).'], ['on a 1-mmol scale.', 'on a 2-mmol scale.']]) {
+    for (const [a, b] of [['on a 1 mmol scale with K2CO3 (3.0 mmol).', 'on a 2 mmol scale with K2CO3 (3.0 mmol).'], ['on a 1 mmol reaction scale.', 'on a 2 mmol reaction scale.'], ['on a scale of 1 mmol.', 'on a scale of 2 mmol.']]) {
       const p = scales(a!, b!);
       expect([p.gps[0].sentence.includes('{scale}'), ...p.compounds.map((c) => c.values.scale)], a).toEqual([true, { value: '1', unit: 'mmol' }, { value: '2', unit: 'mmol' }]);
     }
+    // (a hyphen is printed as it is written)
+    const hyphen = scales('on a 1-mmol scale.', 'on a 2-mmol scale.');
+    expect([hyphen.gps[0].sentence.includes('{scale}'), hyphen.compounds.map((c) => [c.values.scale?.value, Object.values(c.gp_values)])]).toEqual([false, [['1', ['1-mmol']], ['2', ['2-mmol']]]]);
+    for (const x of ['from 4-bromotoluene (34 mg, 0.2 mmol) (78% on a 5.0 mmol scale).', 'with the bromide (0.2 mmol); a 5.0 mmol scale run gave a lower yield.', 'with the bromide (1.0 mmol) instead of the 5 mmol scale.', 'with the ylide prepared from methyltriphenylphosphonium bromide (429 mg, 1.2 mmol).']) expect(scales(x, x).compounds.map((c) => c.values.scale), x).toEqual([undefined, undefined]);
   });
 });

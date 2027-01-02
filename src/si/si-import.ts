@@ -1580,6 +1580,8 @@ function eeOfAnother(text: string, at: number): boolean {
 const EE_STATED = rx('^\\s*(?:the\\s|its\\s)?enantiomeric\\s(?:excess|ratio)(?:\\s\\((?:ee|er|e\\.\\s?[er]\\.|S[:/]R|R[:/]S)\\)|\\s(?:S:R|R:S))?(?:\\sof\\sthe\\s(?:title\\s)?(?:product|compound))?(?:\\s(?:was|is))?(?:\\s?[=:]|\\sof)?\\s?'
   + '(?:(?:determined|measured|found)\\s(?:(?:by|via|using)\\s(?:chiral\\s)?(?:U?HPLC|UPLC|SFC|GC)(?:\\sanalysis)?\\s(?:\\([^()]{0,160}\\)\\s)?)?to\\sbe\\s)?'
   + '(?P<v>[<≤>≥]?\\s?\\d{1,3}(?:\\.\\d{1,2})?\\s?(?:%|:\\s?\\d{1,3}(?:\\.\\d{1,2})?))(?=(?:\\s?\\([^()]{0,160}\\)|\\s?\\[[^[\\]]{0,160}\\]|\\s(?:as\\sdetermined\\s)?by\\s(?:chiral\\s)?(?:U?HPLC|UPLC|SFC|GC)(?:\\sanalysis)?(?:\\s\\([^()]{0,160}\\))?)?\\s?$)', 'i');
+/** What follows a ratio that is an eluent's: two solvents, "90:10 (hexane/2-propanol)", "90:10 hexane/iPrOH", or "(v/v)"; not "97:3 (R/S)". */
+const BEFORE_ELUENT = /^\s?\(?\s?(?:v\s?\/\s?v\b|(?!(?:[RS]|major|minor)\b)[A-Za-z\d][A-Za-z\d-]{1,20}\s?[/:]\s?[A-Za-z\d-]{0,8}[A-Za-z][A-Za-z\d-]{0,20}\s?(?:\)|[.,;]|$))/i;
 /** The ee or er a sentence states by EE_STATED, with the order of an er its brackets give; null where no sentence does, or two different ones. */
 function statedRatio(text: string): { value: string; order: string } | null {
   const found: { value: string; order: string }[] = [];
@@ -1588,7 +1590,7 @@ function statedRatio(text: string): { value: string; order: string } | null {
     if (!m) continue;
     const v = m.group('v')!.replace(/\s+/g, '');
     // (brackets that speak of another material or time, "95% (99% after recrystallization)", and "90:10 (hexane/iPrOH)", the eluent)
-    if (ANOTHER_TIME.test(part) || (!v.endsWith('%') && /\d\s?\(\s?[A-Za-z-]{2,20}\s?[/:]\s?[A-Za-z-]{2,20}\s?\)/.test(part))) return null;
+    if (ANOTHER_TIME.test(part) || (!v.endsWith('%') && BEFORE_ELUENT.test(part.slice(m.index).replace(/^.*?\d\s?:\s?[\d.]+/, '')))) return null;
     const said = v.endsWith('%') ? null : /(?:^|[^A-Za-z\d,-])([SR])\s?[/:]\s?([SR])(?![A-Za-z)]{0,1}-)/.exec(part);
     found.push({ value: v, order: said && said[1] !== said[2] ? ` (${said[1]}/${said[2]})` : '' });
   }
@@ -1627,7 +1629,8 @@ export function parseEe(textIn: string): Values {
     if (stated) value.value = stated.value.endsWith('%') ? `${stated.value} ee` : `${stated.value} er${stated.order}`;
     if (m && !anotherTime(said, m.end)) {
       const v = m.group('v')!.replace(/\s+/g, '');
-      value.value = v.endsWith('%') ? `${v} ee` : `${v} er${erOrder(said, m.index, m.end)}`;
+      if (v.endsWith('%')) value.value = `${v} ee`;
+      else if (!/^enantiomeric/i.test(said.slice(m.index)) || !BEFORE_ELUENT.test(said.slice(m.end, m.end + 60))) value.value = `${v} er${erOrder(said, m.index, m.end)}`;
     }
   }
   // ("(S)-1a of 99% ee … The enantiomeric excess was determined by HPLC to be 95%": two values, the first another material's)
@@ -2823,14 +2826,14 @@ export function commonPrefix(values: string[]): string {
 function blankName(before: string, after: string, vals: string[], comps: ImportedCompound[], used: Set<string>): [string, boolean] {
   const stripped = vals.map((v) => strip(v.replace(/\*\*/g, '')));
   // ("on a 1.0 mmol scale" and "on a 2.0 mmol scale": only the number differs)
-  if (AMOUNT_UNIT.test(after) && !used.has('scale') && SCALE_WORD.test(after.replace(AMOUNT_UNIT, '')) && stripped.every((s) => amountPoints(s) && /^\d+(?:[.,]\d+)?$/.test(s))) return ['scale', true];
+  if (AMOUNT_UNIT.test(after) && !used.has('scale') && isScale(before, after.replace(AMOUNT_UNIT, '')) && stripped.every((s) => amountPoints(s) && /^\d+(?:[.,]\d+)?$/.test(s))) return ['scale', true];
   if (!AMOUNT_UNIT.test(after) && stripped.every((s, i) => s === comps[i].cid)) return ['product', true];
   const yields = comps.map((c) => String(c.values.yield?.percent ?? ''));
   let isAmount = false;
   if ((stripped.every((s, i) => yields[i] && (s === `${yields[i]}%` || s === yields[i])) && stripped.every((s) => s.endsWith('%')))
     || (stripped.every((s, i) => yields[i] && s === yields[i]) && after.startsWith('%'))) return ['yield', true];
   if (stripped.every((s) => fullmatch(rx('\\d+(?:[.,]\\d+)?(?:-|\\s*)(?:mmol|µmol|μmol|mol)'), s) && amountPoints(s.split(/[\s-]|(?=[mµμ])/)[0]))) {
-    if (!used.has('scale') && SCALE_WORD.test(after)) return ['scale', true];
+    if (!used.has('scale') && isScale(before, after)) return ['scale', true];
     isAmount = true;
   }
   let base = isAmount ? 'amount' : 'value';
@@ -2853,13 +2856,19 @@ const GIVES = /\b(?:(?:to|which|and)\s(?:give|gave|afford|provide|yield|furnish|
 const startingAmounts = (text: string): RegExpMatchArray[] => [...text.slice(0, GIVES.exec(text)?.index ?? text.length).matchAll(/(\d+(?:[.,]\d+)?)[\s-]?([mµμ]?)mol(?![A-Za-z%/]|[\s-]?%|\s?\/|\sper\s|[\s·∙⋅•.]{0,2}[mµμ]?(?:L|g|dm)\s?(?:\^\{|<sup>)?[-−–⁻]\s?[1¹3³](?![,\d-])|\s[mµμ]?L(?:[\s).,;]|$))/g)];
 /** The unit after an amount whose number alone differs between the compounds. */
 const AMOUNT_UNIT = /^\s?(mmol|[µμ]mol)(?![A-Za-z%/])/;
-const SCALE_WORD = /^[\s-]scale\b/;
+const SCALE_WORD = /^[\s-](?:reaction\s)?scale\b(?!\srun)/;
+/** Whether an amount between two texts is called the scale: "on a 0.50 mmol scale", "on a scale of 0.50 mmol"; not in brackets with a yield, "(78% on a 5.0 mmol scale)", nor "instead of the 5 mmol scale". */
+const isScale = (before: string, after: string): boolean => {
+  const open = before.lastIndexOf('('), inside = open > before.lastIndexOf(')') ? before.slice(open) : '';
+  return !/%/.test(inside) && (/\bscale(?:\sof|:)\s?$/.test(before) || (SCALE_WORD.test(after) && (/(?:\b(?:on|at|in)\s(?:an?\s)?|[(,:]\s?)$/.test(before) || !before.trim())));
+};
 /** "Prepared … from benzoic acid (61.0 mg, 0.50 mmol).": the one material a compound is made from, and nothing after it, so its amount is the scale too. */
 const FROM_ONE = /\sfrom\s(?:(?!\s(?:and|with|using|in|or|by|via|plus|from)\s|,\s)[^;:])*\((?:[^()%]*,\s)?\d+(?:[.,]\d+)?\s?[mµμ]mol\)\.?$/;
 /** Whether FROM_ONE is the only amount of a sentence, of any reagent and in any unit. */
 const isFromOne = (text: string): boolean => {
   const m = FROM_ONE.exec(text), at = m ? text.lastIndexOf('(') : -1;
-  return !!m && !/\b(?:equiv|eq)\b/.test(text) && !/\d\s?(?:[mµμ]?(?:mol|L|g)\b|M\b|%)/.test(text.slice(0, at));
+  // ("with the ylide prepared from …" is another reagent's)
+  return !!m && !/\b(?:with|using|generated|derived|obtained)\b/.test(text.slice(0, m.index)) && !/\b(?:equiv|eq)\b/.test(text) && !/\d\s?(?:[mµμ]?(?:mol|L|g)\b|M\b|%)/.test(text.slice(0, at));
 };
 /** The amount before "scale" is the reaction scale, "on a 0.50 mmol scale"; any other amount is some reagent's, and which one's the words don't settle. */
 const SCALE_UNSAID = (name: string): string => `The compounds made by ${name} have amounts in mmol, but none is called the scale: their Reaction scale boxes stay empty. Type them in.`;
@@ -2915,14 +2924,16 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
     const names: string[] = [];
     const used = new Set<string>();
     let out = '';
-    let blank = 0;
+    let blank = 0, scaleAt = -1;
     for (let k = 0; k < pieces.length; k++) {
       const piece = pieces[k];
       if (piece === null) {
-        const before = k ? pieces[k - 1] || '' : '';
+        const before = out;
         const after = k + 1 < pieces.length ? pieces[k + 1] || '' : '';
         const vals = values.map((v) => v[blank]);
-        const [name] = blankName(before, after, vals, comps, used);
+        let [name] = blankName(before, after, vals, comps, used);
+        // ("a 0.2-mmol scale" is printed as it is written, and its number still goes to the box)
+        if (name === 'scale' && vals.some((v) => /\d(?:-|[mµμ])/.test(v))) { name = 'amount'; scaleAt = names.length; }
         const unit = name === 'scale' ? AMOUNT_UNIT.exec(after) : null;
         if (unit) { pieces[k + 1] = after.slice(unit[0].length); for (const v of values) v[names.length] += unit[0]; }
         if (name === 'yield' && after.startsWith('%')) pieces[k + 1] = after.slice(1);   // ({yield} gives "88%")
@@ -2936,13 +2947,13 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
     if (names.filter((x) => x.startsWith('value')).length > 3) { plan.warnings.push(TOO_DIFFERENT(gp.name)); continue; }
     // The amount every compound's sentence calls the scale: {scale}, with each compound's Reaction scale field filled.
     let commonScale: [string, string] | null = null;
-    if (!names.includes('scale')) {
+    if (!names.includes('scale') && scaleAt < 0) {
       const amounts = startingAmounts(out).filter((m) => m[2] && !/[\p{L}\p{N}_.{]$/u.test(out.slice(0, m.index!))).map((m) => ({ index: m.index!, end: m.index! + m[0].length, value: m[1], unit: `${m[2]}mol` }));
-      const said = amounts.filter((m) => SCALE_WORD.test(out.slice(m.end, m.end + 8)));
+      const said = amounts.filter((m) => isScale(out.slice(0, m.index), out.slice(m.end)));
       const one = said.length === 1 ? said[0] : amounts.length === 1 && texts.every(isFromOne) ? amounts[0] : null;
       if (one && amountPoints(one.value)) {
         commonScale = [amountPoints(one.value), one.unit];
-        out = `${out.slice(0, one.index)}{scale}${out.slice(one.end)}`;
+        if (/^\d+(?:\.\d+)?\s[mµ]?mol$/.test(out.slice(one.index, one.end))) out = `${out.slice(0, one.index)}{scale}${out.slice(one.end)}`;
       } else if (!said.length && texts.some((t) => startingAmounts(t).length) && comps.some((c) => !('scale' in c.values))) plan.warnings.push(SCALE_UNSAID(gp.name));
     }
     gp.sentence = gpPlaceholder(out, gp);
@@ -2952,10 +2963,10 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
       names.forEach((name, j) => {
         const v = values[i][j];
         if (name === 'product' || name === 'yield') return;
-        if (name === 'scale') {
+        if (name === 'scale' || j === scaleAt) {
           const sm = fullmatch(rx('(\\d+(?:[.,]\\d+)?)(?:-|\\s*)(\\S+)'), strip(v));
           if (sm && !('scale' in c.values)) c.values.scale = { value: amountPoints(sm.group(1)!), unit: sm.group(2)!.replaceAll('μ', 'µ') };
-          return;
+          if (j !== scaleAt) return;
         }
         own[name] = strip(v);
       });
