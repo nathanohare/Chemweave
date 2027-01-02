@@ -106,26 +106,45 @@ export function symmetryClasses(atoms: ClassAtom[], bonds: [number, number, numb
 }
 
 /**
- * The atoms of a structure with an NH azole's hydrogen shared between its ring nitrogens, or null where it has none: an imidazole, pyrazole,
- * triazole or their benzo rings trade it between two nitrogens, in solution mostly faster than a ¹³C spectrum can tell, so benzimidazole's seven carbons
- * give four signals (J. Elguero, C. Marzin, A. R. Katritzky, P. Linda, The Tautomerism of Heterocycles, 1976).
+ * A structure as its ¹³C spectrum averages it, where the drawing makes two alike nitrogens differ, or null where it doesn't. An imidazole's, pyrazole's or
+ * triazole's hydrogen, in a benzo ring too, moves between two nitrogens, mostly faster than the spectrum can tell: benzimidazole's seven carbons give four
+ * signals (J. Elguero, C. Marzin, A. R. Katritzky, P. Linda, The Tautomerism of Heterocycles, 1976). And the charge drawn on one nitrogen of an
+ * amidinium, N–C=N⁺, is on both: an imidazolium or imidazolinium salt with two alike groups on N.
  */
-export function sharedAzoleHydrogens(atoms: ClassAtom[], bonds: [number, number, number][]): ClassAtom[] | null {
-  const nb = neighbors(atoms, bonds);
-  const plainN = (i: number, hs: number): boolean => atoms[i].z === NITROGEN && !atoms[i].chg && nb[i].length === 2 && atoms[i].impHs === hs;
-  const shared = new Set<number>();
-  atoms.forEach((_, s) => {
-    if (!plainN(s, 1)) return;
+export function averagedForm(drawn: ClassAtom[], bonds: [number, number, number][]): { atoms: ClassAtom[]; bonds: [number, number, number][] } | null {
+  const atoms = drawn.map((a) => ({ ...a }));
+  // (a hydrogen drawn as an atom on a nitrogen counts as its hydrogen)
+  const heavy = bonds.filter(([a, b]) => {
+    const [h, n] = atoms[a].z === 1 ? [a, b] : [b, a];
+    if (atoms[h].z !== 1 || atoms[n].z !== NITROGEN) return true;
+    atoms[n].impHs++;
+    return false;
+  });
+  const nb = neighbors(atoms, heavy);
+  const ringN = (i: number, hs: number): boolean => atoms[i].z === NITROGEN && !atoms[i].chg && nb[i].length === 2 && atoms[i].impHs === hs;
+  const shared = new Set<number>(), amidinium = new Set<number>();
+  atoms.forEach((a, s) => {
+    if (a.z === CARBON) {
+      const on = nb[s].map(([j]) => j).filter((j) => atoms[j].z === NITROGEN && nb[j].length + atoms[j].impHs === 3);
+      const charged = on.filter((j) => atoms[j].chg === 1);
+      if (charged.length === 1 && on.some((j) => atoms[j].chg === 0)) amidinium.add(s);
+    }
+    if (!ringN(s, 1)) return;
     // the rings of five through it, by their aromatic bonds
     const walk = (path: number[]): void => {
       for (const [j, o] of nb[path[path.length - 1]]) {
         if (o !== AROMATIC) continue;
-        if (path.length === 5) { if (j === s) for (const i of path) if (plainN(i, 0)) { shared.add(s); shared.add(i); } } else if (!path.includes(j)) walk([...path, j]);
+        if (path.length === 5) { if (j === s) for (const i of path) if (ringN(i, 0)) { shared.add(s); shared.add(i); } } else if (!path.includes(j)) walk([...path, j]);
       }
     };
     walk([s]);
   });
-  return shared.size ? atoms.map((a, i) => (shared.has(i) ? { ...a, impHs: 0.5 } : a)) : null;
+  if (!shared.size && !amidinium.size) return null;
+  const around = new Set([...amidinium].flatMap((c) => nb[c].map(([j]) => j).filter((j) => atoms[j].z === NITROGEN)));
+  return {
+    atoms: atoms.map((a, i) => (shared.has(i) ? { ...a, impHs: 0.5 } : around.has(i) ? { ...a, chg: 0.5 } : a)),
+    bonds: heavy.map(([a, b, o]) => [a, b, (amidinium.has(a) && around.has(b)) || (amidinium.has(b) && around.has(a)) ? AROMATIC : o]),
+  };
 }
 
 /** The classes with diastereotopic atoms told apart (symmetryClasses). */

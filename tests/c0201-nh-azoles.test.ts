@@ -37,12 +37,16 @@ describe('the ¹³C signals of an NH azole', () => {
     expect(warned(facts('Cc1ccc2[nH]nnc2c1'))[0]).toContain('the structure has 7 symmetry-distinct carbons. (');
     // 2-tert-butylbenzimidazole: 9 carbons apart as drawn and 6 by averaging, as listed
     expect(warned(facts('CC(C)(C)c1nc2ccccc2[nH]1'))).toEqual([]);
-    expect(warned(facts('c1ccc(cc1)-c1nc2ccccc2[nH]1'))[0]).toContain('has 11 symmetry-distinct carbons, or 8 if the hydrogen on its ring nitrogen moves between the nitrogens.');
+    expect(warned(facts('c1ccc(cc1)-c1nc2ccccc2[nH]1'))[0]).toContain('has 11 symmetry-distinct carbons, or 8 if a hydrogen or charge drawn on one of two alike nitrogens is on both.');
   });
   it('are counted for each kind of ring, and not where the hydrogen has one place', () => {
-    const range = (s: string) => { const f = facts(s); return [f.uniqueCarbonsShared, f.uniqueCarbons]; };
+    const range = (s: string) => { const f = facts(s); return [f.uniqueCarbonsAveraged, f.uniqueCarbons]; };
     for (const [s, both] of [['c1c[nH]cn1', [2, 3]], ['c1ccc2[nH]cnc2c1', [4, 7]], ['c1ccc2[nH]nnc2c1', [3, 6]], ['Cc1cc(C)[nH]n1', [3, 5]], ['c1nc[nH]n1', [1, 2]], ['c1c[nH]nn1', [1, 2]], ['c1ccc(cc1)-c1nc2ccccc2[nH]1', [8, 11]], ['c1cn[nH]c1', [2, 3]]] as const) expect(range(s), s).toEqual(both);
-    // (1-methylbenzimidazole, indole, indazole, 4-methylimidazole, carbazole, a benzimidazolium)
-    for (const s of ['Cn1cnc2ccccc12', 'c1ccc2[nH]ccc2c1', 'c1ccc2[nH]ncc2c1', 'Cc1c[nH]cn1', 'c1ccc2c(c1)[nH]c1ccccc12', 'C[n+]1c[nH]c2ccccc21']) expect(facts(s).uniqueCarbonsShared, s).toBeUndefined();
+    // (an amidinium's charge is on both nitrogens by resonance, so these by symmetry: 1,3-dimethylimidazolium; 1,3-dimesityl-imidazolium and -imidazolinium
+    // chloride, each NCH, one ring CH or CH₂, and the mesityl group's four ring carbons and two CH₃; imidazolium)
+    for (const [s, both] of [['C[n+]1ccn(C)c1', [3, 5]], ['Cc1cc(C)c(c(C)c1)-n1cc[n+](c1)-c1c(C)cc(C)cc1C.[Cl-]', [8, 15]], ['Cc1cc(C)c(c(C)c1)N1CC[N+](=C1)c1c(C)cc(C)cc1C.[Cl-]', [8, 15]], ['c1c[nH]c[nH+]1', [2, 3]]] as const) expect(range(s), s).toEqual(both);
+    for (const s of ['C[n+]1ccn(CC)c1', 'Nc1cccc[nH+]1']) expect(facts(s).uniqueCarbonsAveraged, s).toBeUndefined();
+    // (1-methylbenzimidazole, indole, indazole, 4-methylimidazole, carbazole)
+    for (const s of ['Cn1cnc2ccccc12', 'c1ccc2[nH]ccc2c1', 'c1ccc2[nH]ncc2c1', 'Cc1c[nH]cn1', 'c1ccc2c(c1)[nH]c1ccccc12']) expect(facts(s).uniqueCarbonsAveraged, s).toBeUndefined();
   });
 });

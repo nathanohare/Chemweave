@@ -16,7 +16,7 @@
 import { ISOTOPES, hydrogenLabelKey, tooManyForPattern } from '../chem/analysis';
 import { countedSigns, labelMayLeave, LOST_GROUPS, plainGroupNames, takenByLoss, ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, partCharge, raisedMassNumbers } from '../chem/hrms';
 import { elementNumber, SYMBOLS } from '../chem/elements';
-import { sharedAzoleHydrogens, symmetryClasses } from '../chem/symmetry-classes';
+import { averagedForm, symmetryClasses } from '../chem/symmetry-classes';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
 import { DEEP_LIMIT, longestPathBound, v2000Lines } from '../chem/engine-guard';
 import { notAfter } from '../regex-behind';
@@ -721,8 +721,8 @@ export interface MolFacts {
    * so any count from uniqueCarbons to this is right. Missing (old facts): the same as uniqueCarbons.
    */
   uniqueCarbonsMax?: number;
-  /** The fewest, with an NH azole's hydrogen shared between its nitrogens (sharedAzoleHydrogens), where that makes them fewer. */
-  uniqueCarbonsShared?: number;
+  /** The fewest, where an NH azole's hydrogen or an amidinium's charge is on two nitrogens (averagedForm) and that makes them fewer than `uniqueCarbons`. */
+  uniqueCarbonsAveraged?: number;
   /** How many of uniqueCarbons are bonded to boron: their signals are broadened by it, and often not seen (B. Wrackmeyer, Prog. Nucl. Magn. Reson. Spectrosc. 1979, 12, 227). */
   boronCarbons?: number;
   /** ¹H hydrogens, and those on N, O or S (exchangeable). */
@@ -886,9 +886,11 @@ export function molFacts(RDKit: any, molblock: string): MolFacts | null {
     // (a carbon labeled as another nuclide, [12C] or [14C], is all that nuclide at that place, with
     // no ¹³C to give a ¹³C NMR signal; unlabeled and [13C] carbons give one)
     const carbons = (cls: number[], of = (_i: number): boolean => true): number => new Set(atoms.flatMap((a, i) => (a.z === 6 && (!a.isotope || a.isotope === 13) && of(i) ? [cls[i]] : []))).size;
-    const alike = symmetryClasses(atoms, bonds, cip, false), uniqueCarbons = carbons(alike), boronCarbons = carbons(alike, (i) => nb[i].some((j) => atoms[j].z === 5));
+    const onBoron = (i: number): boolean => nb[i].some((j) => atoms[j].z === 5);
+    const alike = symmetryClasses(atoms, bonds, cip, false), uniqueCarbons = carbons(alike);
     const uniqueCarbonsMax = carbons(symmetryClasses(atoms, bonds, cip));
-    const shared = sharedAzoleHydrogens(atoms, bonds), azole = shared ? carbons(symmetryClasses(shared, bonds, cip, false)) : uniqueCarbons, fewer = azole < uniqueCarbons ? { uniqueCarbonsShared: azole } : {};
+    const mean = averagedForm(atoms, bonds), averaged = mean ? symmetryClasses(mean.atoms, mean.bonds, cip, false) : alike;
+    const boronCarbons = carbons(averaged, onBoron), fewer = carbons(averaged) < uniqueCarbons ? { uniqueCarbonsAveraged: carbons(averaged) } : {};
     if (generic.length || atoms.some((a) => a.z === 0)) return { info: null, generic: generic.length ? generic : ['R'], pieces: [], uniqueCarbons, uniqueCarbonsMax, ...fewer, ...(boronCarbons ? { boronCarbons } : {}), hTotal, hExch };
     const mw = JSON.parse(mol.get_descriptors()).amw as number;
     let info: MolInfo;

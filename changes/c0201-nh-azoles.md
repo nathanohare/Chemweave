@@ -1,1 +1,2 @@
 Fixed: SI Project: The ¹³C NMR of a benzimidazole, benzotriazole, imidazole, pyrazole or triazole with an N–H gets no warning for the fewer signals it has, as its hydrogen moves between two nitrogens. Before, benzotriazole's three signals were said to be too few.
+Fixed: SI Project: The ¹³C NMR of an imidazolium or imidazolinium salt with the same group on both nitrogens, such as IMes·HCl, gets no warning for having half the signals: its charge is on both nitrogens, wherever it is drawn.
