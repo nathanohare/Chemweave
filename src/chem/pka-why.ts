@@ -413,6 +413,28 @@ export function siteKind(json: string, atom: number, kind: Kind): string {
   return next.filter((x) => isCarbonyl(g, x)).length > 1 ? 'dicarbonyl C–H' : 'C–H';
 }
 
+/** The simplest compound (by its name in the Knowledge Base's Key pKa Values) with the group that makes a weak C–H or N–H acid one; none where two such groups, or an unusual one, do. */
+export function simplestLike(json: string, atom: number): string | null {
+  const g = graphOf(json), z = (x: number) => g.z[x], next = to(g, atom);
+  const acyl = next.filter((x) => isCarbonyl(g, x)), ring = next.some((x) => g.arom.has(x));
+  if (g.chg[atom] || g.arom.has(atom)) return null;
+  if (z(atom) === 7) return acyl.length === 1 && next.every((x) => z(x) === 6) ? (ring ? 'Acetanilide' : 'Acetamide') : !acyl.length && ring && next.every((x) => z(x) === 6) ? 'Aniline (N–H)' : null;
+  if (z(atom) !== 6) return null;
+  if (hybrid(g, atom) === 1) return 'Phenylacetylene';
+  if (!sp3Carbon(g, atom)) return null;
+  const pulls = next.flatMap((x): string[] => {
+    const oxo = terminalO(g, x).filter((o) => order(g, x, o) === 2).length;
+    if (z(x) === 6 && oxo) {
+      const on = to(g, x).filter((y) => y !== atom && order(g, x, y) === 1);
+      return [g.hs[x] ? 'Acetaldehyde' : on.some((y) => z(y) === 8) ? (on.some((y) => z(y) === 8 && g.hs[y]) ? '' : 'Ethyl acetate') : on.some((y) => z(y) === 7) ? '' : on.every((y) => z(y) === 6) ? 'Acetone' : ''];
+    }
+    if (z(x) === 6 && g.nb[x].some((b) => b.bo === 3 && z(b.to) === 7)) return ['Acetonitrile'];
+    if (z(x) === 16) return [oxo === 2 ? 'Dimethyl sulfone' : oxo === 1 ? 'Dimethyl sulfoxide' : ''];
+    return z(x) === 6 || z(x) === 1 ? [] : [''];
+  });
+  return pulls.length ? (pulls.length === 1 && pulls[0]) || null : ring ? 'Toluene' : null;
+}
+
 // ----------------------------------------------------------------------------- the wording
 
 const list = (items: string[]) => (items.length < 2 ? items.join('') : items.length === 2 ? items.join(' and ') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);

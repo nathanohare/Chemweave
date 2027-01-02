@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { panelProps } from '../src/chem/props';
-import { pkaDrawingAtoms, pkaMarks, pkaPreview, pkaPreviewLabel, analysisHtml } from '../src/ui/analysis-panel';
+import { pkaDrawingAtoms, pkaListed, pkaMarks, pkaNumbers, pkaPreview, pkaPreviewLabel, analysisHtml } from '../src/ui/analysis-panel';
 import type { ExplainedSite } from '../src/chem/pka-sites';
 import type { PkaAnswer, PkaFrom, PkaLeftOut, PkaSiteValue } from '../src/chem/pka-answer';
 
@@ -105,17 +105,36 @@ describe('values from a source of their own', () => {
     // (and between two sites: a carboxylic acid given a higher value than the phenol beside it)
     expect(given('O=C(O)c1ccc(O)cc1', answer([['acid', [2], 'carboxylic acid', 12], ['acid', [7], 'phenol OH', 9]])).pka[0]).toMatchObject({ group: 'phenol OH', next: undefined });
   });
-  it('numbers equivalent atoms alike, and a site without a value with a "?"', () => {
-    const out: PkaLeftOut[] = [{ kind: 'acid', atom: 2, alike: [2], group: 'ketone α C–H', why: 'Too unlike the measured compounds.' }];
-    const a = answer([['acid', [5], 'alcohol OH', 15], ['acid', [0], 'ketone α C–H', 19]], out), p = given('CC(=O)CCO', a);
-    expect(pkaMarks(p.pka, 0, undefined, p.pkaLeftOut)).toEqual({ atoms: [5], numbers: [{ atom: 5, text: '1' }, { atom: 0, text: '2' }, { atom: 2, text: '?' }] });
+  it('numbers equivalent atoms alike, and a site without a value with a "?", with its reasons all the same', () => {
+    const out: PkaLeftOut[] = [{ kind: 'acid', atom: 3, alike: [3], group: 'ketone α C–H', why: 'Too weak.' }];
+    const a = answer([['acid', [5], 'alcohol OH', 15], ['acid', [0], 'ketone α C–H', 19]], out), p = given('CC(=O)CCO', a), all = pkaListed(p.pka, p.pkaLeftOut);
+    expect(pkaMarks(all, 0)).toEqual({ atoms: [5], numbers: [{ atom: 5, text: '1' }, { atom: 0, text: '2' }, { atom: 3, text: '?' }] });
+    expect(all[2].known).toMatchObject({ name: 'methane', pka: null, verdict: 'partly' });
+    expect(all[2].known!.reasons[0].cls).toBe('resonance');
+    expect(pkaPreview(all[2]).form).toBe('base');
     const html = htmlFor('CC(=O)CCO', a);
-    expect(html).toMatch(/data-pka-out="0:0">.*not estimated/);
-    expect(tipsIn(html)).toContain('Too unlike the measured compounds.');
+    expect(html).toMatch(/data-pka-site="0:2"[^>]*>.*not estimated/);
+    expect(tipsIn(html).at(-1)).toMatch(/^Too weak\.\nThe simplest compound of this kind, acetone/);
     // (one line for those of one group left out for one reason)
-    expect(given('CC(=O)CCO', answer([], [out[0], { ...out[0], atom: 0, alike: [0] }])).pkaLeftOut).toMatchObject([{ alike: [2, 0] }]);
-    // (and a lone one is listed too)
+    expect(given('CC(=O)CCO', answer([], [out[0], { ...out[0], atom: 0, alike: [0] }])).pkaLeftOut).toMatchObject([{ alike: [3, 0] }]);
+    // (and a lone one is listed and marked too)
     expect(htmlFor('CC(=O)CCO', answer([], out))).toContain('Acidic Sites');
+    expect(pkaNumbers(given('CC(=O)CCO', answer([], out)).pkaLeftOut!, 'acid')).toEqual([{ atom: 3, text: '?' }]);
+  });
+  // Ref: src/kb/pka-key.json, each value with its paper there (tests/kb*.test.ts check it)
+  it.each([
+    ['CCC(=O)Cc1ccccc1', 4, /acetone, is 19\.16 in water\.\nChiang/], ['CCCC=O', 2, /acetaldehyde, is 16\.7 in water/], ['CCC(=O)OCC', 1, /ethyl acetate, is 25\.6 in water/],
+    ['CCC#N', 1, /acetonitrile, is 28\.9 in water/], ['CCS(C)=O', 1, /dimethyl sulfoxide, is 35\.1 in DMSO/], ['CCS(C)(=O)=O', 1, /dimethyl sulfone, is 31\.1 in DMSO/],
+    ['CCC#C', 3, /phenylacetylene, is 28\.8 in DMSO/], ['CCc1ccccc1', 1, /toluene, is about 43 in DMSO/], ['CCC(N)=O', 3, /acetamide, is 25\.5 in DMSO/],
+    ['CCC(=O)Nc1ccccc1', 4, /acetanilide, is 21\.5 in DMSO/], ['CNc1ccccc1', 1, /aniline, is 30\.6 in DMSO/],
+    // (two such groups, an acid's own C–H, or a nitro group: nothing simple stands for it)
+    ['CC(=O)CC(C)=O', 3, null], ['CCC(=O)O', 1, null], ['CC[N+](=O)[O-]', 1, null],
+  ])('%s, atom %i: names the simplest compound of a weak acid\'s kind', (smiles, atom, says) => {
+    const why = given(smiles, answer([], [{ kind: 'acid', atom, alike: [atom], group: 'x', why: 'Too weak.' }])).pkaLeftOut![0].why;
+    if (says) expect(why).toMatch(says); else expect(why).toBe('Too weak.');
+  });
+  it('shows what the source says of the whole molecule', () => {
+    expect(htmlFor('CCO', { ...answer([]), note: 'The model does not know boron.' })).toContain('The model does not know boron.');
   });
   it('falls back on the rules, and says so, where the source has no answer or fails', () => {
     const m = RDKit.get_mol('Oc1ccccc1');

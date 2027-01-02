@@ -6,8 +6,9 @@ import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
 import { elementalAnalysis, ionCounts, isotopePattern, peakWindow, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, jobackTb, type IsotopePeak, type JobackResult } from '../chem/analysis';
-import type { PkaFrom, PkaLeftOut } from '../chem/pka-answer';
-import type { ExplainedSite } from '../chem/pka-sites';
+import type { PkaFrom } from '../chem/pka-answer';
+import { upgradeInfoIcons } from './info-tip';
+import type { ExplainedOut, ExplainedSite, ListedSite } from '../chem/pka-sites';
 import type { Explanation, Factor, FactorClass } from '../chem/pka-why';
 import type { SiteForm } from '../chem/conjugate-base';
 import { chargeAtEnd, chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/formula';
@@ -214,7 +215,7 @@ const sub = (n: number) => String(n).replace(/\d/g, (d) => SUBS[Number(d)]);
 
 const PKA_TIPS: Record<PkaFrom['how'], string> = {
   rules: "Estimated in water by Perrin, Dempsey and Serjeant's rules (Hammett and Taft constants). Typical error 0.5–1 unit.",
-  predicted: "Predicted by Chemweave's own model, trained on measured values.",
+  predicted: "Predicted by Chemweave's own model, trained on values measured in water.",
   measured: 'Measured.',
 };
 
@@ -280,35 +281,40 @@ export function pkaTip(s: ExplainedSite): string {
 const pkaInfo = (tip: string) => `<span class="info-icon info-lines" title="${esc(tip)}" aria-label="Where this comes from">i</span>`;
 const positions = (x: { alike: readonly number[] }) => (x.alike.length > 1 ? ` <span class="muted">(${x.alike.length} positions)</span>` : '');
 
-/** The sites in order, each opening to why it comes where it does, and after them those with no value (`out`). */
-function pkaSitesHtml(sites: ExplainedSite[], i: number, out: readonly PkaLeftOut[] = []): string {
+/** The sites in order, each opening to why it comes where it does, and after them those with no value (`out`), numbered on from the sites in data-pka-site. */
+function pkaSitesHtml(sites: ExplainedSite[], i: number, out: readonly ExplainedOut[] = []): string {
+  const all = pkaListed(sites, out);
   const part = (kind: 'acid' | 'base') => {
-    const l = sites.filter((s) => s.kind === kind), none = out.filter((s) => s.kind === kind);
-    if (!l.length && !none.length) return '';
+    const l = all.filter((s) => s.kind === kind);
+    if (!l.length) return '';
     const rows = l.map((s, n) => {
-      const at = sites.indexOf(s), tag = [s.solvent === 'DMSO' ? 'in DMSO' : '', s.from.how === 'measured' ? 'measured' : ''].filter(Boolean).join(', ');
-      const head = `${l.length + none.length > 1 ? `<span class="pka-n">${n + 1}</span>` : ''}<span class="pka-g">${bondsWhole(esc(s.group))}${positions(s)}</span><span class="pka-v">${pkaShown(s)}${tag ? ` <small>${tag}</small>` : ''}</span>${pkaInfo(pkaTip(s))}`;
+      const at = `${i}:${all.indexOf(s)}`, valued = 'value' in s;
+      const tag = valued ? [s.solvent === 'DMSO' ? 'in DMSO' : '', s.from.how === 'measured' ? 'measured' : ''].filter(Boolean).join(', ') : '';
+      const value = valued ? `<span class="pka-v">${pkaShown(s)}${tag ? ` <small>${tag}</small>` : ''}</span>${pkaInfo(pkaTip(s))}` : `<span class="muted">not estimated</span>${pkaInfo(s.why)}`;
+      const head = `${l.length > 1 || !valued ? `<span class="pka-n${valued ? '' : ' pka-out'}">${valued ? n + 1 : '?'}</span>` : ''}<span class="pka-g">${bondsWhole(esc(s.group))}${positions(s)}</span>${value}`;
       // (nothing to open, but it can still be pointed at to see its conjugate base)
-      if (!s.next && !s.known && !s.note) return `<div class="pka-site" tabindex="0" data-pka-site="${i}:${at}">${head}</div>`;
+      if (!s.next && !s.known && !s.note) return `<div class="pka-site" tabindex="0" data-pka-site="${at}">${head}</div>`;
       const note = s.note ? `<p class="muted">${esc(s.note)}</p>` : '';
       const next = s.next ? `<h4>Compared with site ${n + 2}</h4>${reasonsHtml(s.next, 'next')}` : '';
-      const known = s.known ? `<h4>Compared with ${esc(s.known.name)} ${s.known.pka === null ? '<span>(too weak an acid to measure in water)</span>' : `<span title="${esc(`${s.known.approx ? 'Extrapolated' : 'Measured'} in ${s.solvent}: ${s.known.paper}`)}">(${s.known.approx ? `~${Math.round(s.known.pka)}, extrapolated` : `${fmtMeasured(s.known.pka)}, measured`}${s.solvent === 'DMSO' ? ' in DMSO' : ''})</span>`}</h4>${reasonsHtml(s.known, 'known')}` : '';
-      return `<details class="pka-site"${n ? '' : ' open'} data-pka-site="${i}:${at}" data-keep-open="${i}:site:${at}"><summary>${head}</summary>${note}${next}${known}</details>`;
+      const solvent = valued ? s.solvent : 'water';
+      const known = s.known ? `<h4>Compared with ${esc(s.known.name)} ${s.known.pka === null ? '<span>(too weak an acid to measure in water)</span>' : `<span title="${esc(`${s.known.approx ? 'Extrapolated' : 'Measured'} in ${solvent}: ${s.known.paper}`)}">(${s.known.approx ? `~${Math.round(s.known.pka)}, extrapolated` : `${fmtMeasured(s.known.pka)}, measured`}${solvent === 'DMSO' ? ' in DMSO' : ''})</span>`}</h4>${reasonsHtml(s.known, 'known')}` : '';
+      return `<details class="pka-site"${n ? '' : ' open'} data-pka-site="${at}" data-keep-open="${i}:site:${all.indexOf(s)}"><summary>${head}</summary>${note}${next}${known}</details>`;
     });
-    const left = none.map((s) => `<div class="pka-site pka-out" tabindex="0" data-pka-out="${i}:${out.indexOf(s)}"><span class="pka-n">?</span><span class="pka-g">${bondsWhole(esc(s.group))}${positions(s)}</span><span class="muted">not estimated</span>${pkaInfo(s.why)}</div>`);
-    const est = l.some((s) => s.from.how !== 'measured') ? ' (est.)' : '';
-    return `<details class="pka-sites" open data-pka-kind="${i}:${kind}" data-keep-open="${i}:${kind}"><summary title="${esc(`${whyTip(kind)} Each value is for that group alone; later protons of a polyprotic compound are not calculated.`)}">${kind === 'acid' ? 'Acidic Sites, p<i>K</i><sub>a</sub>' : 'Basic Sites, p<i>K</i><sub>aH</sub>'}${est}</summary>${rows.join('')}${left.join('')}</details>`;
+    const est = l.some((s) => !('value' in s) || s.from.how !== 'measured') ? ' (est.)' : '';
+    return `<details class="pka-sites" open data-pka-kind="${i}:${kind}" data-keep-open="${i}:${kind}"><summary title="${esc(`${whyTip(kind)} Each value is for that group alone; later protons of a polyprotic compound are not calculated.`)}">${kind === 'acid' ? 'Acidic Sites, p<i>K</i><sub>a</sub>' : 'Basic Sites, p<i>K</i><sub>aH</sub>'}${est}</summary>${rows.join('')}</details>`;
   };
   return part('acid') + part('base');
 }
+/** Every line of the list, as data-pka-site counts them. */
+export const pkaListed = (sites: readonly ExplainedSite[], out: readonly ExplainedOut[] = []): ListedSite[] => [...sites, ...out];
 
-const reasonOf = (s: ExplainedSite, reason?: string): Factor | undefined => {
+const reasonOf = (s: ListedSite, reason?: string): Factor | undefined => {
   const [of, part, n] = reason?.split(':') ?? [];
   return of ? (of === 'next' ? s.next : s.known)?.[part as 'reasons' | 'against']?.[Number(n)] : undefined;
 };
 
 /** What the drawing shows in place of the structure while a site, or one of its reasons, is pointed at (RDKit's atom numbers). `ring`: the atoms the reason is about, where nothing drawn says so already. */
-export function pkaPreview(s: ExplainedSite, reason?: string): { form: SiteForm; spread: boolean; dipoles: [number, number][]; ions: number[]; ring: number[] } {
+export function pkaPreview(s: ListedSite, reason?: string): { form: SiteForm; spread: boolean; dipoles: [number, number][]; ions: number[]; ring: number[] } {
   const f = reasonOf(s, reason), charged = f?.cls === 'charge';
   return {
     form: s.kind === 'acid' ? 'base' : f?.show === 'protonated' || charged ? 'acid' : 'free',
@@ -323,21 +329,20 @@ export function pkaPreview(s: ExplainedSite, reason?: string): { form: SiteForm;
 export const pkaPreviewLabel = (form: SiteForm, at: number, of: number): string => `${{ base: 'Conjugate Base', free: 'Free Base', acid: 'Conjugate Acid' }[form]}${of > 1 ? `, Structure ${at + 1} of ${of}` : ''}`;
 
 /** The number each site of a kind has in the list, and "?" for one without a value, by RDKit's atom numbers: none for a lone site. */
-export function pkaNumbers(sites: readonly ExplainedSite[], out: readonly PkaLeftOut[], kind: 'acid' | 'base'): { atom: number; text: string }[] {
-  const l = sites.filter((x) => x.kind === kind), none = out.filter((x) => x.kind === kind);
-  if (l.length + none.length < 2) return [];
-  return [...l.flatMap((x, n) => x.alike.map((atom) => ({ atom, text: String(n + 1) }))), ...none.flatMap((x) => x.alike.map((atom) => ({ atom, text: '?' })))];
+export function pkaNumbers(sites: readonly ListedSite[], kind: 'acid' | 'base'): { atom: number; text: string }[] {
+  const l = sites.filter((x) => x.kind === kind);
+  return l.length > 1 || (l.length && !('value' in l[0])) ? l.flatMap((x, n) => x.alike.map((atom) => ({ atom, text: 'value' in x ? String(n + 1) : '?' }))) : [];
 }
 
 /**
  * What to mark on the drawing for an open site, or for one of its reasons ("known:reasons:0"): the
  * atoms (RDKit's numbers) and the numbered sites of the same kind.
  */
-export function pkaMarks(sites: readonly ExplainedSite[], at: number, reason?: string, out: readonly PkaLeftOut[] = []): { atoms: number[]; numbers: { atom: number; text: string }[] } {
+export function pkaMarks(sites: readonly ListedSite[], at: number, reason?: string): { atoms: number[]; numbers: { atom: number; text: string }[] } {
   const s = sites[at];
   if (!s) return { atoms: [], numbers: [] };
   const f = reasonOf(s, reason);
-  return { atoms: f?.atoms.length ? f.atoms : s.alike.length > 1 ? s.alike : (s.known ?? s.next)?.shared ?? [s.atom], numbers: pkaNumbers(sites, out, s.kind) };
+  return { atoms: f?.atoms.length ? f.atoms : s.alike.length > 1 ? s.alike : (s.known ?? s.next)?.shared ?? [s.atom], numbers: pkaNumbers(sites, s.kind) };
 }
 
 /**
@@ -355,6 +360,7 @@ export function openSections(panel: ParentNode): Map<string, boolean> {
   return new Map([...panel.querySelectorAll<HTMLDetailsElement>('details[data-keep-open]')].map((d) => [d.dataset.keepOpen!, d.open]));
 }
 export function reopenSections(panel: ParentNode, was: ReadonlyMap<string, boolean>, sameStructures: boolean): void {
+  upgradeInfoIcons(panel);
   for (const d of panel.querySelectorAll<HTMLDetailsElement>('details[data-keep-open]')) {
     const open = was.get(d.dataset.keepOpen!);
     // (a site is one structure's own; Properties and the lists stay as they were for the next structure too)
@@ -776,7 +782,7 @@ function propsHtml(r: FragmentResult, i: number, p: NonNullable<FragmentResult['
       ${p.density === null || p.density === undefined ? '' : `<tr><th title="${esc(BENCH_TIPS.density)}">Density (est.)</th><td>${p.density.toFixed(2)} g/mL</td></tr>`}
       <tr><th title="Water solubility at 25 °C by Delaney's ESOL equation (J. Chem. Inf. Comput. Sci. 2004, 44, 1000), log mol/L. Typical error 0.8 log units.">logS (est.)</th><td>${p.logS === null ? '<span class="muted">—</span>' : `${p.logS.toFixed(2).replace('-', '−')} <span class="muted">(${solubility(p.logS, r.mw)})</span>`}</td></tr>
       ${pkaRows(p.pka)}
-      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${pkaSitesHtml(p.pka, i, p.pkaLeftOut)}${thermoHtml(jb, p.vp, p.henry, tip, prefs)}</details>`;
+      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${pkaSitesHtml(p.pka, i, p.pkaLeftOut)}${p.pkaNote ? `<p class="muted small">${esc(p.pkaNote)}</p>` : ''}${thermoHtml(jb, p.vp, p.henry, tip, prefs)}</details>`;
 }
 
 /** Runs for a formula in formula style (digits lowered). */

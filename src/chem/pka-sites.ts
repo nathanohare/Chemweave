@@ -5,7 +5,8 @@
 
 import { neutralParent } from './pka';
 import type { PkaAnswer, PkaLeftOut, PkaSiteValue } from './pka-answer';
-import { explainPka, explainSites, siteKind, type Explanation, type Factor } from './pka-why';
+import KEY from '../kb/pka-key.json';
+import { explainPka, explainSites, simplestLike, siteKind, type Explanation, type Factor } from './pka-why';
 
 /** A simple compound with a measured value, its site the SMILES's first atom. */
 interface Known { name: string; smiles: string; pka: number; paper: string; /** In water it is too weak an acid to have a value, so the one here is for DMSO. */ beyond?: boolean }
@@ -63,6 +64,10 @@ export interface PkaWhy {
   note?: string;
 }
 export type ExplainedSite = PkaSiteValue & PkaWhy;
+/** One without a value: still compared with the C–H or N–H that has nothing to stabilize its conjugate base. */
+export type ExplainedOut = PkaLeftOut & PkaWhy;
+/** A line of the list. */
+export type ListedSite = ExplainedSite | ExplainedOut;
 
 /** The sites as listed: acids by rising value, then bases by falling value, and of each those in water before those in DMSO, which have an order of their own. */
 export function listedSites(answer: PkaAnswer): PkaSiteValue[] {
@@ -71,13 +76,27 @@ export function listedSites(answer: PkaAnswer): PkaSiteValue[] {
   return [...of('acid', 1), ...of('base', -1)];
 }
 
-/** The sites without a value, those of one group left out for one reason on one line. */
-export function listedLeftOut(out: readonly PkaLeftOut[]): PkaLeftOut[] {
-  const lines: PkaLeftOut[] = [];
-  for (const s of out) {
-    const same = lines.find((x) => x.kind === s.kind && x.group === s.group && x.why === s.why);
-    if (same) same.alike = [...new Set([...same.alike, ...s.alike])];
-    else lines.push({ ...s });
+/** The simplest compound of a weak acid's kind, with its value: in water where that was measured. */
+function simplestOf(json: string, atom: number): { value: number; says: string } | null {
+  const name = simplestLike(json, atom), row = name && KEY.rows.find((r) => r[1] === name);
+  if (!row) return null;
+  const water = !!row[3], value = String(water ? row[3] : row[5]), papers = (water ? row[4] : row[6]) as number[];
+  return { value: Number(value.replace('~', '')), says: `The simplest compound of this kind, ${name.replace(/ \(.*/, '').toLowerCase()}, is ${value.replace('~', 'about ')} in ${water ? 'water' : 'DMSO'}.\n${papers.map((p) => KEY.papers[p]).join('; ')}` };
+}
+
+/** The sites without a value, those of one group left out for one reason on one line, acids first; with what is known of the like. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function listedLeftOut(RDKit: any, json: string, out: readonly PkaLeftOut[]): ExplainedOut[] {
+  const lines: ExplainedOut[] = [];
+  for (const o of [...out].sort((p, q) => Number(p.kind === 'base') - Number(q.kind === 'base'))) {
+    const like = o.kind === 'acid' ? simplestOf(json, o.atom) : null, why = like ? `${o.why}\n${like.says}` : o.why;
+    const same = lines.find((x) => x.kind === o.kind && x.group === o.group && x.why === why);
+    if (same) { same.alike = [...new Set([...same.alike, ...o.alike])]; continue; }
+    const line: ExplainedOut = { ...o, why };
+    lines.push(line);
+    if (!like || lines.length > MOST_SITES || JSON.parse(json).molecules[0].atoms.length > MOST_ATOMS) continue;
+    // (the direction is sure without a value of its own: methane and ammonia are weaker acids than any of these)
+    try { line.known = knownOf(RDKit, json, '', o.atom, 'acid', like.value, 'water'); } catch { /* without its reasons */ }
   }
   return lines;
 }
@@ -124,6 +143,20 @@ function borneOut<T extends Explanation>(e: T): T | undefined {
   return e.verdict === 'unexplained' || (!rough && sum(e.against) > sum(e.reasons)) ? undefined : e;
 }
 
+/** A site against the closest simple compound measured, other than the structure itself (`smiles`). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function knownOf(RDKit: any, json: string, smiles: string, atom: number, kind: 'acid' | 'base', value: number, solvent: 'water' | 'DMSO'): PkaWhy['known'] {
+  for (const c of KNOWN[siteKind(json, atom, kind)] ?? []) {
+    // (a compound measured in water says nothing of a value in DMSO)
+    if (solvent === 'DMSO' && !c.beyond) continue;
+    const ref = read(RDKit, c.smiles);
+    if (!ref || ref.key === smiles) continue;
+    const e = borneOut(explainPka({ name: c.name, json: ref.json, atom: 0, pka: c.pka }, { name: 'this compound', json, atom, pka: value }, kind));
+    return e && { ...e, name: c.name, pka: c.beyond && solvent === 'water' ? null : c.pka, ...(c.beyond ? { approx: true } : {}), paper: c.paper };
+  }
+  return undefined;
+}
+
 /** The sites with their reasons; as given, without any, for a structure too big or that can't be read. `smilesOf` gives the structure's own canonical SMILES. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => string, sites: readonly PkaSiteValue[]): ExplainedSite[] {
@@ -144,15 +177,7 @@ export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => strin
       if (s.kind === 'acid' && s.solvent === 'water' && s.from.how !== 'measured' && first.value < 14 && s.value - first.value > 0.5 && !boron(first)) out.note = 'Assumes site 1 still has its H⁺. In water it has lost it by this pH, and a second negative charge is harder to make, so the real value is higher (less acidic).';
       const ranked = (x: PkaSiteValue) => ({ atom: x.atom, pka: x.value, group: x.group });
       if (after && !boron(after)) out.next = borneOut(explainSites(json, ranked(after), ranked(s), s.kind));
-      for (const c of KNOWN[siteKind(json, s.atom, s.kind)] ?? []) {
-        // (a compound measured in water says nothing of a value in DMSO)
-        if (s.solvent === 'DMSO' && !c.beyond) continue;
-        const ref = read(RDKit, c.smiles);
-        if (!ref || ref.key === smiles) continue;
-        const e = borneOut(explainPka({ name: c.name, json: ref.json, atom: 0, pka: c.pka }, { name: 'this compound', json, atom: s.atom, pka: s.value }, s.kind));
-        if (e) out.known = { ...e, name: c.name, pka: c.beyond && s.solvent === 'water' ? null : c.pka, ...(c.beyond ? { approx: true } : {}), paper: c.paper };
-        break;
-      }
+      out.known = knownOf(RDKit, json, smiles, s.atom, s.kind, s.value, s.solvent);
       return out;
     } catch { return s; }
   });

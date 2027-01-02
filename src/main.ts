@@ -98,8 +98,8 @@ import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, c
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
-import type { ExplainedSite } from './chem/pka-sites';
-import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, pkaMarks, pkaNumbers, pkaDrawingAtoms, pkaPreview, pkaPreviewLabel, openSections, reopenSections, type NameState } from './ui/analysis-panel';
+import type { ListedSite } from './chem/pka-sites';
+import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, pkaListed, pkaMarks, pkaNumbers, pkaDrawingAtoms, pkaPreview, pkaPreviewLabel, openSections, reopenSections, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutStrays, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, POLYMER_NAME, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
@@ -21848,13 +21848,13 @@ $('#analysis-body').addEventListener('click', (e) => {
 /** The structure a pKa site in the panel is of, and the drawing's atom for each of its atoms, or null once the drawing has changed (the panel is about to be written anew). */
 function pkaSiteOf(site: HTMLElement | null) {
   if (!site?.isConnected) return null;
-  const [i, at] = (site.dataset.pkaSite ?? site.dataset.pkaOut ?? site.dataset.pkaKind!).split(':').map(Number);
+  const [i, at] = (site.dataset.pkaSite ?? site.dataset.pkaKind!).split(':').map(Number);
   const last = lastAnalysis, r = last?.results[i];
   if (!last || !r?.props || last.shown !== doc.contentsKey || last.version !== doc.version) return null;
   const atoms = readMolfile(last.molblocks[i])?.atoms ?? [];
   const ids = pkaDrawingAtoms(atoms, last.owners[i], r.props.atoms);
   const symbols = pkaDrawingAtoms(atoms, atoms.map((_, k) => k), r.props.atoms).map((k) => atoms[k].sym);
-  return { last, i, at, sites: r.props.pka, out: r.props.pkaLeftOut ?? [], ids, symbols, drawn: (k: number) => (ids[k] >= 0 ? [ids[k]] : []) };
+  return { last, i, at, sites: pkaListed(r.props.pka, r.props.pkaLeftOut), ids, symbols, drawn: (k: number) => (ids[k] >= 0 ? [ids[k]] : []) };
 }
 /** The site whose marks are on the drawing, by its data-pka-site (the panel can be written anew under it). */
 let pkaMarked = '';
@@ -21863,8 +21863,9 @@ const pkaSiteAt = (key: string) => $('#analysis-body').querySelector<HTMLElement
 function markPka(site: HTMLElement | null, reason?: string): void {
   const s = pkaSiteOf(site);
   pkaMarked = s ? site!.dataset.pkaSite! : '';
+  pkaNumbered = null;
   if (!s) { editor.markAtoms([]); return; }
-  const { atoms, numbers } = pkaMarks(s.sites, s.at, reason, s.out);
+  const { atoms, numbers } = pkaMarks(s.sites, s.at, reason);
   editor.markAtoms([...new Set(atoms.flatMap(s.drawn))], numbers.flatMap((n) => s.drawn(n.atom).map((id) => ({ id, text: n.text }))));
 }
 
@@ -21934,24 +21935,17 @@ for (const [over, out] of [['pointerover', 'pointerout'], ['focusin', 'focusout'
     if (spot.dataset.pkaReason) markPka(spot.closest('[data-pka-site]'));
   });
 }
-// the list itself, while no site of it is marked: its numbers on the drawing, and a ring on a site without a value
-let pkaListed: Element | null = null;
-function listPka(t: EventTarget | null): void {
-  const el = t instanceof Element ? t.closest<HTMLElement>('[data-pka-out]') ?? t.closest<HTMLElement>('[data-pka-kind]') : null;
-  if (el === pkaListed) return;
-  const was = pkaListed;
-  pkaListed = el;
-  const s = pkaSiteOf(el);
-  if (!s) { if (was) markPka(pkaMarked ? pkaSiteAt(pkaMarked) : null); return; }
-  const gone = el!.dataset.pkaOut ? s.out[s.at] : undefined;
-  if (pkaMarked && !gone) { markPka(pkaSiteAt(pkaMarked)); return; }
-  const kind = gone?.kind ?? (el!.dataset.pkaKind!.endsWith('base') ? 'base' : 'acid');
-  editor.markAtoms((gone?.alike ?? []).flatMap(s.drawn), pkaNumbers(s.sites, s.out, kind).flatMap((n) => s.drawn(n.atom).map((id) => ({ id, text: n.text }))));
+// the list itself, while no site of it is marked: its numbers on the drawing
+let pkaNumbered: Element | null = null;
+function numberPka(el: HTMLElement | null): void {
+  if (el === pkaNumbered || pkaMarked) return;
+  const was = pkaNumbered, s = pkaSiteOf(el);
+  pkaNumbered = el;
+  if (s) editor.markAtoms([], pkaNumbers(s.sites, el!.dataset.pkaKind!.endsWith('base') ? 'base' : 'acid').flatMap((n) => s.drawn(n.atom).map((id) => ({ id, text: n.text }))));
+  else if (was) editor.markAtoms([]);
 }
-$('#analysis-body').addEventListener('pointerover', (e) => listPka(e.target));
-$('#analysis-body').addEventListener('pointerleave', () => listPka(null));
-$('#analysis-body').addEventListener('focusin', (e) => { if (e.target instanceof Element && e.target.matches('[data-pka-out]:focus-visible')) listPka(e.target); });
-$('#analysis-body').addEventListener('focusout', (e) => { if (e.target === pkaListed) listPka(null); });
+$('#analysis-body').addEventListener('pointerover', (e) => numberPka((e.target as Element).closest<HTMLElement>('[data-pka-kind]')));
+$('#analysis-body').addEventListener('pointerleave', () => numberPka(null));
 $('#analysis-body').addEventListener('click', (e) => {
   if ((e.target as HTMLElement).closest('[data-pka-reason]')) { pkaShow.go?.(1); return; }
   const line = (e.target as HTMLElement).closest<HTMLElement>('div[data-pka-site]');
@@ -21985,7 +21979,7 @@ renderer.overlay.addEventListener('pointermove', (e) => {
   const box = s && renderer.overlay.getBoundingClientRect(), h = box && editor.hitTest(renderer.toDoc(e.clientX - box.left, e.clientY - box.top));
   const atom = h?.kind === 'atom' ? h.id : -1, kind = s?.sites[s.at].kind;
   // (an abbreviation holds several of the counted atoms: the one that is a site is meant)
-  const meant = (x: ExplainedSite) => x.alike.find((k) => s!.ids[k] === atom);
+  const meant = (x: ListedSite) => x.alike.find((k) => s!.ids[k] === atom);
   const at = s && atom >= 0 ? s.sites.findIndex((x) => x.kind === kind && meant(x) !== undefined) : -1;
   const own = at < 0 ? -1 : meant(s!.sites[at])!;
   if (own === pkaOver) return;
@@ -22687,10 +22681,9 @@ async function runAnalysis(force: boolean): Promise<void> {
   reopenSections(panel, wasOpen, sameAsShown);
   // (the marks are of the atoms as they were; the site is marked again if it is still the open one)
   endPkaShow();
-  pkaListed = null;
+  pkaNumbered = null;
   if (pkaMarked) { const site = sameAsShown ? pkaSiteAt(pkaMarked) : null; markPka(site instanceof HTMLDetailsElement && !site.open ? null : site); }
-  if (analysisCustomize) panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR);
-  upgradeInfoIcons(panel);
+  if (analysisCustomize) { panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR); upgradeInfoIcons(panel); }
   infoFromAttrs(panel);
   const nmrOn = prefs.rows.some((x) => x.key === 'nmr' && x.on);
   const nmrOwners = nmrOn ? flagOwners(doc) : undefined;

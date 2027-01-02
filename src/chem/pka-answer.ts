@@ -8,7 +8,7 @@ import type { PkaSite } from './pka';
 export type PkaFrom =
   | { how: 'predicted' }
   | { how: 'rules' }
-  | { how: 'measured'; /** The compound measured, this one. */ name: string; paper: string; /** Its sources disagree, or it was extrapolated. */ approx: boolean };
+  | { how: 'measured'; /** The compound measured, this one. */ name: string; paper: string; /** Its sources disagree, or it was extrapolated. */ approx: boolean; /** Its PubChem number. */ cid?: number };
 
 export interface PkaSiteValue {
   /** For a base, the value is the pKa of its conjugate acid (pKaH). */
@@ -30,7 +30,12 @@ export interface PkaSiteValue {
 /** A site that could lose or take an H⁺ but has no value, and why, in a sentence. */
 export interface PkaLeftOut { kind: 'acid' | 'base'; atom: number; alike: number[]; group: string; why: string }
 
-export interface PkaAnswer { sites: PkaSiteValue[]; leftOut: PkaLeftOut[] }
+export interface PkaAnswer {
+  sites: PkaSiteValue[];
+  leftOut: PkaLeftOut[];
+  /** Something to say of the whole molecule: an element the source doesn't know, a counterion set aside. */
+  note?: string;
+}
 
 /** A source of values: from RDKit's JSON for one molecule, or null where it can't answer. */
 export type PkaSource = (json: string) => PkaAnswer | null;
