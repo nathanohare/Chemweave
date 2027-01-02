@@ -310,6 +310,7 @@ const FIXED_PARTS: Record<string, Record<string, string>> = {
     print_reports: 'HRMS ▸ print_reports is the compound\'s own choice whether its HRMS reports are printed, which can\'t be set through the live link: ask the user to change it on the compound\'s page.',
     found_from: 'HRMS ▸ found_from names the report file "found" was filled from, which can\'t be set through the live link.',
     adduct_typed: 'HRMS ▸ adduct_typed says the adduct was typed or chosen, not filled in by an earlier version: Chemweave sets it when "adduct" is set, so it can\'t be set here.',
+    undecided: 'HRMS ▸ undecided is what was read for an empty box and isn\'t certain. The user accepts or rejects it in Review Suggestions, or set the box itself ("adduct").',
   },
 };
 
