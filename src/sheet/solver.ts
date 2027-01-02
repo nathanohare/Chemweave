@@ -282,7 +282,7 @@ class Counter {
   straight: boolean | null = null;
   /** Shown each point tried and what it gives, while a search wants to know. */
   watch: ((x: number[], at: At) => void) | null = null;
-  constructor(private p: Problem) {}
+  constructor(readonly p: Problem) {}
   eval(x: number[]) {
     this.evaluations++;
     const at = this.p.evaluate(x);
@@ -616,7 +616,9 @@ function grg(p: Problem, ctr: Counter): SolveResult {
     };
     const suspect = first.status === 'infeasible' || (kept(first) && (passed(first) || !settled(first) || broken(first) || idle()));
     if (!suspect) return first;
-    if (!passed(first) && !broken(first) && (ctr.straight ??= isStraight(p, ctr))) return first;
+    // (the whole model is asked about, not this branch: with two sides of a box fixed its volume is straight)
+    const open = first.status === 'infeasible' ? !Number.isFinite(seen.at.f) : !passed(first) && !broken(first);
+    if (open && (ctr.straight ??= isStraight(ctr.p, ctr))) return first;
     if (ctr.out) return passed(first) ? near() : first;
     // which way is off the limits the start stands on
     const at0 = ctr.eval(p.x0), s0 = slopesAt(p, p.x0, at0, ctr);
@@ -650,8 +652,8 @@ function grg(p: Problem, ctr: Counter): SolveResult {
     }
     if (passed(best)) return near();
     // (stopped while it was still being looked for: not known to be the best)
-    const open = best === first && ctr.out && kept(first) && (!settled(first) || first.f - seen.at.f > p.precision || idle());
-    return { ...best, ...(open ? { status: 'limit' as const } : {}), evaluations: ctr.evaluations };
+    const unsure = best === first && ctr.out && kept(first) && (!settled(first) || first.f - seen.at.f > p.precision || idle());
+    return { ...best, ...(unsure ? { status: 'limit' as const } : {}), evaluations: ctr.evaluations };
   } finally { ctr.watch = null; }
 }
 
