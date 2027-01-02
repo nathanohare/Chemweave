@@ -11,7 +11,7 @@ import { hasC13Signal, ShiftTable, type AtomShifts, type ShiftHit } from '../che
 import { MeasuredStore } from '../chem/nmr/measured';
 import { blendNet, ShiftNet, type NetBlend, type NetShift } from '../chem/nmr/net';
 import { netInBackground } from '../chem/nmr/net-client';
-import { GEM_SP3, MIN_GAP, ch2Gap, predictSpectrum, predictedGaps, type NmrQuality, type PredictedSpectrum } from '../chem/nmr/spectrum';
+import { diastereotopicGaps, gemSp3, MIN_GAP, ch2Gap, predictSpectrum, predictedGaps, type NmrQuality, type PredictedSpectrum } from '../chem/nmr/spectrum';
 import { exchangeRange, type ExchangeKind, type ExchangeRange } from '../chem/nmr/exchange';
 import { spectrumInBackground } from '../chem/nmr/spectrum-client';
 import { graphCouplings3d, type ProtonJ } from '../chem/nmr/karplus';
@@ -151,7 +151,7 @@ export function splitRows(rows: NmrRow[], gap: Record<number, number>, g: NamerG
       const ps = partnersOf(r.mult, r.j ?? []);
       if (!ps) return { mult: 'm', j: [] };
       if (sp2) { for (const c of vinyl) if ((c.kind === 'cis') === (k === 0)) dropPartner(ps, Math.abs(c.j)); }
-      else if (!gem) ps.push([Math.abs(GEM_SP3), 1]);
+      else if (!gem) ps.push([Math.abs(gemSp3(g, i)), 1]);
       const m = multiplet(ps, MULT_OPTS.merge, MULT_OPTS.min);
       return { mult: m.mult, j: m.mult === 'm' ? [] : m.j };
     };
@@ -1120,7 +1120,9 @@ export class NmrPanel {
       if (!m || !trees) return out;
       const byModel = ch2Splits(m, trees);
       s.heavy.forEach((ma, ga) => { const d = byModel.get(ma); if (d !== undefined && d >= MIN_GAP && s.graph.atoms[ga].h === 2) out[ga] = d; });
-      return out;
+      // (the trees read one arrangement of the molecule and would show a gap for a CH2 whose two hydrogens a symmetry
+      //  changes over, such as a phosphate diester's: the same test the networks' gaps go through)
+      return diastereotopicGaps(s.graph, out);
     }).catch(() => ({}));
     return s.gap;
   }

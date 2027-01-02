@@ -36,6 +36,7 @@ import { isMetalIonBeside } from '../chem/labels';
 import { bytesHash, xml } from './ooxml';
 import { descendants, parseNoDoctype } from './xml';
 import { labelJoinAt } from '../chem/labels';
+import { endsInText } from './label-turn';
 import { ionCharge, ionOfOneMass } from '../chem/species';
 import { cutTo } from '../text/space-runs';
 import { bringNear, MAX_PLACE, soundLengths, soundNumbers, type PlaceIn } from './far-places';
@@ -945,6 +946,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
  * (`old`), a molecule that is still the same chemistry (its stereo as drawn included) keeps Chem4Word's names and formulae.
  */
 export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: string) => void): string {
+  c = endsInText(c);
   const multi = new Set(c.atoms.filter((a) => a.multi).map((a) => a.id));
   if (c.bonds.some((b) => multi.has(b.a1) || multi.has(b.a2))) warn?.(C4W_MULTICENTER_NOTE);
   // (of the drawing as it is, before its rings are charged: that tells the lines counted as no bond)

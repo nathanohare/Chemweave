@@ -9,7 +9,6 @@
 
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Viewer3d, type ConformerTools } from '../src/ui/viewer3d';
-import { refineWithXtb, type XtbRunner } from '../src/chem/xtb';
 import { methodFor, QM_METHODS } from '../src/chem/qm-input';
 import type { Model3d } from '../src/chem/model3d-build';
 
@@ -39,13 +38,13 @@ afterEach(() => { for (const d of document.querySelectorAll('dialog, .float-box,
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const q = <T extends Element>(s: string) => document.querySelector<T>(s)!;
-const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.viewer3d button')].find((b) => b.textContent === label)!;
+const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.viewer3d button')].find((b) => b.textContent === label || b.getAttribute('aria-label') === label)!;
 const submitAsk = () => q<HTMLFormElement>('dialog.ask form').dispatchEvent(new Event('submit', { cancelable: true }));
 
 function viewer(over: Partial<ConformerTools> = {}, model = water()) {
   const flash = vi.fn();
   const v = new Viewer3d(flash);
-  const prefs = { xtb: { exe: 'xtb', solvent: '', opt: true, count: 10 }, qm: {} as Record<string, unknown>, save: vi.fn() };
+  const prefs = { qm: {} as Record<string, unknown>, save: vi.fn() };
   const tools = { search: vi.fn(), stop: vi.fn(), prefs, saveFiles: vi.fn(async () => {}), ...over } as unknown as ConformerTools;
   v.tools = tools;
   Object.defineProperty((v as unknown as { canvas: HTMLCanvasElement }).canvas, 'clientWidth', { value: 300 });
@@ -54,44 +53,6 @@ function viewer(over: Partial<ConformerTools> = {}, model = water()) {
   return { v, flash, tools, prefs };
 }
 
-describe('F180: Stop during xTB Refine keeps the conformers refined so far', () => {
-  it('refineWithXtb gives back the finished ones when xtb is ended', async () => {
-    let n = 0;
-    const run: XtbRunner = async (job) => {
-      if (++n === 3) throw new Error('stopped');
-      return { xyz: job.xyz, energy: -5.07 - 0.001 * n };
-    };
-    const r = await refineWithXtb(water(5), { exe: 'xtb', solvent: '', opt: true, count: 5 }, run, undefined, () => n >= 3);
-    expect(r.conformers).toHaveLength(2);
-    expect(r.method).toBe('GFN2-xTB');
-  });
-
-  it('a run ended by something else (the caller did not ask to stop) still fails, so no half-done model is kept as the result', async () => {
-    let n = 0;
-    const run: XtbRunner = async (job) => {
-      if (++n === 3) throw new Error('stopped');
-      return { xyz: job.xyz, energy: -5.07 - 0.001 * n };
-    };
-    await expect(refineWithXtb(water(5), { exe: 'xtb', solvent: '', opt: true, count: 5 }, run)).rejects.toThrow('stopped');
-  });
-
-  it('the window says it was stopped, and keeps what was refined', async () => {
-    let fail!: (e: Error) => void;
-    let jobs = 0;
-    const xtb: XtbRunner = (job) => (++jobs === 1 ? Promise.resolve({ xyz: job.xyz, energy: -5.07 }) : new Promise((_, rej) => { fail = rej; }));
-    const { flash } = viewer({ xtb, stop: () => fail(new Error('stopped')) });
-    button('xTB Refine').click();
-    await tick(5);
-    submitAsk();
-    await tick(10);
-    button('Stop').click();
-    await tick(10);
-    const said = flash.mock.calls.map((c) => String(c[0]));
-    expect(said.some((m) => /stopped unexpectedly/.test(m))).toBe(false);
-    expect(said.some((m) => /xTB stopped\. Kept the 1 conformer refined so far/.test(m))).toBe(true);
-    expect(q('.v3d-list tbody').children).toHaveLength(1);
-  });
-});
 
 describe('F181: a method spelled for the other program is swapped', () => {
   it('Gaussian does not get ORCA\'s "B3LYP D3BJ def2-SVP"', () => {
@@ -201,39 +162,6 @@ describe('F181: a method spelled for the other program is swapped', () => {
   });
 });
 
-describe('F825 and F826: the number of conformers to refine', () => {
-  const runXtb = async (typed: string | null, prefsCount = 10, n = 2) => {
-    const xtb = vi.fn<XtbRunner>(async (job) => ({ xyz: job.xyz, energy: -5.07 }));
-    const { prefs } = viewer({ xtb });
-    prefs.xtb.count = prefsCount;
-    (document.querySelector('button[data-tier=xtb]') as HTMLButtonElement).click();
-    await tick(5);
-    const box = q<HTMLInputElement>('dialog.ask [data-field=count] input');
-    if (typed !== null) box.value = typed;
-    submitAsk();
-    await tick(10);
-    return { xtb, prefs, n };
-  };
-
-  it('F826: a molecule with three conformers does not lower the saved number', async () => {
-    // (viewer() has a model of three conformers, fewer than the 10 saved: the three are refined and 10 stays saved)
-    const { prefs, xtb } = await runXtb(null);
-    expect(xtb).toHaveBeenCalledTimes(3);
-    expect(prefs.xtb.count).toBe(10);
-  });
-
-  it('F825: typing 0 refines one, not the saved number', async () => {
-    const { prefs, xtb } = await runXtb('0', 2);
-    expect(xtb).toHaveBeenCalledTimes(1);
-    expect(prefs.xtb.count).toBe(1);
-  });
-
-  it('a number typed is the one used and saved', async () => {
-    const { prefs, xtb } = await runXtb('2', 10);
-    expect(xtb).toHaveBeenCalledTimes(2);
-    expect(prefs.xtb.count).toBe(2);
-  });
-});
 
 describe('F819: closing the window with × stops a running search', () => {
   it('stops it, as Esc does', async () => {

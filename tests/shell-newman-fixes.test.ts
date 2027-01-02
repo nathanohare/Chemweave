@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 //
 // App shell fixes for Newman projections and torsion charts: a recalculated projection is stamped
-// with the structure it was worked out for, and cancelling the window stops the xTB runs.
+// with the structure it was worked out for, and cancelling the window stops the 3-D engine's runs.
 // main.ts runs the whole app when imported, so its parts are taken from its source and run with what
-// they use passed in; the part that decides when no further xtb run starts is a function of its own, run for real.
+// they use passed in; the part that decides when no further engine run starts is a function of its own, run for real.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import ts from 'typescript';
-import { xtbScanEnergies, refineWithXtb, type XtbRunner } from '../src/chem/xtb';
+import { engineEnergiesAt } from '../src/chem/engine3d/engine-refine';
+import type { EngineRunner } from '../src/chem/engine3d/engine-client';
 import type { Model3d } from '../src/chem/model3d-build';
 
 const main = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
@@ -41,48 +42,39 @@ const model: Model3d = {
   conformers: [0, 1, 2, 3].map((k) => ({ xyz: [0, 0, 0, 1 + k / 10, 0, 0, 0, 1, 0], energy: k })),
 };
 
-describe('cancelling a torsion chart scan with xTB', () => {
-  it('starts no further xtb run once cancelled, and does not wait for the answer of the one running', async () => {
+describe('cancelling a torsion chart scan with the 3-D engine', () => {
+  const shapes = model.conformers.map((c) => c.xyz);
+  it('starts no further engine run once cancelled', async () => {
     let cancelled = false;
-    const started: string[] = [];
-    const run: XtbRunner = async (job) => {
-      started.push(job.xyz.split('\n')[1]);
-      if (started.length === 2) cancelled = true;
-      return { xyz: job.xyz, energy: -5.07 };
+    let started = 0;
+    const run: EngineRunner = async ({ shapes: s }) => {
+      if (++started === 2) cancelled = true;
+      return { energies: [-5], gradients: [s[0].map(() => 0)] };
     };
-    await expect(xtbScanEnergies(model, ['phi 0', 'phi 10', 'phi 20', 'phi 30'], { exe: 'xtb', solvent: '' }, run, () => cancelled)).rejects.toThrow('stopped');
-    expect(started).toHaveLength(2);
+    await expect(engineEnergiesAt(model, shapes, run, () => cancelled)).rejects.toThrow('stopped');
+    expect(started).toBe(2);
   });
 
-  it('gives each energy in kcal/mol, in order, when not cancelled', async () => {
-    const energies = [-5.070, -5.071, -5.072, -5.073];
+  it('gives each energy in kcal/mol above the lowest, in order, when not cancelled', async () => {
+    // (made-up energies, kcal/mol)
+    const energies = [-3.5, -4.0, -2.0, -4.5];
     let i = 0;
-    const run: XtbRunner = async (job) => ({ xyz: job.xyz, energy: energies[i++] });
+    const run: EngineRunner = async ({ shapes: s }) => ({ energies: [energies[i++]], gradients: [s[0].map(() => 0)] });
     const done: number[] = [];
-    const got = await xtbScanEnergies(model, ['a', 'b', 'c', 'd'], { exe: 'xtb', solvent: 'water' }, run, () => false, (k) => done.push(k));
-    // 1 hartree = 627.5095 kcal/mol (CODATA 2018 value, 627.5094740631)
-    expect(got.map((e) => +(e / 627.509474).toFixed(3))).toEqual(energies);
+    const got = await engineEnergiesAt(model, shapes, run, () => false, (k) => done.push(k));
+    expect(got.map((e) => +e.toFixed(6))).toEqual([1, 0.5, 2.5, 0]);
     expect(done).toEqual([1, 2, 3, 4]);
   });
 
-  it('a conformer refinement that is cancelled starts no further run', async () => {
-    let cancelled = false;
-    let runs = 0;
-    const run: XtbRunner = async (job) => { runs++; cancelled = true; return { xyz: job.xyz, energy: -5.07 }; };
-    await refineWithXtb(model, { exe: 'xtb', solvent: '', opt: false, count: 4 }, run, undefined, () => cancelled);
-    expect(runs).toBe(1);
-  });
-
-  it('the Newman window\'s cancel ends the work in hand, and stops the shared 3-D model worker and xtb only while its own search or chart scan runs', async () => {
-    // (the host's stop from main.ts and its stopXtb, run with stand-ins for the work, the worker and the desktop app)
+  it('the Newman window\'s cancel ends the work in hand, and stops the shared 3-D model worker only while its own search or chart scan runs', async () => {
+    // (the host's stop from main.ts, run with stand-ins for the work and the worker)
     const np = fn('async function newmanProjection(');
     const at = np.indexOf('    stop: (running) => ');
     expect(at).toBeGreaterThan(-1);
     const arrow = np.slice(at + '    stop: '.length, np.indexOf('\n', at)).replace(/,$/, '');
     const calls: string[] = [];
-    const stopXtb = runnable<() => void>(fn('function stopXtb('), 'stopXtb', { isTauri: () => true, invoke: async (cmd: string) => { calls.push(cmd); } });
     const stop = runnable<(running: boolean) => void>(`const stop = ${arrow};`, 'stop', {
-      w: { end: () => calls.push('end') }, model3d: { stop: () => calls.push('model3d') }, stopXtb,
+      w: { end: () => calls.push('end') }, model3d: { stop: () => calls.push('model3d') },
     });
     const { askNewman } = await import('../src/ui/newman-dialog');
     const conf = {
@@ -94,7 +86,7 @@ describe('cancelling a torsion chart scan with xTB', () => {
     /** The window opened on the chart tab, whose scan answers when `scan` does; closed with Cancel once both have had their turn. */
     const cancelWith = async (scan: () => Promise<unknown>) => {
       calls.length = 0;
-      const host = { xtb: false, hasStereo: () => false, list: async () => [conf], drawn: async () => conf, paint: () => {}, stop } as never;
+      const host = { hasStereo: () => false, list: async () => [conf], drawn: async () => conf, paint: () => {}, stop } as never;
       const chart = { pairs: async () => [{ label: 'CH3 and CH3', a: 0, d: 3 }], scan, paint: () => {}, copy: () => {} };
       const got = askNewman(start, host, false, { host: chart as never, start: { step: 10, insets: 'all', names: 'textbook', unit: 'kcal/mol', barriers: true, sawhorse: true, method: 'mmff' } as never, first: true });
       for (let i = 0; i < 4; i++) await tick();
@@ -102,8 +94,8 @@ describe('cancelling a torsion chart scan with xTB', () => {
       expect(await got).toBeNull();
       return [...calls];
     };
-    // a chart scan still under way: the shared workers are stopped (with the xtb the desktop app runs)
-    expect(await cancelWith(() => new Promise(() => {}))).toEqual(['end', 'model3d', 'xtb_stop']);
+    // a chart scan still under way: the shared worker is stopped
+    expect(await cancelWith(() => new Promise(() => {}))).toEqual(['end', 'model3d']);
     // the scan done and the search too: only this window's own work ends, another window's job is left running
     expect(await cancelWith(async () => ({ step: 10 }))).toEqual(['end']);
   });

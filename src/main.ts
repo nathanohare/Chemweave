@@ -50,7 +50,7 @@ import { cmdSel, htmlText } from './ui/escape';
 import { QUICK_ACCESS_FROM, buttonFor, buttonsFor, commandAt, commandOf, onDropArrow, setCommandTip, under } from './ui/command-button';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
-import { fileOrderShown, Doc, Atom, Bond, carryStereo, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, setBoxMeasure, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, type PageSetup, type PageWalls, takesAction } from './model';
+import { fileOrderShown, Doc, Atom, Bond, carryStereo, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, setBoxMeasure, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, type PageSetup, type PageWalls, takesAction, isMetalAtom } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { addInk } from './editor/stacking';
 import { Editor, TOOLS, typedElement, attachKindOf, type AttachKind, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
@@ -62,7 +62,7 @@ import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
-import { speciesLeft, structuresLeft, withFrameMembers, withoutLeftOut } from './io/extract-drawing';
+import { speciesLeft, structuresLeft, withDrawnOut, withFrameMembers, withoutLeftOut } from './io/extract-drawing';
 import { svgDataUrl } from './io/xml';
 import { readCdxml, ReadStats, frameName, skippedText } from './io/cdxml';
 import type { Difference as RtDifference } from './io/round-trip-check';
@@ -83,6 +83,7 @@ import { NMR_DESKTOP_ONLY, NmrCommandNotes, nmrCommandBlock, nmrCommandTitle } f
 import { endnotePages, goneAsShown, innerPages, pageTotals, paragraphPages } from './document/doc-file';
 import { hasChangesAnywhere, reviewAuthor, setReviewAuthor, type ReviewView } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
+import { ChargePanel } from './ui/charge-panel';
 import { BoxOwners } from './ui/box-owners';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, TURN_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
@@ -97,7 +98,8 @@ import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, c
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
-import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
+import type { ListedSite } from './chem/pka-sites';
+import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, pkaListed, pkaMarks, pkaNumbers, pkaDrawingAtoms, pkaPreview, pkaPreviewLabel, openSections, reopenSections, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutStrays, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, POLYMER_NAME, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
@@ -255,7 +257,7 @@ import { withTitle } from './design/dsplit';
 import { DiagramPane } from './ui/diagram-pane';
 import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
-import { implicitHydrogens, valenceOfBonds } from './chem/elements';
+import { elementNumber, implicitHydrogens, valenceOfBonds, SYMBOLS as ELEMENT_SYMBOLS } from './chem/elements';
 import { chairsDrawing } from './chem/chair-insert';
 import { percent, shareOf, type ChairRing, type ChairWork } from './chem/chair-energy';
 import { parseChairPrefs, type ChairPrefs } from './chem/chair-prefs';
@@ -387,10 +389,13 @@ import { structureWarnings, type FileWarnings, type WarnedDrawing } from './ui/s
 import { warningsSettingsPage } from './ui/warnings-settings';
 import { NameReader, captionName, attachmentAtoms, cxNotes } from './chem/names';
 import { Model3dBuilder } from './chem/model3d';
+import { KeptShapes, refinedBy, unplaced, type ShapeSource } from './chem/shape-source';
+import { engineRunner } from './chem/engine3d/engine-client';
+import { ENGINE_COUNT, ENGINE_NAME, engineCaution, engineEnergiesAt, engineProblem, engineRefiner, refineWithEngine } from './chem/engine3d/engine-refine';
+import { parseView3dPrefs, type View3dPrefs } from './ui/view3d-prefs';
 import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type NameTools } from './chem/namer';
 import { placeView, unclearStereoMessage } from './chem/place3d';
 import type { ConformerTools, Viewer3d } from './ui/viewer3d';
-import { DEFAULT_XTB, refineWithXtb, xtbScanEnergies, type XtbOptions } from './chem/xtb';
 import { KeptRuns, WantedRuns } from './chem/wanted-runs';
 import { sampleButane } from './chem/torsion-sample';
 import type { Model3d } from './chem/model3d-build';
@@ -401,6 +406,7 @@ import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice, ScanRan } from './ui/newman-chart-tab';
 import { NOT_RELAXED } from './chem/conformer-rank';
 import { newmanCentres, newmanTextSize, heldNewman, parseNewmanPrefs, staleNewman, staleStep, structureKey, fragmentKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
+import type { NewmanMethod } from './design/newman-prefs';
 import { depthCues, sheetTurn, structuresOf } from './editor/perspective';
 import { times, turnX, turnZ } from './chem/perspective';
 import type { NewmanChoice } from './ui/newman-dialog';
@@ -451,6 +457,7 @@ import { closeResonanceCard, ResonanceTip, resonanceCardOpen, showPracticeCard, 
 import { resonanceOf, type NoResonance, type Resonance } from './chem/resonance';
 import { resonanceWithGroups } from './chem/resonance-groups';
 import { extent } from './chem/resonance-draw';
+import { sitePreview, type Dipole, type SitePreview } from './chem/conjugate-base';
 import { drawHint, drawResonance, placePracticeCopy, type Hint } from './editor/resonance-place';
 import { ToolTip } from './ui/tool-tip';
 import { toolHelp, allKeys, statusHint, arrowHandleHelp, shapeHandleHelp, splitTitle, withoutKeys } from './ui/tool-help';
@@ -632,6 +639,7 @@ const engineDownText = (retry?: string): string => engineDownTextOf(chem, retry)
 setSmilesMaker((molblock, asDrawn) => (chem.ready ? chem.molToSmiles(molblock, false, asDrawn).catch(() => null) : Promise.resolve(null)));
 // (the engine stopped on a structure or hung, and was restarted: say so where the user looks)
 chem.onRestart = (message) => flash(message, 8000);
+chem.onPkaReady = () => scheduleAnalysis(true);
 const checks = new StructureChecks(doc);
 renderer.checks = checks;
 // (the types of warnings off in the file it is in: a presentation's, or the document's or workbook's whose structure is being drawn)
@@ -1178,7 +1186,15 @@ refreshDistributeTips();
 refreshAlignTips();
 const analysisBox = new AnalysisBox($('#analysis-section'));
 const warningsBox = new WarningsBox($('#warnings-section'));
-canvasRibbon.bodyEnd.append(analysisBox.el);
+/** Before Analysis, on every tab: opens the 3-D Model window, which follows the selection, and closes it. */
+const view3dBtn = document.createElement('button');
+view3dBtn.type = 'button';
+view3dBtn.className = 'rb-big cr-view3d';
+view3dBtn.title = '3-D Model: see the selected structure in three dimensions, in a window that follows the selection';
+view3dBtn.setAttribute('aria-pressed', 'false');
+view3dBtn.innerHTML = `<span class="rb-icon">${commandIcon('model-3d')}</span><span>3-D</span>`;
+view3dBtn.addEventListener('click', () => void toggle3dWindow());
+canvasRibbon.bodyEnd.append(view3dBtn, analysisBox.el);
 canvasRibbon.tabEnd.append(warningsBox.button);
 canvasRibbon.el.addEventListener('cr-tab', () => { fitRibbons(); refreshCanRun(); });
 // a flyout's commands are greyed as the ribbon's are, once it opens (its list was hidden till now)
@@ -3419,6 +3435,13 @@ function selectNewAtoms(ids: number[], brackets: number[] = []): void {
 
 const model3d = new Model3dBuilder(new URL('ocl-resources.json', document.baseURI).href);
 let viewer3d: Viewer3d | null = null;
+/** The 3-D Model window's shapes, apart from the builder above, so following the selection never stops a Newman search. A better engine goes here (shape-source.ts); the builder above is NMR's, Newman projections' and 3-D Perspective's. */
+// (the force field's shapes, each refined by the built-in 3-D engine where it covers the structure)
+const view3dPrefs: View3dPrefs = parseView3dPrefs(null);
+// (the window's 3-D Engine button turns the engine off for the force field's own shapes; each way is kept apart)
+/** The built-in 3-D engine's workers, shared by the 3-D Model window and Newman projections. */
+const engine3d = engineRunner(new URL('engine3d/engine3d-v1.2.dat', document.baseURI).href);
+const shapes3d: ShapeSource = new KeptShapes(refinedBy(new Model3dBuilder(new URL('ocl-resources.json', document.baseURI).href), engineRefiner(engine3d), () => view3dPrefs.engine), () => (view3dPrefs.engine ? 'engine' : 'force field'));
 
 /**
  * Chemistry > 3-D Model: the selected structure (or the one last drawn) built in 3-D in a window
@@ -3515,34 +3538,23 @@ function depthShadingChanged(): void {
   viewer3d?.redraw();
 }
 
-/** The 3-D Model window's settings for xTB and Gaussian/ORCA input, kept in this browser or app between sessions. */
+/** The 3-D Model window's settings for Gaussian/ORCA input, kept in this browser or app between sessions. */
 const conformerPrefs = (() => {
   const KEY = 'ci.conformerTools';
-  let saved: { xtb?: Partial<XtbOptions>; qm?: Partial<QmOptions> } = {};
+  let saved: { qm?: Partial<QmOptions> } = {};
   try { saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') ?? {}; } catch { saved = {}; }
   const prefs = {
-    xtb: { ...DEFAULT_XTB, ...(saved.xtb ?? {}) } as XtbOptions,
     qm: { ...(saved.qm ?? {}) } as Partial<QmOptions>,
-    save() { try { localStorage.setItem(KEY, JSON.stringify({ xtb: prefs.xtb, qm: prefs.qm })); } catch { /* not kept */ } },
+    save() { try { localStorage.setItem(KEY, JSON.stringify({ qm: prefs.qm })); } catch { /* not kept */ } },
   };
   return prefs;
 })();
 
-/** Ends the xtb running now (desktop app), rather than leaving it to finish its conformer. */
-function stopXtb(): void {
-  if (isTauri()) void invoke('xtb_stop').catch(() => {});
-}
-
 /** The conformer tiers of the 3-D Model window, for the structure `molblock`. */
-function conformerTools(molblock: string): ConformerTools {
+function conformerTools(molblock: string, from: Pick<ShapeSource, 'search' | 'stop'> = model3d): ConformerTools {
   return {
-    search: (opts, progress) => model3d.search(molblock, opts, progress),
-    // (Stop ends the xtb running now too, rather than leaving it to finish its conformer)
-    stop: () => { model3d.stop(); stopXtb(); },
-    ...(isTauri() ? {
-      xtb: (job) => invoke<{ xyz: string; energy: number }>('xtb_run', { job }),
-      xtbVersion: (exe: string) => invoke<string>('xtb_version', { exe }),
-    } : {}),
+    search: (opts, progress) => from.search(molblock, opts, progress),
+    stop: () => from.stop(),
     prefs: conformerPrefs,
     async saveFiles(files, ext) {
       const what = ext === 'gjf' ? 'Gaussian input' : 'ORCA input';
@@ -3564,15 +3576,20 @@ function conformerTools(molblock: string): ConformerTools {
   };
 }
 
-/** What a structure is, not how it is drawn: its atoms (element, label, charge, isotope), how they are bonded, and the repeat groups over them, without wedges or places. */
+/** What a structure is, not how it is drawn: its atoms (element, label, charge, isotope, unpaired electrons, whether it is only a point of attachment), how they are bonded, and the repeat groups over them, without wedges or places. */
 function compoundKey(ids: Iterable<number>): string {
   const set = [...ids].filter((id) => doc.atoms.has(id)).sort((p, q) => p - q);
   const inSet = new Set(set);
-  const atoms = set.map((id) => { const a = doc.atoms.get(id)!; return `${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}`; });
+  const atoms = set.map((id) => { const a = doc.atoms.get(id)!; return `${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}:${a.radical ?? ''}${a.attach ? ':~' : ''}`; });
   const bonds: string[] = [];
   for (const id of set) for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid);
-    if (b && b.a1 === id && inSet.has(b.a2)) bonds.push(`${b.a1}-${b.a2}:${b.order}`);
+    if (b && b.a1 === id && inSet.has(b.a2)) {
+      // (which way a bond was drawn says nothing but for a dative one's: a wedge drawn again can start at its other end)
+      const kind = b.display === 'dative' || b.display === 'ionic' || b.display === 'hydrogen' ? b.display : '';
+      const [p, q] = kind === 'dative' || b.a1 < b.a2 ? [b.a1, b.a2] : [b.a2, b.a1];
+      bonds.push(`${p}-${q}:${b.order}${kind}`);
+    }
   }
   // (a repeat bracket says what the structure is: CH3-[CH2]4-CH3 is hexane, and the same atoms with
   // the bracket drawn or its count changed are another compound, which a model built before is not of)
@@ -3585,30 +3602,209 @@ function compoundKey(ids: Iterable<number>): string {
 
 /** Which 3-D Model request is the newest (the window is shared by all of them). */
 let model3dRequest = 0;
-async function show3dModel(): Promise<void> {
-  const root = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited;
-  if (root === null || !doc.atoms.has(root)) { flash(WHY.model3d); return; }
-  const ids = [...doc.fragmentOf(root)];
+/** What the 3-D Model window shows (or is building): which drawing's, its atoms, each model atom's drawn one (a label's atoms its own, -1 for a repeat group's units that aren't drawn), and the structure as it was then (and as Place on Page left it). */
+let shown3d: { in: object; ids: number[]; map: number[]; was: Set<string>; /** Takes note of where its atoms are now. */ places: () => unknown; building: boolean } | null = null;
+/** A structure this big (heavy atoms) is only built when asked: it can take a minute or more. */
+const BIG_3D = 80;
+/** How many atoms but hydrogens a molfile has: what a structure's labels and repeat groups hold too. */
+const heavy3d = (molblock: string): number => readMolfile(molblock)?.atoms.filter((a) => a.sym !== 'H').length ?? 0;
+/** The big structure asked for. */
+let big3d = '';
+
+/** The window, made the first time it is asked for. */
+async function window3d(): Promise<Viewer3d> {
+  const { Viewer3d } = await import('./ui/viewer3d');
+  if (viewer3d) return viewer3d;
+  const v = new Viewer3d((m) => flash(m), view3dPrefs, () => storeSettings());
+  v.onFollow = (on) => { if (on) follow3d(); };
+  v.onPage = (step) => { page3d.at += step; follow3d(true); };
+  v.onIdle = () => follow3dSoon();
+  v.onClose = () => { shown3d = null; shapes3d.stop(); view3dBtn.setAttribute('aria-pressed', 'false'); };
+  // (the 3-D Engine button: the structure shown is built again, the new way)
+  v.onEngine = () => {
+    const root = shown3d?.in === doc.contentsKey ? shown3d.ids.find((id) => doc.atoms.has(id)) : undefined;
+    // (the structure shown is in a drawing not open now, or gone: the button's new setting is for the next one, said so)
+    if (root === undefined) { flash(`3-D Engine is now ${view3dPrefs.engine ? 'on' : 'off'}. It applies to the next structure you select.`); return; }
+    shown3d = null;
+    void show3dModel(true, root);
+  };
+  v.onSkip = () => shapes3d.skip?.();
+  v.onPickAtom = (i, add) => {
+    const id = shown3d?.in === doc.contentsKey ? shown3d.map[i] ?? -1 : -1;
+    if (!doc.atoms.has(id)) return;
+    if (!editor.pickableAtom(id)) { flash(editor.lockHolds(id) ? LOCKED_WHY : 'That is locked or hidden: unlock it or show it to change it.'); return; }
+    const atoms = new Set(add ? editor.sel.atoms : []);
+    if (add && atoms.has(id)) atoms.delete(id); else atoms.add(id);
+    editor.selectThese({ atoms, bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+  };
+  return viewer3d = v;
+}
+
+/** The ribbon's 3-D button: open the window on what is selected, or close it. */
+async function toggle3dWindow(): Promise<void> {
+  if (viewer3d?.open) { viewer3d.close(); return; }
+  await window3d();
+  follow3d(true);
+}
+
+/** Which of several selected structures shows, and which they are. */
+const page3d = { at: 0, of: '' };
+/** The atom last drawn or changed when the window last followed. */
+let edited3d: number | null = null;
+/** What each atom was then, with its bonds: one that differs now was edited, whichever tool did it. */
+let atoms3d: { in: object; version: number; restores: number; was: Map<number, string> } | null = null;
+/** An atom of the structure last shown, or that had no model to show. */
+let root3d: { in: object; id: number } | null = null;
+/** The atoms drawn or changed since the window last followed (moved ones aren't): none the first time in a drawing. */
+function changed3d(): number[] {
+  if (atoms3d?.in === doc.contentsKey && atoms3d.version === doc.version && atoms3d.restores === doc.restores) return [];
+  const now = new Map<number, string>();
+  for (const at of drawnAtomIds(doc)) { const a = doc.atoms.get(at)!; now.set(at, `${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}:${a.radical ?? ''}:${a.hDot ?? ''}:${a.attach ?? ''}`); }
+  for (const b of doc.bonds.values()) for (const id of [b.a1, b.a2]) if (now.has(id)) now.set(id, `${now.get(id)}|${b.id}:${b.a1}:${b.order}:${b.display}`);
+  const was = atoms3d?.in === doc.contentsKey ? atoms3d.was : null;
+  atoms3d = { in: doc.contentsKey, version: doc.version, restores: doc.restores, was: now };
+  return was ? [...now].filter(([id, a]) => was.get(id) !== a).map(([id]) => id) : [];
+}
+let follow3dTimer = 0;
+/** The selection or the drawing changed: the window catches up once it has stood still a moment. */
+function follow3dSoon(): void {
+  if (!viewer3d?.open) return;
+  shown3d?.places();
+  // (deleted while it was being built: also when not following, when a model already there is kept)
+  if (shown3d?.building && shown3d.in === doc.contentsKey && !shown3d.ids.some((id) => doc.atoms.has(id))) { shown3d = null; shapes3d.stop(); viewer3d.page(0, 1); viewer3d.showProblem('3-D Model', WHY.model3d); }
+  mark3d();
+  clearTimeout(follow3dTimer);
+  follow3dTimer = window.setTimeout(() => follow3d(), 250);
+}
+
+/** An atom of each structure selected. */
+function roots3d(): number[] {
+  const picked = new Set(editor.sel.atoms);
+  for (const id of editor.sel.bonds) { const b = doc.bonds.get(id); if (b) picked.add(b.a1).add(b.a2); }
+  const roots: number[] = [], seen = new Set<number>();
+  for (const id of picked) if (!seen.has(id) && doc.atoms.has(id)) { roots.push(id); for (const x of doc.fragmentOf(id)) seen.add(x); }
+  return roots;
+}
+
+/** Which structures these atoms are in, for page3d. */
+const pagesOf = (roots: readonly number[]): string => roots.map((id) => [...doc.fragmentOf(id)].reduce((p, q) => Math.min(p, q))).join();
+
+/** Chemistry ▸ 3-D Model: what is selected, arrows going through several structures (a search still running gives way to it). */
+function command3d(): void {
+  const roots = roots3d();
+  Object.assign(page3d, { at: 0, of: pagesOf(roots) });
+  // (what is edited from here on is what the window follows)
+  changed3d();
+  edited3d = editor.lastEdited !== null && doc.atoms.has(editor.lastEdited) ? editor.lastEdited : null;
+  const root = roots[0] ?? edited3d;
+  root3d = root === null ? null : { in: doc.contentsKey, id: root };
+  void show3dModel(false, root, roots.length);
+}
+
+/** Show what is selected, or with nothing selected the structure last drawn (else the one showing). `asked`: even when not following. */
+function follow3d(asked = false): void {
+  clearTimeout(follow3dTimer);
+  if (!viewer3d || (!asked && (!viewer3d.open || !view3dPrefs.follow)) || viewer3d.working) return;
+  const roots = roots3d();
+  const last = editor.lastEdited !== null && doc.atoms.has(editor.lastEdited) ? editor.lastEdited : null;
+  const changed = new Set(changed3d());
+  if (!roots.length) {
+    const kept = (shown3d?.in === doc.contentsKey ? shown3d.ids.find((id) => doc.atoms.has(id)) : undefined)
+      // (a structure too large to build unasked, or with no model)
+      ?? (!shown3d && root3d?.in === doc.contentsKey && doc.atoms.has(root3d.id) ? root3d.id : undefined);
+    // (several structures changed at once, as an undo can: the one showing, if it is one of them)
+    const edited = last !== null && (last !== edited3d || changed.has(last)) ? last
+      : shown3d?.in === doc.contentsKey && shown3d.ids.some((id) => changed.has(id)) ? kept : [...changed].pop();
+    const root = edited ?? kept ?? last;
+    if (root !== null) roots.push(root);
+    // (another drawing with nothing selected yet: the model stays till something is)
+    else if (viewer3d.open && shown3d && shown3d.in !== doc.contentsKey) return;
+  }
+  edited3d = last;
+  const of = pagesOf(roots);
+  if (of !== page3d.of) { page3d.of = of; page3d.at = 0; }
+  page3d.at = roots.length ? (page3d.at + roots.length) % roots.length : 0;
+  viewer3d.page(page3d.at, roots.length);
+  if (roots.length) { root3d = { in: doc.contentsKey, id: roots[page3d.at] }; void show3dModel(true, roots[page3d.at]); }
+  else { shown3d = null; shapes3d.stop(); viewer3d.showProblem('3-D Model', WHY.model3d); }
+  view3dBtn.setAttribute('aria-pressed', 'true');
+}
+
+/** Ring the selected atoms on the model, when only part of the structure is selected. */
+function mark3d(): void {
+  if (!viewer3d || !shown3d) return;
+  const on = new Set<number>();
+  if (shown3d.in === doc.contentsKey && !shown3d.ids.every((id) => editor.sel.atoms.has(id))) shown3d.map.forEach((id, i) => { if (editor.sel.atoms.has(id)) on.add(i); });
+  viewer3d.mark(on);
+}
+
+/** Show a structure's 3-D model: the selected one, or (`following`, for the window already open) the one `at` is in, its problems said in the window. `of`: how many structures the arrows go through. */
+async function show3dModel(following = false, at: number | null = null, of = 1): Promise<void> {
+  const root = at ?? (editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited);
+  // (what stops it: said in the window while it follows, where it isn't in the way of the drawing)
+  const no = (text: string, ms?: number) => { if (following) { shown3d = null; shapes3d.stop(); viewer3d?.showProblem('3-D Model', text); }
+    // (one of several selected: the window opens all the same, for its arrows to go to the others)
+    else if (of > 1) {
+      const request = ++model3dRequest;
+      void window3d().then((v) => { if (request !== model3dRequest) return; shown3d = null; shapes3d.stop(); v.showProblem('3-D Model', text); v.page(0, of); view3dBtn.setAttribute('aria-pressed', 'true'); });
+    } else flash(text, ms); };
+  if (root === null || !doc.atoms.has(root)) { no(WHY.model3d); return; }
+  // (in the drawing's order, whichever atom was picked, so the same structure is the same model)
+  const ids = [...doc.fragmentOf(root)].sort((p, q) => p - q);
   // (a numbered repeat group drawn out: CH3-[CH2]4-CH3 is hexane, never the propane its drawn atoms are)
   const ex = drawnOutMolfile(doc, ids, { coordination: true });
-  if (ex.generic.length) { flash('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.'); return; }
-  if (ex.repeatLeft) { flash(REPEAT_LEFT_SHAPE, 7000); return; }
+  if (ex.generic.length) { no('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.'); return; }
+  if (ex.repeatLeft) { no(REPEAT_LEFT_SHAPE, 7000); return; }
   // (a ring drawn aromatic that no double bonds fit counts as single bonds, so its model would be the saturated ring's)
   const [notAromatic] = partAromatic(doc, new Set(ids.flatMap((id) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!)))).values();
-  if (notAromatic) { flash(notAromatic, 8000); return; }
+  if (notAromatic) { no(notAromatic, 8000); return; }
   const oneUnit = hasNumbered(doc, ids);
+  const key = compoundKey(ids), was3d = `${key}|${unplaced(ex.molblock)}`;
+  if (following && shown3d?.was.has(was3d) && shown3d.in === doc.contentsKey) { mark3d(); return; }
+  if (following && big3d !== was3d && heavy3d(ex.molblock) > BIG_3D) {
+    shown3d = null;
+    shapes3d.stop();
+    const asked = doc.contentsKey;
+    viewer3d?.showProblem('3-D Model', 'This is a large structure, and its model can take a minute or more to build.', { label: 'Build Model', run: () => {
+      big3d = was3d;
+      // (the structure the button is about, whatever was edited or selected since; the selection's in another drawing)
+      const own = doc.contentsKey === asked ? ids.find((id) => doc.atoms.has(id)) : undefined;
+      if (own === undefined) follow3d(true); else void show3dModel(true, own);
+    } });
+    return;
+  }
   // the window stays open while other drawings show: Place on Page works only on the drawing and
   // the structure the model was built from (review F306)
   const here = sameDrawing('The 3-D view', 'placed', true);
-  const key = compoundKey(ids);
   // the window is shared: when another 3-D Model is asked for while this one is built, only the newer one is shown
   const request = ++model3dRequest;
-  if (!viewer3d) viewer3d = new (await import('./ui/viewer3d')).Viewer3d((m) => flash(m));
+  const places = () => ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; });
+  let seen = places();
+  const drawing = doc.contentsKey, version = doc.version;
+  viewer3d = await window3d();
   if (request !== model3dRequest) return;
-  const building = viewer3d.showBusy('3-D Model');
+  // (edited while the window was first loading: the structure as it is now, if any of it is left)
+  if (doc.contentsKey === drawing && doc.version !== version) {
+    const left = doc.atoms.has(root) ? root : ids.find((id) => doc.atoms.has(id));
+    if (of > 1) command3d(); else if (left === undefined) no(WHY.model3d); else await show3dModel(following, left);
+    return;
+  }
+  const building = viewer3d.showBusy('3-D Model', following);
+  view3dBtn.setAttribute('aria-pressed', 'true');
+  if (!following) viewer3d.page(0, Math.max(1, of));
+  shown3d = { in: drawing, ids, map: ex.owners.map((id) => (ids.includes(id) ? id : -1)), was: new Set([was3d]), places: () => drawn(), building: true };
+  // (as the structure stands whenever the window asks, placed, undone or dragged since; with another
+  // drawing showing, or the structure deleted, as it was last seen whole)
+  const drawn = () => {
+    if (shown3d?.ids !== ids || shown3d.in !== doc.contentsKey || !ids.some((id) => doc.atoms.has(id))) return seen;
+    const now = places();
+    if (ids.every((id) => doc.atoms.has(id))) seen = now;
+    return now;
+  };
   try {
-    viewer3d.tools = conformerTools(ex.molblock);
-    const m = await model3d.build(ex.molblock, 12, 1);
+    viewer3d.tools = conformerTools(ex.molblock, shapes3d);
+    const m = await shapes3d.build(ex.molblock, 12, 1, (first) => { if (request === model3dRequest) { viewer3d!.showFirst(building, first, drawn); mark3d(); } }, (text) => { if (request === model3dRequest) viewer3d!.buildProgress(building, text); });
+    if (shown3d?.ids === ids) shown3d.building = false;
     // (closed meanwhile, with × or Esc: the person no longer wants it, so it stays closed)
     if (request !== model3dRequest || !viewer3d.waiting(building)) return;
     viewer3d.show(m, '3-D Model', async (v) => {
@@ -3627,6 +3823,9 @@ async function show3dModel(): Promise<void> {
       let unshown = 0, otherAxis: boolean | undefined;
       doc.edit('3-D Rotation', () => ({ unshown, otherAxis } = placeView(doc, ex.map, v.view)));
       editor.changed();
+      // (the drawing now stands as the model does: the same structure, which isn't built again, nor is it
+      // once the rotation is undone, so the model stays turned as it was to place it again)
+      if (shown3d?.ids === ids) { shown3d.was.add(`${key}|${unplaced(drawnOutMolfile(doc, ids, { coordination: true }).molblock)}`); }
       // (the rotation's own undo step: changes that join it later, a linked projection worked out again, don't count)
       const placed = doc.topStep, history = deckNow()?.historyLength;
       // the drawing must still mean the same compound: a view where a wedge can't read right is taken back
@@ -3645,11 +3844,16 @@ async function show3dModel(): Promise<void> {
           flash(unclearStereoMessage(true, true, otherAxis), 7000);
         } else flash(unclearStereoMessage(false, placed !== stepBefore, otherAxis), 7000);
       }
-    }, ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; }));
+    }, drawn, { key: `${view3dPrefs.engine ? 'engine' : 'force field'}|${unplaced(ex.molblock)}`, quiet: following });
+    mark3d();
   } catch (e) {
     if (request !== model3dRequest || !viewer3d.waiting(building)) return;
+    if (shown3d?.ids === ids) shown3d.building = false;
+    const why = (e as Error).message || 'Could not build a 3-D model of this structure.';
+    // (said in the window, which remembers the structure, so it isn't tried again at every change of the selection)
+    if (following || of > 1) { viewer3d.showProblem('3-D Model', why); return; }
     viewer3d.close();
-    flash((e as Error).message || 'Could not build a 3-D model of this structure.');
+    flash(why);
   }
 }
 
@@ -3696,17 +3900,30 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
     return m;
   };
   const models = new KeptRuns<Model3d>();
-  // (the xtb runs still waited for: those of a method or scan left for another are not gone on with)
+  // (the engine runs still waited for: those of a method or scan left for another are not gone on with)
   const conformerRuns = new WantedRuns(), scanRuns = new WantedRuns();
-  const modelFor = (method: 'mmff' | 'xtb', progress: (t: string) => void): Promise<Model3d> => models.get(method, () => conformerRuns.run(method), (stopped) => {
+  /** How many of the force field's conformers the engine's run left out (the highest in energy). */
+  let engineLeft = 0;
+  const modelFor = (method: NewmanMethod, progress: (t: string) => void): Promise<Model3d> => models.get(method, () => conformerRuns.run(method), (stopped) => {
     const opts = { starts: 120, window: 6, rmsd: 0.3 };
     return method === 'mmff'
       ? model3d.search(ex.molblock, opts, (done, total) => progress(`Searching conformers… ${done} of ${total}`)).then(checked).then((m) => withBondRotamers(m, ex.molblock, fi, bi, (mb, starts, t) => model3d.rotamers(mb, starts, t), progress))
       // (a failure of the MMFF94s+ search it starts from is marked so: searching with MMFF94s+ instead would only fail again)
-      : modelFor('mmff', progress).catch((e: unknown) => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { stage: 'mmff' }); }).then((m) => {
-        const t = conformerTools(ex.molblock);
-        if (!t.xtb) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
-        return refineWithXtb(m, { ...conformerPrefs.xtb, count: Math.min(m.conformers.length, Math.max(conformerPrefs.xtb.count, 8)) }, t.xtb, (done, total) => progress(`xTB: ${done} of ${total} conformers done…`), stopped);
+      : modelFor('mmff', progress).catch((e: unknown) => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { stage: 'mmff' }); }).then(async (m) => {
+        // (what the engine doesn't take is said, and the window goes back to MMFF94s+)
+        const why = engineProblem(m);
+        if (why) throw said`The 3-D engine can’t be used for this structure: ${ours(why)}.`;
+        // (the lowest conformer of each view down this bond, then the lowest others up to the engine's count: a cut
+        // by energy alone could leave out a higher rotamer of this very bond)
+        const views = new Set(newmanConformers(m, m.conformers, fi, bi).map((c) => c.index));
+        const byEnergy = m.conformers.map((_, i) => i).sort((p, q) => (m.conformers[p].energy ?? 0) - (m.conformers[q].energy ?? 0));
+        for (const i of byEnergy) if (views.size < ENGINE_COUNT) views.add(i);
+        const chosen = byEnergy.filter((i) => views.has(i)).map((i) => m.conformers[i]);
+        engineLeft = m.conformers.length - chosen.length;
+        const r = await refineWithEngine({ ...m, conformers: chosen }, chosen.length, engine3d, stopped, { progress: (done, total) => progress(`3-D engine: ${done} of ${total} conformers done…`) });
+        // (the reason it said for keeping the force field's shapes, without the 3-D Model window's advice)
+        if (r.method !== ENGINE_NAME) throw new Error((r.unrefined ?? 'The 3-D engine couldn’t refine these conformers.').replace(/ The shapes shown are from [^.]*\.| Select the structure again to try again\./g, ''));
+        return r;
       });
   });
   const ends = (rev: boolean) => (rev ? [bi, fi] : [fi, bi]);
@@ -3724,6 +3941,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
     return raw === 'R' || raw === 'S' ? raw : undefined;
   };
   const scans = new KeptRuns<ChartScan>();
+  const rawScans = new KeptRuns<Awaited<ReturnType<typeof model3d.scan>>>();
   return {
     ids, ex, fi, bi, atomRs,
     hasStereo(): boolean {
@@ -3731,7 +3949,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       const poss = possibleStereocentres(srcDoc, ids);
       return poss.has(frontId) || poss.has(backId);
     },
-    /** The window was cancelled: the xtb runs still to start are not started (the one running is ended by stopXtb). */
+    /** The window was cancelled: the engine runs still to start are not started. */
     end(): void { conformerRuns.end(); scanRuns.end(); },
     /** The pairs of groups (one on each atom) a torsion chart can be measured between, the biggest pair first. */
     async pairs(rev: boolean): Promise<{ label: string; a: number; d: number }[]> {
@@ -3748,28 +3966,28 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
     scan(rev: boolean, asked: ChartChoice, progress: (t: string) => void): Promise<ChartScan> {
       // (read once, now: the window's choice can change while the scan runs, and the scan is kept under this key)
       const c = { ...asked };
-      // (and the xTB settings that change the energies, the solvent among them, as they are now)
-      const xtb = structuredClone(conformerPrefs.xtb);
-      const key = `${rev}|${c.a}|${c.d}|${c.step}|${c.method}${c.method === 'xtb' ? `|${JSON.stringify(xtb)}` : ''}`;
+      const key = `${rev}|${c.a}|${c.d}|${c.step}|${c.method}`;
       scanRuns.want(key);
       return scans.get(key, () => scanRuns.run(key), async (stopped) => {
-        const [m] = await Promise.all([modelFor('mmff', progress), stereoReady]);
+        // (a failure of the MMFF94s+ search or scan under it is marked so: the chart going back to MMFF94s+ would only fail again)
+        const mmffStage = (e: unknown) => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { stage: 'mmff' }); };
+        const [m] = await Promise.all([modelFor('mmff', progress), stereoReady]).catch(mmffStage);
         const [f, b] = ends(rev);
         const xyz0 = m.conformers[0].xyz;
-        const r = await model3d.scan(ex.molblock, xyz0, [c.a, f, b, c.d], c.step, (done, total) => progress(`Scanning the bond… ${Math.round((100 * done) / total)}%`));
+        // (the force field's scan is kept apart from the method: going back to MMFF94s+ after the engine failed doesn't scan again)
+        const rawKey = `${rev}|${c.a}|${c.d}|${c.step}`;
+        const r = await rawScans.get(rawKey, () => scanRuns.run(key), () => model3d.scan(ex.molblock, xyz0, [c.a, f, b, c.d], c.step, (done, total) => progress(`Scanning the bond… ${Math.round((100 * done) / total)}%`))).catch(mmffStage);
         let points = r.points.map((q) => ({ phi: q.phi, energy: q.energy }));
         const ran: ScanRan = { relaxed: r.relaxed };
         let method = r.relaxed ? `${r.method}, relaxed scan` : `${r.method}, rigid scan`;
-        if (c.method === 'xtb') {
-          const run = conformerTools(ex.molblock).xtb;
-          if (!run) throw new Error('xTB runs in the desktop app, with the xtb program installed.');
-          const shapes: Model3d = { ...m, conformers: r.points.map((q) => ({ xyz: q.xyz, energy: q.energy })) };
-          // (once the window is cancelled no further xtb is started: the one running was ended by Stop)
-          const es = await xtbScanEnergies(shapes, r.points.map((q) => `phi ${q.phi}`), xtb, run, stopped, (done, total) => progress(`xTB energies: ${done} of ${total}…`));
-          const e0 = Math.min(...es);
-          points = points.map((q, i) => ({ phi: q.phi, energy: es[i] - e0 }));
-          ran.energies = `GFN2-xTB${xtb.solvent ? ` (ALPB ${xtb.solvent})` : ''}`;
-          method = `${ran.energies} at MMFF94s+ ${r.relaxed ? 'relaxed' : 'rigid'} scan shapes`;
+        if (c.method === 'engine') {
+          // (the engine's energies at the force field's scan shapes; once the window is cancelled no further one is asked for)
+          const es = await engineEnergiesAt(m, r.points.map((q) => q.xyz), engine3d, stopped, (done, total) => progress(`3-D engine energies: ${done} of ${total}…`));
+          points = points.map((q, i) => ({ phi: q.phi, energy: es[i] }));
+          ran.energies = ENGINE_NAME;
+          const caution = engineCaution(m);
+          if (caution) ran.caution = caution;
+          method = `${ENGINE_NAME} at MMFF94s+ ${r.relaxed ? 'relaxed' : 'rigid'} scan shapes`;
         }
         const profile = fitProfile(points);
         const view = newmanView(m, xyz0, f, b, { drawn });
@@ -3789,12 +4007,19 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
       return [`${cap(end(fi, bi))} in front`, `${cap(end(bi, fi))} in front`];
     },
-    async list(rev: boolean, method: 'mmff' | 'xtb', progress: (t: string) => void): Promise<NewmanConformer[]> {
+    async list(rev: boolean, method: NewmanMethod, progress: (t: string) => void): Promise<NewmanConformer[] & { note?: string }> {
       conformerRuns.want(method);
       const [m] = await Promise.all([modelFor(method, progress), stereoReady]);
       const [f, b] = ends(rev);
       const cs = newmanConformers(m, m.conformers, f, b, { drawn });
-      return m.method === NOT_RELAXED ? cs.map((c) => ({ ...c, unrelaxed: true as const })) : cs;
+      const out: NewmanConformer[] & { note?: string } = m.method === NOT_RELAXED ? cs.map((c) => ({ ...c, unrelaxed: true as const })) : cs;
+      // (the engine's cautions and what it left out, said under the list)
+      if (m.method === ENGINE_NAME) {
+        const left = engineLeft > 0 ? `The populations are from the ${m.conformers.length} conformers the 3-D engine refined; the ${engineLeft} highest-energy force field conformers are left out.` : '';
+        const note = [m.unrefined, left].filter(Boolean).join(' ');
+        if (note) out.note = note;
+      }
+      return out;
     },
     async drawn(rev: boolean): Promise<NewmanConformer | string> {
       conformerRuns.want('drawn');
@@ -3867,7 +4092,7 @@ function newmanData(w: ReturnType<typeof newmanWork>, choice: NewmanChoice, conf
     kind, front: conf.view.front, back: conf.view.back, turn: choice.turn,
     conformer: choice.source === 'drawn' ? 0 : choice.index,
     ...(conf.energy !== null ? { energy: conf.energy } : {}),
-    method: choice.source === 'drawn' ? 'as drawn' : conf.unrelaxed ? NOT_RELAXED : choice.method === 'xtb' ? 'GFN2-xTB' : 'MMFF94s+',
+    method: choice.source === 'drawn' ? 'as drawn' : conf.unrelaxed ? NOT_RELAXED : choice.method === 'engine' ? ENGINE_NAME : 'MMFF94s+',
     source: choice.source,
     look: structuredClone(look),
     ...(srcDoc === doc ? { link: { atoms: w.ids, front: f, back: b, key: structureKey(doc, w.ids) } } : {}),
@@ -3947,13 +4172,12 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
   const L0 = doc.style.bondLength || 14.4;
   const here = sameDrawing(old ? 'The projection' : 'The projection or chart', old ? 'redrawn' : 'added');
   const got = await askNewman(start, {
-    xtb: !!conformerTools(w.ex.molblock).xtb,
     autoTextSize: newmanTextSize({ ...newmanPrefs.look, text: undefined }, doc.style.captionSize),
     hasStereo: () => w.hasStereo(),
     list: (rev, method, progress) => w.list(rev, method, progress),
     drawn: (rev) => w.drawn(rev),
     paint: (choice, conf, canvas, kind) => paintNewmanPreview(newmanData(w, choice, conf, front, back, old?.look, kind, srcDoc), canvas, kind === 'sawhorse' ? old?.mark?.color ?? newmanPrefs.markColor : undefined),
-    stop: (running) => { w.end(); if (running) { model3d.stop(); stopXtb(); } },
+    stop: (running) => { w.end(); if (running) model3d.stop(); },
     ...(!old && (activePreset || canPick) ? {
       presets: {
         list: NEWMAN_PRESETS,
@@ -4191,8 +4415,22 @@ async function redoNewman(id: number): Promise<void> {
     const w = newmanWork(front, back);
     // (the conformer is for the structure as it is now: the link is stamped with this key, never one read after the wait)
     const worked = fragmentKey(doc, front);
-    const method = d.method === 'GFN2-xTB' && conformerTools(w.ex.molblock).xtb ? 'xtb' : 'mmff';
-    const conf = d.source === 'drawn' ? await w.drawn(false) : (await w.list(false, method, () => {}))[0];
+    let method = newmanMethodOf(d.method, 'mmff');
+    let conf: NewmanConformer | string | undefined;
+    if (d.source === 'drawn') conf = await w.drawn(false);
+    else {
+      try {
+        conf = (await w.list(false, method, () => {}))[0];
+      } catch (e) {
+        // (the engine doesn't take the structure as it is now, or failed: MMFF94s+, as the Newman window does, and said so;
+        // not when the MMFF94s+ search under it failed, which would fail again)
+        if (method !== 'engine' || (e as Error)?.message === 'stopped' || (e as { stage?: string })?.stage === 'mmff') throw e;
+        method = 'mmff';
+        conf = (await w.list(false, method, () => {}))[0];
+        const used = conf && typeof conf !== 'string' && conf.unrelaxed ? 'unrelaxed torsion-library shapes (MMFF94s+ has no parameters for this structure)' : 'MMFF94s+';
+        flash(`The Newman projection was recalculated with ${used}: ${((e as Error)?.message ?? String(e)).replace(/\.?$/, '.')}`);
+      }
+    }
     if (!conf || typeof conf === 'string') throw new Error(typeof conf === 'string' ? conf : 'No conformer was found.');
     if (doc.contentsKey !== key) { newmanWhenShown(key, id); return; }
     // the structure was edited again while the conformer was worked out: work it out again for the new one
@@ -4301,8 +4539,8 @@ async function newmanSettingsPage(): Promise<void> {
         paintDocBox(editor.newmanPreview(ringFused), cvs.ring, 170, 156, 8, 1.55);
       },
       chart: (prefs, cv) => {
-        const xtb = prefs.method === 'xtb';
-        const { profile, extrema: ext } = sampleButane(xtb);
+        // (round numbers for the look of a chart, labeled as the force field's whichever energies are chosen)
+        const { profile, extrema: ext } = sampleButane();
         const td: TorsionData = {
           profile,
           extrema: ext,
@@ -4319,7 +4557,7 @@ async function newmanSettingsPage(): Promise<void> {
           digits: 1,
           w: 220,
           h: 76,
-          method: xtb ? 'GFN2-xTB' : 'MMFF94s+',
+          method: 'MMFF94s+',
           look: prefs.look,
           layout: prefs.chart.layout,
         };
@@ -4436,7 +4674,7 @@ async function editTorsion(id: number): Promise<void> {
     { name: 'barriers', label: 'Barrier heights (dotted arrows)', type: 'checkbox', value: String(d.barriers) },
     { name: 'sawhorse', label: 'Sawhorse with the eye above the chart', type: 'checkbox', value: String(!!d.sawhorse) },
     { name: 'look', label: 'Projection style', value: 'keep', options: [{ value: 'keep', label: 'Keep its own style' }, { value: 'settings', label: 'Use Edit ▸ Settings ▸ Newman Projections' }] },
-  ], { ok: 'Redraw', note: `Energies: ${d.method ?? 'MMFF94s+'}. To scan the bond again (another step, pair of groups or xTB), right-click the bond ▸ Torsional Energy Chart….` });
+  ], { ok: 'Redraw', note: `Energies: ${d.method ?? 'MMFF94s+'}. To scan the bond again (another step, pair of groups or the 3-D engine), right-click the bond ▸ Torsional Energy Chart….` });
   if (!r || here.left()) return;
   editor.putTorsionChart({
     ...d,
@@ -4452,6 +4690,15 @@ async function editTorsion(id: number): Promise<void> {
 // ------------------------------------------------------------------ name to structure
 
 const names = new NameReader(new URL('opsin/opsin-data.dat', document.baseURI).href);
+const chargePanel = new ChargePanel({
+  url: new URL('charges/charge-net-compact.dat', document.baseURI).href,
+  graph: async (molblock) => {
+    const { graph } = await chem.namerGraph(molblock);
+    if (!graph) throw new Error('The chemistry engine couldn\'t read this structure.');
+    return graph;
+  },
+  redraw: () => editor.requestOverlay(),
+});
 const nmrPanel = new NmrPanel({
   unavailable: nmrHere ? undefined : `Predicted NMR spectra are in the desktop app for Windows, Mac and Linux. <a href="https://github.com/nathanohare/Chemweave/releases/latest" target="_blank" rel="noopener">Download it</a>.`,
   url: new URL('nmr/nmr-hose.dat', document.baseURI).href, measuredUrl: new URL('nmr/nmr-measured.dat', document.baseURI).href, netUrl: new URL('nmr/nmr-net.dat', document.baseURI).href, splitUrl: new URL('nmr/nmr-ch2split.json', document.baseURI).href, fpUrl: new URL('nmr/nmr-fp.dat', document.baseURI).href,
@@ -6293,7 +6540,8 @@ const chemistryFrom = (): Doc => (pickedWithFrames().atoms.size && !loneAtomStru
 const chemistryLeft = (from: Doc, structures: Iterable<Set<number>>): Set<number>[] => structuresLeft(doc, from, structures, editor.sel.atoms);
 
 /** The selected structures as they are sent to the Assistant or a linked AI app, so that only what was sent is replaced (an atom that a bond Shift+clicked out cuts off stays). */
-const chosenLeft = (): Set<number>[] => (editor.sel.atoms.size ? chemistryLeft(chemistryFrom(), chosenStructures()) : []);
+// (without the atoms only chemistryFrom's copy has, of a label drawn out there: what is taken out is the drawing's)
+const chosenLeft = (): Set<number>[] => (editor.sel.atoms.size ? chemistryLeft(chemistryFrom(), chosenStructures()).map((f) => new Set([...f].filter((id) => doc.atoms.has(id)))) : []);
 
 /** Each text box read as chemistry, and whether it has a problem (for the marks on screen). */
 let chemMarkKey = '';
@@ -6918,8 +7166,8 @@ async function copySmiles(): Promise<void> {
   // (only an arrow, a text box or a shape selected: no structure, so nothing, not every structure of the drawing)
   if (!selectionHoldsStructure()) { flash(SELECT_STRUCTURE_TO_COPY); return; }
   if (!chem.ready) { flash(engineDownText('')); return; }
-  const { atoms, species } = chemistryInSelection();
-  const from = chemistryFrom();
+  const { atoms: picked, species } = chemistryInSelection();
+  const from = chemistryFrom(), atoms = withDrawnOut(doc, from, picked);
   // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept, numbered
   // repeat groups drawn out)
   const { molblock, repeatLeft, unknownLabels } = smilesMolfile(from, atoms, species);
@@ -7009,7 +7257,7 @@ function copyMolfile(): Promise<void> {
   // no structure: nothing copied, and it says why rather than copying an empty molfile (review F316)
   if (!atoms.length && !species.length) { flash(NOTHING_TO_COPY); return Promise.resolve(); }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
-  const ex = molfileToSave(chemistryFrom(), atoms, '', { species });
+  const from = chemistryFrom(), ex = molfileToSave(from, withDrawnOut(doc, from, atoms), '', { species });
   return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
 }
 
@@ -12326,7 +12574,7 @@ async function exportMolfile(): Promise<void> {
   const { atoms: ids, species } = chemistryInSelection();
   if (!ids.length && !species.length) { flash('There is no structure to export.'); return; }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
-  const ex = molfileToSave(chemistryFrom(), ids, '', { species });
+  const from = chemistryFrom(), ex = molfileToSave(from, withDrawnOut(doc, from, ids), '', { species });
   const { molblock } = ex;
   await saveCopy(withExtension(focusTab().name, MOL.extension), MOL, async (target) => {
     try {
@@ -13885,6 +14133,11 @@ function loadSiMode(): Promise<SiMode> {
       reloadFile: (p) => reloadSiFile(p),
       saveWithoutHistory: (p) => saveSiWithoutHistory(p),
       siFacts: (mols) => siFactsOf(mols),
+      // (read by the name reader in the program: nothing goes to the internet)
+      nameFacts: async (name) => {
+        const r = await names.read(name), mol = r.ok && r.smiles ? await chem.smilesToMol(r.smiles) : null;
+        return mol ? (await siFactsOf([mol]))[0] ?? null : null;
+      },
       sizeOf: (c) => figures.size(c, siStyleNow()),
       siStyle: () => siStyleNow(),
       openDocuments: () => ws.tabs.filter((t) => t.mode === 'document' && t.document && !t.windowOf).map((t) => ({ name: t.name, bytes: async () => { t.document!.printLayout(); return notedDocx(t.document!.t, t.name); } })),
@@ -18024,7 +18277,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'h-dot': () => markHCommand('dot'),
   'h-dash': () => markHCommand('dash'),
   'attach-remove': () => attachPointCommand(null),
-  'model-3d': () => void show3dModel(),
+  'model-3d': command3d,
   'newman-projection': () => {
     const selBond = editor.sel.bonds.size === 1 ? [...editor.sel.bonds][0] : null;
     const b = contextBond ?? (selBond !== null && doc.bonds.get(selBond)?.order === 1 ? selBond : null);
@@ -20396,6 +20649,9 @@ async function officeExportPreferences(): Promise<void> {
       { value: 'underline', label: 'An amber dotted underline and a flag' }, { value: 'fill', label: 'An amber fill and a bar' }],
       help: 'Text typed directly in Live Preview outside any field is preserved and listed on the Warnings page.' },
     { name: 'siWhiteSpace', label: 'Show white space between SI pages', type: 'checkbox', value: String(siPreviewPrefs.whiteSpace) },
+
+    { name: 'hSiProject', label: 'SI Project', type: 'heading', value: '', sec: 'si-project' },
+    { name: 'siImportNotice', label: 'Show known limitations before Import SI', type: 'checkbox', value: String(siPreviewPrefs.importNotice) },
   ], {
     ok: 'Save',
     ...(platform === 'windows' ? {
@@ -20428,6 +20684,7 @@ async function officeExportPreferences(): Promise<void> {
   siPreviewPrefs.link = r.siLink === 'bracket' ? 'bracket' : 'tint';
   siPreviewPrefs.custom = r.siCustom === 'fill' ? 'fill' : 'underline';
   siPreviewPrefs.whiteSpace = r.siWhiteSpace === 'true';
+  siPreviewPrefs.importNotice = r.siImportNotice === 'true';
   siPreviewPrefs.changed?.();
   storeSettings();
 }
@@ -20751,6 +21008,7 @@ function storeSettings(): void {
 function currentSettings(): Settings {
   return {
     hotkeys: keymap.overrides(),
+    view3d: { ...view3dPrefs },
     keepHotspotOnBond: editor.options.keepHotspotOnBond,
     stickyHotspot: editor.options.stickyHotspot,
     fixedLength: editor.options.fixedLength,
@@ -20877,7 +21135,7 @@ function currentSettings(): Settings {
     docRuler: docRulerPrefs.shown,
     docCropMarks: docPagePrefs.cropMarks,
     docWhiteSpace: docPagePrefs.whiteSpace,
-    siPreview: { dim: siPreviewPrefs.dim, link: siPreviewPrefs.link, custom: siPreviewPrefs.custom, whiteSpace: siPreviewPrefs.whiteSpace, ruler: siPreviewPrefs.ruler },
+    siPreview: { dim: siPreviewPrefs.dim, link: siPreviewPrefs.link, custom: siPreviewPrefs.custom, whiteSpace: siPreviewPrefs.whiteSpace, ruler: siPreviewPrefs.ruler, importNotice: siPreviewPrefs.importNotice },
     sheetFormulaBar: formulaBarPrefs.shown,
     slideRuler: slideLook.ruler,
     slidePanes: { ...chemPanes },
@@ -21083,6 +21341,8 @@ function applySettings(s: Settings): void {
   setAnalysisPrefs(s.analysis);
   newmanPrefs = structuredClone(s.newman);
   Object.assign(chairPrefs, structuredClone(s.chairs));
+  Object.assign(view3dPrefs, s.view3d);
+  viewer3d?.showPrefs();
   chairPanel?.settingsRead();
   showDevTools(s.devTools);
   showScrollBars(s.scrollBars);
@@ -21581,7 +21841,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
 
 let analysisTimer = 0;
 /** The structures last analysed, for the panel's buttons. */
-let lastAnalysis: { results: LookedUp[]; frags: Set<number>[]; /** The text boxes counted with each: a structure's ions, or, with no structure (an empty set of atoms), the text itself. */ texts: number[][]; molblocks: string[]; /** Each structure's molfile with its dative bonds kept, which says the isomer a SMILES doesn't (casKey). */ isomers?: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number; /** And its count of restored versions (a restore can set the version back). */ restores: number } | null = null;
+let lastAnalysis: { results: LookedUp[]; frags: Set<number>[]; /** Each structure's drawing atom for each of its molfile's. */ maps: number[][]; /** The same, every atom of a label given as the one the label is on. */ owners: number[][]; /** The text boxes counted with each: a structure's ions, or, with no structure (an empty set of atoms), the text itself. */ texts: number[][]; molblocks: string[]; /** Each structure's molfile with its dative bonds kept, which says the isomer a SMILES doesn't (casKey). */ isomers?: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number; /** And its count of restored versions (a restore can set the version back). */ restores: number } | null = null;
 /** The ion for m/z, the isotope pattern and the HRMS text: picked in the m/z row of the Analysis panel. */
 const adductSel = { value: COMMON_ADDUCTS[0] };
 $('#analysis-body').addEventListener('change', (e) => {
@@ -21667,6 +21927,157 @@ $('#analysis-body').addEventListener('click', (e) => {
   const calc = t.closest<HTMLElement>('[data-analysis-calc]');
   if (calc) { void editLabCalc(calc.dataset.analysisCalc === 'new' ? null : calc.dataset.analysisCalc!); }
 });
+
+/** The structure a pKa site in the panel is of, and the drawing's atom for each of its atoms, or null once the drawing has changed (the panel is about to be written anew). */
+function pkaSiteOf(site: HTMLElement | null) {
+  if (!site?.isConnected) return null;
+  const [i, at] = (site.dataset.pkaSite ?? site.dataset.pkaKind!).split(':').map(Number);
+  const last = lastAnalysis, r = last?.results[i];
+  if (!last || !r?.props || last.shown !== doc.contentsKey || last.version !== doc.version) return null;
+  const atoms = readMolfile(last.molblocks[i])?.atoms ?? [];
+  const ids = pkaDrawingAtoms(atoms, last.owners[i], r.props.atoms);
+  const symbols = pkaDrawingAtoms(atoms, atoms.map((_, k) => k), r.props.atoms).map((k) => atoms[k].sym);
+  return { last, i, at, sites: pkaListed(r.props.pka, r.props.pkaLeftOut), ids, symbols, drawn: (k: number) => (ids[k] >= 0 ? [ids[k]] : []) };
+}
+/** The site whose marks are on the drawing, by its data-pka-site (the panel can be written anew under it). */
+let pkaMarked = '';
+const pkaSiteAt = (key: string) => $('#analysis-body').querySelector<HTMLElement>(`[data-pka-site="${key}"]`);
+/** Mark a pKa site (and number its fellows), or one of its reasons' atoms, on the drawing; or, with no site, nothing. */
+function markPka(site: HTMLElement | null, reason?: string): void {
+  const s = pkaSiteOf(site);
+  pkaMarked = s ? site!.dataset.pkaSite! : '';
+  pkaNumbered = null;
+  if (!s) { editor.markAtoms([]); return; }
+  const { atoms, numbers } = pkaMarks(s.sites, s.at, reason);
+  editor.markAtoms([...new Set(atoms.flatMap(s.drawn))], numbers.flatMap((n) => s.drawn(n.atom).map((id) => ({ id, text: n.text }))));
+}
+
+/** The conjugate base (or the like) now shown in place of the structure, and the ones already worked out for this analysis. */
+const pkaShow = { key: '', last: null as object | null, step: 0, timer: 0, /** The line of the panel it is for. */ spot: null as Element | null, go: null as ((by: number) => void) | null, made: new WeakMap<object, Map<string, Promise<SitePreview | null>>>() };
+function endPkaShow(): void {
+  window.clearTimeout(pkaShow.timer);
+  pkaShow.key = ''; pkaShow.go = null; pkaShow.spot = null; pkaShow.last = null;
+  editor.showInPlace(null);
+}
+/** Show what a site, or one of its reasons, is about in place of the structure, stepping through resonance structures. */
+async function showPka(site: HTMLElement, reason?: string, own?: number): Promise<void> {
+  const s = pkaSiteOf(site);
+  // (`own`: which of several atoms listed on one line, when it is pointed at on the drawing)
+  const line = s?.sites[s.at], n = own !== undefined && !line?.ionized?.includes(own) ? own : line?.atom ?? -1;
+  if (!s || s.ids[n] === undefined || s.ids[n] < 0) return;
+  const key = `${s.i}:${s.at}:${reason ?? ''}:${n}`;
+  if (pkaShow.key === key && pkaShow.last === s.last && editor.hasInPlace) return;
+  endPkaShow();
+  if (line!.noPreview) return;
+  pkaShow.key = key;
+  pkaShow.last = s.last;
+  const p = pkaPreview(s.sites[s.at], reason);
+  let made = pkaShow.made.get(s.last);
+  if (!made) pkaShow.made.set(s.last, made = new Map());
+  if (!made.has(key)) {
+    made.set(key, sitePreview(doc, {
+      atom: s.ids[n], z: elementNumber(s.symbols[n]) ?? 0, form: p.form, spread: p.spread,
+      dipoles: p.dipoles.flatMap(([a, b]) => s.drawn(a).flatMap((x) => s.drawn(b).map((y): Dipole => [x, y, elementNumber(s.symbols[a]), elementNumber(s.symbols[b])]))), ions: p.ions.flatMap(s.drawn),
+    }, layOutGroup, measureOf, '#0d7287').catch(() => null));
+  }
+  const v = await made.get(key)!;
+  // (the pointer has moved on, or the drawing changed, while the engine worked)
+  if (pkaShow.key !== key || !v || !pkaSiteOf(site)) return;
+  const ring = [...new Set(p.ring.flatMap(s.drawn))], of = v.views.length;
+  const show = () => {
+    const at = pkaShow.step;
+    editor.showInPlace({ doc: v.views[at].doc, atoms: v.atoms, shapes: v.shapes, glow: v.views[at].glow, ring, box: v.box, label: pkaPreviewLabel(v.form, at, of, !!line!.anion), paint: drawDrawing });
+  };
+  const step = (by: number) => {
+    // (the drawing, the selection or the analysis changed since: what was shown is of a structure that may be gone)
+    if (!editor.hasInPlace || lastAnalysis !== s.last) { endPkaShow(); return; }
+    pkaShow.step = (pkaShow.step + by + of) % of; show(); };
+  pkaShow.step = 0;
+  show();
+  if (of < 2) return;
+  // (a step taken by hand stops it going on by itself)
+  pkaShow.go = (by) => { window.clearTimeout(pkaShow.timer); step(by); };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const next = () => { pkaShow.timer = window.setTimeout(() => { if (pkaShow.key !== key || pkaShow.last !== s.last) return; step(1); if (pkaShow.go) next(); }, 1800); };
+  next();
+}
+/** What of the panel shows something on the drawing while it is pointed at: a site's line, or a reason. */
+const pkaSpot = (t: EventTarget | null) => (t instanceof Element ? t.closest<HTMLElement>('[data-pka-reason], [data-pka-site] > summary, div[data-pka-site]') : null);
+for (const [over, out] of [['pointerover', 'pointerout'], ['focusin', 'focusout']]) {
+  $('#analysis-body').addEventListener(over, (e) => {
+    const spot = pkaSpot(e.target), site = spot?.closest<HTMLElement>('[data-pka-site]');
+    if (!spot || !site || (over === 'focusin' && !spot.matches(':focus-visible'))) return;
+    if (spot.dataset.pkaReason) markPka(site, spot.dataset.pkaReason);
+    void showPka(site, spot.dataset.pkaReason);
+    pkaShow.spot = spot;
+  });
+  $('#analysis-body').addEventListener(out, (e) => {
+    const spot = pkaSpot(e.target);
+    // (a finger lifted: it stays until the next tap elsewhere, below)
+    if ((e as PointerEvent).pointerType === 'touch') return;
+    // (a click on one line takes the focus from another, which ends nothing)
+    if (!spot || pkaSpot((e as MouseEvent).relatedTarget) === spot || pkaShow.spot !== spot) return;
+    endPkaShow();
+    if (spot.dataset.pkaReason) markPka(spot.closest('[data-pka-site]'));
+  });
+}
+// the list itself, while no site of it is marked: its numbers on the drawing
+let pkaNumbered: Element | null = null;
+function numberPka(el: HTMLElement | null): void {
+  // (marks are gone once something else is selected, though a site may still be open)
+  if (el === pkaNumbered || (pkaMarked && editor.hasMarks)) return;
+  const was = pkaNumbered, s = pkaSiteOf(el);
+  pkaNumbered = el;
+  if (s) editor.markAtoms([], pkaNumbers(s.sites, el!.dataset.pkaKind!.endsWith('base') ? 'base' : 'acid').flatMap((n) => s.drawn(n.atom).map((id) => ({ id, text: n.text }))));
+  else if (was) editor.markAtoms([]);
+}
+$('#analysis-body').addEventListener('pointerover', (e) => numberPka((e.target as Element).closest<HTMLElement>('[data-pka-kind]')));
+$('#analysis-body').addEventListener('pointerleave', () => numberPka(null));
+$('#analysis-body').addEventListener('click', (e) => {
+  if ((e.target as HTMLElement).closest('[data-pka-reason]')) { pkaShow.go?.(1); return; }
+  const line = (e.target as HTMLElement).closest<HTMLElement>('div[data-pka-site]');
+  if (line) { markPka(pkaMarked === line.dataset.pkaSite ? null : line); return; }
+  const site = (e.target as HTMLElement).closest('summary')?.parentElement;
+  // (the click comes before the section opens or closes)
+  if (site instanceof HTMLDetailsElement && site.dataset.pkaSite) markPka(site.open ? null : site);
+});
+window.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch' && pkaShow.key && pkaSpot(e.target) !== pkaShow.spot) endPkaShow(); }, true);
+window.addEventListener('keydown', (e) => {
+  // (Escape closes the panel, and what it showed goes with it)
+  if (e.key === 'Escape' && pkaShow.key) endPkaShow();
+  const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key], spot = pkaShow.spot;
+  if (!by || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  // (kept from the drawing, which they would move, whether or not there is anything to step through: with the
+  // focus on a reason, or only the pointer on one and the focus still in the drawing)
+  const pointed = !!spot?.isConnected && (!!pkaShow.go || spot.matches('[data-pka-reason]')) && !isTyping(e.target);
+  if (!pointed && !(e.target instanceof Element && e.target.closest('[data-pka-reason]'))) return;
+  e.preventDefault();
+  e.stopPropagation();
+  pkaShow.go?.(by);
+}, true);
+// a section closed over the marked site takes its marks along
+$('#analysis-body').addEventListener('toggle', (e) => {
+  const d = e.target, site = pkaMarked && pkaSiteAt(pkaMarked);
+  if (site && d instanceof HTMLDetailsElement && !d.open && d.contains(site)) markPka(null);
+}, true);
+// the same from the drawing: a marked site pointed at there, once the pointer rests on it
+let pkaRest = 0, pkaOver = -1; // the timer, and RDKit's number of the atom pointed at
+renderer.overlay.addEventListener('pointermove', (e) => {
+  const s = !e.buttons && pkaMarked && editor.hasMarks && editor.tool.kind === 'select' ? pkaSiteOf(pkaSiteAt(pkaMarked)) : null;
+  const box = s && renderer.overlay.getBoundingClientRect(), h = box && editor.hitTest(renderer.toDoc(e.clientX - box.left, e.clientY - box.top));
+  const atom = h?.kind === 'atom' ? h.id : -1, kind = s?.sites[s.at].kind;
+  // (an abbreviation holds several of the counted atoms: the one that is a site is meant)
+  const meant = (x: ListedSite) => x.alike.find((k) => s!.ids[k] === atom);
+  const at = s && atom >= 0 ? s.sites.findIndex((x) => x.kind === kind && meant(x) !== undefined) : -1;
+  const own = at < 0 ? -1 : meant(s!.sites[at])!;
+  if (own === pkaOver) return;
+  window.clearTimeout(pkaRest);
+  if (pkaOver >= 0) endPkaShow();
+  pkaOver = own;
+  const site = at >= 0 && pkaSiteAt(`${s!.i}:${at}`);
+  if (site) pkaRest = window.setTimeout(() => void showPka(site, undefined, own), 150);
+});
+for (const gone of ['pointerleave', 'pointerdown']) renderer.overlay.addEventListener(gone, () => { window.clearTimeout(pkaRest); if (pkaOver >= 0) endPkaShow(); pkaOver = -1; });
 
 /** Add Lab Calculation… (or edit one): its amount and what to show, then it is a row of the panel. */
 async function editLabCalc(id: string | null): Promise<void> {
@@ -21973,7 +22384,8 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
   // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
   // molfile's atom indices, so a bracket beside it is cut where the bond now is
   const moved = movedCuts(x, ex);
-  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved, names, groups, joins: haptoJoins(x.doc, ex) };
+  // (a copied unit's atoms are in no drawn place: their owners are masked as their places are, so nothing lands on another atom)
+  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), owners: ex.owners.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved, names, groups, joins: haptoJoins(x.doc, ex) };
 }
 
 /**
@@ -22263,6 +22675,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     panel.innerHTML = '<p class="muted" title="Or select text read as chemistry, such as BF₄⁻ or DMAP, or draw a structure.">Select a structure to see its formula and masses.</p>';
     // (nor does the NMR Spectrum window keep showing, and exporting, the last one's spectrum)
     nmrPanel.attach(panel, [], true);
+    chargePanel.attach(panel, []);
     analysisBox.set(null);
     labCalcPane?.setStructure(null);
     $('#si-section').hidden = true;
@@ -22279,7 +22692,8 @@ async function runAnalysis(force: boolean): Promise<void> {
   // (the NMR Spectrum window lets go of the last selection's spectrum now, not once this one is
   // analysed, nor never when the analysis fails)
   nmrPanel.attach(panel, []);
-  const res = await chem.analyze(exports.map((e) => ({ molblock: e.molblock, map: e.map }))).catch((e) => { panel.textContent = String(e); return null; });
+  chargePanel.attach(panel, []);
+  const res = await chem.analyze(exports.map((e) => ({ molblock: e.molblock, map: e.map })), true).catch((e) => { panel.textContent = String(e); return null; });
   if (!res || stale()) return;
   const roundTrip = performance.now() - t0;
   chemTimes.push(roundTrip);
@@ -22304,7 +22718,8 @@ async function runAnalysis(force: boolean): Promise<void> {
   const lookupsFailed = results.some((r) => (r as LookedUp).lookupFailed);
   if (lookupsFailed && !lookupsTriedAgain) setTimeout(() => scheduleAnalysis(true), 1500);
   lookupsTriedAgain = lookupsFailed;
-  lastAnalysis = { results, frags, texts: extras.map((l) => l.map((c) => c.id)), molblocks: exports.map((e) => e.molblock), isomers: frags.map((ids) => (ids.size ? drawnOutMolfile(doc, ids, { coordination: true }).molblock : '')), shown: shownKey, version: shownVersion, restores: shownRestores };
+  const wasOpen = openSections(panel), sameAsShown = !!lastAnalysis && lastAnalysis.results.length === results.length && results.every((r, i) => r.smiles === lastAnalysis!.results[i].smiles);
+  lastAnalysis = { results, frags, maps: exports.map((e) => e.map), owners: exports.map((e) => e.owners), texts: extras.map((l) => l.map((c) => c.id)), molblocks: exports.map((e) => e.molblock), isomers: frags.map((ids) => (ids.size ? drawnOutMolfile(doc, ids, { coordination: true }).molblock : '')), shown: shownKey, version: shownVersion, restores: shownRestores };
   // once the namer is running, every structure analysed gets its name without asking
   const prefs = analysisPrefs();
   const nameShown = prefs.autoName && prefs.rows.some((x) => x.key === 'name' && x.on);
@@ -22351,6 +22766,11 @@ async function runAnalysis(force: boolean): Promise<void> {
       cas: lookup && lookupOf(r) ? casHtml(casStateOf(lookupOf(r), lastAnalysis?.isomers?.[i]), i) : undefined,
     }), notes);
   }).join('') + (more ? `<p class="muted small">and ${more} more selected (the first ${ANALYZED_AT_ONCE} are analyzed)</p>` : '');
+  reopenSections(panel, wasOpen, sameAsShown);
+  // (the marks are of the atoms as they were; the site is marked again if it is still the open one)
+  endPkaShow();
+  numberPka(null);
+  if (pkaMarked) { const site = sameAsShown ? pkaSiteAt(pkaMarked) : null; markPka(site instanceof HTMLDetailsElement && !site.open ? null : site); }
   if (analysisCustomize) { panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR); upgradeInfoIcons(panel); }
   infoFromAttrs(panel);
   const nmrOn = prefs.rows.some((x) => x.key === 'nmr' && x.on);
@@ -22361,6 +22781,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     // (the Compound Library keeps it as Add to Compound Library does: its labels, stereo groups and chiral flag too)
     return { molblock: exports[i].molblock, map: exports[i].map, library: libraryForms(doc, { atoms: [...frags[i]], ions: extras[i] }, nmrOwners), drawing: shownKey, ...(cellEdit ? { owner: cellEdit.owner } : {}), ...(notes.length ? { notes } : {}) };
   }));
+  chargePanel.attach(panel, results.map((r, i) => (!prefs.rows.some((x) => x.key === 'charges' && x.on) || r.error || !r.smiles || polymers[i] || r.partial ? null : { molblock: exports[i].molblock, map: exports[i].map, owners: exports[i].owners, ...chargeProblem(frags[i]) })));
   // the NMR section goes where its row is in the order
   for (const frag of panel.querySelectorAll<HTMLElement>(':scope > .frag')) {
     const slot = frag.querySelector('.an-nmr-slot'), nmr = frag.querySelector(':scope > details.nmr');
@@ -22368,6 +22789,21 @@ async function runAnalysis(force: boolean): Promise<void> {
   }
   void showSiCards(results.map((r, i) => (r.error || polymers[i] || r.partial ? '' : r.smiles)), seq);
   updatePanels();
+}
+
+/**
+ * Why the partial charge network can't take a structure as drawn, where the molfile it gets would
+ * hide that: a metal bonded to anything or written as a label with what is on it (ferrocene,
+ * Ag(NH3)2+, a CuSO4 label) reaches it as separate ions, and a variable attachment as two molecules.
+ */
+function chargeProblem(ids: ReadonlySet<number>): { problem?: string } {
+  for (const id of ids) {
+    const a = doc.atoms.get(id);
+    if (!a) continue;
+    if (a.multi && a.variable) return { problem: 'Partial charges aren\'t predicted for a group drawn on one of several atoms (a variable attachment). Draw it on one atom to see them.' };
+    if (a.multi || (isMetalAtom(a) && (!!doc.adj.get(id)?.length || (!!a.label && a.label.trim() !== ELEMENT_SYMBOLS[a.z])))) return { problem: 'Partial charges aren\'t predicted for metal complexes or metal salts written as one label: the network covers organic molecules and ions, and a salt\'s lone metal or halide ions.' };
+  }
+  return {};
 }
 
 /**
@@ -23338,6 +23774,7 @@ installRibbonFlyouts();
 
 const stylePanel = new StylePanel($('#style-section'), $('#style-body'), doc, () => editor.sel, () => editor.changed());
 stylePanel.onEditChart = (id) => void editChartShape(id);
+stylePanel.say = (msg) => editor.say(msg);
 stylePanel.turnable = () => editor.textFirst;
 stylePanel.onEditMedia = (id) => void editMediaShape(id);
 stylePanel.pickShape = (anchor, pick) => shapeMenu.show(anchor, 'Click a shape: the one selected changes to it, keeping its size, colors and text.', pick);
@@ -23905,7 +24342,7 @@ const labelTips = new LabelTooltip(async (tip) => {
 }, () => JSON.stringify(editor.doc.style));
 
 function groupTipTarget(e: PointerEvent) {
-  if (e.buttons) return null;
+  if (e.buttons || pkaOver >= 0) return null;
   // what is under the pointer now (not the editor's last hover, which can lag a move behind)
   const rect = renderer.overlay.getBoundingClientRect();
   const p = renderer.toDoc(e.clientX - rect.left, e.clientY - rect.top);
@@ -25382,7 +25819,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
   },
   {
     id: 'newman', group: 'Chemistry and Drawing', title: 'Newman Projections',
-    words: 'newman sawhorse projection conformation torsion dihedral gauche anti eclipsed central circle radius dot ring arc eye stereocenter r s color preset largest middle smallest group strain a-value energy chart rotation barrier kcal kj mmff xtb',
+    words: 'newman sawhorse projection conformation torsion dihedral gauche anti eclipsed central circle radius dot ring arc eye stereocenter r s color preset largest middle smallest group strain a-value energy chart rotation barrier kcal kj mmff engine',
     open: () => newmanSettingsPage(),
     reset: () => resetSettingsKeys(['newman']),
   },
@@ -25401,11 +25838,11 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 4: Documents, Export and AI
   {
     id: 'office', group: 'Documents, Export and AI', title: 'Documents, Sheets and Export',
-    words: 'export picture png tiff svg emf pdf resolution dpi 150 300 600 background transparent white embed editable word powerpoint excel docx pptx xlsx other programs chemdraw objects redraw figures citation reference style acs rsc wiley nature crop marks white space spreadsheet units smiles cells enter direction move selection csv separator comma semicolon tab delimiter si live preview dim unlinked',
+    words: 'export picture png tiff svg emf pdf resolution dpi 150 300 600 background transparent white embed editable word powerpoint excel docx pptx xlsx other programs chemdraw objects redraw figures citation reference style acs rsc wiley nature crop marks white space spreadsheet units smiles cells enter direction move selection csv separator comma semicolon tab delimiter si live preview dim unlinked import si known limitations notice',
     open: officeExportPreferences,
     reset: () => resetSettingsKeys(['exportDpi', 'exportBackground', 'pictureDrawing', 'officeStructures', 'convertChemDraw', 'offerFigures', 'citeStyle', 'citeOptions', 'docCropMarks', 'docWhiteSpace', 'sheetTemplateUnits', 'sheetSmilesStructures', 'csvSeparator', 'sheetEnter'],
       // (SI Live Preview's ruler is switched from View ▸ Ruler, not on this page)
-      { siPreview: ['dim', 'link', 'custom', 'whiteSpace'] }),
+      { siPreview: ['dim', 'link', 'custom', 'whiteSpace', 'importNotice'] }),
   },
   {
     id: 'autosave', group: 'Documents, Export and AI', title: 'AutoSave and Recovery',
@@ -25542,7 +25979,11 @@ editor.underlay = (ctx) => {
   if (p && pageLook.grid) paintPages(ctx, pageLook, renderer, p, pageExtent(p, doc.bounds()), pagesInUse(p), dark.on, dark.on ? null : darkSurround, graySurround ? GRAY_ROOM_EXTRA : undefined);
   else paintTint(ctx, orientPrefs, renderer, doc.bounds(), doc.style.labelSize * 1.5 + doc.style.bondLength);
 };
-editor.overlayTop = (ctx) => nmrPanel.drawMarks(ctx, renderer.view.scale, (id) => doc.atoms.get(id), (id) => doc.neighbors(id), getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#0e7c86');
+editor.overlayTop = (ctx) => {
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#0e7c86';
+  chargePanel.drawMarks(ctx, renderer.view.scale, (id) => doc.atoms.get(id), (id) => doc.neighbors(id), accent, editor.dark);
+  nmrPanel.drawMarks(ctx, renderer.view.scale, (id) => doc.atoms.get(id), (id) => doc.neighbors(id), accent);
+};
 // Fit on an empty drawing shows its first page
 editor.emptyArea = () => { const p = gridPage(); return p ? { x1: 0, y1: 0, x2: p.w, y2: p.h } : null; };
 // nothing is drawn or moved past a fixed edge of the page grid
@@ -26389,7 +26830,7 @@ editor.onOverlay = () => { smartPane.place(); diagramPane?.place(); buildHint.pl
 editor.onSmartAdded = (frame, cap) => smartPane.focusCaption(frame, cap);
 // (a Smart Scheme change that Lock Structures holds back says why)
 editor.onSmartLocked = () => flash(LOCKED_WHY, 6000);
-editor.onChange = () => { welcomeWatch?.(); chairPanel?.refreshSoon(); resonanceWatch?.(); showInk(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
+editor.onChange = () => { welcomeWatch?.(); follow3dSoon(); chairPanel?.refreshSoon(); resonanceWatch?.(); showInk(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
 chem.onReady = () => {
   (window as any).__chemReadyMs = performance.now() - startMs;
   // (an SI project's checks read before the engine was ready, or while it restarted, are read again)

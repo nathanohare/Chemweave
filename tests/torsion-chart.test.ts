@@ -201,7 +201,7 @@ describe('the Energy Chart tab', () => {
       scan: async (_rev, c) => { scans++; return { step: c.step }; },
       paint: () => { paints++; },
       copy: (c) => { copied = c.unit; },
-    }, { step: 10, insets: 'all', names: 'textbook', unit: 'kcal/mol', barriers: true, sawhorse: true, method: 'mmff' }, () => false, false, () => {});
+    }, { step: 10, insets: 'all', names: 'textbook', unit: 'kcal/mol', barriers: true, sawhorse: true, method: 'mmff' }, () => false, () => {});
     expect(tab.result()).toBeNull();
     tab.open();
     await new Promise((r) => setTimeout(r, 0));
@@ -215,8 +215,8 @@ describe('the Energy Chart tab', () => {
     expect(paints).toBe(2);
     page.querySelector<HTMLButtonElement>('[data-act=copy]')!.click();
     expect(copied).toBe('kJ/mol');
-    // xTB can't be picked without the desktop app
-    expect(page.querySelector<HTMLSelectElement>('select[name=cmethod]')!.options[1].disabled).toBe(true);
+    // the 3-D engine can be picked on the web as well as on the desktop
+    expect(page.querySelector<HTMLSelectElement>('select[name=cmethod]')!.options[1].disabled).toBe(false);
     const r = tab.result()!;
     const want: Partial<ChartChoice> = { a: 0, d: 3, unit: 'kJ/mol', step: 10, sawhorse: true };
     expect(r.chart).toMatchObject(want);

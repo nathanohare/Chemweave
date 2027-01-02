@@ -1027,7 +1027,9 @@ const mzIn = (text: string): RegExpExecArray[] => (/\d\d\.\d{3}/.test(text) ? [.
 /** The first plausible m/z of a cell, which is most often nothing but the number. */
 const mzOfCell = (cell: string): number | undefined => (/^\d{2,4}\.\d{3,7}$/.test(cell) ? [Number(cell)] : mzIn(cell).map((m) => Number(m[1]))).find(inRange);
 const CALC_WORDS = String.raw`(?:calc(?:ulated|['’]?d)?\.?|theor(?:etical|y|\.)?|theo\.?|expected|predicted(?!\s+(?:formula|composition))|pred\.?|exact\s+mass|computed|required|requires|target|tgt\.?|simulated|sim\.|reference|ref\.?)(?![A-Za-z])(?:\s+(?:accurate|exact|monoisotopic)\s+(?:mass|m/z)(?![A-Za-z]))?`;
-const FOUND_WORDS = String.raw`(?:found|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl?\.?|exp\.?|detected|act(?:ual|\.)|accurate\s+(?:mass|m/z))(?![A-Za-z])(?:\s+(?:exact|accurate|monoisotopic)\s+(?:mass|m/z)(?![A-Za-z]))?`;
+const FOUND_WORDS = String.raw`(?:found(?:\s{1,3}at(?=\s{1,3}(?:m/z|mass)))?|meas(?:ured|\.)?|observed|obsd\.?|obs\.?|experimental|exptl?\.?|exp\.?|detected|act(?:ual|\.)|accurate\s+(?:mass|m/z))(?![A-Za-z])(?:\s+(?:exact|accurate|monoisotopic)\s+(?:mass|m/z)(?![A-Za-z]))?`;
+/** FOUND_WORDS in a column's name: "Found At RT" is a retention time's. */
+const FOUND_COLUMN = String.raw`(?!found\s{1,3}at\s{1,3}rt(?![A-Za-z]))${FOUND_WORDS}`;
 /** A pattern made of the words above. */
 const ofWords = (pattern: string, ok: Parameters<typeof guarded>[1]): ReturnType<typeof guarded> => guarded(new RegExp(pattern, 'gi'), ok);
 /**
@@ -1048,7 +1050,7 @@ const NOT_NUMBERED = String.raw`(?!\.?\s*(?:#|(?:nos?|nr|num|number|id|date|run|
 // ("Exp" alone, or a column's space before "m/z", may be the experiment's number as well as the experimental mass: see expColumns)
 // ("Exact m/z" is the calculated one beside another mass, and alone the masses of a peak list: see expColumns)
 const HEADER_MASS = ofWords(
-  `(?<exact>(?:exact\\s+(?:m/z|m\\.z\\.)|monoisotopic\\s+(?:m/z|m\\.z\\.|mass))(?![\\w/]))|(?<exp>expt?\\.?(?![A-Za-z])${NOT_NUMBERED}(?!\\.?[^\\S\\t]?(?:ion\\s+|exact\\s+|accurate\\s+)?(?:m/z|mass)))|(?<calc>${CALC_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass|m\\.z\\.)?)|(?<meas>${FOUND_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass)?)|` +
+  `(?<exact>(?:exact\\s+(?:m/z|m\\.z\\.)|monoisotopic\\s+(?:m/z|m\\.z\\.|mass))(?![\\w/]))|(?<exp>expt?\\.?(?![A-Za-z])${NOT_NUMBERED}(?!\\.?[^\\S\\t]?(?:ion\\s+|exact\\s+|accurate\\s+)?(?:m/z|mass)))|(?<calc>${CALC_WORDS}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass|m\\.z\\.)?)|(?<meas>${FOUND_COLUMN}${NOT_NUMBERED}\\s*(?:ion\\s+)?(?:m/z|mass)?)|` +
   String.raw`(?<plain>(?:m/z|mass|m\.z\.)(?![\w/])(?!\s*(?:error|accuracy|diff|defect|range|spectr|tolerance|window|resolution|shift|delta)))`, (m, s) => (m.index === 0 || !(m.groups!.plain === undefined ? /[A-Za-z]/ : /[\w/]/).test(s[m.index - 1])) && (m.groups!.exp !== undefined || speaksOfMass(m, s))
   // (a "Nominal mass" or an "Average mass" is no m/z that was measured, nor the other of an "Exact m/z")
   && !(m.groups!.plain !== undefined && /\b(?:nominal|integer|average|avg\.?|molar)[ \t]{0,3}$/i.test(s.slice(Math.max(0, m.index - 12), m.index))));
@@ -1065,7 +1067,7 @@ const INTENSITY_HEADER = /^\s*(?:I|RA)\s*$|intens|abund|\bint\b|\bint\.|counts|h
 const VALUE_WORDS = /intens|abund|\bint\b|\bint\.|counts|height|area|\by\b|relative|\brel\b|%|\bscore|\bsignal/gi;
 
 /** Columns of a header set apart by single spaces that all have m/z before their word: "m/z calcd m/z exp." */
-const WORD_LAST = ofWords(String.raw`((?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_WORDS})),? (?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_WORDS})(?! ?(?:ion )?(?:m/z|mass))`, (m, s) => m.index === 0 || !/[\w/]/.test(s[m.index - 1]));
+const WORD_LAST = ofWords(String.raw`((?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_COLUMN})),? (?:m/z|mass|m\.z\.) (?:${CALC_WORDS}|${FOUND_COLUMN})(?! ?(?:ion )?(?:m/z|mass))`, (m, s) => m.index === 0 || !/[\w/]/.test(s[m.index - 1]));
 
 /** The mass column names of one header cell: "m/z exp." is one column, as "m/z (exp.)" is, of the kind its second word says. */
 function cellNames(cell: string): [number, number, string][] {
@@ -1212,6 +1214,14 @@ function headerKinds(line: string, mass: string[]): (string | null)[] | null {
   return kinds.length > mass.length ? kinds : null;
 }
 
+/** Whether a header set apart by single spaces has a retention time's column before one of its masses', 'beside' where another that holds small decimals is there too, such as a concentration. */
+function timeBefore(line: string): '' | 'alone' | 'beside' {
+  if (line.length > 300 || wideCells(line).length > 1) return '';
+  const names = headerNames(line), last = names[names.length - 1]?.[0] ?? 0;
+  const others = [...line.slice(0, last).matchAll(/[A-Za-z]+/g)].filter((m) => !names.some(([a, b]) => m.index >= a && m.index < b)).map((m) => m[0].toLowerCase());
+  return !others.some((w) => /^(?:rt|retention|time)$/.test(w)) ? '' : !others.some((w) => /^(?:conc|concentration|amount|dilution|factor|volume|weight|purity|score|width|start|end|error|ppm|mda|diff|difference|deviation|ratio|mg|ml|ug|mm|um|ng)$/.test(w)) ? 'alone' : 'beside';
+}
+
 /** The cells of a line set apart by tabs or two or more spaces. */
 const wideCells = (line: string): string[] => line.trim().split(/\t|\s{2,}/);
 /** The cells of a line set apart by any of these, commas or semicolons; a row of numbers also by single spaces. */
@@ -1303,7 +1313,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
   const measured: number[] = [], calculated: number[] = [], plain: number[] = [];
   let columns: string[] | null = null;
   let kinds: (string | null)[] | null = null;
-  let header = null as { line: string; columns: string[]; kinds: (string | null)[] | null; /** It names two masses, or an "Exp. m/z" that may be the expected one: intensities beside them don't say that they were measured. */ told: boolean; /** Which of its cells and of its mass columns surely hold a measured mass (provenColumns). */ cells: boolean[]; order: boolean[] } | null;
+  let header = null as { line: string; columns: string[]; isTimed: '' | 'alone' | 'beside'; kinds: (string | null)[] | null; /** It names two masses, or an "Exp. m/z" that may be the expected one: intensities beside them don't say that they were measured. */ told: boolean; /** Which of its cells and of its mass columns surely hold a measured mass (provenColumns). */ cells: boolean[]; order: boolean[] } | null;
   let idle = 0;
   let under: { kind: 'calc' | 'meas'; /** It surely says which. */ sure: boolean; got: boolean } | null = null;
   const unnamed = new Map<number, Unnamed>(), unsure = new Set<number>(), named = new Set<number>(), simulated = SIMULATED.test(text), lines = text.split(/\r\n?|\n/);
@@ -1339,7 +1349,7 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
     const head = headerColumns(names);
     if (!head) return null;
     const cells = wideCells(names);
-    return { line, columns: head, kinds: headerKinds(names, head), told: head.length > 1 || massNames(names).some(([, , k]) => k === 'soft'), cells: cells.length > 1 ? provenColumns(cells.map(columnKind), cells) : [], order: allKnown(names) ? provenColumns(massNames(names).map(([, , k]) => k), massNames(names).map(([a, b]) => names.slice(a, b))) : [] };
+    return { line, columns: head, isTimed: timeBefore(names), kinds: headerKinds(names, head), told: head.length > 1 || massNames(names).some(([, , k]) => k === 'soft'), cells: cells.length > 1 ? provenColumns(cells.map(columnKind), cells) : [], order: allKnown(names) ? provenColumns(massNames(names).map(([, , k]) => k), massNames(names).map(([a, b]) => names.slice(a, b))) : [] };
   };
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n];
@@ -1406,6 +1416,13 @@ export function parseReportText(text: string, kind = 'text report'): ReportData 
       // (two that are each called measured, and differ: either may be the calculated one)
       const both = ofRow.some(([v, , sure]) => sure && ofRow.some(([w, , s]) => s && nearlyEqual(v, w)));
       heed(line, numbers, (k) => (at(k)?.[1] === 'calc' && ofRow.some(([v, of]) => v === numbers[k][1] && of !== 'calc') ? 'meas' : (at(k)?.[1] !== 'meas' || header!.told ? at(k)?.[1] : '') ?? 'calc'), (k) => !both && ofRow.some(([v, of, sure]) => v === numbers[k][1] && of !== 'calc' && sure), header!.line);
+      continue;
+    }
+    // (a retention time's column before a mass's, "Calcd Mass RT (s) Found Mass", and a number too many: which are the masses can't be told)
+    // ("5.12" before the last mass is that time where no other column is there, such as a concentration: the masses are then the first ones)
+    const isTimeSeen = (upTo: number): boolean => [...line.slice(0, upTo).matchAll(/(?:^|\s)(\d+\.\d+)(?=\s)/g)].some((m) => !numbers.some(([at]) => at === m.index + m[0].length - m[1].length));
+    if (columns && header!.isTimed && !labels.some(Boolean) && numbers.length > columns.length && !(header!.isTimed === 'alone' && isTimeSeen(numbers[columns.length - 1][0]))) {
+      for (const [, v] of numbers) { plain.push(v); unsure.add(r6(v)); }
       continue;
     }
     if (columns && numbers.length >= columns.length && !labels.some(Boolean)) {

@@ -12,6 +12,7 @@ import type { Held } from './held-ligand';
 import { ENGINE_SKIPPED } from './client';
 import { isHidden } from '../live/visible';
 import { looseH } from './ring-views';
+import { keepLabelEnds } from './label-ends';
 
 /** What ties an atom to one place in the drawing (its numbers, alt text and group): not carried to a copy of it. */
 export const PLACE_FIELDS = ['mapNo', 'ownNumber', 'atomNumber', 'showNumber', 'numberLabel', 'alt', 'grp', 'grpPath', 'grpName'] as const;
@@ -896,7 +897,12 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
       // (what the wedges of the unit's end atoms say, and those of an atom of a ring the group is in, for each copy to say too)
       const read = (c: number) => {
         const bonds = (tmp.adj.get(c) ?? []).map((id) => tmp.bonds.get(id)!).filter((b) => !outsideValence(b)), other = (b: Bond) => (b.a1 === c ? b.a2 : b.a1);
-        return { c, bonds: bonds.map((b) => ({ id: b.id, to: other(b) })), was: marksOf(tmp, c, bonds.map(other), held?.get(copyOf.get(c) ?? c)) };
+        const place = (id: number) => { const { x, y } = tmp.atoms.get(id)!; return { x, y }; };
+        return { c, at: place(c), places: bonds.map((b) => place(other(b))), bonds: bonds.map((b) => ({ id: b.id, to: other(b) })), was: marksOf(tmp, c, bonds.map(other), held?.get(copyOf.get(c) ?? c)) };
+      };
+      // (a label there, CO2 or CONH, has each bond at the end it was drawn at, in each unit)
+      const keepEnds = (e: ReturnType<typeof read>, c: number, to: readonly number[]) => {
+        if (tmp.atoms.get(c)?.label) keepLabelEnds(tmp, new Map([[c, e.at] as const, ...to.map((id, k) => [id, e.places[k]] as const)].map(([id, p]) => [`a${id}`, { ...tmp.atoms.get(id)!, ...p }])), (id) => id === c);
       };
       const ends = [...new Set([left0.inner, right0.inner])].map(read);
       if (chelate) {
@@ -920,16 +926,20 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
         // (CH3-CH=CH-[CH2]4-CH3 drawn trans stays (E), never (Z) from a bond drawn back across it).
         // Not when the far side joins the group again (the group in a ring): then nothing moves
         if (unit.length > 1) farSideAlong(tmp, beyond, new Set(unit.flatMap((u) => [...u.values()])), { x: step.x * (unit.length - 1), y: step.y * (unit.length - 1) });
-        for (const { c, bonds, was } of ends) unit.forEach((map, k) => {
+        for (const e of ends) unit.forEach((map, k) => {
+          const { c, bonds, was } = e;
           const to = bonds.map((b) => (b.id === far.id && k < unit.length - 1 ? unit[k + 1].get(left0.inner)! : b.id === near && k ? unit[k - 1].get(right0.inner)! : map.get(b.to) ?? b.to));
           keepMarks(tmp, map.get(c)!, was, to);
+          keepEnds(e, map.get(c)!, to);
         });
-        keepMarks(tmp, beyond, after.was, after.bonds.map((b) => (b.id === far.id ? end : b.to)));
+        const to = after.bonds.map((b) => (b.id === far.id ? end : b.to));
+        keepMarks(tmp, beyond, after.was, to);
+        keepEnds(after, beyond, to);
       } else {
         for (let k = 1; k < unit.length; k++) join(g.crossing[0], unit[k].get(g.crossing[0].inner)!, outer(g.crossing[0]));
       }
       // (a copy on the same atom outside stands on another side of it than the drawn one)
-      if (chelate || !chain) for (const { c, bonds, was } of ends) for (const map of unit.slice(1)) keepMarks(tmp, map.get(c)!, was, bonds.map((b) => map.get(b.to) ?? b.to));
+      if (chelate || !chain) for (const e of ends) for (const map of unit.slice(1)) { const to = e.bonds.map((b) => map.get(b.to) ?? b.to); keepMarks(tmp, map.get(e.c)!, e.was, to); keepEnds(e, map.get(e.c)!, to); }
       madeBy.set(g, [...members.filter((id) => !g.inner.includes(id)), ...made]);
       drawn.push({ group: g, units: unit, nested: nestedIn(g) });
     }

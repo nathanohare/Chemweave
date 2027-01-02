@@ -7,8 +7,9 @@
 
 import { groupKeys, ringInfo, type EnvGraph } from './env';
 import { elementNumber } from '../elements';
+import { equivalentCH2 } from './topicity';
 
-export interface JAtom { el: string; arom: boolean; h: number; q?: number; /** set on stereocentres */ legacy?: string | null; /** mass number when one is set (0 or none: natural) */ iso?: number }
+export interface JAtom { el: string; arom: boolean; h: number; q?: number; /** set on stereocentres */ legacy?: string | null; /** R, S, r or s by the current CIP rules, where the labeller gives one */ cip?: string | null; /** mass number when one is set (0 or none: natural) */ iso?: number }
 export interface JBond { u: number; v: number; o: number; ez?: 'E' | 'Z' | null }
 export interface JGraph { atoms: JAtom[]; bonds: JBond[] }
 
@@ -40,6 +41,14 @@ const VINYL: Record<string, readonly [number, number]> = {
 /** Another element's, by its electronegativity (near carbon's for one ELNEG does not list): the line through those 46 compounds. */
 const vinylBy = (el: string): readonly [number, number] => { const e = (ELNEG[el] ?? 2.5) - 2.2; return [11.9 - 4.6 * e, 18.5 - 3.7 * e]; };
 
+/** The geminal coupling of a CH2 in a three-membered ring, or null outside one: ring strain and a ring oxygen both raise it, to -4 Hz in cyclopropane
+ *  and +5.5 Hz in ethylene oxide (Reich, Notes on NMR, 5-HMR-4.2, organicchemistrydata.org). */
+export function gemRing3(g: JGraph, c: number): number | null {
+  const nb = (x: number) => g.bonds.flatMap((b) => (b.u === x ? [b.v] : b.v === x ? [b.u] : []));
+  const ns = nb(c), back = ns.find((x) => nb(x).some((y) => ns.includes(y)));
+  return back === undefined ? null : ns.some((x) => g.atoms[x].el === 'O' && nb(x).some((y) => ns.includes(y))) ? 5.5 : -4;
+}
+
 export function predictCouplings(g: JGraph): Coupling[] {
   const nbs: Nb[][] = g.atoms.map(() => []);
   g.bonds.forEach((b, i) => { nbs[b.u].push({ n: b.v, o: b.o, bond: i }); nbs[b.v].push({ n: b.u, o: b.o, bond: i }); });
@@ -60,11 +69,12 @@ export function predictCouplings(g: JGraph): Coupling[] {
   // geminal: sp2 =CH2 (1-2 Hz); sp3 CH2 only shows its geminal coupling when its two protons are
   // diastereotopic: in a chiral molecule (any stereocentre), within the ring or next to the centre
   const chiral = at.some((a) => a.legacy);
+  let alike: ((c: number) => boolean) | null = null;
   at.forEach((a, i) => {
     if (a.el === 'C' && a.h === 2 && hyb(i) === 2 && !a.arom) add(i, i, 1.5, 'gem-sp2');
     else if (DIASTEREOTOPIC && chiral && a.el === 'C' && a.h === 2 && hyb(i) === 3) {
       const near = ring.atom[i] > 0 || nbs[i].some((x) => at[x.n].legacy || nbs[x.n].some((y) => at[y.n].legacy));
-      if (near) add(i, i, nbs[i].some((x) => x.o === 2 || at[x.n].arom || hyb(x.n) === 2) ? -14.5 : -12.8, 'gem-sp3');
+      if (near && !(alike ??= equivalentCH2(g))(i)) add(i, i, gemRing3(g, i) ?? (nbs[i].some((x) => x.o === 2 || at[x.n].arom || hyb(x.n) === 2) ? -14.5 : -12.8), 'gem-sp3');
     }
   });
 
@@ -134,7 +144,9 @@ export function predictCouplings(g: JGraph): Coupling[] {
       const e = subst(u, [v]) + subst(v, [u]);
       const r = ring.bond[bi];
       let j = 7.3 - 0.2 * e;
-      if (r === 3) j = 7.0; // cyclopropane, cis/trans averaged
+      // three-membered rings, cis/trans averaged: an epoxide's are about 5 and 2 Hz (Clayden, Greeves and Warren, Organic Chemistry,
+      // 2nd ed., ch. 32), a cyclopropane's 7-10 and 2-6
+      if (r === 3) j = nbs[u].some((x) => at[x.n].el === 'O' && nbs[v].some((y) => y.n === x.n)) ? 3.5 : 7.0;
       else if (r === 4) j = 7.5;
       else if (r === 5) j = 7.0;
       else if (r === 6) j = 6.5; // ax-ax/ax-eq/eq-eq average until 3D
