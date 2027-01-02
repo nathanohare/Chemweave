@@ -67,36 +67,40 @@ export const isConcentrationAlone = (text: string): boolean => {
 };
 /** Whether a text beside a reagent, or in its name ("conc. HCl"), says a strength in any words. */
 export const saysStrength = (text: string): boolean => saysPercent(text) || WORD_STRENGTH.test(text) || CONCENTRATION.test(text);
-const N = String.raw`[−–+±-]?\d*[.,]?\d+`, RANGE = String.raw`${N}(?:\s?(?:[–−-]|to|→|and)\s?${N})?`;
 /**
  * The numbers of a step that are no strength, one kind a line: temperature; time; pressure, light, current and stirring; equivalents and amounts; ratios; a yield, ee, conversion or
  * isotope content, alone or with its word; counts of steps, times and a pH; a sieve's size; digits in a compound's name.
  */
-const ORDINARY = new RegExp([
-  String.raw`${RANGE}\s?(?:[°º˚]\s?[CF]?|℃|K)(?![A-Za-z\d])`,
-  String.raw`${RANGE}\s?(?:h|hrs?|hours?|min|mins|minutes?|s|secs?|seconds?|d|days?|weeks?)(?![A-Za-z\d])`,
-  String.raw`${RANGE}\s?(?:atm|[mk]?bar|psig?|[kM]?Pa|[Tt]orr|mm\s?Hg|nm|[mk]?W|[mk]?V|[mµμ]?A(?:[\s/]\s?cm(?:2|²|[−-]2))?|[kM]?Hz|rpm|F(?:\/mol)?|LEDs?)(?![A-Za-z\d])`,
-  String.raw`${RANGE}\s?(?:mol(?:ar|e)?\s?%|equiv(?:alents?|s)?\b|eq\b|(?:[mµμn]?mol|[mµμk]?g|[mµμ]?[Ll]|drops?|vol(?:ume)?s)(?![A-Za-z\d%]|\s?[/·]|\s?[µμmkdc]?[Lg][⁻−-]))`,
-  String.raw`\d+(?:[.,]\d+)?(?:\s?[:/]\s?\d+(?:[.,]\d+)?)+(?:\s?v\/v(?:\/v)?)?(?!\s?[A-Za-zµμ%])`,
-  String.raw`(?:yield|ee|de|conv(?:ersion|\.)?|brsm)\s?[:=]?\s?[<>≥≤~≈]?\s?${RANGE}\s?%`,
-  String.raw`${RANGE}\s?(?:at(?:om)?\.?\s?)?%\s?(?:(?:[A-Za-z]{2,12} )?yield|ee|de|isolated|combined|brsm|conv(?:ersion|\.)?|D|T|(?:2|3)H|1[1358][CNO])(?![A-Za-z\d])`,
-  String.raw`\b(?:steps?|runs?|cycles?|pH)\s?[=~]?\s?${RANGE}|\d+\s?(?:steps?|times|cycles?|portions?|runs?|[x×](?![A-Za-z]))|[x×]\s?\d+`,
-  String.raw`\d*[.,]?\d+\s?[mµμ]?L\s?(?:\/\s?min|min[⁻−-][¹1])|\d+\s?mg\s?\/\s?mmol|(?:^|[\s(])\d+[a-h](?=$|[\s),])`,
-  String.raw`\d+(?:[–-]\d+)?\s?(?:Å|mesh)|(?:1|13|19|31|11)[HCFPB]\sNMR`,
-  String.raw`[A-Za-z)\]′'][–-]?\d+(?:,\d+)*|(?:^|[\s(,[–-])\d+[a-zα-ω]?(?:,\d+[a-z]?)*['′]?[–-](?=[A-Za-z([])|\d+(?=[A-Z][a-z]?\d|[+−-](?:$|\s))`,
-].map((x) => `(?:${x})`).join('|'), 'g');
+const ORDINARY: RegExp[] = [
+  /[−–+±-]?[.,]?\d[\d.,]*\s?(?:[°º˚]\s?[CF]?|℃|K)(?![A-Za-z\d])/g,
+  /[−–+±-]?[.,]?\d[\d.,]*\s?(?:h|hrs?|hours?|min|mins|minutes?|s|secs?|seconds?|d|days?|weeks?)(?![A-Za-z\d])/g,
+  /[−–+±-]?[.,]?\d[\d.,]*\s?(?:atm|[mk]?bar|psig?|[kM]?Pa|[Tt]orr|mm\s?Hg|nm|[mk]?W|[mk]?V|[mµμ]?A(?:[\s/]\s?cm(?:2|²|[−-]2))?|[kM]?Hz|rpm|F(?:\/mol)?|LEDs?)(?![A-Za-z\d])/g,
+  /[−–+±-]?[.,]?\d[\d.,]*\s?(?:mol(?:ar|e)?\s?%|equiv(?:alents?|s)?\b|eq\b|(?:[mµμn]?mol|[mµμk]?g|[mµμ]?[Ll]|drops?|vol(?:ume)?s)(?![A-Za-z\d%]|\s?[/·]|\s?[µμmkdc]?[Lg][⁻−-]))/g,
+  /\d+(?:[.,]\d+)?(?:\s?[:/]\s?\d+(?:[.,]\d+)?)+(?:\s?v\/v(?:\/v)?)?(?!\s?[A-Za-zµμ%])/g,
+  /(?:yield|ee|de|conv(?:ersion|\.)?|brsm)\s?[:=]?\s?[<>≥≤~≈]?\s?[−–+±-]?[.,]?\d[\d.,]*\s?%/g,
+  /[−–+±-]?[.,]?\d[\d.,]*\s?(?:at(?:om)?\.?\s?)?%\s?(?:(?:[A-Za-z]{2,12} )?yield|ee|de|isolated|combined|brsm|conv(?:ersion|\.)?|D|T|(?:2|3)H|1[1358][CNO])(?![A-Za-z\d])/g,
+  /\b(?:steps?|runs?|cycles?|pH)\s?[=~]?\s?[−–+±-]?[.,]?\d[\d.,]*|\d+\s?(?:steps?|times|cycles?|portions?|runs?|[x×](?![A-Za-z]))|[x×]\s?\d+/g,
+  // redos-ok: read only from a text cut at 300 characters
+  /\d*[.,]?\d+\s?[mµμ]?L\s?(?:\/\s?min|min[⁻−-][¹1])|\d+\s?mg\s?\/\s?mmol|(?:^|[\s(])\d+[a-h](?=$|[\s),])/g,
+  /\d+(?:[–-]\d+)?\s?(?:Å|mesh)|(?:1|13|19|31|11)[HCFPB]\sNMR/g,
+  /[A-Za-z)\]′'][–-]?\d+(?:,\d+)*|(?:^|[\s(,[–-])\d+[a-zα-ω]?(?:,\d+[a-z]?)*['′]?[–-](?=[A-Za-z([])|\d+(?=[A-Z][a-z]?\d|[+−-](?:$|\s))/g,
+];
+/** A text without a step's ordinary numbers; "30–60 min" and "0 °C → rt" are read by their last number. */
+const withoutOrdinary = (text: string): string => ORDINARY.reduce((t, x) => t.replace(x, ' '), text.slice(0, 300).replace(/[\d.,]*\d(?:\s?[°º]\s?C)?\s?(?:[–−-]|to|→|and)\s?(?=[−–+±-]?[.,]?\d)/g, ' ')); // redos-ok: cut at 300 characters
 /** A percentage alone, or over some steps: "85%", "(85%)", "85% over 2 steps". */
 const YIELD_ALONE = /(?:^|\()\s?(?:[<>≥≤~≈]|ca\.)?\s?\d+(?:[.,]\d+)?(?:\s?[–-]\s?\d+(?:[.,]\d+)?)?\s?%\s?(?:,?\s?(?:over|for|in)\s(?:\d|two|three|four|five|six)\ssteps|\s(?:in (?:one pot|a single step)|after [a-z]{1,20}(?: chromatography)?)(?![\sA-Za-z\d])|\)|(?=[,;])|$)/g;
 /** A yield's brackets after it, with ordinary numbers and its own words only, "85% (2 steps)", "85% (1.2 g, white solid)", or a ratio, "85% (α:β = 3:1)". */
+// redos-ok: read only from a text cut at 300 characters
 const YIELD_WORDS = /^(?:[\s,;.:<>≥≤~≈]|(?:single\s)?(?:dia|en)[a-z]*mers?|(?:two|three|four|five|six)\ssteps|over|isolated|yield|after\s[a-z]{1,20}\.?(?:\schromatography)?|(?:brsm|rsm|combined|overall|unoptimized|LCMS|crude|by|scale|isomers?|¹?H?\s?NMR|GC|LC|HPLC)(?![a-z])|[de]\.?\s?r\.?|(?:white|yellow|colorless|off-white|pale|orange|red|brown)|solid|oil|crystals|foam|powder)*$/;
 /** Whether a text has a number that is none of a step's ordinary ones (ORDINARY): it may be a reagent's strength, in whatever words. */
 export function hasOddNumber(text: string): boolean {
   const t = oneSpace(text).slice(0, 300).replace(/^\s?\(?\d+[.)]\s/, '').replace(/\b([ed])\.\s?e\b\.?/gi, '$1e');
-  const bare = t.replace(/(\d\s?%)\s?\(([^()]*)\)/g, (all, n: string, inside: string) => (YIELD_WORDS.test(inside.replace(ORDINARY, ' ')) || /\d\s?:\s?\d/.test(inside) ? n : all));
-  return /\d/.test(bare.replace(YIELD_ALONE, ' ').replace(ORDINARY, ' '));
+  const bare = t.replace(/(\d\s?%)\s?\(([^()]*)\)/g, (all, n: string, inside: string) => (YIELD_WORDS.test(withoutOrdinary(inside)) || /\d\s?:\s?\d/.test(inside) ? n : all));
+  return /\d/.test(withoutOrdinary(bare.replace(YIELD_ALONE, ' ')));
 }
 /** Whether a piece starts with such a number and then names nothing but its solution: "25% solution in MeOH", "4 M in 1,4-dioxane", "(500 mM)", "500 g/kg"; not "1 M HCl" or "10% Pd/C". */
 export const isNumberAlone = (text: string): boolean => text.length < 120 && hasOddNumber(text)
+  // redos-ok: under 120 characters
   && /^\(?\s?(?:[<>≥≤~≈]|ca\.?|about|approx\.?)?\s?\d*[.,]?\d+(?:\s?[–-]\s?\d+(?:[.,]\d+)?)?\s?(?:%|[A-Za-zµμ]{1,4}(?:\s?\/\s?\d*\s?[A-Za-zµμ]{1,3}|\s[A-Za-z]{1,2}[⁻−-][¹³13])?)?(?:\)?$|\s(?:in|solution|soln\.?|by|at|of the|dispersion|suspension|purity|pure|assay)(?![A-Za-z])|\s?\()/.test(oneSpace(text).trim());
 /** What a strength is said with beside its number, and which of these words make a percentage one: "85% in EtOH" or "85% in one pot" is a yield. */
 const STRENGTH_SAID = new Set('ca c approx approximately about as a an of by in the wt w v mass weight vol volume oil mineral paraffin disp dispersion stabilized suspension solution soln aq aqueous water h2o assay purity pure conc concentrated commercial'.split(' '));
@@ -312,7 +316,7 @@ export function isStepResult(text: string): boolean {
     .replace(/\s*\([^()]*\)/g, '').trim() || whole.replace(/^\(|\)$/g, '').trim();
   // ("ca. 80%", "71% combined yield", "87% after recrystallization")
   const after = /^(?:ca\. ?|[<>≥≤~≈] ?)?\d+(?:\.\d+)? ?%(.*)$/i.exec(t)?.[1];
-  if (after !== undefined && !/[A-Za-z]\d/.test(after) && YIELD_WORDS.test(after.replace(ORDINARY, ' '))) return true;
+  if (after !== undefined && !/[A-Za-z]\d/.test(after) && YIELD_WORDS.test(withoutOrdinary(after))) return true;
   return /^[<>≥≤~]? ?\d+(?:\.\d+)?(?: ?[–-] ?\d+(?:\.\d+)?)? ?%(?: ?(?:(?:isolated |NMR |GC |HPLC )?yield|ee|de|brsm|conv(?:ersion|\.)?))?(?:,? (?:over|for|in) (?:\d+|two|three|four|five|six) steps)?$/i.test(t)
     || /^(?:(?:isolated |NMR |GC |HPLC )?yield|ee|de|conv(?:ersion|\.)?) ?[:=]? ?[<>≥≤~]? ?\d+(?:\.\d+)? ?%$/i.test(t)
     || /^[<>≥≤~]? ?\d+(?:\.\d+)? ?: ?\d+(?:\.\d+)? ?(?:e\.?r\.?|d\.? ?r\.?|r\.?r\.?|E[/:]Z|Z[/:]E)$/i.test(t)
