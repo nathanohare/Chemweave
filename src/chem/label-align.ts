@@ -6,6 +6,8 @@ import type { Atom, Doc } from '../model';
 import type { Measure } from '../editor/arrange';
 import { passParam, rectContains, rectsOverlap, type Rect, inPolygon } from '../geom';
 import { ringsAmong } from './aromatic';
+import { turnsEnds } from './label-ends';
+import { subscriptFormula } from './lab-calc';
 import { tokenize } from './labels';
 import { plainMeasure } from './reaction';
 
@@ -59,15 +61,23 @@ function conflicts(doc: Doc, a: Atom, m: Measure, side: 'up' | 'down'): number {
   return n;
 }
 
+/** Line labels up, inside the step. Returns what to tell the person, if any can't be without the bonds at its ends changing places. */
+export function alignLabels(doc: Doc, atoms: readonly Atom[], v: LabelAlign): string | null {
+  const stay = atoms.filter((a) => { const to = labelAlignPatch(doc, a, v); doc.updateAtom(a.id, to); return !Object.keys(to).length || (v === 'auto' && to.just !== 'auto' && !a.centred && !a.stacked); });
+  if (!stay.length) return null;
+  return stay.length === 1 ? `${subscriptFormula(stay[0].label!)} keeps its alignment: the other way round, its two bonds would trade ends and make another molecule.`
+    : `${stay.length} labels keep their alignment: the other way round, their two bonds would trade ends and make another molecule.`;
+}
+
 /**
  * The change to an atom that lines its label up this way. Labels and text boxes are measured the
  * same way wherever it is asked for (Style panel ▸ Label alignment, Home ▸ Center).
  */
 export function labelAlignPatch(doc: Doc, a: Atom, v: LabelAlign, m: Measure = plainMeasure(doc)): Partial<Atom> {
   const plain = { centred: undefined, stacked: undefined };
-  if (v === 'auto') return { just: 'auto', ...plain };
-  if (v === 'left') return { just: 'right', ...plain };
-  if (v === 'right') return { just: 'left', ...plain };
+  // (a label between two bonds keeps which end each is at, so CONH there is not lined up as HNOC, another molecule)
+  if (v === 'auto') return { just: turnsEnds(doc, a, { just: 'auto', ...plain }) ? a.just : 'auto', ...plain };
+  if (v !== 'center') { const to = { just: v === 'left' ? 'right' as const : 'left' as const, ...plain }; return turnsEnds(doc, a, to) ? {} : to; }
   // stacked away from the bonds: below an atom whose bonds go up (an N at a ring's foot), above
   // one whose bonds go down; with no bond going up or down (a lone atom, the NH2 of methylamine
   // drawn level) below, unless something is in the way there (another bond, a label, the inside

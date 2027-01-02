@@ -197,6 +197,8 @@ The **Font** and **Paragraph** groups on the **Home** tab work as in PowerPoint.
 
 PowerPoint's **Stacked** text direction, which puts one letter on top of another, is shown here running across, with a note when the file opens; the direction is saved back with its shape or its box, so the file still has it in PowerPoint. Text that PowerPoint turns a quarter is shown across in a shape too, and is saved back the same way; in a text box it is shown turned.
 
+**Text Direction** on a title or another placeholder is the slide's own: the placeholder keeps that direction when the slide's layout or master changes, even where the new layout's box runs the other way. A placeholder you never set follows its layout.
+
 The small bar that appears above text while you type has the same buttons, plus Greek letters and symbols and the paragraph spacing. **Insert** tab ▸ **Symbol** has many more, found by name.
 
 **Format Painter** (Home tab, beside **Copy**) copies the formatting of the selected text, text box, shape or arrow to the next one you click; double-click it to keep painting until Esc. See [Getting started](getting-started.md#format-painter-every-mode). **Format Favorites** beside it keep whole looks under names, for one-click use on any slide ([Format Favorites](getting-started.md#format-favorites-every-mode)).

@@ -3,6 +3,7 @@
 
 import type { Doc, TextRun } from '../model';
 import { styleLabel, type AlkylLook } from '../chem/labels';
+import { respellLabel } from '../chem/label-ends';
 import * as rt from '../richtext';
 import { alkylEdits } from './typing';
 
@@ -45,7 +46,7 @@ export function restyleAlkyl(doc: Doc, look: AlkylLook, apply: boolean): { label
   if (apply && (labels.length || texts.length)) {
     doc.edit('Alkyl Group Style', () => {
       // (only the look changes, iPr to i-Pr: a contracted label keeps the group it stands for, #351)
-      for (const [id, r] of labels) doc.updateAtom(id, { label: r.label, labelMarks: r.marks, group: doc.atoms.get(id)!.group });
+      for (const [id, r] of labels) respellLabel(doc, id, { label: r.label, labelMarks: r.marks, group: doc.atoms.get(id)!.group });
       for (const [id, runs] of texts) doc.updateCaption(id, { runs });
     });
   }
