@@ -124,6 +124,7 @@ describe('an ee or er beside that of another time or material', () => {
       const c = read(`${DATA} ${e}`);
       expect(c.values.ee?.value, e).toBeUndefined();
       expect(c.unrecognised, e).toContain(e);
+      expect(c.warnings.join(), e).toContain('more than one value');
     }
     const c = read('White solid (20 mg, 80%, 90% ee (99% after recrystallization)).');
     expect(c.values.ee).toBeUndefined();

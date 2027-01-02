@@ -1679,11 +1679,13 @@ function severalEe(textIn: string, value: string): boolean {
   return all.some((v) => v !== value.replace(/^[^\d]+|(?:%|\ser).*$/g, '').replace(/\s/g, ''));
 }
 /** A reading without its value where severalEe says it isn't settled. */
-const settledEe = (v: Values, text: string): Values => {
+const settledEe = (v: Values, text: string, into?: ImportedCompound): Values => {
   if (!v.value || !severalEe(methodAside(selectivityText(oneSpace(text))), String(v.value))) return v;
   const { value: _, ...rest } = v;
+  into?.warnings.push(SEVERAL_EE);
   return rest;
 };
+const SEVERAL_EE = 'ee: the text gives more than one value, so none was saved. Type the compound’s own.';
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
@@ -1945,13 +1947,13 @@ function drNow(own: { text: string; parts: string[]; at: number[] }): { value: V
   return after ? { value: { ...read.value, ...(after[1] && !read.value.method ? { method: after[1].trim() } : {}) }, left: '' } : read;
 }
 /** An ee or er with how it was measured; a purity after it, "97:3 er. Purity 98% by GC.", is not how. */
-function eeOf(piece: string): Values {
+function eeOf(piece: string, into?: ImportedCompound): Values {
   const after = afterEe(piece);
   const text = after.some((t) => t.purity.length) ? [sentencesOf(piece)[0], ...after.map((t) => t.rest)].filter(Boolean).join('. ') : piece, value = parseEe(text);
   // (an ee before recrystallization, or the starting material's, is not the compound's: "94% ee before recrystallization, 99% ee after")
   const own = value.value ? withoutAnother(text) : null;
-  if (!own?.parts.length) return settledEe(value, text);
-  const got = settledEe(parseEe(own.text), own.text);
+  if (!own?.parts.length) return settledEe(value, text, into);
+  const got = settledEe(parseEe(own.text), own.text, into);
   // (its label may stand before the earlier one only: "er = 90:10 before recrystallization, 97:3 after (HPLC, …)")
   const later = got.value ? null : laterRatio(own);
   return later ? parseEe(`${later.text}; ${later.labelled}`) : got;
@@ -2213,7 +2215,7 @@ function selectivity(into: ImportedCompound, textIn: string): string {
   const values = into.values, unclear = unclearRatios(text);
   if (unclear) into.unrecognised.push(unclear);
   // (the yield before it is no ee)
-  const ee = settledEe(parseEe(text), text.replace(/^[^%]{0,80}\d\s?%(?!\s?(?:ee|e\.\s?e|\())/, '')).value;
+  const ee = settledEe(parseEe(text), text.replace(/^[^%]{0,80}\d\s?%(?!\s?(?:ee|e\.\s?e|\())/, ''), into).value;
   if (ee && !('ee' in values)) values.ee = { value: ee };
   // (an ee or er beside that of another time, "90% ee (99% after recrystallization)": listed, as no box takes it)
   const unsettled = !ee && !('ee' in values) ? /(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?%)?(?:\s?[:/]\s?\d{1,3}(?:\.\d{1,3})?|\sand\s\d{1,3})?\s?(?:%\s?ee|er)\b(?:\s?\([^()]{0,120}\))?[^,()]{0,80}/.exec(text) : null;
@@ -2432,7 +2434,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
   }
   if (kind === 'ee') {
     // (what follows the ee in its piece, up to the next value: a dr, and sentences of their own)
-    const value = eeOf(piece), had = values.dr, dr = drBeside(withoutAnother(sentencesOf(piece)[0]).text);
+    const value = eeOf(piece, into), had = values.dr, dr = drBeside(withoutAnother(sentencesOf(piece)[0]).text);
     if (!eeItem(piece, value, into)) return false;
     if (dr && !had) values.dr = dr;
     if (!eeDiffer(withoutAnother(piece).text)) pushAll(into.unrecognised, unreadSelectivity(sentencesOf(piece)[0], values, false));
