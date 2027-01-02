@@ -22,7 +22,7 @@
 import { ours, said } from '../../error-text';
 import { estimatePka } from '../pka';
 import { PkaNet, PKA_MODEL_FILE, type PkaRdkitPrediction, type PkaSitePrediction } from './pka-net';
-import { PKA_VALUES, acidicSite, type PkaValue } from '../../kb/pka';
+import { PKA_VALUES, type PkaValue } from '../../kb/pka';
 import KEY from '../../kb/pka-key.json';
 import NEAR from '../../kb/pka-near.json';
 
@@ -56,9 +56,19 @@ export interface PkaSiteValue {
  */
 export interface PkaNearest { name: string; smiles: string; atom: number; value: number; paper: string; similarity: number }
 
+/**
+ * Measured values the tables give for the whole compound but don't say the site or step of: never
+ * put on an atom. `values` are the compound's successive steps as the source prints them, lowest
+ * first; `parent` when the drawing is an ion or zwitterion and the values are its neutral parent's
+ * (named in `name`).
+ */
+export interface PkaCompoundValue { name: string; solvent: 'water' | 'DMSO'; values: number[]; paper: string; approx: boolean; note: string; parent: boolean; cid?: number }
+
 export interface PkaAnswer {
   /** Acids by rising value, then bases by falling value; water before DMSO. */
   sites: PkaSiteValue[];
+  /** Measured values for the compound as a whole, not on any atom. */
+  compound: PkaCompoundValue[];
   /** Sites with no value, each with a short reason a person can read. */
   leftOut: { atom: number; alike: number[]; kind: 'acid' | 'base'; group: string; why: string; nearest?: PkaNearest }[];
   /** A message about the whole molecule (an element the network doesn't know), if any. */
@@ -79,6 +89,8 @@ const FROM_RULES = 'activated C-H';
 const UNREPORTED = 'unactivated C-H / weak X-H';
 const CARBON = new Set(['sp C-H (alkyne/HCN)', FROM_RULES, UNREPORTED]);
 const WIDEST = 5;
+/** pKa units past a table row's values beyond which a predicted site can't be one of its steps. */
+const OUT_OF_ROW = 3;
 /** The rules' usual error (Perrin, Dempsey and Serjeant: 0.5 to 1 unit). */
 const RULE_ERROR = 1;
 
@@ -87,6 +99,8 @@ export const WHY_UNPROVEN = "The pKa model hasn't been checked against enough me
 export const WHY_WEAK = 'Too weak an acid for the model to predict in water.';
 /** Why a site held by a hydrogen bond inside the molecule gets no prediction. */
 export const WHY_HBOND = "This group is held by a hydrogen bond inside the molecule, which the pKa model doesn't account for.";
+/** Why a drawn ion's site equivalent to its charged atom gets no prediction. */
+export const WHY_ION = "The pKa model can't tell this ion's later steps apart; draw the neutral compound for its measured values.";
 /** The note for a radical. */
 export const WHY_RADICAL = 'This structure is a radical. The pKa model learned only molecules without unpaired electrons, so its values here may be far off.';
 export const WHY_UNSURE = "The pKa model's range for this site is too wide to give a useful value.";
@@ -187,8 +201,18 @@ const K = KEY as unknown as { papers: string[]; rows: KeyRow[] };
  *  element whose H comes off: checked against their papers one by one, so they are used in place of
  *  the compilation's for the same hydrogen. The table names no atom: the value goes to the network's
  *  site of that element and kind it fits (src/kb/pka-key.json: groups 8 to 10 are conjugate acids). */
-interface KeyValue { row: PkaValue; kind: 'acid' | 'base'; z: number }
+interface KeyValue { row: PkaValue; kind: 'acid' | 'base'; z: number; atom?: number }
 const ELEMENT: Record<string, number> = { C: 6, N: 7, O: 8, F: 9, P: 15, S: 16, Cl: 17, Se: 34, Br: 35, I: 53 };
+/**
+ * The atom (in the row's SMILES) of each Key pKa Values row whose structure alone doesn't say which
+ * atom it is: the table names the hydrogen in words ("C2–H", the conjugate acid of DMAP's ring N).
+ * Every other row's compound has one symmetry class of sites of its element and kind.
+ */
+const KEY_ATOM: Record<string, number> = {
+  'Hydrogen sulfate ion': 4, 'DMAP-H+': 6, Dimedone: 6, Acetylacetone: 3, 'Ethyl acetoacetate': 5,
+  '3,4-Dimethylthiazolium (C2–H)': 4, '1,3-Dimethylimidazolium (C2–H)': 6, Triphenylmethane: 4,
+  Diphenylmethane: 4, 'Thiazole (C2–H)': 3, Toluene: 0, Propene: 2,
+};
 let keyWater: Map<string, KeyValue[]> | null = null;
 function keyIndex(rd: PkaRdkit): Map<string, KeyValue[]> {
   if (keyWater) return keyWater;
@@ -203,7 +227,7 @@ function keyIndex(rd: PkaRdkit): Map<string, KeyValue[]> {
       for (const [pka, papers, solvent] of [[water, wp, 'Water'], [dmso, dp, 'DMSO']] as const) {
         if (!pka || !Number.isFinite(first(pka))) continue;
         const row: PkaValue = { name, smiles, pka, solvent, site, cls: '', notes: solvent === 'Water' ? note : '', papers: papers.map((i) => K.papers[i]), dois: [], cid: cid || null, from: solvent === 'Water' ? 'williams' : 'reich' };
-        m.set(key, [...(m.get(key) ?? []), { row, kind: g >= 8 && g <= 10 ? 'base' : 'acid', z }]);
+        m.set(key, [...(m.get(key) ?? []), { row, kind: g >= 8 && g <= 10 ? 'base' : 'acid', z, atom: KEY_ATOM[name] }]);
       }
     } finally { mol?.delete(); }
   }
@@ -215,6 +239,8 @@ type JsonBond = { bo?: number; atoms: [number, number]; stereoAtoms?: number[]; 
 
 /** (every mapping, not one per atom set: benzimidazole's two N trade places in the second) */
 const ALL_MAPS = JSON.stringify({ uniquify: false, maxMatches: 64 });
+/** (a molecule onto itself: its automorphisms) */
+const SELF_MAPS = JSON.stringify({ uniquify: false, maxMatches: 1000 });
 /** The molecule without RDKit's extensions (ring and aromaticity records), which no longer fit a drawing whose atoms were renumbered, and then make RDKit refuse it. */
 function plainJson(json: string): string {
   const j = JSON.parse(json);
@@ -250,7 +276,7 @@ function hsOf(json: string): number[] {
  * has its RDKit JSON and each of its atoms' index in the drawing.
  */
 /** A drawing's piece: `skip` counts the protons the drawn ion lacks (an anion) or has over (a cation) beside its neutral parent. */
-interface Piece { json: string; atoms: number[]; neutral: boolean; skip: { acid: number; base: number }; hs: number[] }
+interface Piece { json: string; atoms: number[]; neutral: boolean; skip: { acid: number; base: number }; hs: number[]; changed: number[]; z: number[] }
 function piecesOf(json: string): Piece[] {
   const j = JSON.parse(json);
   const defs = j.defaults ?? {};
@@ -286,18 +312,20 @@ function piecesOf(json: string): Piece[] {
     })).filter((b) => !b.stereoAtoms || b.stereoAtoms.every((x) => x >= 0));
     const make = (neutral: boolean) => {
       const skip = { acid: 0, base: 0 };
+      const changed: number[] = [];
       const atoms = keep.map((x) => {
         let c = chg[x], h = hs[x];
-        if (neutral && c === -1 && (z[x] === 8 || z[x] === 16 || z[x] === 7) && !nb[x].some((y) => chg[y] > 0)) { c = 0; h++; skip.acid++; }
-        else if (neutral && c === 1 && z[x] === 7 && h > 0 && !nb[x].some((y) => chg[y] < 0)) { c = 0; h--; skip.base++; }
+        if (neutral && c === -1 && (z[x] === 8 || z[x] === 16 || z[x] === 7) && !nb[x].some((y) => chg[y] > 0)) { c = 0; h++; skip.acid++; changed.push(x); }
+        else if (neutral && c === 1 && z[x] === 7 && h > 0 && !nb[x].some((y) => chg[y] < 0)) { c = 0; h--; skip.base++; changed.push(x); }
         return { ...mol.atoms[x], z: z[x], impHs: h, chg: c, isotope: 0 };
       });
-      return { changed: skip.acid + skip.base > 0, skip, hs: atoms.map((a) => a.impHs), json: JSON.stringify({ rdkitjson: { version: 11 }, defaults: JSON_DEFAULTS, molecules: [{ atoms, bonds }] }) };
+      return { changed: skip.acid + skip.base > 0, moved: changed, skip, hs: atoms.map((a) => a.impHs), json: JSON.stringify({ rdkitjson: { version: 11 }, defaults: JSON_DEFAULTS, molecules: [{ atoms, bonds }] }) };
     };
     const dr = make(false);
-    out.push({ json: dr.json, atoms: keep, neutral: false, skip: { acid: 0, base: 0 }, hs: dr.hs });
+    const zs = keep.map((x) => z[x]);
+    out.push({ json: dr.json, atoms: keep, neutral: false, skip: { acid: 0, base: 0 }, hs: dr.hs, changed: [], z: zs });
     const nt = make(true);
-    if (nt.changed) out.push({ json: nt.json, atoms: keep, neutral: true, skip: nt.skip, hs: nt.hs });
+    if (nt.changed) out.push({ json: nt.json, atoms: keep, neutral: true, skip: nt.skip, hs: nt.hs, changed: nt.moved, z: zs });
   }
   return out;
 }
@@ -321,141 +349,194 @@ function carboxamideNs(json: string): Set<number> {
   return out;
 }
 
-/** `skip`: the parent's first steps a drawn ion has already taken (hydrogen oxalate: oxalic acid's 1.23), and `atoms` the drawn piece's. */
-interface Found { atom: number; kind: 'acid' | 'base'; solvent: 'water' | 'DMSO'; rows: PkaValue[]; skip?: Piece['skip']; atoms?: number[] }
-/** A Key pKa Values row the drawing matched, with the drawing's atoms of its piece. */
-interface KeyFound { key: KeyValue; atoms: number[]; skip: Piece['skip'] }
-
 /**
  * A row's values, lowest first. Left out: a row that prints a later step without the first
  * ("--, 5.57", "strong"), and a value its notes put in a solvent mixture.
  */
 const usable = (v: PkaValue) => !/--|strong|%|ethanol|dioxane|acetone|cellosolve/i.test(v.notes);
 const valuesOf = (v: PkaValue): number[] => v.pka.replace(/~/g, '').replace(/−/g, '-').split(',').map((x) => Number.parseFloat(x)).filter(Number.isFinite);
-/** (an acid's first proton is its lowest value, a base's first, the pKaH of the free base, its highest) */
-const valueOf = (v: PkaValue, kind: 'acid' | 'base'): number => { const all = valuesOf(v); return kind === 'acid' ? all[0] : all[all.length - 1]; };
 
-/** The tables' values for the drawn compound, each at its atom of the drawing (the Key pKa Values' rows, which name no atom, apart). */
-function lookUp(rd: PkaRdkit, json: string): { found: Found[]; keys: KeyFound[] } {
-  const found: Found[] = [];
-  const keys: KeyFound[] = [];
+/** The rows the tables have for one piece of the drawing, as drawn or as its neutral parent. */
+interface Hit { piece: Piece; rows: PkaValue[]; keys: KeyValue[] }
+
+/** The tables' rows for each piece of the drawing: as drawn, or, where the drawn ion has none, its neutral parent's. */
+function lookUp(rd: PkaRdkit, json: string): Hit[] {
+  const out: Hit[] = [];
+  // (the solvents the ion as drawn has rows for: its parent's are used only for the others)
+  const drawnHad = new Map<number[], Set<string>>();
   for (const piece of piecesOf(json)) {
     const mol = rd.get_mol(piece.json);
     try {
       if (!mol?.is_valid()) continue;
       const flat = mol.get_smiles(FLAT), own = mol.get_smiles();
-      const all = (measuredIndex(rd).get(flat) ?? []).filter(usable);
+      const had = piece.neutral ? drawnHad.get(piece.atoms) : undefined;
+      const all = (measuredIndex(rd).get(flat) ?? []).filter((v) => usable(v) && !had?.has(solventOf(v)));
       // (the rows with the drawing's stereo; if none, all of them: enantiomers share their pKa values)
       const same = all.filter((v) => rowKey.get(v) === own);
       const rows = same.length ? same : all;
-      const here: Found[] = [];
-      for (const v of rows) {
-        const at = strongAtom.get(v);
-        const site: [number, 0 | 1] | null = at !== undefined ? [at, 0] : acidicSite(v as unknown as Record<string, string>);
-        if (!site) continue;
-        const q = rd.get_mol(v.smiles);
-        try {
-          if (!q?.is_valid()) continue;
-          // (the mapping that puts the row's atom on a drawn atom with as many H: a symmetric or
-          // tautomeric ring can map imidazole's N–H onto its other N, which gave the N–H the ring's
-          // conjugate acid value for some atom orders)
-          const maps = mol.get_substruct_matches
-            ? matchesOf(mol.get_substruct_matches(q, ALL_MAPS))
-            : [JSON.parse(mol.get_substruct_match(q) || '{}') as { atoms?: number[] }];
-          const qh = hsOf(q.get_json?.() ?? '')[site[0]];
-          const m0 = maps.find((m) => m.atoms?.[site[0]] !== undefined && (qh === undefined || piece.hs[m.atoms[site[0]]] === qh));
-          const a = m0?.atoms?.[site[0]];
-          if (a === undefined) continue;
-          const atom = piece.atoms[a], kind = site[1] ? 'base' : 'acid', solvent = v.solvent === 'DMSO' ? 'DMSO' : 'water';
-          const f = here.find((x) => x.atom === atom && x.kind === kind && x.solvent === solvent);
-          if (f) f.rows.push(v); else here.push({ atom, kind, solvent, rows: [v], skip: piece.skip, atoms: piece.atoms });
-        } finally { q?.delete(); }
-      }
-      const mine = (keyIndex(rd).get(flat) ?? []).map((key) => ({ key, atoms: piece.atoms, skip: piece.skip }));
-      // (the neutral parent adds only what the ion as drawn had none of: a drawn monoanion keeps its
-      // own value, not its parent acid's first)
-      const had = new Set(found.filter((f) => piece.atoms.includes(f.atom)).map((f) => `${f.kind}|${f.solvent}`));
-      for (const k of keys) if (k.atoms === piece.atoms) had.add(`${k.key.kind}|${solventOf(k.key.row)}`);
-      for (const f of here) if (!piece.neutral || !had.has(`${f.kind}|${f.solvent}`)) found.push(f);
-      for (const k of mine) if (!piece.neutral || !had.has(`${k.key.kind}|${solventOf(k.key.row)}`)) keys.push(k);
+      const keys = (keyIndex(rd).get(flat) ?? []).filter((k) => !had?.has(solventOf(k.row)));
+      if (!rows.length && !keys.length) continue;
+      out.push({ piece, rows, keys });
+      if (!piece.neutral) drawnHad.set(piece.atoms, new Set([...rows, ...keys.map((k) => k.row)].map(solventOf)));
     } finally { mol?.delete(); }
   }
-  return { found, keys };
+  return out;
 }
 
 /** Sources more than this far apart are measuring something different (another step, another
  *  convention); below 0, where water can't measure, they are shown as a range instead. */
 const MOST_SPREAD = 1;
-/** A measured value this far from the network's at an atom belongs to another site or step. */
-const MOST_OFF = 5;
-/** A row's later value goes to another site only this close to the network's value there. */
-const MOST_SPREAD_OTHER = 2;
 
-/** A measured value placed at its atom: the table's, or, where it fits the network there, as the other kind. */
+/** A measured value at its atom. */
 interface Placed { atom: number; kind: 'acid' | 'base'; solvent: 'water' | 'DMSO'; value: number; row: PkaValue; key?: true }
 
+/** The atom of `site` in `smiles`, found in the drawn piece (every mapping, on an atom with as many H). */
+function mapAtom(rd: PkaRdkit, piece: Piece, smiles: string, site: number): number | undefined {
+  const mol = rd.get_mol(piece.json), q = rd.get_mol(smiles);
+  try {
+    if (!mol?.is_valid() || !q?.is_valid()) return undefined;
+    const maps = mol.get_substruct_matches ? matchesOf(mol.get_substruct_matches(q, ALL_MAPS)) : [JSON.parse(mol.get_substruct_match(q) || '{}') as { atoms?: number[] }];
+    const qh = hsOf(q.get_json?.() ?? '')[site];
+    const m = maps.find((x) => x.atoms?.[site] !== undefined && (qh === undefined || piece.hs[x.atoms[site]] === qh));
+    const a = m?.atoms?.[site];
+    return a === undefined ? undefined : piece.atoms[a];
+  } finally { mol?.delete(); q?.delete(); }
+}
+
+/** A site class of the drawing: a kind and its symmetry-equivalent atoms, with the network's prediction. */
+interface SiteClass { kind: 'acid' | 'base'; atoms: number[]; s: PkaSitePrediction; active: boolean; turned?: boolean }
+
 /**
- * Where each measured value goes. The tables' site for a row is worked out by rough rules and each
- * row's first value (scripts/kb/build-pka-acidic.mjs), so a water value is checked against the
- * network at that atom: it stays there if it fits, moves to the other kind at the same atom if it
- * fits that (ammonia's 9.25 is ammonium's), and otherwise stays only if it is a row's one value and
- * fits no site in the molecule (the network, not the table, is then off: nitroethane's 8.6). A row
- * of several values gives the one nearest the network's there. DMSO values, which the network
- * doesn't predict, stay as the table has them.
+ * Where the measured values go. A value goes on an atom only where nothing has to be guessed
+ * (the maintainer and the outside reviewers, 2027-01-02: the tables give a compound's steps, not
+ * which atom each is, and matching them to atoms by fit kept putting right numbers on wrong sites):
+ *  - a strong-acid row, which names its atom, and a Key pKa Values row, whose atom is the one class
+ *    of its element and kind in the compound, or written in by hand (KEY_ATOM);
+ *  - a compilation row in water, when the drawn compound has one class of acid sites and no basic
+ *    site (its first value), or one class of basic sites and no acid (its last);
+ *  - a DMSO row, when the compound has one class of sites of the element the row names;
+ *  - a drawn ion whose neutral parent has one class of sites and a row with every step of it: a
+ *    drawn anion's O⁻ takes the step it has lost as a base, its remaining H the next step as an acid;
+ *    a drawn cation likewise (hydrogen oxalate: 1.25 as a base, 4.27 as an acid). A row with fewer
+ *    steps than the class has (carbonic acid's one value) is not split.
+ * Everything else is listed for the compound as a whole (PkaCompoundValue).
  */
-function place(found: Found[], keys: KeyFound[], net: Map<string, number>, sites: PkaSitePrediction[], z: (atom: number) => number, amides: Set<number>): Placed[] {
-  const out: Placed[] = [];
-  const nearest = (vals: number[], p: number) => vals.reduce((a, b) => (Math.abs(b - p) < Math.abs(a - p) ? b : a));
-  const fit = (atom: number, kind: 'acid' | 'base', vals: number[]): number | null => {
-    const p = net.get(`${atom}|${kind}`);
-    if (p === undefined) return null;
-    const v = nearest(vals, p);
-    return Math.abs(v - p) <= MOST_OFF ? v : null;
+function place(rd: PkaRdkit, hits: Hit[], classes: SiteClass[], z: (atom: number) => number, amides: Set<number>): { placed: Placed[]; compound: PkaCompoundValue[] } {
+  const placed: Placed[] = [];
+  const compound: PkaCompoundValue[] = [];
+  const whole = (row: PkaValue, parent: boolean) => {
+    const values = valuesOf(row), solvent = solventOf(row);
+    if (!values.length || compound.some((c) => c.name === row.name && c.solvent === solvent && c.values.join() === values.join())) return;
+    compound.push({ name: row.name, solvent, values, paper: row.papers.join('; '), approx: row.pka.includes('~'), note: row.notes, parent, ...(row.cid ? { cid: row.cid } : {}) });
   };
-  const other = (k: 'acid' | 'base') => (k === 'acid' ? 'base' : 'acid');
-  for (const f of found) for (const row of f.rows) {
-    if (f.solvent === 'DMSO' || strongAtom.has(row)) { out.push({ atom: f.atom, kind: f.kind, solvent: f.solvent, value: valueOf(row, f.kind), row }); continue; }
-    let vals = valuesOf(row);
-    // (a drawn ion: its parent's steps it has already taken are not its own; an acid's come first, a base's last)
-    const sk = f.skip?.[f.kind] ?? 0;
-    if (sk && vals.length > sk) vals = f.kind === 'acid' ? vals.slice(sk) : vals.slice(0, vals.length - sk);
-    let kind = f.kind, value = fit(f.atom, kind, vals);
-    if (value === null && (value = fit(f.atom, other(kind), vals)) !== null) kind = other(kind);
-    if (value === null && vals.length === 1 && !sites.some((x) => x.atomIdx !== f.atom && Math.abs(x.pka - vals[0]) <= MOST_OFF)) value = vals[0];
-    // (never on a plain amide N–H, far too weak an acid for any water value: a peptide's row lists its side chains' and ends' steps)
-    if (value === null || (kind === 'acid' && amides.has(f.atom))) continue;
-    out.push({ atom: f.atom, kind, solvent: 'water', value, row });
-    // (a row's other values, each at the network's site in the piece nearest it, if close enough:
-    // lysine's 8.95 and 10.53 at its two amines; only at a group the network is proven on, nearest pairs first)
-    const rest = vals.filter((_, i) => i !== vals.indexOf(value!));
-    const taken = new Set([`${f.atom}|${kind}`]);
-    const pairs = rest.flatMap((v) => sites.filter((x) => f.atoms?.includes(x.atomIdx) && PROVEN.has(x.groupName) && !(x.kind === 'acid' && amides.has(x.atomIdx)) && Math.abs(x.pka - v) <= MOST_SPREAD_OTHER).map((x) => ({ v, x, d: Math.abs(x.pka - v) })));
-    pairs.sort((a, b) => a.d - b.d);
-    const done = new Set<number>();
-    for (const { v, x } of pairs) {
-      const k = `${x.atomIdx}|${x.kind}`;
-      if (taken.has(k) || done.has(v)) continue;
-      taken.add(k); done.add(v);
-      out.push({ atom: x.atomIdx, kind: x.kind, solvent: 'water', value: v, row });
+  for (const { piece, rows, keys } of hits) {
+    const mine = classes.filter((c) => piece.atoms.includes(c.atoms[0]));
+    // (a drawn ion's charged atoms are its step back to the parent, which its own row doesn't give:
+    // hydrogen phthalate's row is its O–H's 5.41 alone)
+    const acids = mine.filter((c) => c.kind === 'acid' && c.active && !c.turned), bases = mine.filter((c) => c.kind === 'base' && c.active && !c.turned);
+    // (the class of this element and kind, if there is just one; unreported C–H only where there is no other)
+    const onlyOf = (kind: 'acid' | 'base', el: number): SiteClass | null => {
+      let c = mine.filter((x) => x.kind === kind && z(x.atoms[0]) === el);
+      const firm = c.filter((x) => x.s.groupName !== UNREPORTED);
+      if (firm.length) c = firm;
+      return c.length === 1 ? c[0] : null;
+    };
+    const charge = piece.skip.base - piece.skip.acid;
+    if (!piece.neutral) {
+      for (const k of keys) {
+        const vals = valuesOf(k.row), v = k.kind === 'acid' ? vals[0] : vals[vals.length - 1];
+        const atom = k.atom !== undefined ? mapAtom(rd, piece, k.row.smiles, k.atom) : onlyOf(k.kind, k.z)?.atoms[0];
+        if (atom === undefined || (k.kind === 'acid' && solventOf(k.row) === 'water' && amides.has(atom))) whole(k.row, false);
+        else placed.push({ atom, kind: k.kind, solvent: solventOf(k.row), value: v, row: k.row, key: true });
+      }
+      for (const row of rows) {
+        const vals = valuesOf(row);
+        const at = strongAtom.get(row);
+        if (at !== undefined) { const atom = mapAtom(rd, piece, row.smiles, at); if (atom !== undefined) { placed.push({ atom, kind: 'acid', solvent: 'water', value: vals[0], row }); continue; } }
+        if (solventOf(row) === 'DMSO') {
+          // (Bordwell's table gives acidities: a base's conjugate acid is drawn as the cation; the atom
+          // only if the element has one class of acid sites)
+          const c = onlyOf('acid', ELEMENT[row.site.split('–')[0]] ?? 0);
+          if (c) placed.push({ atom: c.atoms[0], kind: 'acid', solvent: 'DMSO', value: vals[0], row });
+          else whole(row, false);
+          continue;
+        }
+        // (a class predicted more than OUT_OF_ROW past every value the row gives can't be one of its
+        // steps: lactic acid's alcohol O–H, about 15, beside its 3.86; a C–H acid's network value isn't
+        // used, so it always counts)
+        const hi = Math.max(...vals), lo = Math.min(...vals);
+        const a1 = acids.filter((c) => CARBON.has(c.s.groupName) || c.s.pka <= hi + OUT_OF_ROW), b1 = bases.filter((c) => c.s.pka >= lo - OUT_OF_ROW);
+        if (a1.length === 1 && !b1.length && !(amides.has(a1[0].atoms[0]))) placed.push({ atom: a1[0].atoms[0], kind: 'acid', solvent: 'water', value: vals[0], row });
+        else if (b1.length === 1 && !a1.length) placed.push({ atom: b1[0].atoms[0], kind: 'base', solvent: 'water', value: vals[vals.length - 1], row });
+        else whole(row, false);
+      }
+      continue;
+    }
+    // (a drawn ion under its neutral parent: split only where the steps are certain)
+    // (a Key pKa Values row whose atom is written in and is the one atom the ion changed: DMAP-H⁺)
+    const single = piece.changed.length === 1 ? keys.filter((k) => k.atom !== undefined && valuesOf(k.row).length === 1 && mapAtom(rd, piece, k.row.smiles, k.atom!) === piece.changed[0]) : [];
+    for (const k of single) placed.push({ atom: piece.changed[0], kind: charge > 0 ? 'acid' : 'base', solvent: solventOf(k.row), value: valuesOf(k.row)[0], row: k.row, key: true });
+    if (single.length) continue;
+    const parentRows = [...rows, ...keys.map((k) => k.row)];
+    const split = charge !== 0 && (piece.skip.acid === 0 || piece.skip.base === 0) ? splitIon(rd, piece, parentRows) : null;
+    // bounded: one per step of the parent's row
+    if (split) for (const x of split) placed.push({ ...x, key: keys.some((k) => k.row === x.row) || undefined } as Placed);
+    else for (const row of parentRows) whole(row, true);
+  }
+  return { placed, compound };
+}
+
+/**
+ * A drawn ion's own steps from its neutral parent's row: the parent must have one class of sites
+ * (of the kind the ion has lost or gained protons from) that holds every changed atom, and a row
+ * with as many steps as the class has atoms. Null if not.
+ */
+function splitIon(rd: PkaRdkit, piece: Piece, rows: PkaValue[]): Omit<Placed, 'key'>[] | null {
+  const parent = net?.predictFromRdkitJson(piece.json, { includeWeak: true });
+  if (!parent) return null;
+  const anion = piece.skip.acid > 0, kind = anion ? 'acid' : 'base';
+  const changed = piece.changed.map((a) => piece.atoms.indexOf(a));
+  const orbit = orbitsOf(rd, piece.json);
+  if (!orbit) return null;
+  const heavy: number[] = [];
+  { let h = 0; for (const zz of piece.z) heavy.push(zz === 1 ? -1 : h++); }
+  const activeOf = (k: 'acid' | 'base') => new Set(parent.sites.filter((x) => x.kind === k && x.groupName !== UNREPORTED
+    && !tooWeak(x, !!(k === 'acid' ? parent.atoms[heavy[x.atomIdx]]?.isAcidCand : parent.atoms[heavy[x.atomIdx]]?.isBaseCand))).map((x) => orbit[x.atomIdx]));
+  const mineK = activeOf(kind), other = activeOf(kind === 'acid' ? 'base' : 'acid');
+  if (mineK.size !== 1 || other.size) return null;
+  const cls = [...mineK][0];
+  const members = orbit.map((o, i) => (o === cls ? i : -1)).filter((i) => i >= 0);
+  if (!changed.every((i) => members.includes(i))) return null;
+  const n = members.length, k = changed.length;
+  const out: Omit<Placed, 'key'>[] = [];
+  for (const row of rows) {
+    if (solventOf(row) !== 'water') continue;
+    const vals = valuesOf(row);
+    if (vals.length !== n) continue;
+    const rest = members.filter((i) => !changed.includes(i)).map((i) => piece.atoms[i]);
+    if (anion) {
+      out.push({ atom: piece.atoms[changed[0]], kind: 'base', solvent: 'water', value: vals[k - 1], row });
+      if (k < n) out.push({ atom: rest[0], kind: 'acid', solvent: 'water', value: vals[k], row });
+    } else {
+      out.push({ atom: piece.atoms[changed[0]], kind: 'acid', solvent: 'water', value: vals[n - k], row });
+      if (k < n) out.push({ atom: rest[0], kind: 'base', solvent: 'water', value: vals[n - k - 1], row });
     }
   }
-  // (a Key pKa Values row: at the site of its element and kind nearest its value)
-  for (const { key, atoms, skip } of keys) {
-    const vals = valuesOf(key.row);
-    const sk = skip[key.kind];
-    if (sk >= vals.length) continue;
-    const v = key.kind === 'acid' ? vals[sk] : vals[vals.length - 1 - sk];
-    // (an unactivated C–H only where the compound has no other: ethyl acetate's is the acetyl CH₃)
-    const can = sites.filter((x) => x.kind === key.kind && atoms.includes(x.atomIdx) && z(x.atomIdx) === key.z);
-    const firm = can.filter((x) => x.groupName !== UNREPORTED);
-    // (in DMSO, where the network's water values don't compare, the compound's strongest site of that element)
-    const dmso = key.row.solvent === 'DMSO';
-    const score = (x: PkaSitePrediction) => (dmso ? (key.kind === 'acid' ? x.pka : -x.pka) : Math.abs(x.pka - v));
-    let best: PkaSitePrediction | null = null;
-    for (const x of firm.length ? firm : can) if ((dmso || key.kind !== 'acid' || !amides.has(x.atomIdx)) && (!best || score(x) < score(best))) best = x;
-    if (best) out.push({ atom: best.atomIdx, kind: key.kind, solvent: dmso ? 'DMSO' : 'water', value: v, row: key.row, key: true });
-  }
-  return out;
+  return out.length ? out : null;
+}
+
+/** Each atom's symmetry class (its lowest equivalent atom), from the molecule's automorphisms; null without RDKit's matcher. */
+function orbitsOf(rd: PkaRdkit, json: string): number[] | null {
+  const mol = rd.get_mol(plainJson(json));
+  try {
+    if (!mol?.is_valid() || !mol.get_substruct_matches) return null;
+    const n = hsOf(plainJson(json)).length;
+    const o = Array.from({ length: n }, (_, i) => i);
+    for (const m of matchesOf(mol.get_substruct_matches(mol, SELF_MAPS))) m.atoms?.forEach((a, i) => { if (a < o[i]) o[i] = a; });
+    // (twice, so a class joined through a later mapping ends on its lowest atom)
+    for (let i = 0; i < n; i++) o[i] = o[o[i]];
+    return o;
+  } finally { mol?.delete(); }
 }
 
 /** One measured value from its rows: where sources differ a little, their mean, with their spread as the range; none where they differ by more. */
@@ -552,36 +633,71 @@ export function predictPka(json: string, rd?: PkaRdkit): PkaAnswer | null {
     return answerFor(net, json, rd);
   } catch {
     // (a drawing that can't be read: no values, said so)
-    return { sites: [], leftOut: [], note: 'This structure could not be read for pKa values.' };
+    return { sites: [], compound: [], leftOut: [], note: 'This structure could not be read for pKa values.' };
   }
 }
 
 function answerFor(net: PkaNet, json: string, rd?: PkaRdkit): PkaAnswer {
   const all: PkaRdkitPrediction = net.predictFromRdkitJson(json, { includeWeak: true });
 
-  // symmetry-equivalent atoms: the network is exactly invariant to atom order, so equivalent sites
-  // get bit-identical values and classes
-  const groups: { kind: 'acid' | 'base'; atoms: number[]; s: PkaSitePrediction }[] = [];
-  for (const s of all.sites) {
+  const g0 = (g: SiteClass) => g.s.atomIdx;
+  // symmetry-equivalent atoms, from the molecule's automorphisms (without RDKit, the network's
+  // own: it is exactly invariant to atom order, so equivalent sites get bit-identical values)
+  const orbit = rd ? orbitsOf(rd, json) : null;
+  // (at a drawn ion's charged atom the network gives the step between it and its neutral form, under
+  // the neutral form's kind: an O⁻'s value is its conjugate acid's, so a base's, and an NH⁺'s an acid's)
+  const j0 = JSON.parse(json), atoms0: { z?: number; chg?: number }[] = j0.molecules?.[0]?.atoms ?? [];
+  const chgOf = (a: number) => atoms0[a]?.chg ?? j0.defaults?.atom?.chg ?? 0;
+  const turned = new Set<PkaSitePrediction>();
+  const flipped = all.sites.map((x): PkaSitePrediction => {
+    const k: 'acid' | 'base' | null = x.kind === 'acid' && chgOf(x.atomIdx) < 0 ? 'base' : x.kind === 'base' && chgOf(x.atomIdx) > 0 ? 'acid' : null;
+    if (!k) return x;
+    const y = { ...x, kind: k };
+    turned.add(y);
+    return y;
+  });
+  const groups: SiteClass[] = [];
+  for (const s of flipped) {
     const atom = s.atomIdx;
-    const same = groups.find((g) => g.kind === s.kind && g.s.groupName === s.groupName && g.s.pka === s.pka && g.s.pkaSd === s.pkaSd);
-    if (same) same.atoms.push(atom); else groups.push({ kind: s.kind, atoms: [atom], s });
+    // (one site per atom and kind: a turned one over the network's own, as an NH₃⁺'s N–H acid)
+    const dup = groups.find((g) => g.kind === s.kind && g.atoms.includes(atom));
+    if (dup) { if (turned.has(s) && g0(dup) === atom) dup.s = s; continue; }
+    const same = groups.find((g) => g.kind === s.kind && (orbit ? orbit[g.atoms[0]] === orbit[atom] : g.s.groupName === s.groupName && g.s.pka === s.pka && g.s.pkaSd === s.pkaSd));
+    if (same) same.atoms.push(atom); else groups.push({ kind: s.kind, atoms: [atom], s, active: false, turned: turned.has(s) });
   }
   for (const g of groups) g.atoms.sort((a, b) => a - b);
 
-  const { found, keys } = rd ? lookUp(rd, json) : { found: [], keys: [] };
   let rules: { atom: number; kind: 'acid' | 'base'; pka: number; group: string }[] | null = null;
   const ruleSites = () => (rules ??= (() => { try { return estimatePka(json); } catch { return []; } })());
 
   const amides = carboxamideNs(json);
+  // (in a drawn ion, its charged atoms and the sites they were equivalent to in the neutral compound:
+  // the network gives them all the first step again, as it does bicarbonate's O–H, 3.5 against 10.3)
+  const ionMates = new Set<number>();
+  if (rd) for (const p of piecesOf(json)) {
+    if (!p.neutral) continue;
+    const po = orbitsOf(rd, p.json);
+    if (!po) continue;
+    const cls = new Set(p.changed.map((a) => po[p.atoms.indexOf(a)]));
+    for (const c of cls) { const members = p.atoms.filter((_, i) => po[i] === c); if (members.length > 1) for (const a of members) ionMates.add(a); }
+  }
   let held: Set<number> | null = null;
   const bonded = () => (held ??= rd ? heldByHBond(rd, json) : new Set<number>());
   // (the network's per-atom results count heavy atoms only)
   const heavyOf: number[] = [];
   const zOf: number[] = [];
   { const j = JSON.parse(json), z0 = j.defaults?.atom?.z ?? 6; let h = 0; for (const a of j.molecules?.[0]?.atoms ?? []) { const z = a.z ?? z0; zOf.push(z); heavyOf.push(z === 1 ? -1 : h++); } }
-  const netAt = new Map(all.sites.map((x) => [`${x.atomIdx}|${x.kind}`, x.pka] as [string, number]));
-  const placed = place(found, keys, netAt, all.sites, (a) => zOf[a], amides);
+  // (too weak, judged under the kind the network gave: a turned site keeps its candidacy)
+  const weakOf = (x: PkaSitePrediction) => {
+    const a = all.atoms[heavyOf[x.atomIdx]], k: 'acid' | 'base' = turned.has(x) ? (x.kind === 'acid' ? 'base' : 'acid') : x.kind;
+    return tooWeak({ ...x, kind: k }, !!(k === 'acid' ? a?.isAcidCand : a?.isBaseCand));
+  };
+  // (a site that counts in water: not too weak, or a C–H acid the rules give)
+  for (const g of groups) {
+    const weak = weakOf(g.s);
+    g.active = g.s.groupName !== UNREPORTED && (!weak || (g.s.groupName === FROM_RULES && ruleSites().some((x) => x.kind === 'acid' && g.atoms.includes(x.atom))));
+  }
+  const { placed, compound } = rd ? place(rd, lookUp(rd, json), groups, (a) => zOf[a], amides) : { placed: [] as Placed[], compound: [] as PkaCompoundValue[] };
   const sites: PkaSiteValue[] = [];
   const leftOut: PkaAnswer['leftOut'] = [];
   const used = new Set<Placed>();
@@ -602,7 +718,7 @@ function answerFor(net: PkaNet, json: string, rd?: PkaRdkit): PkaAnswer {
     if (s.groupName === UNREPORTED) continue;
     const out = (why: string) => leftOut.push({ atom, alike: g.atoms, kind: g.kind, group: s.groupName, why });
     const at = all.atoms[heavyOf[s.atomIdx]];
-    const weak = tooWeak(s, !!(s.kind === 'acid' ? at?.isAcidCand : at?.isBaseCand));
+    const weak = weakOf(s);
     if (s.groupName === FROM_RULES) {
       // (the rules give C–H acids up to 16, so a weak one they cover is still shown)
       const r = ruleSites().find((x) => x.kind === 'acid' && g.atoms.includes(x.atom));
@@ -616,20 +732,24 @@ function answerFor(net: PkaNet, json: string, rd?: PkaRdkit): PkaAnswer {
     if (!PROVEN.has(s.groupName)) { out(MISSED.has(s.groupName) ? WHY_INACCURATE : WHY_UNPROVEN); continue; }
     if (s.rangeHigh - s.rangeLow >= WIDEST) { out(WHY_UNSURE); continue; }
     if (g.atoms.some((a) => bonded().has(a))) { out(WHY_HBOND); continue; }
+    if (g.atoms.some((a) => ionMates.has(a))) { out(WHY_ION); continue; }
     sites.push({ kind: g.kind, atom, alike: g.atoms, group: s.groupName, value: s.pka, range: [s.rangeLow, s.rangeHigh], solvent: 'water', from: { how: 'predicted' } });
   }
   // (measured values at an atom the network has no site for: guanidine's 13.71, arsenous acid's 9.22)
   const rest = new Map<string, Placed[]>();
   for (const p of placed) if (!used.has(p)) { const k = `${p.atom}|${p.kind}|${p.solvent}`; rest.set(k, [...(rest.get(k) ?? []), p]); }
-  for (const ps of rest.values()) { const v = measuredValue(ps, ps[0].atom, [ps[0].atom], ps[0].row.cls); if (v) sites.push(v); }
+  for (const ps of rest.values()) { const o = orbit?.[ps[0].atom]; const alike = o === undefined ? [ps[0].atom] : orbit!.map((x, i) => (x === o ? i : -1)).filter((i) => i >= 0); const v = measuredValue(ps, ps[0].atom, alike, ps[0].row.cls); if (v) sites.push(v); }
   const rank = (x: PkaSiteValue) => (x.solvent === 'water' ? 0 : 2) + (x.kind === 'acid' ? 0 : 1);
   sites.sort((a, b) => rank(a) - rank(b) || (a.kind === 'acid' ? a.value - b.value : b.value - a.value) || a.atom - b.atom);
   // (each left-out site's nearest measured compound, as a comparison)
   const drawn = rd && leftOut.length ? bits(rd, plainJson(json)) : null;
   if (rd && drawn) for (const l of leftOut) { const n = nearestFor(rd, drawn, l.group, l.kind); if (n) l.nearest = n; }
-  const answer: PkaAnswer = { sites, leftOut };
+  // (a compound-level value that is already on an atom, from the same compound, isn't listed twice)
+  const onAtoms = sites.filter((x) => x.from.how === 'measured');
+  const listed = compound.filter((c) => !c.values.every((v) => onAtoms.some((x) => x.solvent === c.solvent && Math.abs(x.value - v) <= MOST_SPREAD)));
+  const answer: PkaAnswer = { sites, compound: listed, leftOut };
   // (flagged, not withheld: the network learned closed-shell molecules only)
-  const j0 = JSON.parse(json), r0 = j0.defaults?.atom?.nRad ?? 0;
+  const r0 = j0.defaults?.atom?.nRad ?? 0;
   if ((j0.molecules?.[0]?.atoms ?? []).some((a: { nRad?: number }) => (a.nRad ?? r0) > 0)) answer.note = WHY_RADICAL;
   if (all.unsupportedAtoms?.length) answer.note = sites.length ? 'Part of this structure has an element the pKa model has not learned: only measured values are shown for it.' : 'Part of this structure has an element the pKa model has not learned, so it has no values.';
   return answer;

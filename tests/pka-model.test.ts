@@ -40,7 +40,8 @@ describe('pKa values of a drawn molecule', () => {
   it('finds a salt and a drawn ion under the neutral compound', () => {
     // sodium and potassium acetate: acetic acid, PubChem CID 176, 4.76 in water (Dippy et al., J. Chem. Soc. 1959, 2492)
     for (const smi of ['CC(=O)[O-].[Na+]', 'CC([O-])=O.[K+]']) {
-      const oh = answer(smi).sites.find((s) => s.kind === 'acid' && s.from.how === 'measured' && s.value === 4.76);
+      // (the drawn acetate is a base: 4.76 is its conjugate acid's)
+      const oh = answer(smi).sites.find((s) => s.kind === 'base' && s.from.how === 'measured' && s.value === 4.76);
       expect(oh, smi).toBeDefined();
       expect(oh!.atom).toBe(smi.startsWith('CC(=O)') ? 3 : 2);
     }
@@ -64,8 +65,9 @@ describe('pKa values of a drawn molecule', () => {
     // HBr: the Key pKa Values' −9.00 (Williams) is used over Reich's −9.8, one source per value
     const hbr = answer('Br').sites.find((x) => x.solvent === 'water')!;
     expect(hbr.value).toBe(-9);
-    // hydrogen chloride drawn as a salt's acid: pyridinium chloride finds pyridine (5.14, Williams)
-    expect(answer('c1cc[nH+]cc1.[Cl-]').sites.find((x) => x.kind === 'base')?.value).toBe(5.14);
+    // hydrogen chloride drawn as a salt's acid: pyridinium chloride finds pyridine (5.14, Williams),
+    // the drawn pyridinium an acid
+    expect(answer('c1cc[nH+]cc1.[Cl-]').sites.find((x) => x.kind === 'acid' && x.solvent === 'water')?.value).toBe(5.14);
   });
 
   it('uses a cited compilation value for a strong acid where one exists', () => {
@@ -119,9 +121,11 @@ describe('pKa values of a drawn molecule', () => {
   });
 
   it('finds a table compound drawn with stereo the table leaves out', () => {
-    // alanine 2.35 and lactic acid 3.86 in water (Williams' pKa compilation, which draws neither with stereo)
-    const ala = answer('C[C@H](N)C(=O)O').sites.find((x) => x.kind === 'acid' && x.solvent === 'water')!;
-    expect(ala).toMatchObject({ value: 2.35, from: { how: 'measured' } });
+    // alanine 2.35, 9.69 and lactic acid 3.86 in water (Williams' pKa compilation, which draws neither
+    // with stereo); alanine has an acid and a base, so its steps are the compound's, on no atom
+    const ala = answer('C[C@H](N)C(=O)O');
+    expect(ala.compound.some((c) => c.name === 'Alanine' && c.values[0] === 2.35)).toBe(true);
+    expect(ala.sites.some((x) => x.from.how === 'measured' && x.solvent === 'water')).toBe(false);
     expect(answer('C[C@@H](O)C(=O)O').sites.find((x) => x.kind === 'acid' && x.solvent === 'water')?.value).toBe(3.86);
   });
 
@@ -140,15 +144,19 @@ describe('pKa values of a drawn molecule', () => {
     expect(answer('CS(=O)(=O)O').sites.find((x) => x.solvent === 'water')?.value).toBe(-0.6);
   });
 
-  it('gives a drawn ion its own step, and a row\'s later values at their sites', () => {
+  it('gives a drawn ion its own steps, and a compound\'s steps to no atom when the source doesn\'t say', () => {
     // oxalic acid 1.23, 4.19 (the Key pKa Values): hydrogen oxalate's own is 4.19
-    expect(answer('[O-]C(=O)C(=O)O').sites.find((x) => x.solvent === 'water')?.value).toBe(4.19);
+    const hox = answer('[O-]C(=O)C(=O)O').sites.filter((x) => x.solvent === 'water');
+    expect(hox.find((x) => x.kind === 'acid')).toMatchObject({ value: 4.19, atom: 5, from: { how: 'measured' } });
+    expect(hox.find((x) => x.kind === 'base')).toMatchObject({ value: 1.23, atom: 0, from: { how: 'measured' } });
     // succinic acid 4.19, 5.48 (Williams): the neutral acid's is 4.19 alone
     const suc = answer('O=C(O)CCC(=O)O').sites.filter((x) => x.kind === 'acid' && x.solvent === 'water' && x.group === 'carboxylic acid');
     expect(suc.map((x) => x.value)).toEqual([4.19]);
-    // lysine 2.18, 8.95, 10.53 (Williams): the two amines measured too, not predicted
-    const lys = answer('NCCCCC(N)C(=O)O').sites.filter((x) => x.kind === 'base');
-    expect(lys.map((x) => [x.value, x.from.how])).toEqual([[10.53, 'measured'], [8.95, 'measured']]);
+    // lysine 2.18, 8.95, 10.53 (Williams): the source doesn't say which step is which atom's, so
+    // they are the compound's, and each site keeps its prediction
+    const lys = answer('NCCCCC(N)C(=O)O');
+    expect(lys.compound.find((c) => c.name === 'Lysine')?.values).toEqual([2.18, 8.95, 10.53]);
+    expect(lys.sites.every((x) => x.from.how !== 'measured' || x.solvent === 'DMSO')).toBe(true);
   });
 
   it('keeps water and DMSO values apart, water first', () => {
@@ -216,8 +224,9 @@ describe('pKa values of a drawn molecule', () => {
       const m = RDKit.get_mol(smi, JSON.stringify({ removeHs: false }));
       try { expect(predictPka(m.get_json(), RDKit)!.sites.find((x) => x.kind === 'acid' && x.solvent === 'water')?.value, smi).toBe(4.76); } finally { m.delete(); }
     }
-    const salt = answer('CC(=O)[O-].c1cc[nH+]cc1');
-    expect(salt.sites.find((x) => x.kind === 'acid' && x.solvent === 'water')?.value).toBe(4.76);
+    const salt = answer('CC(=O)[O-].c1cc[nH+]cc1').sites.filter((x) => x.solvent === 'water' && x.from.how === 'measured');
+    expect(salt.find((x) => x.kind === 'base')?.value).toBe(4.76);
+    expect(salt.find((x) => x.kind === 'acid')?.value).toBe(5.14);
   });
 
   it('refuses a network file cut short', () => {
@@ -294,6 +303,43 @@ describe('pKa values of a drawn molecule', () => {
       }
     }
   }, 120000);
+
+  it('puts a measured value on an atom only where the source leaves no doubt which atom it is', () => {
+    // cysteine 1.71, 8.33, 10.78 in water (Williams' pKa compilation): three steps over a carboxylic
+    // acid, an amine and a thiol, so they are the compound's, not any atom's
+    const cys = answer('N[C@@H](CS)C(=O)O');
+    expect(cys.compound.find((c) => c.name === 'Cysteine' && c.values.length === 3)?.values).toEqual([1.71, 8.33, 10.78]);
+    expect(cys.sites.some((x) => x.from.how === 'measured' && x.solvent === 'water')).toBe(false);
+    // carbonic acid 6.37, 6.35, 3.58 (Williams): bicarbonate's own steps aren't in the row, so no
+    // atom of the drawn ion gets 3.58, and the row is listed as its parent's
+    const hco3 = answer('OC([O-])=O');
+    expect(hco3.sites.some((x) => x.value === 3.58 || x.value === 6.37)).toBe(false);
+    expect(hco3.compound.some((c) => c.name === 'Carbonic acid' && c.parent)).toBe(true);
+    // DMAP-H⁺ 9.6 in water, at its ring N (Key pKa Values table, Kolthoff)
+    expect(answer('CN(C)c1cc[nH+]cc1').sites.find((x) => x.kind === 'acid' && x.from.how === 'measured')).toMatchObject({ value: 9.6, atom: 6 });
+    // 1,3-dimethylimidazolium's C2–H, 23 in water (Key pKa Values table)
+    expect(answer('Cn1cc[n+](C)c1').sites.find((x) => x.from.how === 'measured')).toMatchObject({ value: 23, atom: 6, kind: 'acid' });
+    // cyanamide 1.1 in water as a base (Williams) and 16.9, 17.0 in DMSO as an N–H acid (Bordwell)
+    const nc = answer('NC#N').sites.filter((x) => x.from.how === 'measured');
+    expect(nc.find((x) => x.solvent === 'water')).toMatchObject({ kind: 'base', value: 1.1 });
+    expect(nc.find((x) => x.solvent === 'DMSO')?.kind).toBe('acid');
+    // phenylacetone 19.8 in DMSO (Bordwell): it has two kinds of C–H acid, so the value is the
+    // compound's, never the methyl's
+    const pa = answer('CC(=O)Cc1ccccc1');
+    expect(pa.sites.some((x) => x.from.how === 'measured')).toBe(false);
+    expect(pa.compound.some((c) => c.name === 'Phenylacetone' && c.solvent === 'DMSO')).toBe(true);
+    // lactic acid 3.86 (Williams) at its carboxylic acid: the alcohol O–H can't be that step
+    expect(answer('CC(O)C(=O)O').sites.find((x) => x.from.how === 'measured')).toMatchObject({ value: 3.86, atom: 5 });
+  });
+
+  it('never calls a charged atom and an uncharged one alike', () => {
+    for (const smi of ['OC([O-])=O', '[O-]C(=O)C(=O)O', 'CC(=O)[O-].c1cc[nH+]cc1', '[NH3+]CC([O-])=O']) {
+      const m = RDKit.get_mol(smi), atoms = JSON.parse(m.get_json()).molecules[0].atoms; m.delete();
+      const q = (i: number) => atoms[i].chg ?? 0;
+      const a = answer(smi);
+      for (const s of [...a.sites, ...a.leftOut]) expect(new Set(s.alike.map(q)).size, `${smi} atom ${s.atom}`).toBe(1);
+    }
+  });
 
   it('gives the same values for any atom order', () => {
     const one = answer('CC(=O)Nc1ccc(O)cc1', false), two = answer('Oc1ccc(NC(C)=O)cc1', false);
