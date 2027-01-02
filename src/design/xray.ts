@@ -16,6 +16,7 @@ import type { Measure } from '../editor/arrange';
 import type { Vec } from '../geom';
 import { covalent, eigSym3, ident3, MAX_ATOMS, mmul, mT, mvec, sub3, type M3, type V3 } from '../chem/crystal';
 import { xmlChars } from '../io/xml';
+import { luminance } from '../accessibility';
 import { inkId } from './geo';
 import { VectorContext, type Item } from '../render/vector';
 
@@ -119,6 +120,18 @@ export type LabelPlace = 'auto' | 'open' | 'right' | 'left' | 'above' | 'below' 
 
 /** Van der Waals radii (Å, Bondi), for space-filling; others 2.0. */
 const VDW: Record<string, number> = { H: 1.2, D: 1.2, B: 1.92, C: 1.7, N: 1.55, O: 1.52, F: 1.47, Si: 2.1, P: 1.8, S: 1.8, Cl: 1.75, Br: 1.85, I: 1.98, Li: 1.82, Na: 2.27, K: 2.75, Mg: 1.73, Ni: 1.63, Cu: 1.4, Zn: 1.39, Pd: 1.63, Ag: 1.72, Pt: 1.75, Au: 1.66, Se: 1.9, Sn: 2.17 };
+
+/**
+ * A figure is drawn on the white page, so a part in a color as pale as hydrogen's white would not
+ * show at all. Such a part is given a thin dark edge (as a ball or a stick already has), which the
+ * renderer draws behind it, so the color stays the element's own.
+ */
+/** Lighter than this against the white page (a contrast of about 1.6 to 1, well under the 3 to 1 a drawn part is asked for) and a part is edged: hydrogen's white, gold, platinum, zirconium. */
+const PALE = 0.62;
+const EDGE = '#606060';
+/** How far the edge stands out each side (pt), as a stick's outline does, rather than with the zoom: a hydrogen is not made the heaviest line in the figure. */
+const EDGE_WIDTH = 0.4;
+const isPale = (colour: string): boolean => /^#[0-9a-f]{6}$/i.test(colour) && luminance(colour) > PALE;
 
 /** A colour `f` of the way to white (a faded part). */
 function towardWhite(colour: string, f: number): string {
@@ -329,7 +342,8 @@ export function crystalShapes(c: CrystalSpec, v: XView): XShape[] {
       const rad = WIRE_LONE_RADIUS;
       radius.set(i, rad);
       outline.set(i, rad);
-      out.push({ kind: 'ball', depth: s[2], centre: pt(s), axes: [rad * scale, rad * scale], angle: 0, fill: v.colour ? own(COLOURS, a.el) ?? '#808080' : '#000000', stroke: v.colour ? own(COLOURS, a.el) ?? '#808080' : '#000000', width: 0, atom: i });
+      const ball = v.colour ? own(COLOURS, a.el) ?? '#808080' : '#000000';
+      out.push({ kind: 'ball', depth: s[2], centre: pt(s), axes: [rad * scale, rad * scale], angle: 0, fill: ball, stroke: isPale(ball) ? EDGE : ball, width: isPale(ball) ? EDGE_WIDTH : 0, atom: i });
       continue;
     }
     if (v.style !== 'ortep' || hyd) {
@@ -391,7 +405,10 @@ export function crystalShapes(c: CrystalSpec, v: XView): XShape[] {
       // two halves in their atoms' colours (black when not in colour)
       const mid: V3 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
       for (const [p, q, k] of [[a, mid, i], [mid, b, j]] as [V3, V3, number][]) {
-        out.push({ kind: 'polyline', depth: (p[2] + q[2]) / 2, points: [pt(p), pt(q)], fill: 'none', stroke: v.colour ? own(COLOURS, c.atoms[k].el) ?? '#808080' : '#000000', width: BOND_WIDTH * 1.4 * scale, atoms: [i, j] });
+        const stroke = v.colour ? own(COLOURS, c.atoms[k].el) ?? '#808080' : '#000000';
+        // (a pale half, a hydrogen's above all: a wider dark line behind it, which shows as an edge along it and across its end)
+        if (isPale(stroke)) out.push({ kind: 'polyline', depth: (p[2] + q[2]) / 2 - 1e-3, points: [pt(p), pt(q)], fill: 'none', stroke: EDGE, width: BOND_WIDTH * 1.4 * scale + 2 * EDGE_WIDTH, atoms: [i, j] });
+        out.push({ kind: 'polyline', depth: (p[2] + q[2]) / 2, points: [pt(p), pt(q)], fill: 'none', stroke, width: BOND_WIDTH * 1.4 * scale, atoms: [i, j] });
       }
       continue;
     }
