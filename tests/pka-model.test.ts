@@ -37,6 +37,7 @@ describe('pKa values of a drawn molecule', () => {
   });
 
   it('finds a salt and a drawn ion under the neutral compound', () => {
+    // sodium and potassium acetate: acetic acid, PubChem CID 176, 4.76 in water (Dippy et al., J. Chem. Soc. 1959, 2492)
     for (const smi of ['CC(=O)[O-].[Na+]', 'CC([O-])=O.[K+]']) {
       const oh = answer(smi).sites.find((s) => s.kind === 'acid' && s.from.how === 'measured' && s.value === 4.76);
       expect(oh, smi).toBeDefined();

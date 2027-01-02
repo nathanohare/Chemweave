@@ -7,6 +7,7 @@
 // linear free-energy relation. No outside libraries.
 
 import { half } from '../half-float';
+import { ours, said } from '../../error-text';
 import { rdkitJsonToHeavyGraph } from '../charge/charge-net';
 
 /** The network file, served from public/pka/. */
@@ -522,6 +523,7 @@ function solveHuckelState(
     const totE = Math.max(0, Math.min(2 * kLen, Math.round(comp.reduce((t, a) => t + (eSite[a] ?? 0), 0))));
     const occ = new Float64Array(kLen);
     let rem = totE, idxO = 0;
+    // bounded: idxO rises by at least one each pass, up to kLen
     while (idxO < kLen && rem > 1e-9) {
       let j = idxO + 1;
       while (j < kLen && Math.abs(evals[j] - evals[idxO]) < 1e-6) j++;
@@ -1298,7 +1300,7 @@ export class PkaNet {
     if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== 'PKAN') throw new Error('Not a Chemweave PkaNet file');
     const dv = new DataView(buf);
     const ver = dv.getUint32(4, true);
-    if (ver !== 1) throw new Error(`Unsupported PkaNet version ${ver}`);
+    if (ver !== 1) throw said`Unsupported pKa network file version ${ours(String(ver))}`;
     const len = dv.getUint32(8, true);
     this.head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 12, len))) as Header;
     let base = 12 + len;
@@ -1310,7 +1312,7 @@ export class PkaNet {
       // duplicate-ok: the trained network's own reader (see above)
       const get = (name: string) => {
         const info = map.get(name);
-        if (!info) throw new Error(`Missing tensor ${name}`);
+        if (!info) throw said`The pKa network file lacks tensor ${ours(name)}`;
         const count = info.shape.reduce((a, b) => a * b, 1);
         return { a: half(new Uint16Array(buf.slice(base + info.offset, base + info.offset + 2 * count))), shape: info.shape };
       };
