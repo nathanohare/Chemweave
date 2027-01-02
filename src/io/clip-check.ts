@@ -271,7 +271,8 @@ const crystal: Check = (v) => {
 const shape = {
   ...common, ppt: true, pen: oneOf('pen', 'highlighter'), kind: oneOf('line', 'rect', 'oval', 'symbol', 'bracket', 'picture', 'table', 'geo', 'ring'), ring: ids, poly: [pt], pin,
   geo: '', adjust: { prst: '', gd: '' }, orbital: '', orb, text: orNull((v) => fits(v, { runs: [run], paras: [para] }, 'text', 1) && obj(v) && Array.isArray(v.runs)),
-  textAlign: oneOf('left', 'center', 'right', 'justify'), textValign: oneOf('top', 'middle', 'bottom'), lineWidth: 0, transparency: 0,
+  textAlign: oneOf('left', 'center', 'right', 'justify'), textValign: oneOf('top', 'middle', 'bottom'),
+  textDir: oneOf('vert', 'vert270', 'wordArtVert', 'eaVert', 'mongolianVert', 'wordArtVertRtl'), lineWidth: 0, transparency: 0,
   x1: 0, y1: 0, x2: 0, y2: 0, rot: 0, flipH: true, flipV: true, dashed: true, hashSpacing: length, dotted: true, filled: true, fill: str,
   fill2: '', gradAngle: 0, gradRadial: true, shadeSteps: 0, pattern: str,
   patternColor: '', patternSize: 0, patternTransparency: 0, patternClear: true, lineTransparency: 0, fillColor: '', fade: 0, rounded: true, radius: 0, shadow: true,

@@ -774,8 +774,11 @@ export function joback(json: string): JobackResult {
   // up to one large molecule's, and a mixture has no one boiling point)
   if (pieceCount(j) > 1) return { tb: null, tm: null, groups: {}, missing: 'Joback\'s method is for one molecule: this structure has more than one molecule or ion.' };
   // (a radical has a carbon or O with a bond missing, which no group of the method is)
-  // (a sulfur one is told below)
-  if (mol.atoms.some((a, k) => z[k] !== 16 && (a.nRad ?? defs.atom?.nRad ?? 0))) return { tb: null, tm: null, groups: {}, missing: 'Joback\'s method is for molecules without unpaired electrons: this structure is a radical.' };
+  // (a thiyl radical, RS with one bond and a dot, is told below in the sulfur's own words; a dot on a
+  // sulfur that still has its two bonds is this radical, since -S- would otherwise be counted for it)
+  const radical = (k: number): number => mol.atoms[k].nRad ?? defs.atom?.nRad ?? 0;
+  const thiyl = (k: number): boolean => z[k] === 16 && nb[k].length === 1 && nb[k][0][1] === 1 && !hs[k];
+  if (mol.atoms.some((_a, k) => radical(k) && !thiyl(k))) return { tb: null, tm: null, groups: {}, missing: 'Joback\'s method is for molecules without unpaired electrons: this structure is a radical.' };
   const groups: Record<string, number> = {};
   const done = new Set<number>();
   const add = (g: string, ...atoms: number[]) => { groups[g] = (groups[g] ?? 0) + 1; for (const a of atoms) done.add(a); };

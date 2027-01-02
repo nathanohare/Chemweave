@@ -1467,10 +1467,19 @@ function columnIn(text: string): { name: string; end: number } | null {
   return null;
 }
 const COLUMN_NEXT = /^\s?(?:chiral(?:pak|cel)|lux|whelk|cyclobond)/i;
-const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*(?:\\d+(?:\\.\\d+)?\\s*%\\s*)?(?!flow\\b)[nA-Za-z][\\w-]*'
-  // ("and" only before another solvent or additive, not "5% iPrOH and 95% major")
-  + '|\\s*(?:\\band|&)\\s*\\d+(?:\\.\\d+)?\\s*%\\s*(?:aq\\.?\\s*)?(?:n-?|i-?|iso-?|[Ii]so|t-?|tert-?|2-|1-|cyclo)?(?:[Hh]exanes?|[Hh]ex|[Hh]eptanes?|[Hh]ept|[Pp]entanes?|PrOH|[Pp]ropanol|IPA|BuOH|[Bb]utanol|EtOH|[Ee]thanol|MeOH|[Mm]ethanol|EtOAc|MeCN|CH3CN|ACN|[Aa]cetonitrile|CO[2₂]|CH[2₂]Cl[2₂]|DCM|[Dd]ichloromethane|CHCl[3₃]|[Cc]hloroform|MTBE|TBME|MTB|THF|Et[2₂]O|[Dd]ioxane|[Aa]cetone|[Tt]oluene|PhMe|[Ww]ater|H[2₂]O|[Bb]uffer|DEA|TEA|TFA|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|[Dd]iethylamine|[Tt]riethylamine|[Pp]etroleum\\s+ether)(?![\\w-])'
-  + '|\\s*(?:\\band|&)\\s*(?:(?:n-|iso-?)?(?:hexanes?|heptanes?|pentane|octane)|cyclohexane|CO2|CO₂|(?:pet(?:roleum)?\\.?\\s)ether|light\\s(?:petroleum|petrol)|[in]-?PrOH|EtOH|MeOH|MeCN|CH3CN|EtOAc|DCM|CH2Cl2|CHCl3|THF|water|H2O|H₂O|ethanol|methanol|isopropanol|(?:2-)?propanol|acetonitrile)(?![\\w-]))*');
+/**
+ * A word of an eluent. The eluent of an HPLC or SFC is never saved: written in too many ways (gradients, additives, buffers, ratios, a purity's own run), a part
+ * of one passed for the whole each time it was read. The line is listed instead, for a person to type it in.
+ */
+const ELUENT_SAID = /(?:[Hh]ex(?:anes?)?|[Hh]eptanes?|[Pp]entanes?|[Oo]ctane|[Pp]r\W?OH|[Pp]ropanol|[Bb]u\W?OH|[Bb]utanol|[Ee]t\s?OH|[Ee]thanol|[Mm]e\s?OH|[Mm]ethanol|CH3OH|[Aa]lcohol|IPA|Et\s?OAc|[Aa]cetate|[Mm]e\s?CN|CH3CN|ACN|[Nn]itrile|CO2|CH2Cl2|DCM|[Mm]ethane|CHCl3|[Cc]hloroform|Et2O|\b(?:[Dd]iethyl\s?)?[Ee]ther|petrol(?:eum)?|MTBE|TBME|THF|[Dd]ioxane|[Aa]cetone|[Tt]oluene|[Ww]ater|H2O|DEA|TEA|TFA|FA|AcOH|HCO2H|HCOOH|Et2NH|Et3N|[Aa]cid|[Aa]mine|NH[34]\w*)(?![A-Za-z\d])|[Gg]radient|[Ii]socratic|[Mm]obile\s?phase|\b[Ee]lu(?:t|en|an)|[Bb]uffer|[Mm]odifier|[Aa]dditive|[Ss]olvent|\d\s?%\s?[A-D](?![\w-])|\b[A-D]\s?[/:]\s?[A-D]\b/;
+/** Whether an ee's line tells an eluent: by a solvent's name or, beside a method, a column or a flow, by any percentage, ratio, concentration or pH that is not the ee's or er's own. */
+function tellsEluent(line: string, value: Values): boolean {
+  if (ELUENT_SAID.test(line)) return true;
+  if (!value.method && !value.column && !value.flow) return false;
+  const rest = line.replace(/\d\s?%\s?(?:[ed][er]|e\.\s?e|yield|isolated|recover|purity|major|minor)|(?:\be\.?[er]|excess|ratio|purity|yield)\b[^\d,;]{0,40}\d{1,3}(?:\.\d{1,3})?\s?[%:]|\d\s?:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:[ed]r|[ed]\.\s?r)\b/gi, ' ');
+  // (a percentage with nothing after it, "HPLC: 99%", is a result)
+  return /\d\s?%\s?[A-Za-z]|\d\s?:\s?\d|\d\/\d|\bpH\b|\d\s?[mµμ]?M\b/.test(rest);
+}
 /** A whole printed number, whatever its points and commas: a pattern that stops at the comma of "10,876" reads 10. `plainNumber` says what it is. */
 const NUMBER = '\\d+(?:[.,]\\d+)*';
 /** Whether a match is not the rest of a number before it (guards such a pattern, which would try every start of a long list too). */
@@ -1598,9 +1607,6 @@ export function parseEe(textIn: string): Values {
   const short = col ? null : /\b(?:HPLC|UPLC|SFC|GC)(?:\sanalysis)?,\s?((?:A[DSYZ]|O[DJXZ]|I[A-N])(?:-(?:3R?|R?H|R))?)(?:\scolumn)?\s?[),]/.exec(text);
   if (col) value.column = rstrip(cleanSpace(col.name), ' ,;.');
   else if (short) value.column = short[1];
-  // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)")
-  const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|before|prior|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
-  if (elu) value.eluent = strip(elu[0]);
   // (a dash after a ratio is none of a range: "90/10 - 1.0 mL/min")
   const flow = plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`, '', startsNumber), text.replace(/((?:\d\s?[:/]\s?|[A-Z]-)\d{1,3})\s[–—−-]\s(?=\d)/g, '$1, '))?.group(1) || '');
   if (flow) value.flow = flow;
@@ -2112,6 +2118,8 @@ function eeItem(piece: string, value: Values, into: ImportedCompound): boolean {
   // (an ee or er that couldn't be read is shown with the unrecognized text, and so is one with a second ee or er, of the other diastereomer)
   const own = withoutAnother(piece);
   if (eeDiffer(own.text) || (!value.value && search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?[re]\\.|enantiomeric', 'i'), piece))) into.unrecognised.push(piece);
+  // (the eluent has no reader: the line that tells it is shown)
+  else if (tellsEluent(subToDigits(own.text), value)) into.unrecognised.push(piece);
   // (an earlier ratio with no label is listed by itself: "94% ee; 97:3 before recrystallization")
   else pushAll(into.unrecognised, [...own.text.matchAll(NO_LABEL_BEFORE)].map((m) => m[0].trim()));
   return true;
