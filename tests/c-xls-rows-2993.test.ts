@@ -7,6 +7,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { readXls } from '../src/io/xls';
 import { writeXlsx, readXlsx } from '../src/io/xlsx';
 import { writeCfb } from '../src/io/cfb';
+import { RowMoves } from '../src/sheet/row-moves';
 
 const deps = { box: () => ({ w: 60, h: 40 }), picture: async () => null } as never;
 const u16 = (v: number) => [v & 0xff, (v >> 8) & 0xff];
@@ -50,6 +51,19 @@ describe('An .xls sheet whose rows are hidden unless the file lists them', () =>
     book.edit('Insert Rows', () => book.sheet.insertRows(0, 3));
     const xml = strFromU8(unzipSync(await writeXlsx(book, deps))['xl/worksheets/sheet1.xml']);
     expect(xml).toContain('<row r="9"');
+  });
+
+  it('lists no hidden row after the last rows shown are deleted', async () => {
+    const rows = async (change: (s: ReturnType<typeof readXls>['book']['sheet']) => void): Promise<string[]> => {
+      const { book } = readXls(one([...DEFAULTROWHEIGHT_ZERO, ...Array.from({ length: 30 }, (_, r) => ROW(r)).flat(), ...NUMBER(0, 0, 7)]));
+      book.edit('Delete Rows', () => change(book.sheet));
+      const xml = strFromU8(unzipSync(await writeXlsx(book, deps))['xl/worksheets/sheet1.xml']);
+      return [...xml.matchAll(/<row r="(\d+)"/g)].map((m) => m[1]);
+    };
+    expect((await rows((s) => s.deleteRows(26, 4))).at(-1)).toBe('26');
+    expect((await rows((s) => s.deleteRows(28, 10))).at(-1)).toBe('28');
+    expect((await rows((s) => s.deleteRows(2, 3))).at(-1)).toBe('27');
+    expect((await rows((s) => s.moveRows(RowMoves.remove([5, 27, 28, 29])))).at(-1)).toBe('26');
   });
 
   it('still hides the rows the file leaves out between the ones it lists', async () => {

@@ -3166,9 +3166,10 @@ export class Sheet {
       return range === x.range && sort === x.sortState ? x : range ? { ...x, ...(untotaled ? { totals: false } : {}), range, sortState: sort } : null;
     }, (l) => this.setTables(l));
     if (this.excel) this.assign('excel', moveSheetKept(this.excel, block));
-    // (the last row the file showed moves with its rows, so those rows are still listed when this is saved)
+    // (the last row the file showed moves with its rows, so those rows are still listed when this is saved;
+    // taken out itself, it is the last one above that stays: the rows that come up are hidden ones)
     const shownTo = this.fileRowHeight?.shownTo;
-    if (shownTo !== undefined) { const to = m.corner(shownTo); if (to !== shownTo) this.assign('fileRowHeight', { ...this.fileRowHeight!, shownTo: to }); }
+    if (shownTo !== undefined) { const to = m.span(0, shownTo)?.[1] ?? -1; if (to !== shownTo) this.assign('fileRowHeight', { ...this.fileRowHeight!, shownTo: to }); }
     change(this.charts, cornerOf, (l) => this.setCharts(l));
     change(this.objects, (o) => (o.placement === 'absolute' ? o : cornerOf(o)), (l) => this.setObjects(l));
     change(this.dataTables, (x) => { const ref = block(x.ref); return ref === x.ref ? x : ref ? movedDataTable(x, ref, place) : null; }, (l) => this.setDataTables(l));
@@ -3345,9 +3346,9 @@ export class Sheet {
     }
     // the addresses in what is kept for Excel alone (Allow Edit Ranges, the last sort, ignored errors)
     if (this.excel) this.assign('excel', moveSheetKept(this.excel, moveRange));
-    // (the last row the file showed moves with its rows, so those rows are still listed when this is saved)
+    // (the last row the file showed moves with its rows, as in moveRows)
     const shownRow = axis === 'row' ? this.fileRowHeight?.shownTo : undefined;
-    if (shownRow !== undefined) { const to = corner(shownRow); if (to !== shownRow) this.assign('fileRowHeight', { ...this.fileRowHeight!, shownTo: to }); }
+    if (shownRow !== undefined) { const to = count < 0 && shownRow >= at && shownRow < at - count ? at - 1 : corner(shownRow); if (to !== shownRow) this.assign('fileRowHeight', { ...this.fileRowHeight!, shownTo: to }); }
     if (this.validations.length) {
       const vs = this.validations.flatMap((v) => adjustRule(VALIDATION, v, this.name, ch, moveRange) ?? []);
       if (JSON.stringify(vs) !== JSON.stringify(this.validations)) this.setValidations(vs);
