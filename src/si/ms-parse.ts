@@ -964,8 +964,11 @@ export function noYield(text: string, start: number, end: number): boolean {
 /** The locants of a name, which are no compound numbers: the "1,4-" of 1,4-dimethoxybenzene, the "2-" of 2-(4-tolyl)pyridine; not "3-(S)". */
 const LOCANTS = /(^|[^\p{L}\d])\d{1,2}[′'″]?(?:,\d{1,2}[′'″]?){0,9}-(?=[a-z]{2}|[A-Z]|\((?![RSEZ]\)))/gu;
 
-/** Words beside a yield that make it the product's, though they name the starting material. */
-const OF_THE_PRODUCT = /\bbased\s+(?:up)?on\b|\bb\.?\s?r\.?\s?s\.?\s?m\b|\b(?:corrected|accounting)\s+for\b|\bafter\s/i;
+/** A yield that is the product's though the starting material is named after it, "85% based on recovered SM". */
+const BASED_ON_IT = /^[^\p{L}\d]{0,3}\d{1,3}(?:[.,]\d{1,3})?\s?%?\s?[([]?\s?(?:(?:based\s(?:up)?on|corrected\sfor)\s(?:the\s)?(?:recovered|unreacted|consumed|converted)\s|b\.?\s?r\.?\s?s\.?\s?m\b)/iu;
+const LEFT_LABEL = String.raw`(?:SM|s\.\s?m\.|starting\smaterial|substrate|(?:\([^()]{1,8}\)-)?\d{1,3}[a-z]?)`;
+/** A cell with one number that is the starting material's. */
+const ONLY_LEFT_OVER = new RegExp(String.raw`^[^\p{L}\d]{0,3}(?:(?:ca|about|approx)\.?\s?)?\d{1,3}(?:[.,]\d{1,3})?\s?%?\s?(?:ee\s?)?[([]?(?:of\s)?(?:the\s)?(?:(?:recovered|unreacted|remaining)\s${LEFT_LABEL}|${LEFT_LABEL}\s(?:was\s)?recovered)[)\]]?\W{0,2}$`, 'iu');
 
 /** A table row's cells by meaning: {entry, product_id, yield, ee, …, footnotes}. */
 /**
@@ -973,15 +976,13 @@ const OF_THE_PRODUCT = /\bbased\s+(?:up)?on\b|\bb\.?\s?r\.?\s?s\.?\s?m\b|\b(?:co
  * starting material after it, "45 (50 SM)", "45 + 50 SM", "quant. (no SM left)", doesn't.
  */
 function isLeftOver(cell: string): boolean {
-  // ("85% (based on recovered SM)", "85 (b.r.s.m.)": the product's own)
-  if (/^[^\p{L}\d]{0,3}(?:ca\.?\s?)?\d/iu.test(cell) && OF_THE_PRODUCT.test(cell)) return false;
+  // ("90% (recovered 12a)", "ca. 90% SM recovered", "90% ee of recovered 1a": one number, and whose it is)
+  if (ONLY_LEFT_OVER.test(cell)) return true;
   // ("90% (recovered SM)": a bracket of its words alone says whose the value is; not "85 (95 brsm)", "quant. (no SM left)")
   const inside = /^[^()[\]]*[([]([^()[\]%]*)[)\]]\W*$/.exec(cell)?.[1] ?? '';
-  if ([NOT_THE_PRODUCTS, LEFT_OVER].some((re) => re.test(`(${inside})`)) && !/^\s*no\b|\bbrsm\b|(?:^|[,;/+])\s*\d{2}/i.test(inside)) return true;
-  const at = [NOT_THE_PRODUCTS, LEFT_OVER].map((re) => re.exec(cell)?.index ?? Infinity), before = cell.slice(0, Math.min(...at)).replace(/^[^A-Za-z\d]+/, '').replace(/^(?:ca|about|approx)\b\.?\s?/i, '');
-  // (what stands after its first number: "90% ee of recovered 1a" and "90% of 1a recovered" have no other value, "45 + 50% SM" has)
-  const rest = !/^\d/.test(before) ? undefined : before.replace(/^\d[\d.,]{0,7}/, '').replace(/\bof\s(?:the\s)?(?:\([^()]{1,8}\)-)?\d{1,3}[a-z]?(?![a-z\d])/i, '');
-  return Math.min(...at) < Infinity && !(/^quant/i.test(before) || (rest !== undefined && /[([,;/|{\d]/.test(rest)));
+  if ([NOT_THE_PRODUCTS, LEFT_OVER].some((re) => re.test(`(${inside})`)) && !/^\s*no\b|\bbrsm\b|\d{2}/i.test(inside)) return true;
+  const at = [NOT_THE_PRODUCTS, LEFT_OVER].map((re) => re.exec(cell)?.index ?? Infinity), before = cell.slice(0, Math.min(...at)).replace(/^[^A-Za-z\d]+/, '');
+  return Math.min(...at) < Infinity && !/^(?:quant|(?:ca\.?\s?)?\d[^A-Za-z]*(?:[A-Za-z%][^([,;/|{]*)?(?:[([,;/|{]|\d))/i.test(before.replace(/^(\d+(?:[.,]\d+)?)\s?%?\s?$/, 'x'));
 }
 export function rowFields(cells: Record<string, string>): Values {
   const parsed: Values = {};
@@ -991,7 +992,8 @@ export function rowFields(cells: Record<string, string>): Values {
     let vv = clean.trim();
     // (decimal commas, "97,5:2,5", and an er with a slash, "97/3")
     if (['ee', 'er', 'dr'].includes(f)) vv = ratioPoints(f === 'dr' ? outsideRatios(vv, true) : slashErs(vv, true), f === 'dr' ? 'dr' : true);
-    if (RESULT_FIELDS.includes(f) && isLeftOver(vv)) continue;
+    // ("85% (based on recovered SM)", "85 (b.r.s.m.)": the product's own yield)
+    if (RESULT_FIELDS.includes(f) && !(/^yield/.test(f) && BASED_ON_IT.test(vv)) && isLeftOver(vv)) continue;
     const ratio = ['ee', 'er', 'dr'].includes(f) ? new RegExp(f === 'dr' ? CELL_DR : RATIO).exec(vv) : null;
     // (an er under an "ee / er" column, 97:3, is the er: its first number alone isn't the ee. Only a
     // ratio that is the whole cell or is labelled er is; a dr beside an ee, "92 (dr 10:1)", is not,

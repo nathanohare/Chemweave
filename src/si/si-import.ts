@@ -894,7 +894,7 @@ function foundBefore(text: string): string {
 const adductByDot = new WeakSet<object>();
 /** The adduct a line prints that ADDUCT doesn't read, [M−isobutene+H]+: it says another than any worked out from the ion's formula. */
 const adductUnread = new WeakMap<object, string>();
-const ANY_ADDUCT = /\[\s?\d{0,2}\s?M\s?[+\-−–](?:[^[\]]|\[[^[\]]{0,10}\]){1,60}\](?:\s?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[•·]?[+⁺\-−–⁻][•·]?)?/;
+const ANY_ADDUCT = /\[\s?\d{0,2}\s?M\s?[+\-−–](?:[^[\]]|\[[^[\]]{0,10}\]){1,60}\](?:\s?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[•·]?[+⁺\-−–⁻][•·]?)?|\(\s?M\s?[+\-−–](?:[^()[\]]|\([^()]{1,10}\)){1,40}\)\s?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[•·]?[+⁺\-−–⁻][•·]?/;
 const isReadable = (adduct: string): boolean => { try { hrmsAdduct(adductText(adduct).replaceAll('−', '-')); return true; } catch { return false; } };
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed, a charge of two or more as "²+" at its end] from an HRMS sentence. */
 export function parseHrms(textIn: string): [Values, string, string] {
@@ -952,8 +952,8 @@ export function parseHrms(textIn: string): [Values, string, string] {
   else if (eiIonization(ei) && !negativeIonization(ei) && !/[+⁺]|\bpos/i.test(ei) && /^\s?(?:−|\/\s?[-‐‑−–]|\[\s?[-‐‑−–⁻]\s?\])(?=\s?(?:$|[,;:([]|m\s?\/|calc|found|for\b|[A-Z][a-z]?\d))/i.test(left)) value.ionization = `${ei}, −`;
   else if (eiIonization(ei) && !negativeIonization(ei) && /^(?:[\s,(]{0,3}[-‐‑−–]\s?ve(?![a-z])|[-‐‑−⁻](?=\s?(?:$|[,;:([]|m\s?\/|calc|found)))/i.test(left)) value.ionization = `${ei}, −`;
   const any = ANY_ADDUCT.exec(text), first = search(ADDUCT, text);
-  // (only the charge or a part of one that isn't read: none of it is)
-  const inside = any ? strip(any[0].slice(1, any[0].lastIndexOf(']'))) : '';
+  // (only the charge or a part of one that isn't read: none of it is; an isotope's peak, "[M+H (35Cl)]+" or "[M+H+2]+", is that ion's)
+  const inside = any ? strip(any[0].slice(1, any[0].lastIndexOf(any[0].startsWith('[') ? ']' : ')')).replace(/\s?(?:\(\d{1,3}[A-Z][a-z]?\)|\+\s?\d)$/, '')) : '';
   const isUnread = !!any && (!first || (first.index > any.index && strip(first[0]) !== inside) || (/[a-z](?:Bu|Pr)/.test(any[0]) && !isReadable(any[0]))), a = isUnread ? null : first;
   if (isUnread) adductUnread.set(value, strip(any[0]));
   // (M• with no charge written is the ion the ionization says: negative EI gives the radical anion)
@@ -2266,16 +2266,6 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     const said = into.warnings.length, isByDot = adductByDot.has(value), isAdductPrinted = !!value.adduct && !isByDot;
     const reading = (adduct: string, f: string, note: string): Reading => ({ label: chem.adductDisplay(adduct), note, set: { adduct, formula: f } });
     const shownM = (t: string): string => { const at = t.search(/[+\-⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/); return at < 0 ? shown(t) : shown(t.slice(0, at)) + plainToSuper(t.slice(at)).replace('+', '⁺').replace('-', '⁻'); };
-    // (an adduct that can't be read is asked about, never replaced by another that the ion's formula would allow)
-    const unread = adductUnread.get(value);
-    if (unread) {
-      const why = `The adduct printed, ${unread}, can’t be read`, warning = `HRMS: the adduct printed, ${unread}, can’t be read, so it is left empty. Set it by hand.`;
-      into.warnings.push(warning);
-      doubt(why, [], { unread, mark: piece.includes(unread) ? unread : piece, warnings: [warning] });
-      into.hrms_calcd = calcd;
-      values.hrms = value;
-      return true;
-    }
     const warnQuaternary = (bare: string) => {
       const either = maybeQuaternary(bare, charges, into.name);
       if (!either) return;
@@ -2288,6 +2278,16 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // (isotope labels that only name a natural peak, unless the name or line says it is labeled)
     const labeled = saysLabeled(into.name, line), natural: string[] = [], kept: string[] = [];
     if ('hrms' in values) return false;          // (a second HRMS: kept as text)
+    // (an adduct that can't be read is asked about, never replaced by another that the ion's formula would allow)
+    const unread = adductUnread.get(value);
+    if (unread) {
+      const why = `The adduct printed, ${unread}, can’t be read`, warning = `HRMS: the adduct printed, ${unread}, can’t be read, so it is left empty. Set it by hand.`;
+      into.warnings.push(warning);
+      doubt(why, [], { unread, mark: piece.includes(unread) ? unread : piece, warnings: [warning] });
+      into.hrms_calcd = calcd;
+      values.hrms = value;
+      return true;
+    }
     let f: string;
     // (electron ionization with no adduct printed gives the radical cation, M⁺•: an empty adduct would be read as
     // [M+H]+, printed so and with a protonated calculated mass beside an EI measurement)

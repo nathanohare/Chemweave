@@ -236,8 +236,8 @@ const ownIon = (info: MolInfo, adduct: string): string => {
   return chem.adductDisplay(`[M]${Math.abs(charge) > 1 ? Math.abs(charge) : ''}${charge < 0 ? '-' : '+'}`);
 };
 
-/** Whether `n` of a neutral piece are the anions taken away with a proton each: CF₃CO₂H for CF₃CO₂⁻. */
-const isAcidOf = (p: chem.Piece, n: number, loss: chem.Counts): boolean => chem.sameFormula(timesCounts(p.info.counts, n), new Map(loss).set('H', (loss.get('H') ?? 0) + n));
+/** Whether `n` of a neutral piece are the anions taken away with a proton each: CF₃CO₂H for CF₃CO₂⁻. Only of a usual counter-ion: the water of a hydrate is none. */
+const isAcidOf = (p: chem.Piece, n: number, loss: chem.Counts): boolean => [...loss.values()].every((v) => v % n === 0) && (namedIon(new Map([...loss].map(([k, v]) => [k, v / n])))?.[1] ?? 0) < 0 && chem.sameFormula(timesCounts(p.info.counts, n), new Map(loss).set('H', (loss.get('H') ?? 0) + n));
 
 /**
  * True when the adduct takes away whole pieces drawn in the structure: [M−Br]+ with a Br⁻ drawn
