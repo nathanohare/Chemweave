@@ -2582,7 +2582,7 @@ div.pka-site::before { content: ''; width: 8px; }
 .pka-v small { font-weight: 400; font-size: var(--fs-xs); color: var(--muted); }
 .pka-n.pka-out { background: var(--muted); }
 .pka-bond { white-space: nowrap; }
-.pka-site > :not(summary) { margin-left: 14px; }
+details.pka-site > :not(summary) { margin-left: 14px; }
 .pka-site h4 { margin-top: 4px; margin-bottom: 0; font-size: var(--fs-xs); font-weight: 500; color: var(--muted); }
 .pka-site p { margin-top: 0; margin-bottom: 2px; }
 .pka-site ul { margin-top: 0; margin-bottom: 4px; padding: 0; list-style: none; }
