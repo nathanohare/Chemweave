@@ -3,8 +3,9 @@
 // as typing in a caption (src/text/chemtext.ts), applied to the whole text at once; and the m
 // and p of Hammett's σm and σp as italic subscripts.
 
-import { typingFormats, isFormulaException, WORD_ENDS, CharLook } from '../text/chemtext';
+import { typingFormats, notCounts, isFormulaException, WORD_ENDS, CharLook } from '../text/chemtext';
 import { SYMBOLS } from '../chem/elements';
+import { sureCharges } from '../text/charge-digits';
 
 export interface Piece {
   text: string;
@@ -67,8 +68,10 @@ export function chemPieces(text: string): Piece[] {
   const hill = ION.exec(text) ?? HILL.exec(text);
   if (hill && allElements(hill[1]) && !isFormulaException(text)) {
     // a formula as the FORMULA function writes it, charge and all
-    for (let i = 0; i < hill[1].length; i++) if (/\d/.test(text[i])) looks[i].pos = 'sub';
-    for (let i = hill[1].length; i < text.length; i++) looks[i].pos = 'sup';
+    // (the 2 of Cr2O72- is its charge's, and the 31 of NO31- may be: those of the second kind stay on the line, sign and all)
+    const charge = notCounts(text), unsure = charge.size > 0 && !sureCharges(text).size;
+    for (let i = 0; i < hill[1].length; i++) if (/\d/.test(text[i])) looks[i].pos = !charge.has(i) ? 'sub' : unsure ? 'base' : 'sup';
+    if (!unsure) for (let i = hill[1].length; i < text.length; i++) looks[i].pos = 'sup';
   } else {
     for (let end = 1; end <= text.length; end++) {
       if (end < text.length && !WORD_ENDS.includes(text[end])) continue;

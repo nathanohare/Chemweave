@@ -262,6 +262,15 @@ export function ionsAsTyped(text: string): { start: number; end: number; text: s
 }
 
 /**
+ * Where the sign of an ion that Raise Charge Digits leaves as typed is: the sign of C12F25-, NO31-
+ * or VO2+, whose digits may be its count or its charge. What draws a label reads it as it was
+ * written there, and never raises that sign on its own.
+ */
+export function leftAsTyped(text: string): Set<number> {
+  return new Set(readCharges(text, () => false).unsure.map((u) => u.end - 1));
+}
+
+/**
  * The changes Raise Charge Digits makes to `text` between `from` and `to`: each charge's digits and
  * sign raised, where `isUp(i)` says whether character i already sits raised (it is then left as it
  * is), and `isDown(i)` whether someone lowered it by hand (not formula style). Sets chargeNote to the reason when it leaves an ion it can't read.
