@@ -3646,17 +3646,38 @@ async function toggle3dWindow(): Promise<void> {
 
 /** Which of several selected structures shows, and which they are. */
 const page3d = { at: 0, of: '' };
-/** The atom last drawn or changed when the window last followed, with its structure as it was: the same atom changed again is another edit. */
-let edited3d: string | null = null;
+/** The atom last drawn or changed when the window last followed. */
+let edited3d: number | null = null;
+/** What each atom was then, with its bonds: one that differs now was edited, whichever tool did it. */
+let atoms3d: { in: object; version: number; restores: number; was: Map<number, string> } | null = null;
+/** An atom of the structure last shown, or that had no model to show. */
+let root3d: { in: object; id: number } | null = null;
+/** The atoms drawn or changed since the window last followed (moved ones aren't): none the first time in a drawing. */
+function changed3d(): number[] {
+  if (atoms3d?.in === doc.contentsKey && atoms3d.version === doc.version && atoms3d.restores === doc.restores) return [];
+  const now = new Map<number, string>();
+  for (const at of drawnAtomIds(doc)) { const a = doc.atoms.get(at)!; now.set(at, `${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}:${a.radical ?? ''}:${a.hDot ?? ''}:${a.attach ?? ''}`); }
+  for (const b of doc.bonds.values()) for (const id of [b.a1, b.a2]) if (now.has(id)) now.set(id, `${now.get(id)}|${b.id}:${b.a1}:${b.order}:${b.display}`);
+  const was = atoms3d?.in === doc.contentsKey ? atoms3d.was : null;
+  atoms3d = { in: doc.contentsKey, version: doc.version, restores: doc.restores, was: now };
+  return was ? [...now].filter(([id, a]) => was.get(id) !== a).map(([id]) => id) : [];
+}
 /** Each repeat group's label and how many times it repeats when the window last looked, for the drawing it looked at: a changed count brings its structure in, and another drawing is not read as a change. */
 let repeats3d: { in: object; marks: string[] } | null = null;
+/** The repeat group made to repeat another number of times since the window last looked, if any: the label is a shape, so `changed3d` and `lastEdited` say nothing about it, though the model is another compound's. */
+function renumbered3d(): { inner: readonly number[] } | undefined {
+  const groups = repeatGroups(doc), marks = groups.map((g) => `${g.label.id}:${g.text}`);
+  const here = repeats3d?.in === doc.contentsKey ? repeats3d.marks : null;
+  repeats3d = { in: doc.contentsKey, marks };
+  return here === null ? undefined : groups.find((g, k) => !here.includes(marks[k]) && g.inner.some((id) => doc.atoms.has(id)));
+}
 let follow3dTimer = 0;
 /** The selection or the drawing changed: the window catches up once it has stood still a moment. */
 function follow3dSoon(): void {
   if (!viewer3d?.open) return;
   shown3d?.places();
   // (deleted while it was being built: also when not following, when a model already there is kept)
-  if (shown3d?.building && shown3d.in === doc.contentsKey && !shown3d.ids.some((id) => doc.atoms.has(id))) { shown3d = null; shapes3d.stop(); viewer3d.showProblem('3-D Model', WHY.model3d); }
+  if (shown3d?.building && shown3d.in === doc.contentsKey && !shown3d.ids.some((id) => doc.atoms.has(id))) { shown3d = null; shapes3d.stop(); viewer3d.page(0, 1); viewer3d.showProblem('3-D Model', WHY.model3d); }
   mark3d();
   clearTimeout(follow3dTimer);
   follow3dTimer = window.setTimeout(() => follow3d(), 250);
@@ -3678,38 +3699,41 @@ const pagesOf = (roots: readonly number[]): string => roots.map((id) => [...doc.
 function command3d(): void {
   const roots = roots3d();
   Object.assign(page3d, { at: 0, of: pagesOf(roots) });
-  void show3dModel(false, roots[0] ?? null, roots.length);
+  // (what is edited from here on is what the window follows)
+  changed3d();
+  edited3d = editor.lastEdited !== null && doc.atoms.has(editor.lastEdited) ? editor.lastEdited : null;
+  const root = roots[0] ?? edited3d;
+  root3d = root === null ? null : { in: doc.contentsKey, id: root };
+  void show3dModel(false, root, roots.length);
 }
 
 /** Show what is selected, or with nothing selected the structure last drawn (else the one showing). `asked`: even when not following. */
 function follow3d(asked = false): void {
   clearTimeout(follow3dTimer);
-  // (a repeat group made to repeat another number of times is an edit to its structure, though its
-  // atoms and bonds are the same ones and no atom of it was touched: the label is a shape, so
-  // `lastEdited` says nothing about it. Counted for the drawing showing and kept in step even when
-  // the window is shut, so that moving to another slide or tab is not read as a change)
-  const groups = repeatGroups(doc), marks = groups.map((g) => `${g.label.id}:${g.text}`);
-  const here3d = repeats3d?.in === doc.contentsKey ? repeats3d.marks : null;
-  const renumbered = here3d === null ? undefined : groups.find((g, k) => !here3d.includes(marks[k]) && g.inner.some((id) => doc.atoms.has(id)));
-  repeats3d = { in: doc.contentsKey, marks };
+  // (counted on every call, the window shut too, so that a drawing looked at and left is not read as a change)
+  const group = renumbered3d()?.inner.find((id) => doc.atoms.has(id));
   if (!viewer3d || (!asked && (!viewer3d.open || !view3dPrefs.follow)) || viewer3d.working) return;
   const roots = roots3d();
   const last = editor.lastEdited !== null && doc.atoms.has(editor.lastEdited) ? editor.lastEdited : null;
-  const edit = last === null ? null : `${last}|${structureKey(doc, doc.fragmentOf(last))}`;
+  const changed = new Set(changed3d());
   if (!roots.length) {
-    const kept = shown3d?.in === doc.contentsKey ? shown3d.ids.find((id) => doc.atoms.has(id)) : undefined;
-    const group = renumbered?.inner.find((id) => doc.atoms.has(id));
-    const root = group ?? (last !== null && edit !== edited3d ? last : kept ?? last);
+    const kept = (shown3d?.in === doc.contentsKey ? shown3d.ids.find((id) => doc.atoms.has(id)) : undefined)
+      // (a structure too large to build unasked, or with no model)
+      ?? (!shown3d && root3d?.in === doc.contentsKey && doc.atoms.has(root3d.id) ? root3d.id : undefined);
+    // (several structures changed at once, as an undo can: the one showing, if it is one of them)
+    const edited = last !== null && (last !== edited3d || changed.has(last)) ? last
+      : shown3d?.in === doc.contentsKey && shown3d.ids.some((id) => changed.has(id)) ? kept : [...changed].pop();
+    const root = group ?? edited ?? kept ?? last;
     if (root !== null) roots.push(root);
     // (another drawing with nothing selected yet: the model stays till something is)
     else if (viewer3d.open && shown3d && shown3d.in !== doc.contentsKey) return;
   }
-  edited3d = edit;
+  edited3d = last;
   const of = pagesOf(roots);
   if (of !== page3d.of) { page3d.of = of; page3d.at = 0; }
   page3d.at = roots.length ? (page3d.at + roots.length) % roots.length : 0;
   viewer3d.page(page3d.at, roots.length);
-  if (roots.length) void show3dModel(true, roots[page3d.at]);
+  if (roots.length) { root3d = { in: doc.contentsKey, id: roots[page3d.at] }; void show3dModel(true, roots[page3d.at]); }
   else { shown3d = null; shapes3d.stop(); viewer3d.showProblem('3-D Model', WHY.model3d); }
   view3dBtn.setAttribute('aria-pressed', 'true');
 }
@@ -3726,7 +3750,12 @@ function mark3d(): void {
 async function show3dModel(following = false, at: number | null = null, of = 1): Promise<void> {
   const root = at ?? (editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited);
   // (what stops it: said in the window while it follows, where it isn't in the way of the drawing)
-  const no = (text: string, ms?: number) => { if (following) { shown3d = null; shapes3d.stop(); viewer3d?.showProblem('3-D Model', text); } else flash(text, ms); };
+  const no = (text: string, ms?: number) => { if (following) { shown3d = null; shapes3d.stop(); viewer3d?.showProblem('3-D Model', text); }
+    // (one of several selected: the window opens all the same, for its arrows to go to the others)
+    else if (of > 1) {
+      const request = ++model3dRequest;
+      void window3d().then((v) => { if (request !== model3dRequest) return; shown3d = null; shapes3d.stop(); v.showProblem('3-D Model', text); v.page(0, of); view3dBtn.setAttribute('aria-pressed', 'true'); });
+    } else flash(text, ms); };
   if (root === null || !doc.atoms.has(root)) { no(WHY.model3d); return; }
   // (in the drawing's order, whichever atom was picked, so the same structure is the same model)
   const ids = [...doc.fragmentOf(root)].sort((p, q) => p - q);
@@ -3743,29 +3772,46 @@ async function show3dModel(following = false, at: number | null = null, of = 1):
   if (following && big3d !== was3d && heavy3d(ex.molblock) > BIG_3D) {
     shown3d = null;
     shapes3d.stop();
-    viewer3d?.showProblem('3-D Model', 'This is a large structure, and its model can take a minute or more to build.', { label: 'Build Model', run: () => { big3d = was3d; follow3d(true); } });
+    const asked = doc.contentsKey;
+    viewer3d?.showProblem('3-D Model', 'This is a large structure, and its model can take a minute or more to build.', { label: 'Build Model', run: () => {
+      big3d = was3d;
+      // (the structure the button is about, whatever was edited or selected since; the selection's in another drawing)
+      const own = doc.contentsKey === asked ? ids.find((id) => doc.atoms.has(id)) : undefined;
+      if (own === undefined) follow3d(true); else void show3dModel(true, own);
+    } });
     return;
   }
   // the window stays open while other drawings show: Place on Page works only on the drawing and
   // the structure the model was built from (review F306)
   const here = sameDrawing('The 3-D view', 'placed', true);
   // the window is shared: when another 3-D Model is asked for while this one is built, only the newer one is shown
-  const request = ++model3dRequest, askedIn = doc.contentsKey;
+  const request = ++model3dRequest;
+  const places = () => ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; });
+  let seen = places();
+  const drawing = doc.contentsKey, version = doc.version;
   viewer3d = await window3d();
   if (request !== model3dRequest) return;
-  // (the window's code loads the first time it is opened: with another slide or tab chosen while it
-  // loaded, this structure is no longer the one to show, and nothing else asks for the new drawing's,
-  // since there was no window to follow it with)
-  if (doc.contentsKey !== askedIn) { follow3d(true); return; }
+  // (edited while the window was first loading: the structure as it is now, if any of it is left)
+  if (doc.contentsKey === drawing && doc.version !== version) {
+    const left = doc.atoms.has(root) ? root : ids.find((id) => doc.atoms.has(id));
+    if (of > 1) command3d(); else if (left === undefined) no(WHY.model3d); else await show3dModel(following, left);
+    return;
+  }
+  // (another slide or tab chosen while it loaded: this structure is no longer the one to show, and
+  // nothing else asks for the new drawing's, since there was no window to follow it with)
+  if (doc.contentsKey !== drawing) { follow3d(true); return; }
   const building = viewer3d.showBusy('3-D Model', following);
   view3dBtn.setAttribute('aria-pressed', 'true');
   if (!following) viewer3d.page(0, Math.max(1, of));
-  shown3d = { in: doc.contentsKey, ids, map: ex.owners.map((id) => (ids.includes(id) ? id : -1)), was: new Set([was3d]), places: () => drawn(), building: true };
-  const places = () => ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; });
+  shown3d = { in: drawing, ids, map: ex.owners.map((id) => (ids.includes(id) ? id : -1)), was: new Set([was3d]), places: () => drawn(), building: true };
   // (as the structure stands whenever the window asks, placed, undone or dragged since; with another
-  // drawing showing, as it was last seen)
-  let seen = places();
-  const drawn = () => (shown3d?.ids === ids && shown3d.in === doc.contentsKey ? seen = places() : seen);
+  // drawing showing, or the structure deleted, as it was last seen whole)
+  const drawn = () => {
+    if (shown3d?.ids !== ids || shown3d.in !== doc.contentsKey || !ids.some((id) => doc.atoms.has(id))) return seen;
+    const now = places();
+    if (ids.every((id) => doc.atoms.has(id))) seen = now;
+    return now;
+  };
   try {
     viewer3d.tools = conformerTools(ex.molblock, shapes3d);
     const m = await shapes3d.build(ex.molblock, 12, 1, (first) => { if (request === model3dRequest) { viewer3d!.showFirst(building, first, drawn); mark3d(); } }, (text) => { if (request === model3dRequest) viewer3d!.buildProgress(building, text); });
@@ -3816,7 +3862,7 @@ async function show3dModel(following = false, at: number | null = null, of = 1):
     if (shown3d?.ids === ids) shown3d.building = false;
     const why = (e as Error).message || 'Could not build a 3-D model of this structure.';
     // (said in the window, which remembers the structure, so it isn't tried again at every change of the selection)
-    if (following) { viewer3d.showProblem('3-D Model', why); return; }
+    if (following || of > 1) { viewer3d.showProblem('3-D Model', why); return; }
     viewer3d.close();
     flash(why);
   }

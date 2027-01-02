@@ -1,4 +1,4 @@
 Fixed: Schemes and Diagrams: in the Lines style, the hydrogen half of a bond (and any other very pale color, such as gold, platinum and zirconium) is drawn with a thin dark edge, and a lone pale atom's ball with an outline, so O–H and C–H bonds no longer end in empty space on the white page. Energy Diagram geometries, crystal structures, the command line's figures and SI figures all draw them that way.
-Fixed: Canvas: Chemistry ▸ Look Up ▸ Find CAS RN and Look Up on PubChem use the structure a selected bond belongs to, instead of the structure drawn last, and the Analysis panel fills in for that structure.
+Fixed: Canvas: Chemistry ▸ Look Up ▸ Find CAS RN and Look Up on PubChem use the structure a selected bond belongs to, as 3-D Model already does, instead of the structure drawn last, and the Analysis panel fills in for that structure.
 Fixed: Canvas: with nothing selected, changing how many times a repeat group repeats brings that structure into the 3-D Model window, as any other change to it does.
 Fixed: Canvas: choosing another slide or tab while the 3-D Model window opens for the first time no longer shows the structure from the drawing you left.
