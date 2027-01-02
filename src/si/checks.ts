@@ -844,12 +844,13 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
         const n = nmrRead[i].signals;
         // (from the count without stereochemistry, SI Assistant's, to the count with diastereotopic
         // carbons told apart, which often overlap: any number in between is right)
-        const lo = facts.uniqueCarbons, hi = Math.max(lo, facts.uniqueCarbonsMax ?? lo);
+        const all = facts.uniqueCarbons, lo = facts.uniqueCarbonsShared ?? all, hi = Math.max(all, facts.uniqueCarbonsMax ?? all);
         // (nor where a "(2C)" says that two carbons share a signal, and with such notes every carbon of the structure is there)
         const carbons = nmr.carbonCount(nmrRead[i].peaks), drawn = [...facts.info!.counts].reduce((t, [k, c]) => t + (/^(?:\[13C\]|13C|C)$/.test(k) ? c : 0), 0);
         // (a carbon on boron is often not seen, so a report may leave it out)
         if (n && (n < lo - (facts.boronCarbons ?? 0) || n > hi) && !(n < lo && carbons === drawn)) {
-          const has = hi === lo ? `${lo} symmetry-distinct carbons` : `${lo} symmetry-distinct carbons, or ${hi} if its paired carbons (diastereotopic, or on a double bond or an amide’s N) each give their own signal`;
+          const azole = lo < all ? `, or ${lo} if the hydrogen on its ring nitrogen moves between the nitrogens` : '';
+          const has = hi === all ? `${all} symmetry-distinct carbons${azole}` : `${all} symmetry-distinct carbons${azole}, or ${hi} if its paired carbons (diastereotopic, or on a double bond or an amide’s N) each give their own signal`;
           out.push(w('c13', 'nmr', `¹³C NMR${label} lists ${n} signal${n === 1 ? '' : 's'}; the structure has ${has}. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)`, `c13:${rid}`, later(text, smiles)));
         }
       }

@@ -105,6 +105,29 @@ export function symmetryClasses(atoms: ClassAtom[], bonds: [number, number, numb
   return apart.size ? refine(nb, cls.map((c, i) => `${c}${apart.has(i) ? ',d' : ''}`)) : cls;
 }
 
+/**
+ * The atoms of a structure with an NH azole's hydrogen shared between its ring nitrogens, or null where it has none: an imidazole, pyrazole,
+ * triazole or their benzo rings trade it between two nitrogens, in solution mostly faster than a ¹³C spectrum can tell, so benzimidazole's seven carbons
+ * give four signals (J. Elguero, C. Marzin, A. R. Katritzky, P. Linda, The Tautomerism of Heterocycles, 1976).
+ */
+export function sharedAzoleHydrogens(atoms: ClassAtom[], bonds: [number, number, number][]): ClassAtom[] | null {
+  const nb = neighbors(atoms, bonds);
+  const plainN = (i: number, hs: number): boolean => atoms[i].z === NITROGEN && !atoms[i].chg && nb[i].length === 2 && atoms[i].impHs === hs;
+  const shared = new Set<number>();
+  atoms.forEach((_, s) => {
+    if (!plainN(s, 1)) return;
+    // the rings of five through it, by their aromatic bonds
+    const walk = (path: number[]): void => {
+      for (const [j, o] of nb[path[path.length - 1]]) {
+        if (o !== AROMATIC) continue;
+        if (path.length === 5) { if (j === s) for (const i of path) if (plainN(i, 0)) { shared.add(s); shared.add(i); } } else if (!path.includes(j)) walk([...path, j]);
+      }
+    };
+    walk([s]);
+  });
+  return shared.size ? atoms.map((a, i) => (shared.has(i) ? { ...a, impHs: 0.5 } : a)) : null;
+}
+
 /** The classes with diastereotopic atoms told apart (symmetryClasses). */
 function splitByStereo(atoms: ClassAtom[], nb: [number, number][][], cls: number[], cip: Set<number>): number[] {
   // the structure's pieces (a stereocentre in a counter-ion doesn't make the cation's pairs differ)

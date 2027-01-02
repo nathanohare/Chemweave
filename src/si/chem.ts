@@ -16,7 +16,7 @@
 import { ISOTOPES, hydrogenLabelKey, tooManyForPattern } from '../chem/analysis';
 import { countedSigns, labelMayLeave, LOST_GROUPS, plainGroupNames, takenByLoss, ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, partCharge, raisedMassNumbers } from '../chem/hrms';
 import { elementNumber, SYMBOLS } from '../chem/elements';
-import { symmetryClasses } from '../chem/symmetry-classes';
+import { sharedAzoleHydrogens, symmetryClasses } from '../chem/symmetry-classes';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
 import { DEEP_LIMIT, longestPathBound, v2000Lines } from '../chem/engine-guard';
 import { notAfter } from '../regex-behind';
@@ -721,6 +721,8 @@ export interface MolFacts {
    * so any count from uniqueCarbons to this is right. Missing (old facts): the same as uniqueCarbons.
    */
   uniqueCarbonsMax?: number;
+  /** The fewest, with an NH azole's hydrogen shared between its nitrogens (sharedAzoleHydrogens), where that makes them fewer. */
+  uniqueCarbonsShared?: number;
   /** How many of uniqueCarbons are bonded to boron: their signals are broadened by it, and often not seen (B. Wrackmeyer, Prog. Nucl. Magn. Reson. Spectrosc. 1979, 12, 227). */
   boronCarbons?: number;
   /** ¹H hydrogens, and those on N, O or S (exchangeable). */
@@ -886,7 +888,8 @@ export function molFacts(RDKit: any, molblock: string): MolFacts | null {
     const carbons = (cls: number[], of = (_i: number): boolean => true): number => new Set(atoms.flatMap((a, i) => (a.z === 6 && (!a.isotope || a.isotope === 13) && of(i) ? [cls[i]] : []))).size;
     const alike = symmetryClasses(atoms, bonds, cip, false), uniqueCarbons = carbons(alike), boronCarbons = carbons(alike, (i) => nb[i].some((j) => atoms[j].z === 5));
     const uniqueCarbonsMax = carbons(symmetryClasses(atoms, bonds, cip));
-    if (generic.length || atoms.some((a) => a.z === 0)) return { info: null, generic: generic.length ? generic : ['R'], pieces: [], uniqueCarbons, uniqueCarbonsMax, ...(boronCarbons ? { boronCarbons } : {}), hTotal, hExch };
+    const shared = sharedAzoleHydrogens(atoms, bonds), azole = shared ? carbons(symmetryClasses(shared, bonds, cip, false)) : uniqueCarbons, fewer = azole < uniqueCarbons ? { uniqueCarbonsShared: azole } : {};
+    if (generic.length || atoms.some((a) => a.z === 0)) return { info: null, generic: generic.length ? generic : ['R'], pieces: [], uniqueCarbons, uniqueCarbonsMax, ...fewer, ...(boronCarbons ? { boronCarbons } : {}), hTotal, hExch };
     const mw = JSON.parse(mol.get_descriptors()).amw as number;
     let info: MolInfo;
     try {
@@ -894,7 +897,7 @@ export function molFacts(RDKit: any, molblock: string): MolFacts | null {
       info = infoOf(atoms, mw, tooDeepGraph(atoms, bonds) ? '' : mol.get_smiles());
     } catch (e) {
       if (!(e instanceof ChemError)) throw e;
-      return { info: null, generic: [], pieces: [], uniqueCarbons, uniqueCarbonsMax, ...(boronCarbons ? { boronCarbons } : {}), hTotal, hExch, error: `No formula or masses can be calculated for this structure: ${e.message} Type the M formula in the HRMS field (✎) if you need the calculated m/z.` };
+      return { info: null, generic: [], pieces: [], uniqueCarbons, uniqueCarbonsMax, ...fewer, ...(boronCarbons ? { boronCarbons } : {}), hTotal, hExch, error: `No formula or masses can be calculated for this structure: ${e.message} Type the M formula in the HRMS field (✎) if you need the calculated m/z.` };
     }
     // the pieces (a salt's cation and anion), each once, the largest first; a structure with a run
     // of atoms too long for the engine is split here from its graph, as RDKit's get_frags (and its
@@ -937,7 +940,7 @@ export function molFacts(RDKit: any, molblock: string): MolFacts | null {
       const inchi = mol.get_inchi();
       if (inchi) inchikey = RDKit.get_inchikey_for_inchi(inchi);
     } catch { inchikey = ''; }
-    return { info, generic: [], pieces, uniqueCarbons, uniqueCarbonsMax, ...(boronCarbons ? { boronCarbons } : {}), hTotal, hExch, inchikey };
+    return { info, generic: [], pieces, uniqueCarbons, uniqueCarbonsMax, ...fewer, ...(boronCarbons ? { boronCarbons } : {}), hTotal, hExch, inchikey };
   } finally {
     mol.delete();
   }
