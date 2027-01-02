@@ -657,15 +657,15 @@ const messageOf = (run: () => unknown): string | undefined => { try { run(); ret
  * A saved pairing that failed (with `failed`), without the shifts and slides that no longer fit, and why each was left out.
  * With pairs that don't fit, or when nothing is left, the automatic pairing.
  */
-function whatFits(cfg: StepConfig, A: MScene, B: MScene, equiv: boolean, failed: Error): { map: Mapping; kept: boolean; notes: string[] } {
+function whatFits(cfg: StepConfig, A: MScene, B: MScene, equiv: boolean, failed: Error, doc: Doc): { map: Mapping; kept: boolean; notes: string[] } {
   let have: StepConfig = { ...cfg, shifts: undefined, slides: undefined }, map: Mapping;
-  try { map = resolve(have, A, B, equiv); } catch { return { map: resolve({}, A, B, equiv), kept: false, notes: [failed.message] }; }
+  try { map = resolve(have, A, B, equiv, doc); } catch { return { map: resolve({}, A, B, equiv, doc), kept: false, notes: [failed.message] }; }
   const moves = movesOf(cfg), notes = tooManyMoves(cfg, moves.length), plain = map.nmap, late: { move: StepConfig; why: string }[] = [];
   for (const move of moves) {
     const why = messageOf(() => withMoves(move, A, B, plain));
     if (why === undefined) have = withMove(have, move); else late.push({ move, why });
   }
-  const attempt = (c: StepConfig): Mapping | undefined => { try { return resolve(c, A, B, equiv); } catch { return undefined; } };
+  const attempt = (c: StepConfig): Mapping | undefined => { try { return resolve(c, A, B, equiv, doc); } catch { return undefined; } };
   // (a pairing made with them in mind may be another one, in which not all of them fit: then the one they were tried on)
   if (movesOf(have).length) map = attempt(have) ?? withMoves(have, A, B, plain);
   for (const [i, { move, why }] of late.entries()) {
@@ -739,12 +739,12 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
     }
     let map: Mapping, saved: { kept?: true; keptExact?: true } | undefined;
     try {
-      map = resolve(cfg, A, Bdrawn, kind === 'turn');
+      map = resolve(cfg, A, Bdrawn, kind === 'turn', doc);
     } catch (e) {
       // a saved pairing that no longer fits the drawing: say so, and animate what of it still does (without the shifts
       // and slides that don't fit), or else the automatic one
       flat = false;
-      const got = whatFits(cfg, A, Bdrawn, kind === 'turn', e as Error);
+      const got = whatFits(cfg, A, Bdrawn, kind === 'turn', e as Error, doc);
       error = [...(stray ? [stray] : []), ...got.notes].join(' ');
       map = got.map;
       if (got.kept) saved = { kept: true, ...(cfg.exact ? { keptExact: true } : {}) };
