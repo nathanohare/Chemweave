@@ -70,7 +70,7 @@ export const IONIZATION_METHODS = ['ESI', 'APCI', 'EI', 'CI', 'APPI', 'DART', 'F
 // ([M−H]+: a hydride lost; [M−Br]+ and the like: a salt drawn with its counter-ion that has lost it,
 // M being the whole salt as drawn)
 export const ADDUCTS = ['[M+H]+', '[M+Na]+', '[M+K]+', '[M+NH4]+', '[M]+', '[M]+•', '[M−H]+',
-  '[M−Cl]+', '[M−Br]+', '[M−I]+', '[M−BF4]+', '[M−PF6]+', '[M−OTf]+', '[M−OTs]+', '[M−NTf2]+',
+  '[M−Boc+2H]+', '[M−tBu+2H]+', '[M−Cl]+', '[M−Br]+', '[M−I]+', '[M−BF4]+', '[M−PF6]+', '[M−OTf]+', '[M−OTs]+', '[M−NTf2]+',
   '[M−H]−', '[M+Cl]−', '[M+HCOO]−'] as const;
 /** How the HRMS "calcd for" formula prints (Project Settings ▸ Output ▸ HRMS formula): key → what the choice shows. */
 export const HRMS_FORMULA_KEY = 'hrms_formula_style';
