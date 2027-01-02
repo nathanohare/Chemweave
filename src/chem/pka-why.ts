@@ -25,6 +25,8 @@ export interface PkaSubject {
   /** The atom that loses or takes the hydrogen. */
   atom: number;
   pka: number;
+  /** Its value is for another solvent, or stands for a kind of site: good for which way the pKa goes, not for how far. */
+  rough?: boolean;
 }
 
 export interface Factor {
@@ -418,6 +420,8 @@ export function simplestLike(json: string, atom: number): string | null {
   const g = graphOf(json), z = (x: number) => g.z[x], next = to(g, atom);
   const acyl = next.filter((x) => isCarbonyl(g, x)), ring = next.some((x) => g.arom.has(x));
   if (g.chg[atom] || g.arom.has(atom)) return null;
+  // (a C=S, C=N or N-acyl beside it moves an N–H far from aniline's)
+  if (z(atom) === 7 && next.some((x) => !acyl.includes(x) && !g.arom.has(x) && g.nb[x].some((b) => b.bo > 1))) return null;
   if (z(atom) === 7) return acyl.length === 1 && next.every((x) => z(x) === 6) ? (ring ? 'Acetanilide' : 'Acetamide') : !acyl.length && ring && next.every((x) => z(x) === 6) ? 'Aniline (N–H)' : null;
   if (z(atom) !== 6) return null;
   if (hybrid(g, atom) === 1) return 'Phenylacetylene';
@@ -752,7 +756,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
   const telling = (s: Site, o: Site, l: Group[]) => !within || CHARGED.has(l[0].key) || (!each(s, o, l)
     && (r.family === t.family || (Math.abs(total(s, l)) >= 1 && Math.abs(total(o, alike(o, l))) < Math.abs(total(s, l)) / 3)));
   for (const q of byKind(more)) if (telling(t, r, q) && !told(t, q[0])) describe(t, q, 1, skipPi(t, q[0]));
-  for (const q of byKind(fewer)) if (telling(r, t, q) && !told(r, q[0])) describe(r, q, -1, skipPi(r, q[0]));
+  for (const q of byKind(fewer)) if (telling(r, t, q) && !told(r, q[0]) && !(within && t.groups.some((x) => x.key === q[0].key))) describe(r, q, -1, skipPi(r, q[0]));
 
   // ---- an internal hydrogen bond
   const hb = (s: Site): { donor: number } | null => {
@@ -853,6 +857,6 @@ function verdictOf(ref: PkaSubject, target: PkaSubject, kind: Kind, all: Factor[
   const cls = classes(reasons.filter((f) => f.size >= 0.15 * reasons[0].size));
   if (against.length && net < 0.25 * sum(reasons)) return { verdict: 'competing', classes: cls, reasons, against, shared, summary: `${far} Effects compete here, with ${factors(cls)} on the side of the ${word} value.` };
   const main = `${far} Main factor${cls.length === 1 ? '' : 's'}: ${factors(cls)}.`;
-  if (net < Math.abs(d) / 3) return { verdict: 'partly', classes: cls, reasons, against, shared, summary: `${main} Other effects probably add to a difference this large.` };
+  if (!ref.rough && net < Math.abs(d) / 3) return { verdict: 'partly', classes: cls, reasons, against, shared, summary: `${main} Other effects probably add to a difference this large.` };
   return { verdict: 'explained', classes: cls, reasons, against, shared, summary: main };
 }

@@ -21929,6 +21929,8 @@ for (const [over, out] of [['pointerover', 'pointerout'], ['focusin', 'focusout'
   });
   $('#analysis-body').addEventListener(out, (e) => {
     const spot = pkaSpot(e.target);
+    // (a finger lifted: it stays until the next tap elsewhere, below)
+    if ((e as PointerEvent).pointerType === 'touch') return;
     // (a click on one line takes the focus from another, which ends nothing)
     if (!spot || pkaSpot((e as MouseEvent).relatedTarget) === spot || pkaShow.spot !== spot) return;
     endPkaShow();
@@ -21938,7 +21940,8 @@ for (const [over, out] of [['pointerover', 'pointerout'], ['focusin', 'focusout'
 // the list itself, while no site of it is marked: its numbers on the drawing
 let pkaNumbered: Element | null = null;
 function numberPka(el: HTMLElement | null): void {
-  if (el === pkaNumbered || pkaMarked) return;
+  // (marks are gone once something else is selected, though a site may still be open)
+  if (el === pkaNumbered || (pkaMarked && editor.hasMarks)) return;
   const was = pkaNumbered, s = pkaSiteOf(el);
   pkaNumbered = el;
   if (s) editor.markAtoms([], pkaNumbers(s.sites, el!.dataset.pkaKind!.endsWith('base') ? 'base' : 'acid').flatMap((n) => s.drawn(n.atom).map((id) => ({ id, text: n.text }))));
@@ -21954,6 +21957,7 @@ $('#analysis-body').addEventListener('click', (e) => {
   // (the click comes before the section opens or closes)
   if (site instanceof HTMLDetailsElement && site.dataset.pkaSite) markPka(site.open ? null : site);
 });
+window.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch' && pkaShow.key && pkaSpot(e.target) !== pkaShow.spot) endPkaShow(); }, true);
 window.addEventListener('keydown', (e) => {
   // (Escape closes the panel, and what it showed goes with it)
   if (e.key === 'Escape' && pkaShow.key) endPkaShow();
@@ -22681,7 +22685,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   reopenSections(panel, wasOpen, sameAsShown);
   // (the marks are of the atoms as they were; the site is marked again if it is still the open one)
   endPkaShow();
-  pkaNumbered = null;
+  numberPka(null);
   if (pkaMarked) { const site = sameAsShown ? pkaSiteAt(pkaMarked) : null; markPka(site instanceof HTMLDetailsElement && !site.open ? null : site); }
   if (analysisCustomize) { panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR); upgradeInfoIcons(panel); }
   infoFromAttrs(panel);

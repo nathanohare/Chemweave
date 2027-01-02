@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { panelProps } from '../src/chem/props';
-import { pkaDrawingAtoms, pkaListed, pkaMarks, pkaNumbers, pkaPreview, pkaPreviewLabel, analysisHtml } from '../src/ui/analysis-panel';
+import { ribbonRow, pkaDrawingAtoms, pkaListed, pkaMarks, pkaNumbers, pkaPreview, pkaPreviewLabel, analysisHtml } from '../src/ui/analysis-panel';
 import type { ExplainedSite } from '../src/chem/pka-sites';
 import type { PkaAnswer, PkaFrom, PkaLeftOut, PkaSiteValue } from '../src/chem/pka-answer';
 
@@ -63,7 +63,7 @@ describe('values from a source of their own', () => {
     expect(ch.next).toBeUndefined();
     expect(ch.known).toMatchObject({ name: 'methane', pka: null });
     expect(nh.known).toMatchObject({ name: 'ammonia', pka: 41 });
-    expect(nh.note).toBeUndefined();
+    expect(nh.caveat).toBeUndefined();
     const html = htmlFor('CC(N)=O', a);
     expect(html).toContain('too weak an acid to measure in water');
     expect(shownIn(html)).toEqual(['25.0', '26 in DMSO', '−1.0']);
@@ -109,7 +109,7 @@ describe('values from a source of their own', () => {
     const out: PkaLeftOut[] = [{ kind: 'acid', atom: 3, alike: [3], group: 'ketone α C–H', why: 'Too weak.' }];
     const a = answer([['acid', [5], 'alcohol OH', 15], ['acid', [0], 'ketone α C–H', 19]], out), p = given('CC(=O)CCO', a), all = pkaListed(p.pka, p.pkaLeftOut);
     expect(pkaMarks(all, 0)).toEqual({ atoms: [5], numbers: [{ atom: 5, text: '1' }, { atom: 0, text: '2' }, { atom: 3, text: '?' }] });
-    expect(all[2].known).toMatchObject({ name: 'methane', pka: null, verdict: 'partly' });
+    expect(all[2].known).toMatchObject({ name: 'methane', pka: null, verdict: 'explained' });
     expect(all[2].known!.reasons[0].cls).toBe('resonance');
     expect(pkaPreview(all[2]).form).toBe('base');
     const html = htmlFor('CC(=O)CCO', a);
@@ -128,10 +128,26 @@ describe('values from a source of their own', () => {
     ['CCC#C', 3, /phenylacetylene, is 28\.8 in DMSO/], ['CCc1ccccc1', 1, /toluene, is about 43 in DMSO/], ['CCC(N)=O', 3, /acetamide, is 25\.5 in DMSO/],
     ['CCC(=O)Nc1ccccc1', 4, /acetanilide, is 21\.5 in DMSO/], ['CNc1ccccc1', 1, /aniline, is 30\.6 in DMSO/],
     // (two such groups, an acid's own C–H, or a nitro group: nothing simple stands for it)
-    ['CC(=O)CC(C)=O', 3, null], ['CCC(=O)O', 1, null], ['CC[N+](=O)[O-]', 1, null],
+    ['CC(=O)CC(C)=O', 3, null], ['CCC(=O)O', 1, null], ['CC[N+](=O)[O-]', 1, null], ['CCC(=O)[O-]', 1, null],
+    // (a thioamide or an amidine is no aniline)
+    ['CC(=S)Nc1ccccc1', 3, null], ['CC(=N)Nc1ccccc1', 3, null],
   ])('%s, atom %i: names the simplest compound of a weak acid\'s kind', (smiles, atom, says) => {
     const why = given(smiles, answer([], [{ kind: 'acid', atom, alike: [atom], group: 'x', why: 'Too weak.' }])).pkaLeftOut![0].why;
     if (says) expect(why).toMatch(says); else expect(why).toBe('Too weak.');
+  });
+  it('compares no compound with itself beside its counterion, and no group with one it has too', () => {
+    // no source needed: what is compared only
+    expect(sitesOf('CC(=O)[O-].[Na+]').find((s) => s.kind === 'acid')!.known?.name).toBe('ethanol');
+    // (citric acid's end COOH, with two more in the molecule)
+    expect(JSON.stringify(sitesOf('OC(=O)CC(O)(CC(=O)O)C(=O)O'))).not.toMatch(/COOH group[^"]*This carboxylic acid doesn't/);
+  });
+  it('keeps the other values when one is not a number or a left-out site is not in the molecule', () => {
+    const p = given('Oc1ccccc1', answer([['acid', [0], 'phenol OH', 10], ['acid', [1], 'x', NaN]], [{ kind: 'acid', atom: 99, alike: [99], group: 'x', why: 'y' }]));
+    expect(p.pka.map((s) => s.group)).toEqual(['phenol OH']);
+  });
+  it('says the solvent of a DMSO value in the ribbon too', () => {
+    const r = { formula: 'C', exact: 1, mw: 1, charge: 0, smiles: 'x', props: given('CC(N)=O', answer([['acid', [2], 'amide N–H', 25.5, { solvent: 'DMSO' }]])) };
+    expect(JSON.stringify(ribbonRow('pka', r, '[M+H]+', {}))).toContain('26 (DMSO)');
   });
   it('shows what the source says of the whole molecule', () => {
     expect(htmlFor('CCO', { ...answer([]), note: 'The model does not know boron.' })).toContain('The model does not know boron.');
@@ -151,7 +167,7 @@ describe('values from a source of their own', () => {
     expect([...first.next!.reasons, ...first.next!.against].map((f) => f.text).join(' ')).not.toMatch(/has an? .*doesn't/);
   });
   it('says site 1 has lost its H⁺ only where water would take it, and not of a measured value', () => {
-    const two = (first: number, more?: Partial<PkaSiteValue>) => given('CC(=O)c1ccc(O)cc1', answer([['acid', [7], 'phenol OH', first], ['acid', [0], 'ketone α C–H', 18, more]])).pka[1].note;
+    const two = (first: number, more?: Partial<PkaSiteValue>) => given('CC(=O)c1ccc(O)cc1', answer([['acid', [7], 'phenol OH', first], ['acid', [0], 'ketone α C–H', 18, more]])).pka[1].caveat;
     expect(two(8)).toMatch(/Assumes site 1/);
     expect(two(15)).toBeUndefined();
     expect(two(8, measured('x', 'y'))).toBeUndefined();
@@ -255,8 +271,8 @@ describe('sites of one molecule in order', () => {
   });
   it('says of a second acid that the first still has its H⁺ in the estimate', () => {
     const acids = sitesOf('O=C(O)c1ccccc1O').filter((x) => x.kind === 'acid');
-    expect(acids.map((x) => /^Assumes site 1 still has its H⁺/.test(x.note ?? ''))).toEqual([false, true]);
-    expect(sitesOf('OCC(O)CO').some((x) => x.note)).toBe(false);
+    expect(acids.map((x) => /^Assumes site 1 still has its H⁺/.test(x.caveat ?? ''))).toEqual([false, true]);
+    expect(sitesOf('OCC(O)CO').some((x) => x.caveat)).toBe(false);
   });
   it('says how a boronic acid works instead of explaining an O–H', () => {
     const b = sitesOf('OB(O)c1ccccc1')[0];

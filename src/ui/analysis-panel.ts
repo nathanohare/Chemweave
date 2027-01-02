@@ -249,8 +249,8 @@ const bondsWhole = (html: string) => html.replace(/\b[CN]–H\b/g, '<span class=
 const minus = (x: string) => x.replace('-', '−');
 /** A value to one decimal, and above 25, where none is known that well, to a whole number. */
 const fmtPka = (x: number, of = x) => minus(x.toFixed(of > 25 ? 0 : 1).replace(/^-(0(\.0)?)$/, '$1'));
-/** A measured value as its source gives it, to two decimals at most. */
-const fmtMeasured = (x: number, approx?: boolean) => (approx ? `~${minus(String(Math.round(x)))}` : minus(String(Math.round(x * 100) / 100)));
+/** A measured value as its source gives it, to two decimals at most; an approximate one as roughly as a predicted one. */
+const fmtMeasured = (x: number, approx?: boolean) => (approx ? `~${fmtPka(x).replace(/\.0$/, '')}` : minus(String(Math.round(x * 100) / 100)));
 
 const CLASS_NAMES: Record<FactorClass, string> = {
   atom: 'Atom Bearing the Charge', resonance: 'Resonance', induction: 'Induction', orbital: 'Orbital', aromaticity: 'Aromaticity',
@@ -272,10 +272,10 @@ const pkaShown = (s: ExplainedSite): string => (s.from.how === 'measured' ? fmtM
 export function pkaTip(s: ExplainedSite): string {
   const range = s.range && s.range[1] - s.range[0] >= 0.1 ? `${fmtPka(s.range[0], s.value)} to ${fmtPka(s.range[1], s.value)}` : '';
   const f = s.from;
-  const first = f.how === 'measured' ? `Measured for ${f.name}: ${f.approx ? 'about ' : ''}${fmtMeasured(s.value)} in ${s.solvent}.\n${f.paper}${range ? `\nOther measurements: ${range}` : ''}`
+  const first = f.how === 'measured' ? `Measured for ${f.name}: ${f.approx ? 'about ' : ''}${fmtMeasured(s.value, f.approx).replace('~', '')} in ${s.solvent}.\n${f.paper}${range ? `\nOther measurements: ${range}` : ''}`
     : `${PKA_TIPS[f.how]}${range ? `\nLikely range: ${range} (about 4 in 5 values fall inside).` : ''}`;
   const k = f.how !== 'measured' && s.known && s.known.pka !== null ? `\nFor comparison, ${s.known.name} is ${s.known.approx ? `about ${Math.round(s.known.pka)}, extrapolated` : `${fmtMeasured(s.known.pka)}, measured`} in ${s.solvent}.\n${s.known.paper}` : '';
-  return `${first}${k}${s.solvent === 'DMSO' ? '\nDon’t rank it against values in water. The same acid usually has a higher pKa in DMSO.' : ''}`;
+  return `${first}${k}${s.caveat ? `\n${s.caveat}` : ''}${s.solvent === 'DMSO' ? '\nDon’t rank it against values in water. The same acid usually has a higher pKa in DMSO.' : ''}`;
 }
 
 const pkaInfo = (tip: string) => `<span class="info-icon info-lines" title="${esc(tip)}" aria-label="Where this comes from">i</span>`;
@@ -531,7 +531,7 @@ function propertyCell(key: string, r: FragmentResult): { value: string; plain: s
     case 'pka': case 'pkah': {
       const kind = key === 'pka' ? 'acid' : 'base', s = p.pka.find((x) => x.kind === kind);
       if (!s) return null;
-      return { value: pkaWithGroup(s), plain: pkaShown(s), title: pkaRowTip(kind, s) };
+      return { value: pkaWithGroup(s), plain: `${pkaShown(s)}${s.solvent === 'DMSO' ? ' (DMSO)' : ''}`, title: pkaRowTip(kind, s) };
     }
   }
   return null;

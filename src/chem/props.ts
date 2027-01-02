@@ -273,8 +273,8 @@ export function panelProps(RDKit: any, mol: any, pkaOf?: PkaSource): PanelProps 
     try { answer = pkaOf?.(json) ?? null; } catch { /* the rules' values, which say that they are */ }
     answer ??= answerFromRules(estimatePka(json));
     pkaNote = answer.note;
-    pkaLeftOut = listedLeftOut(RDKit, json, answer.leftOut);
     pka = listedSites(answer);
+    try { pkaLeftOut = listedLeftOut(RDKit, json, answer.leftOut); } catch { pkaLeftOut = answer.leftOut; }
     pka = explainAllSites(RDKit, json, () => mol.get_smiles() as string, pka);
   } catch { /* none, or the sites without their reasons */ }
   let density: number | null = null;
