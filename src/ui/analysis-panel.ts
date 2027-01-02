@@ -585,6 +585,8 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
       case 'pubchem': return !core && extras.pubchem ? wrap(extras.pubchem) : '';
       // (the NMR section is put here when it is made)
       case 'nmr': return wrap('<div class="an-nmr-slot"></div>');
+      // (and the Partial Charges section here)
+      case 'charges': return core ? '' : wrap('<div class="an-charge-slot"></div>');
     }
     return '';
   };
