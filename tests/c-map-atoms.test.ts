@@ -428,6 +428,45 @@ describe('Map Atoms on metatheses of more than one pair of C=C bonds, or with on
     expect(mapped(['CC#CCOC(C)=O', 'CC#CCOC(C)=O'], ['CC#CC', 'CC(=O)OCC#CCOC(C)=O'], true)).toEqual({ made: 'C2–C2 C2–C2', broken: 'C2–C2 C2–C2', unmatched: 0 });
     // (an acetyl group that goes from one allylic alcohol to another is still that: Clayden, the chapter on substitution at the carbonyl group)
     expect(mapped(['CC=CCOC(C)=O', 'OCC=Cc1ccccc1'], ['CC(=O)OCC=Cc1ccccc1', 'CC=CCO'], true)).toEqual({ made: 'C3–O2', broken: 'C3–O2', unmatched: 0 });
+    expect(mapped(['CC=CCOC(C)=O', 'C=CCO'], ['C=CCOC(C)=O'], true)).toMatchObject({ made: 'C3–O2', broken: 'C3–O2' });
+  }));
+
+  it('maps one whose other product is left out, one that opens or closes a ring of the molecule, and one beside a benzene ring or a bridging O', arial(() => {
+    const two = { made: 'C2=C2', broken: 'C2=C2 C2=C2' };
+    expect(mapped(['CC=CCO', 'CC=CCO'], ['OCC=CCO'], true)).toMatchObject(two);
+    // (ring-rearrangement metathesis: no Cope rearrangement gives these products)
+    expect(mapped(['C1=CC(CC=C)C1'], ['C=CC1CC=CC1'], true)).toEqual({ made: 'C1=C2 C2=C2', broken: 'C1=C2 C2=C2', unmatched: 0 });
+    expect(mapped(['C1=CC2C(CCC=C)CC1O2'], ['C=CC1CC2CCC=CC2O1'], true)).toEqual({ made: 'C1=C2 C2=C2', broken: 'C1=C2 C2=C2', unmatched: 0 });
+    expect(mapped(['C=CCCCC=C', 'C=Cc1ccccc1', 'C=Cc1ccccc1'], ['c1ccccc1C=CCCCC=Cc1ccccc1', 'C=C', 'C=C'], true)).toEqual({ made: 'C1=C1 C1=C1 C2=C2 C2=C2', broken: 'C1=C2 C1=C2 C1=C2 C1=C2', unmatched: 0 });
+  }));
+
+  it('maps one whose larger product is left out, and of an E and a Z alkene the one whose C=C bond stays as drawn', arial(() => {
+    // (the ethenolysis of methyl oleate, drawn with its 1-decene only)
+    expect(mapped(['CCCCCCCC/C=C\\CCCCCCCC(=O)OC', 'C=C'], ['C=CCCCCCCCC'], true)).toMatchObject({ made: 'C1=C2', unmatched: 0 });
+    for (const [one, other] of [['/', '\\'], ['\\', '/']]) {
+      const from = [`C/C=C${one}CCC=C`, `C/C=C${other}CCC=C`, 'C=CC(=O)OC'];
+      expect(mapped(from, [`C/C=C${other}CCC=CC(=O)OC`, 'C=C', from[0]], true)).toMatchObject({ made: 'C1=C1 C2=C2', broken: 'C1=C2 C1=C2', unmatched: 0 });
+      // (the first molecule drawn is the last one drawn)
+      const numbers = [...last.doc.atoms.keys()].map((id) => last.numbers.get(id));
+      expect(numbers.slice(-7).sort(), one).toEqual(numbers.slice(0, 7).sort());
+    }
+  }));
+
+  it('leaves the C=C bonds of aromatic rings out of it, of five atoms and fused ones too', arial(() => {
+    const two = { made: 'C1=C1 C1=C1 C2=C2 C2=C2', broken: 'C1=C2 C1=C2 C1=C2 C1=C2', unmatched: 0 };
+    expect(mapped(['CC(C)(C)OC(=O)n1cccc1C=C', 'C=Cc1cccs1', 'C=CCCCC=C'], ['CC(C)(C)OC(=O)n1cccc1C=CCCCC=Cc1cccs1', 'C=C', 'C=C'], true)).toEqual(two);
+    expect(mapped(['C=Cc1ccc2cc3ccccc3cc2c1', 'C=Cc1cc2ccccc2o1', 'C=CCCCC=C'], ['c1ccc2cc3cc(C=CCCCC=Cc4cc5ccccc5o4)ccc3cc2c1', 'C=C', 'C=C'], true)).toEqual(two);
+    // (cyclopentadiene's are alkenes)
+    expect(mapped(['C1=CCC=C1', 'C=C'], ['C=CCC=CC=C'], true)).toMatchObject({ unmatched: 0 });
+  }));
+
+  it('looks at the exchanges of a long peptide for a short time only', { timeout: 30_000 }, arial(() => {
+    // (every C=O of a peptide may go to every N of it: each way was looked at, for 23 s)
+    const peptide = (end: string) => `N${'CC(=O)N'.repeat(49)}CC(=O)${end}`, before = performance.now();
+    expect(mapped([peptide('OC'), 'OCC=C'], [peptide('OCC=C'), 'CO'], true)).toEqual({ made: 'C3–O2', broken: 'C3–O2', unmatched: 0 });
+    // (and a metathesis at its end is still found)
+    expect(mapped([peptide('OCC=C'), 'C=CC(=O)OC'], [peptide('OCC=CC(=O)OC'), 'C=C'], true)).toEqual({ made: 'C1=C1 C2=C2', broken: 'C1=C2 C1=C2', unmatched: 0 });
+    expect(performance.now() - before).toBeLessThan(10_000); // budget: 0.5 s alone, 10 s on a busy machine
   }));
 
   it('opens an epoxide with an alcohol as before where each has a C=C', arial(() => {

@@ -13,6 +13,7 @@ import { planOf, configOf, savedMorph, type Plan } from './clip';
 import { sceneOf, type MScene } from './scene';
 import { atomNumbers } from './numbers';
 import { pairByBonds, sameElement } from './bond-pairs';
+import { byMetathesis } from './metathesis';
 import { HINT_LIMIT, resolve } from './mapping';
 import { matchBonds, matchEquivalent, type NodeMap } from './match';
 import { mapColour } from '../render/atom-marks';
@@ -138,7 +139,7 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     if (cfg.exact && cfg.pairs) nmap = sameElement(doc, hint);
     else {
       const found = pairByBonds(doc, A, B, hint, cfg.pairs);
-      nmap = found.large ? found.nmap : byMechanism(doc, A, B, found.nmap, new Map(cfg.pairs ?? [])) ?? found.nmap;
+      nmap = found.large ? found.nmap : byMetathesis(doc, A, B, found.nmap, new Map(cfg.pairs ?? [])) ?? byMechanism(doc, A, B, found.nmap, new Map(cfg.pairs ?? [])) ?? found.nmap;
       if (found.large && !cfg.pairs?.length) out.byBonds = (out.byBonds ?? 0) + 1;
     }
     const bmap = matchBonds(A, B, nmap);

@@ -127,6 +127,9 @@ function turnedOver(A: Graph, B: Graph, m: NodeMap, as: Keys): number {
   return n;
 }
 
+/** The double bonds that a pairing keeps and that are drawn cis on one side and trans on the other. */
+export const turnedBonds = (A: MScene, B: MScene, m: NodeMap): number => turnedOver(new Graph(A), new Graph(B), m, new Set(m.keys()));
+
 /** The atoms of `as` whose double bonds are elsewhere in B: none for a benzene ring drawn either way. */
 function shifted(A: Graph, B: Graph, m: NodeMap, as: Keys): number {
   let n = 0;

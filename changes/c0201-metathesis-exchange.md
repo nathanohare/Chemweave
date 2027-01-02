@@ -1,0 +1,1 @@
+Fixed: Canvas: Map Atoms and Animate Reaction map a metathesis as its C=C bonds broken and made where one product is left out of the drawing, where an allyl group opens a ring in its own molecule, and where an O, N or S bridges the ring. Before, the OH, a C–C bond or the O could move.

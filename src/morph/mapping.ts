@@ -10,7 +10,8 @@ import { linearSumAssignment } from './assign';
 import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, matchFrom, keepWhole, changedAt, motion, tooManyToPair, tooManyToPlace, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
 import { orderOf, type MNode, type MScene } from './scene';
-import { atTheAcyl, exchange, offTheAcyl, usesAll, keepsAcyl, pairByBonds } from './bond-pairs';
+import { atTheAcyl, offTheAcyl, usesAll, keepsAcyl, pairByBonds } from './bond-pairs';
+import { byMetathesis } from './metathesis';
 import { byMechanism } from './rearrangements';
 import type { Doc } from '../model';
 import type { Vec } from '../geom';
@@ -358,8 +359,9 @@ function fewerChanged(doc: Doc, A: MScene, B: MScene, own: NodeMap, other: NodeM
     const changed = changes(m);
     return [changed.length, [...m].filter(([a, b]) => carbon(A, a) && bonded(A, a) !== bonded(B, b)).length, changed.filter(([sc, b]) => carbon(sc, b.b) && carbon(sc, b.e)).length, offTheAcyl(doc, A, changed.filter(([sc]) => sc === A).map(([, b]) => b))];
   };
-  const whole = changes(other), on = (side: MScene) => whole.filter(([sc]) => sc === side).map(([, b]) => b);
-  if (exchange(doc, on(A), on(B))
+  // (for a metathesis whose products aren't all told by byMetathesis, a group drawn out on one side only, say)
+  const whole = changes(other), broken = whole.filter(([sc]) => sc === A).length;
+  if (broken > 1 && whole.length > broken && whole.every(([sc, b]) => b.order === 2 && b.kekule === undefined && carbon(sc, b.b) && carbon(sc, b.e))
     && [...other].every(([a, b]) => bonded(A, a) === bonded(B, b))) return other;
   const was = cost(own), now = cost(other), at = was.findIndex((n, i) => n !== now[i]);
   return at >= 0 && now[at] < was[at] ? other : own;
@@ -451,7 +453,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false, do
     const like = [...forced].every(([a, b]) => P.nodes.get(a)?.el.split('^')[0] === B.nodes.get(b)?.el.split('^')[0]);
     if (doc && !equiv && like && P.nodes.size * B.nodes.size <= WEIGH_LIMIT) {
       const other = notCrossed(P, B, pairByBonds(doc, P, B, nmap, [...forced]).nmap, forced);
-      nmap = unlessMoved(nmap, byMechanism(doc, P, B, other, forced) ?? atTheAcyl(doc, P, B, fewerChanged(doc, P, B, nmap, other), new Set(forced.keys())));
+      nmap = unlessMoved(nmap, byMetathesis(doc, P, B, other, forced) ?? byMechanism(doc, P, B, other, forced) ?? atTheAcyl(doc, P, B, fewerChanged(doc, P, B, nmap, other), new Set(forced.keys())));
     }
   }
   if (!(cfg.exact && cfg.pairs)) nmap = withTurned(P, B, nmap);
