@@ -3749,9 +3749,9 @@ async function show3dModel(following = false, at: number | null = null, of = 1):
   try {
     viewer3d.tools = conformerTools(ex.molblock, shapes3d);
     const m = await shapes3d.build(ex.molblock, 12, 1, (first) => { if (request === model3dRequest) { viewer3d!.showFirst(building, first, drawn); mark3d(); } });
+    if (shown3d?.ids === ids) shown3d.building = false;
     // (closed meanwhile, with × or Esc: the person no longer wants it, so it stays closed)
     if (request !== model3dRequest || !viewer3d.waiting(building)) return;
-    if (shown3d?.ids === ids) shown3d.building = false;
     viewer3d.show(m, '3-D Model', async (v) => {
       if (here.left()) return;
       // (what the structure is now, repeat brackets and all: a bracket drawn or its count changed
