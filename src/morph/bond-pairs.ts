@@ -73,7 +73,9 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
   const double = (sc: MScene, k: string) => { const b = sc.bonds.get(k)!; return carbons(b) && b.order === 2 && b.kekule === undefined; };
   const doubles = [...A.bonds.keys()].filter((k) => double(A, k));
   const exchanged = (c: ReturnType<typeof changes>) => c.broken.length > 1 && c.made.length > 0 && c.all === c.bonds && c.broken.every((k) => double(A, k)) && c.made.every((k) => double(B, k));
-  const metathesis = !isomers && doubles.length > 1 && !exchanged(first) && first.broken.some((k) => carbons(A.bonds.get(k)!)) && first.made.some((k) => carbons(B.bonds.get(k)!));
+  // (one found with atoms of both sides left over is looked at again)
+  const whole = (m: NodeMap) => m.size === Math.min(A.nodes.size, B.nodes.size);
+  const metathesis = !isomers && doubles.length > 1 && !(exchanged(first) && whole(own)) && first.broken.some((k) => carbons(A.bonds.get(k)!)) && first.made.some((k) => carbons(B.bonds.get(k)!));
   const swapped = !known && first.cc === 0 && first.broken.length > 0 && first.made.length > 0 && (first.ch > 0 || (first.broken.length > 1 && first.made.length > 1));
   if (!first.several && !rearranged && !metathesis && !swapped) return own;
   const without = (sc: MScene, ...keys: string[]) => {
@@ -108,7 +110,7 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
     for (let i = 0; i < doubles.length; i++) for (let j = i + 1; j < doubles.length && left > 0; j++) {
       left--;
       const c = changes(chemMap(doc, without(A, doubles[i], doubles[j]), B, hint, forced, held));
-      if (exchanged(c) && c.all <= first.all) return c.m;
+      if (exchanged(c) && c.all <= first.all && whole(c.m)) return c.m;
     }
     if (!first.several && !rearranged) return own;
   }
@@ -173,6 +175,12 @@ export function usesAll(A: MScene, own: NodeMap, other: NodeMap): boolean {
   return components(A).every((f) => f.some((k) => other.has(k)) || !f.some((k) => own.has(k)));
 }
 
+/** Whether `other` leaves every C=O carbon the carbons that `own` leaves it: an acyl group stays whole. */
+export function keepsAcyl(doc: Doc, A: MScene, B: MScene, own: NodeMap, other: NodeMap): boolean {
+  const kept = (m: NodeMap, x: string, y: string) => m.has(x) && m.has(y) && B.bondBetween(m.get(x)!, m.get(y)!) !== undefined;
+  return [...A.nodes.keys()].filter((c) => acylIn(doc, A, c)).every((c) => (A.nbr.get(c) ?? []).every((q) => doc.atoms.get(Number(q))?.z !== 6 || !kept(own, c, q) || kept(other, c, q)));
+}
+
 /** How many of the bonds `broken` join an O to a carbon that is neither acyl nor tertiary, in a step that starts from an ester, acid or anhydride (0 in any other).
  * Nor a β-lactone's, which opens at either bond by the conditions (Olson and Miller, J. Am. Chem. Soc. 1938, 60, 2687). */
 export function offTheAcyl(doc: Doc, A: MScene, broken: readonly { b: string; e: string }[]): number {
@@ -230,6 +238,7 @@ export function atTheAcyl(doc: Doc, A: MScene, B: MScene, m: NodeMap, named: Rea
   const ends = new Set([...is.broken.flatMap((b) => [b.b, b.e]), ...is.made.flatMap((b) => [b.b, b.e].flatMap((k) => back.get(k) ?? []))]);
   // (and an O that found no partner: the hydroxide's, where the products leave out the alcohol)
   const spare = [...A.nodes.keys()].filter((k) => z(k) === 8 && !m.has(k));
+  const unused = new Set(components(A).filter((f) => !f.some((k) => m.has(k))).flat());
   const atoms = [...new Set([...ends, ...[...ends].flatMap((k) => near(A, k)), ...spare])].filter((k) => !named.has(k));
   if (atoms.length > NEAR_LIMIT) return m;
   const kinds = new Map<string, string>();
@@ -243,8 +252,8 @@ export function atTheAcyl(doc: Doc, A: MScene, B: MScene, m: NodeMap, named: Rea
       // (alone, or each with a neighbor: a whole methoxy group and the glycol's O–CH2)
       const beside = near(A, a).flatMap((p) => (p !== b && !named.has(p) ? near(A, b).filter((q) => q !== a && q !== p && !named.has(q) && alike(p, q)).map((q) => [p, q]) : []));
       for (const more of [[], ...beside]) {
-        // (an atom left out takes a partner only where it is an O: a Grignard's carbon is not left out for one of the ester's)
-        if ([[a, b], ...(more.length ? [more] : [])].some(([p, q]) => best.has(p) !== best.has(q) && z(p) !== 8)) continue;
+        // (an atom left out takes a partner only where it is an O or of a structure left out whole: a Grignard's carbon is not left out for one of the ester's)
+        if ([[a, b], ...(more.length ? [more] : [])].some(([p, q]) => best.has(p) !== best.has(q) && z(p) !== 8 && !unused.has(best.has(p) ? q : p))) continue;
         const t = new Map(best);
         // (an atom the product leaves out has no partner to give)
         for (const [p, q] of more.length ? [[a, b], more] : [[a, b]]) for (const [x, y] of [[p, q], [q, p]]) { const to = best.get(y); if (to === undefined) t.delete(x); else t.set(x, to); }

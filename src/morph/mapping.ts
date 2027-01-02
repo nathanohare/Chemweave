@@ -10,7 +10,7 @@ import { linearSumAssignment } from './assign';
 import { massOf, otherElement, sameAtom, matchBranch, matchNodes, matchConnectivity, matchFragments, matchEquivalent, matchBonds, matchFrom, keepWhole, changedAt, motion, tooManyToPair, tooManyToPlace, type NodeMap } from './match';
 import { turnPairs, mirroredRings } from './turn';
 import { orderOf, type MNode, type MScene } from './scene';
-import { atTheAcyl, offTheAcyl, usesAll, pairByBonds } from './bond-pairs';
+import { atTheAcyl, offTheAcyl, usesAll, keepsAcyl, pairByBonds } from './bond-pairs';
 import type { Doc } from '../model';
 import type { Vec } from '../geom';
 
@@ -342,13 +342,13 @@ const WEIGH_LIMIT = 120 * 120;
  * Of two pairings of a step the one that breaks and makes fewer bonds, or as many with fewer carbons that gain or lose hydrogens (an
  * acid's or alcohol's hydrogen moves far more easily), or then with fewer C–C bonds among them, or with fewer bonds from an O to a carbon beside an ester's (offTheAcyl), or `own` where they change as much:
  * methanol opens an epoxide at a C–O bond, though as many atoms stay in place where a C–C bond breaks. Never one that leaves more atoms without a
- * partner, or a starting material out; and a metathesis, whole C=C bonds broken and made with every carbon's hydrogens kept, is taken though a methyl group that
+ * partner, or a starting material out, or takes an acyl group apart; and a metathesis, whole C=C bonds broken and made with every carbon's hydrogens kept, is taken though a methyl group that
  * moves would change fewer bonds (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., the chapter on organometallic chemistry).
  */
 function fewerChanged(doc: Doc, A: MScene, B: MScene, own: NodeMap, other: NodeMap): NodeMap {
   const bonded = (sc: MScene, k: string) => Math.round((sc.nbr.get(k) ?? []).reduce((n, v) => n + orderOf(sc, k, v), 0));
   const carbon = (sc: MScene, k: string) => /^6(?:\^|$)/.test(sc.nodes.get(k)!.el);
-  if (other.size < own.size || !usesAll(A, own, other)) return own;
+  if (other.size < own.size || !usesAll(A, own, other) || !keepsAcyl(doc, A, B, own, other)) return own;
   const changes = (m: NodeMap) => {
     const kept = matchBonds(A, B, m), stay = new Set(kept.values());
     return [...[...A.bonds].filter(([k]) => !kept.has(k)).map(([, b]) => [A, b] as const), ...[...B.bonds].filter(([k]) => !stay.has(k)).map(([, b]) => [B, b] as const)];

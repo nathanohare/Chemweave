@@ -83,6 +83,9 @@ describe('Map Atoms where a structure comes apart in its middle', () => {
   it('maps a ring-closing metathesis as its two C=C bonds broken, not one C–C bond', arial(() => {
     // Clayden, Greeves and Warren: Organometallic chemistry: alkene metathesis by the Chauvin mechanism
     expect(mapped(['C=CCN(CC=C)C(C)=O'], ['CC(=O)N1CC=CC1', 'C=C'])).toEqual({ made: 'C–C C–C', broken: 'C–C C–C', unmatched: 0 });
+    // (and of a diallylmalonate, whose arms are alike in more ways)
+    expect(mapped(['CCOC(=O)C(CC=C)(CC=C)C(=O)OCC'], ['CCOC(=O)C1(CC=CC1)C(=O)OCC', 'C=C'], true)).toEqual({ made: 'C1=C1 C2=C2', broken: 'C1=C2 C1=C2', unmatched: 0 });
+    expect(animated()).toEqual({ made: 'C1–C1 C2–C2', broken: 'C1–C2 C1–C2' });
   }));
 
   it('leaves a Wittig reaction and a Diels–Alder reaction as they were', arial(() => {
@@ -287,6 +290,8 @@ describe('Map Atoms says which C–O bond of an ester breaks by what is drawn', 
     const one = { made: ['acyl'], broken: ['acyl'] };
     expect(side(['CC(=O)OC', '[OH-]'], ['CC(=O)[O-]'])).toEqual(one);
     expect(side(['O', 'CCOC(=O)c1ccccc1'], ['OC(=O)c1ccccc1'])).toEqual(one);
+    // (and with methanol, the ethanol left out)
+    expect(side(['CC(=O)OCC', 'CO'], ['CC(=O)OC'])).toEqual(one);
     expect(side(['COC(=O)CC(=O)OC', 'O', 'O'], ['OC(=O)CC(=O)O'])).toEqual({ made: ['acyl', 'acyl'], broken: ['acyl', 'acyl'] });
   }));
 
@@ -326,6 +331,9 @@ describe('Animate Reaction where fewer bonds are not the answer', () => {
     mapped(['COC(=O)c1ccccc1', 'C[Li]', 'C[Li]'], ['CC(C)(O)c1ccccc1'], true);
     const broken = mapAtoms(last.doc, new Renderer(noCanvas, noCanvas)).broken.map((id) => last.doc.bonds.get(id)!).map((b) => [b.a1, b.a2].map((a) => last.doc.atoms.get(a)!.z).sort((a, c) => a - c).join('–')).sort();
     expect(broken).toEqual(['3–6', '3–6', '6–8']);
+    // (an acyl group stays whole, the same chapter: no bond between the C=O carbon and its methyl group breaks)
+    mapped(['CC(=O)OCCC', 'CC[Li]', 'CC[Li]'], ['CCC(C)(O)CC']);
+    expect(animated().broken).not.toContain('C1–C3');
   }));
 
   it('opens a β-lactone at the bond it did before, and not always at the acyl one', arial(() => {
