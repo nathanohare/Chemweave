@@ -287,7 +287,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
   {
     name: 'add_figure',
     title: 'Add a figure object to a drawing',
-    description: `Add a figure object to a drawing (or a new one) and save it, made by the same code as the app's Insert commands, so it is the object the app makes (a TLC plate is a TLC plate, not loose shapes). Types: ${TYPES}. ${SETTINGS_HELP} Torsion charts and Newman projections use the MMFF94s+ force field (xTB needs the desktop app), and stop after a minute. The answer says the new object's kind and number (as describe_objects lists it), and shows a picture unless "preview" is false.`,
+    description: `Add a figure object to a drawing (or a new one) and save it, made by the same code as the app's Insert commands, so it is the object the app makes (a TLC plate is a TLC plate, not loose shapes). Types: ${TYPES}. ${SETTINGS_HELP} Torsion charts and Newman projections use the MMFF94s+ force field (the 3-D engine is in the app only), and stop after a minute. The answer says the new object's kind and number (as describe_objects lists it), and shows a picture unless "preview" is false.`,
     inputSchema: {
       type: 'object',
       properties: {

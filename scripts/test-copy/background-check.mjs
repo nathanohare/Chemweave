@@ -128,7 +128,7 @@ export default async function backgroundCheck({ page, pid, shots, step }) {
       clipboard_formats: {}, clipboard_read: { names: ['CF_UNICODETEXT'] },
       // (no such printer, so nothing would print even if this were let through)
       print_page: { printer: 'no such printer', w: 612, h: 792, copies: 1, pages: '' },
-      zotero_post: { endpoint: 'ping', body: '{}' }, xtb_version: { exe: 'xtb.exe' }, open_inspector: {},
+      zotero_post: { endpoint: 'ping', body: '{}' }, open_inspector: {},
       'plugin:window|set_focus': { label: 'main' }, 'plugin:window|set_fullscreen': { label: 'main', value: false },
     };
     const said = {};
