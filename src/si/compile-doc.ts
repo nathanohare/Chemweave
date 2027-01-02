@@ -1762,7 +1762,8 @@ class Compiler {
     const v = dict(valuesOf(c).hrms);
     let centre: number | null = null, charge = 0;
     try {
-      charge = parseAdduct(hrmsAdduct(v) || '[M+H]+').charge;
+      // (an adduct not decided yet: peaks of either sign)
+      charge = hrmsAdduct(v) ? parseAdduct(hrmsAdduct(v)).charge : 0;
       const sp = hrmsSpecies(this.facts.get(c.id) ?? null, v);
       if (sp && hrmsAdduct(v)) { const peaks = hrmsCalc(sp.info, hrmsAdduct(v), '', hrmsTolerance(this.p.settings)).peaks; centre = (peaks.find((x) => x.mono) ?? peaks[0])?.mz ?? null; }
     } catch { centre = null; }

@@ -6191,6 +6191,7 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-plabel { color: var(--muted); }
 /* Suggestions: values read but not certain, beside their empty box and on the Review Suggestions page (ui/si-suggestions.ts) */
 .si-sug-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; max-width: 100%; padding: 1px 3px 1px 7px; border: 1px dashed var(--warn); border-radius: var(--r-control); background: color-mix(in srgb, var(--warn) 7%, transparent); font-size: var(--fs-sm); }
+.si-sug-chip[hidden] { display: none; }
 .si-sug-chip.is-rejected { border-color: var(--line); background: none; }
 .si-sug-why { color: var(--warn); }
 .is-rejected .si-sug-why { color: var(--muted); }

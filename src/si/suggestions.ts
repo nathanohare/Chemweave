@@ -9,9 +9,9 @@
 //     "source": {"file": "Example SI.pdf", "page": 8, "text": "HRMS (ESI) …", "mark": "calcd for …"},
 //     "rejected": {"by", "at"}}}}
 //
-// It counts only while its box is empty: anything typed there, in an older version too, decides it.
-// A rejected one stays without its source, so that the box is known to be empty on purpose and no
-// default is read into it.
+// It counts only while its box is empty: anything typed there, in an older version too, decides it,
+// and emptying the box brings it back. A rejected one stays, so that the box is known to be empty on
+// purpose and no default is read into it.
 
 import { cloneJson } from './pyjson';
 
@@ -73,10 +73,10 @@ export function accepted(value: Json, part: string, r: Reading): Json {
   return next;
 }
 
-/** The value with its suggestion rejected: the box stays empty, and the original lines are no longer kept. */
+/** The value with its suggestion rejected: the box stays empty. */
 export function rejected(value: Json, part: string, by: string, at: string): Json {
   const next = cloneJson(value) as Json, s = suggestionOf(next, part);
-  if (s) { const { source: _source, ...rest } = s; setSuggestion(next, part, { ...rest, rejected: { by, at } }); }
+  if (s) setSuggestion(next, part, { ...s, rejected: { by, at } });
   return next;
 }
 

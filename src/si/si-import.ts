@@ -2183,8 +2183,9 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
       into.adduct_doubt = { why, readings, ion: rstrip(rstrip(formula ?? '', '+-−'), SUP_DIGITS), sign: minus ? -1 : plus ? 1 : 0, calcd: calcd ?? '', text: piece,
         mark: calcAt >= 0 && calcEnd > calcAt ? piece.slice(calcAt, calcEnd) : calcd || piece, warnings: into.warnings.slice(said), ...more };
     };
-    const said = into.warnings.length;
+    const said = into.warnings.length, isAdductPrinted = !!value.adduct;
     const reading = (adduct: string, f: string, note: string): Reading => ({ label: chem.adductDisplay(adduct), note, set: { adduct, formula: f } });
+    const shownM = (t: string): string => { const at = t.search(/[+\-⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/); return at < 0 ? shown(t) : shown(t.slice(0, at)) + plainToSuper(t.slice(at)); };
     const warnQuaternary = (bare: string) => {
       const either = maybeQuaternary(bare, charges, into.name);
       if (!either) return;
@@ -2270,10 +2271,8 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
         if (other && other === chem.hillFormula(chem.labeledFormula(bare))) other = '';
         if (other) {
           into.warnings.push(`HRMS: no adduct is printed, and the ion ${formula} fits both ${value.adduct} of ${value.formula} and ${protonated} of ${other}. ${value.adduct} was taken; change the adduct if the compound itself holds the metal.`);
-          doubt('No adduct is printed', [reading(value.adduct!, value.formula!, `M is ${shown(value.formula!)}, which took on ${value.adduct!.slice(3, -2)}⁺`), reading(protonated, other, `M is ${shown(other)}, which holds the metal`)], { metal: value.adduct!.slice(3, -2) });
+          doubt('No adduct is printed', [reading(value.adduct!, value.formula!, `M is ${shown(value.formula!)}, which took on ${value.adduct!.slice(3, -2)}⁺`), reading(protonated, other, `M is ${shown(other)}, which holds the metal`)]);
         }
-        // (the usual reading of an ion's formula: kept unless the structure says otherwise)
-        if (value.adduct && !into.adduct_doubt) doubt('No adduct is printed', [reading(value.adduct, value.formula!, `M is ${shown(value.formula!)}`)], { isUsual: true });
       }
       f = value.formula ?? '';
     } else f = mFormula(formula, value.adduct ?? '', calcd, { labeled, natural, kept });
@@ -2295,6 +2294,9 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
       into.warnings.push(`HRMS: no adduct is printed, ${/[+\-−]$/.test(formula) ? `and no usual one gives the calculated m/z printed (${calcd}) from the formula printed (${told}), so no formula was taken` : `so the formula printed (${told}) was not taken`}. Set the formula and the adduct by hand.`);
     }
     into.hrms_calcd = calcd;
+    // (the usual reading of an ion's formula, or the one its ionization gives)
+    if (f && value.adduct && !isAdductPrinted && !into.adduct_doubt) doubt('No adduct is printed', [reading(value.adduct, f, `M is ${shownM(f)}`)],
+      { isPrinted: eiIonization(ion) || (!'+-−'.includes(signed || 'x') && negativeEsi(ion)) || /^\[M\]/.test(value.adduct) });
     if (!value.adduct && !into.adduct_doubt) doubt('No adduct is printed', [], { quaternary: formula && charges === 1 ? maybeQuaternary(formula, 1, into.name)?.[1] : undefined });
     values.hrms = value;
     return true;

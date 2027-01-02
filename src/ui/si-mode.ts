@@ -3255,7 +3255,9 @@ export class SiMode {
           // (taken off meanwhile, or its field is)
           const had = valuesOf(c)[field];
           if (!p.compounds.includes(c) || !had || typeof had !== 'object' || Array.isArray(had)) continue;
+          // (decided, typed or changed meanwhile: it stands)
           const value = next(had as Json);
+          if (!value) continue;
           if (field !== 'hrms') { await p.setValue(c, field, value); continue; }
           if (partText(value.adduct).trim()) markAdductTyped(value);
           await p.setValue(c, field, withoutKnownFormula(this.factsOf(c, p), value));
@@ -7126,13 +7128,22 @@ export class SiMode {
         void this.act(async () => {
           await p.setPart(c, def.key, part.key, typed);
           if (def.key === 'hrms') await this.saveFound(c, p);
+          beside();
         }, false, c);
       };
       if (input instanceof HTMLInputElement) this.bind(input, save); else input.addEventListener('change', save);
       cell.append(input);
       if (part.suffix) cell.append(el('span', 'si-suffix', part.suffix));
-      const chip = suggestionChip(this.suggestionHost, c, def.key, part.key, (at) => this.reviewSuggestions(at));
-      if (chip) { cell.classList.add('si-undecided'); wrap.append(cell, chip); } else wrap.append(cell);
+      wrap.append(cell);
+      // (beside the box while it is empty: typing there puts it away, emptying it brings it back)
+      let chip: HTMLElement | null = null;
+      const beside = (): void => {
+        chip?.remove();
+        chip = input.value.trim() ? null : suggestionChip(this.suggestionHost, c, def.key, part.key, (at) => this.reviewSuggestions(at));
+        if (chip) cell.after(chip);
+      };
+      beside();
+      input.addEventListener('input', () => { if (chip) chip.hidden = !!input.value.trim(); });
     }
     body.append(wrap);
     // (an HRMS adduct left empty is read by the ionization, EI as [M]+•, negative ESI as [M−H]−: the empty box shows which, as typed now)
@@ -8484,8 +8495,10 @@ export class SiMode {
         if (busy.cancelled) return;
         const drawn = c.structure ? (await this.host.siFacts([c.structure]).catch(() => null))?.[0] ?? null : null;
         const named = !drawn && c.name ? await Promise.resolve(this.host.nameFacts?.(c.name)).then((f) => f ?? null, () => null) : null;
-        settleAdduct(c, drawn ?? named, { file: read.file_name, isName: !drawn });
-        const d = c.adduct_doubt, at = d && pdf && isUndecided(c.values.hrms, 'adduct') ? read.paras.find((x) => x.page > 0 && Math.abs(x.page - c.page) <= 1 && paraText(x).includes(d.mark)) : undefined;
+        settleAdduct(c, drawn, { file: read.file_name, named });
+        // (the picture only when one line there has both masses: two compounds can share the calculated one)
+        const d = c.adduct_doubt, found = partText((c.values.hrms as Json | undefined)?.found);
+        const lines = d && pdf && isUndecided(c.values.hrms, 'adduct') ? read.paras.filter((x) => x.page > 0 && x.page >= c.page - 1 && x.page <= c.page + 3 && [d.mark, found].every((t) => paraText(x).includes(t))) : [], at = lines.length === 1 ? lines[0] : undefined;
         if (d && at) d.picture = (await pdf!.cut(at.page, [at.left - 4, at.top - 3, at.right + 4, at.bottom + 3]).catch(() => null))?.data;
       }
       if (busy.cancelled) return;

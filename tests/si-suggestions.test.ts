@@ -4,7 +4,8 @@
 // when they leave one reading; otherwise its box stays empty, nothing is calculated or printed from
 // it, and it waits to be accepted, rejected or typed (src/si/suggestions.ts, hrms-evidence.ts).
 // Masses: IUPAC atomic masses (2021) less the electron's (CODATA 2018): C8H8Cl⁺ 139.0309,
-// C8H10ClO⁺ 157.0415, C16H36N⁺ 242.2842, C8H9O⁺ 121.0648.
+// C8H10ClO⁺ 157.0415, C16H36N⁺ 242.2842, C8H9O⁺ 121.0648, C8H8NaO2⁺ 159.0417, C7H5Na2O2⁺ 167.0079,
+// C8H7O⁺ 119.0491, C8H9ClNaO⁺ 179.0234; neutral C8H9ClO 156.0342, C8H8O2 136.0524, C16H10 202.0783.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { MemoryFolder } from '../src/si/folder';
@@ -71,7 +72,7 @@ describe('an HRMS line with no adduct', () => {
     const line = 'HRMS (ESI) m/z: calcd for C8H9O+ 121.0648, found 121.0650.', c = read(line), named = read(line);
     settleAdduct(c, null);
     expect(suggestionOf(hrms(c), 'adduct')!.readings.map((r) => r.set)).toEqual([{ adduct: '[M+H]+', formula: 'C8H8O' }]);
-    settleAdduct(named, factsOf('CC(=O)c1ccccc1'), { isName: true });
+    settleAdduct(named, null, { named: factsOf('CC(=O)c1ccccc1') });
     expect(hrms(named).adduct).toBe('[M+H]+');
     // (settled stays settled when its page has nothing more to say, and a structure drawn there wins)
     settleAdduct(named, null);
@@ -93,6 +94,59 @@ describe('an HRMS line with no adduct', () => {
     expect(hrms(c).adduct).toBeUndefined();
     expect(isUndecided(hrms(c), 'adduct')).toBe(true);
   });
+  // the line, the structure on the page, the name's structure, and the adduct filled in (null: asked about)
+  const PHENYL = 'CC(O)c1ccccc1', BENZOIC = 'O=C(O)c1ccccc1';
+  it.each<[string, string, string, string, string | null, string[]]>([
+    ['the mass calculated is M’s own, and the one found tells the ion', 'HRMS (ESI) m/z: calcd for C8H9ClO 156.0342, found 157.0418.', CHLORO, '', '[M+H]+', []],
+    ['the same, with nothing but the formula', 'HRMS (ESI) m/z: calcd for C8H8O2 136.0524, found 137.0599.', '', '', '[M+H]+', []],
+    ['the found mass is the sodium ion’s, the calculated one the protonated', 'HRMS (ESI) m/z: calcd for C8H10ClO+ 157.0415, found 179.0236.', CHLORO, '', null, ['[M+H]+', '[M+Na]+']],
+    ['a sodium ion of a compound without sodium', 'HRMS (ESI) m/z: calcd for C8H8NaO2+ 159.0417, found 159.0420.', 'COC(=O)c1ccccc1', '', '[M+Na]+', []],
+    ['the same with no structure: both readings are asked about', 'HRMS (ESI) m/z: calcd for C8H8NaO2+ 159.0417, found 159.0420.', '', '', null, ['[M+Na]+', '[M+H]+']],
+    ['an acid that lost its proton and took two sodium ions', 'HRMS (ESI) m/z: calcd for C7H5Na2O2+ 167.0079, found 167.0081.', BENZOIC, '', '[M−H+2Na]+', []],
+    ['a hydride lost: rare, so it is asked about', 'HRMS (ESI) m/z: calcd for C8H7O+ 119.0491, found 119.0493.', 'O=CCc1ccccc1', '', null, ['[M−H]+']],
+    ['the name is used when there is no structure', 'HRMS (ESI) m/z: calcd for C8H8Cl 139.0309, found 139.0313.', '', CHLORO, '[M−H2O+H]+', []],
+    ['the structure wins over the name', 'HRMS (ESI) m/z: calcd for C8H9O 121.0648, found 121.0650.', 'CC(=O)c1ccccc1', PHENYL, '[M+H]+', []],
+    ['a radical cation in EI', 'HRMS (EI) m/z: calcd for C16H10 202.0783, found 202.0780.', 'c1cc2ccc3cccc4ccc(c1)c2c34', '', '[M]+•', []],
+    ['EI with a structure that isn’t what is printed', 'HRMS (EI) m/z: calcd for C16H10 202.0783, found 202.0780.', PHENYL, '', null, ['[M]+•']],
+  ])('%s', (_what, line, structure, name, adduct, asked) => {
+    const c = read(line, { name: 'Example' });
+    settleAdduct(c, structure ? factsOf(structure) : null, { named: name ? factsOf(name) : null });
+    expect([hrmsAdduct(hrms(c)) || null, suggestionOf(hrms(c), 'adduct')?.readings.map((r) => r.set.adduct) ?? []]).toEqual([adduct, asked]);
+    if (!adduct) expect(hrms(c).formula).toBeUndefined();
+  });
+  it('never offers an M with an unpaired electron', () => {
+    for (const line of [LINE, 'HRMS (ESI) m/z: calcd for C8H8NaO2+ 159.0417, found 159.0420.', 'HRMS (ESI) m/z: calcd for C8H8O2 136.0524, found 140.0000.']) {
+      const c = read(line);
+      settleAdduct(c, null);
+      for (const r of suggestionOf(hrms(c), 'adduct')!.readings) expect(r.set.adduct).not.toMatch(/^\[M\][+−]$/);
+    }
+  });
+  it('goes by what is known when the compound goes into its page, not by what was filled in before', () => {
+    const named = read(LINE, { name: '1-(4-Chlorophenyl)ethanol' });
+    settleAdduct(named, null, { named: factsOf(CHLORO) });
+    settleAdduct(named, null);
+    expect(hrms(named).adduct).toBe('[M−H2O+H]+');
+    // (renamed in the import window: what the old name said no longer counts)
+    named.name = 'Styrene';
+    settleAdduct(named, null);
+    expect(isUndecided(hrms(named), 'adduct')).toBe(true);
+    // (a structure left out there: the same)
+    const drawn = read(LINE);
+    settleAdduct(drawn, factsOf(CHLORO));
+    settleAdduct(drawn, null);
+    expect(isUndecided(hrms(drawn), 'adduct')).toBe(true);
+  });
+  it('leaves an adduct emptied in the import window empty, and doesn’t keep another reading’s formula with one typed there', () => {
+    const c = read(LINE), typed = read(LINE);
+    for (const x of [c, typed]) { settleAdduct(x, factsOf(CHLORO)); x.adduct_doubt!.isEdited = true; }
+    hrms(c).adduct = '';
+    settleAdduct(c, factsOf(CHLORO));
+    expect([hrmsAdduct(hrms(c)), hrms(c).formula]).toEqual(['', undefined]);
+    expect(suggestionOf(hrms(c), 'adduct')!.readings.map((r) => r.set.adduct)).toEqual(['[M−H2O+H]+']);
+    Object.assign(hrms(typed), { adduct: '[M+Na]+', adduct_typed: true });
+    settleAdduct(typed, factsOf(CHLORO));
+    expect([hrms(typed).adduct, hrms(typed).formula]).toEqual(['[M+Na]+', undefined]);
+  });
   it('leaves an adduct typed in the import window alone', () => {
     const c = read(LINE);
     hrms(c).adduct = '[M+H]+';
@@ -112,7 +166,8 @@ describe('a suggestion', () => {
     const no = rejected(v, 'adduct', 'Researcher', '2027-01-02T00:00:00');
     expect(hrmsAdduct(no)).toBe('');
     expect(suggestionOf(no, 'adduct')).toMatchObject({ rejected: { by: 'Researcher' } });
-    expect(suggestionOf(no, 'adduct')!.source).toBeUndefined();
+    // (its line stays, to decide again with)
+    expect(suggestionOf(no, 'adduct')!.source).toEqual(s.source);
     expect(suggestionOf(reopened(no, 'adduct'), 'adduct')!.rejected).toBeUndefined();
     expect(v).toEqual(value());
   });
@@ -210,6 +265,28 @@ describe('Review Suggestions', () => {
     expect(suggestionsOf(p)).toHaveLength(2);
     expect(adductOf(p, 0)).toBeUndefined();
   });
+  it('takes each key press for one value, however fast they come', async () => {
+    const { p } = await open([...two(), read(LINE, { cid: '2e' })]);
+    press('a');
+    press('r');
+    await tick(80);
+    expect([0, 1, 2].map((i) => adductOf(p, i))).toEqual(['[M+H]+', undefined, undefined]);
+    expect(suggestionsOf(p).map((x) => x.compound)).toEqual([p.compounds[2].id]);
+  });
+  it('changes nothing that was typed or decided since it was shown', async () => {
+    const { p } = await open(two());
+    const late = [...document.querySelectorAll<HTMLElement>('.si-sug-reading')][0];
+    await p.setPart(p.compounds[0], 'hrms', 'adduct', '[M+Na]+');
+    late.click();
+    await tick(50);
+    expect(valuesOf(p.compounds[0]).hrms).toMatchObject({ adduct: '[M+Na]+' });
+    expect((valuesOf(p.compounds[0]).hrms as Json).formula).toBeUndefined();
+  });
+  it('doesn’t list one whose field was taken off its page', async () => {
+    const { p } = await open(two());
+    await p.removeField(p.compounds[0], 'hrms');
+    expect(suggestionsOf(p)).toHaveLength(1);
+  });
   it('takes a value typed in place of the readings', async () => {
     const { p } = await open(two());
     press('e');
@@ -231,7 +308,16 @@ describe('Review Suggestions', () => {
     await tick(50);
     expect(suggestionsOf(p)).toHaveLength(2);
   });
-  it('shows it beside the empty box of the compound’s page, and typing there decides it', async () => {
+  it('leaves out of Accept All one that the structure on the page speaks against', async () => {
+    const wrong = read(LINE, { cid: '2f', structure: molOf('CC(O)c1ccccc1'), use_structure: true });
+    const { p } = await open([...two(), wrong]);
+    await tick(100);
+    [...document.querySelectorAll<HTMLElement>('.si-sug button')].find((b) => b.textContent === 'Show Together')!.click();
+    [...document.querySelectorAll<HTMLElement>('.si-sug button')].find((b) => b.textContent === 'Accept All (2)')!.click();
+    await tick(80);
+    expect(suggestionsOf(p).map((x) => x.compound)).toEqual([p.compounds[2].id]);
+  });
+  it('shows it beside the empty box of the compound’s page, typing there decides it, and emptying the box brings it back', async () => {
     const { p, mode } = await open(two());
     (mode as unknown as { go(x: object): void }).go({ kind: 'compound', id: p.compounds[0].id });
     await tick(50);
@@ -241,7 +327,9 @@ describe('Review Suggestions', () => {
     expect([box.value, box.placeholder]).toEqual(['', '']);
     await p.setPart(p.compounds[0], 'hrms', 'adduct', '[M+Na]+');
     expect(suggestionsOf(p)).toHaveLength(1);
-    expect(UNDECIDED_KEY in (valuesOf(p.compounds[0]).hrms as Json)).toBe(false);
+    await p.setPart(p.compounds[0], 'hrms', 'adduct', '');
+    expect(suggestionsOf(p)).toHaveLength(2);
+    expect(hrmsAdduct(valuesOf(p.compounds[0]).hrms as Json)).toBe('');
   });
   it('changes nothing in a project open read-only', async () => {
     const { p } = await open(two());

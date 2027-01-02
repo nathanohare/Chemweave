@@ -5,8 +5,8 @@
 import type { MolFacts } from '../si/chem';
 import { fieldDef } from '../si/fields';
 import { readingChecks, type Check } from '../si/hrms-evidence';
-import { localIso, valuesOf, type SiCompound, type SiProject } from '../si/project';
-import { accepted, rejected, reopened, setSuggestion, suggestedParts, suggestionOf, type Reading, type Suggestion } from '../si/suggestions';
+import { localIso, fieldKeys, valuesOf, type SiCompound, type SiProject } from '../si/project';
+import { accepted, rejected, reopened, suggestedParts, suggestionOf, type Reading, type Suggestion } from '../si/suggestions';
 import { addInfo } from './info-tip';
 
 type Json = Record<string, unknown>;
@@ -44,8 +44,10 @@ function kindOf(x: Pick<Place, 'field' | 'part'>): string {
   return [def?.label ?? x.field, part?.label ?? ''].filter(Boolean).join(' ');
 }
 
-/** One box decided: what its field's value becomes. */
-export interface Decision { c: SiCompound; field: string; part: string; next: (value: Json) => Json }
+/** What a field's value becomes, or null when what was decided on isn't there any more (decided, typed or read anew meanwhile). */
+type Next = (value: Json) => Json | null;
+/** One box decided. */
+export interface Decision { c: SiCompound; field: string; part: string; next: Next }
 
 /** What the SI page does for its suggestions. */
 export interface SuggestionHost {
@@ -70,15 +72,19 @@ const isOpen = (x: Entry): boolean => !x.s.rejected;
 
 /** Every suggestion of a project, in its compounds' order; rejected ones only with `withRejected`. */
 export function suggestionsOf(p: SiProject, withRejected = false): (Entry)[] {
-  return p.compounds.flatMap((c) => Object.keys(valuesOf(c)).flatMap((field) => suggestedParts(valuesOf(c)[field]).flatMap((part) => {
+  // (a field taken off its page keeps its value, and has nothing to decide)
+  return p.compounds.flatMap((c) => fieldKeys(c).flatMap((field) => suggestedParts(valuesOf(c)[field]).flatMap((part) => {
     const value = fieldValue(c, field), s = suggestionOf(value, part);
     return s && (withRejected || !s.rejected) ? [{ compound: c.id, field, part, c, value, s }] : [];
   })));
 }
 
-const take = (r: Reading, part: string) => (v: Json): Json => accepted(v, part, r);
-const typed = (text: string, part: string) => (v: Json): Json => { const next = { ...v, [part]: text }; setSuggestion(next, part, null); return next; };
-const no = (p: SiProject, part: string) => (v: Json): Json => rejected(v, part, p.byName, localIso(new Date()));
+/** `to`, for a value whose suggestion is still `s`: a click or key press that comes late changes nothing else. */
+const still = (s: Suggestion, part: string, to: (v: Json) => Json): Next => (v) => { const at = suggestionOf(v, part); return at && JSON.stringify(at) === JSON.stringify(s) ? to(v) : null; };
+const take = (s: Suggestion, r: Reading, part: string): Next => still(s, part, (v) => accepted(v, part, r));
+const typed = (s: Suggestion, text: string, part: string): Next => still(s, part, (v) => ({ ...v, [part]: text }));
+const no = (s: Suggestion, p: SiProject, part: string): Next => still(s, part, (v) => rejected(v, part, p.byName, localIso(new Date())));
+const again = (s: Suggestion, part: string): Next => still(s, part, (v) => reopened(v, part));
 
 /** The line of a box for a value typed in place of the readings. */
 function editor(kind: string, from: string, save: (text: string) => void, cancel: () => void): HTMLElement {
@@ -100,29 +106,29 @@ export function suggestionChip(host: SuggestionHost, c: SiCompound, field: strin
   if (!p || !s) return null;
   const kind = kindOf({ field, part }), chip = el('span', 'si-sug-chip');
   chip.dataset.part = part;
-  const decide = (next: (v: Json) => Json, label: string): void => void host.decide([{ c, field, part, next }], label);
+  const decide = (next: Next, label: string): void => void host.decide([{ c, field, part, next }], label);
   if (s.rejected) {
     chip.classList.add('is-rejected');
     chip.title = `The suggestion was rejected${s.rejected.by ? ` by ${s.rejected.by}` : ''}, so the box stays empty and nothing is assumed.`;
     chip.append(el('span', 'si-sug-why', 'Left blank'));
-    if (!p.readOnly) chip.append(button('Decide Again', 'Show the suggestion again', () => decide((v) => reopened(v, part), 'Decide Again'), 'si-link'));
+    if (!p.readOnly) chip.append(button('Decide Again', 'Show the suggestion again', () => decide(again(s, part), 'Decide Again'), 'si-link'));
     return chip;
   }
   const draw = (isEditing: boolean): void => {
     chip.replaceChildren();
     if (isEditing) {
-      chip.append(editor(kind, s.readings[0]?.set[part] ?? '', (t) => decide(typed(t, part), 'Edit Suggestion'), () => draw(false)));
+      chip.append(editor(kind, s.readings[0]?.set[part] ?? '', (t) => decide(typed(s, t, part), 'Edit Suggestion'), () => draw(false)));
       return;
     }
     s.readings.forEach((r, i) => {
       if (i) chip.append(el('span', 'si-sug-why', 'or'));
       if (s.readings.length === 1 || p.readOnly) chip.append(el('b', '', `${r.label}?`));
-      else chip.append(button(r.label, `Accept this reading${r.note ? `: ${r.note}` : ''}`, () => decide(take(r, part), 'Accept Suggestion')));
+      else chip.append(button(r.label, `Accept this reading${r.note ? `: ${r.note}` : ''}`, () => decide(take(s, r, part), 'Accept Suggestion')));
     });
     chip.append(el('span', 'si-sug-why', s.why));
     if (!p.readOnly) {
-      if (s.readings.length === 1) chip.append(iconButton(YES, 'Accept', () => decide(take(s.readings[0], part), 'Accept Suggestion'), 'is-yes'));
-      chip.append(iconButton(NO, s.readings.length > 1 ? 'Reject all: leave the box blank' : 'Reject: leave the box blank', () => decide(no(p, part), 'Reject Suggestion'), 'is-no'),
+      if (s.readings.length === 1) chip.append(iconButton(YES, 'Accept', () => decide(take(s, s.readings[0], part), 'Accept Suggestion'), 'is-yes'));
+      chip.append(iconButton(NO, s.readings.length > 1 ? 'Reject all: leave the box blank' : 'Reject: leave the box blank', () => decide(no(s, p, part), 'Reject Suggestion'), 'is-no'),
         iconButton(PEN, 'Edit: type the value', () => draw(true), ''));
     }
     chip.append(button('Review', 'See the original lines in Review Suggestions', () => review({ compound: c.id, field, part }), 'si-link'));
@@ -143,6 +149,9 @@ export class SuggestionsPage {
   private isEditing = false;
   /** Decided while the page is used: they stay listed, as what they became. */
   private readonly done = new Map<string, Place>();
+  /** Being saved: decided already, so the next key press is for the next one. */
+  private readonly saving = new Set<string>();
+  private isTodo(e: { x: Entry | null }): e is { x: Entry } { return !!e.x && isOpen(e.x) && !this.saving.has(keyOf(e.x)); }
 
   /** Show one suggestion the next time the page is drawn. */
   show(x: Place): void { this.keep(); this.at = keyOf(x); this.together = ''; this.isEditing = false; }
@@ -154,19 +163,20 @@ export class SuggestionsPage {
   /** Those to decide and those decided here, by kind, in the order of the project. */
   private entries(p: SiProject): { x: Entry | null; place: Place; c: SiCompound }[] {
     const open = new Map(suggestionsOf(p, true).filter((x) => isOpen(x) || this.done.has(keyOf(x))).map((x) => [keyOf(x), x]));
-    const out = p.compounds.flatMap((c) => [
-      ...[...open.values()].filter((x) => x.c === c).map((x) => ({ x, place: { compound: x.compound, field: x.field, part: x.part }, c })),
-      ...[...this.done].filter(([k, d]) => d.compound === c.id && !open.has(k)).map(([, place]) => ({ x: null, place, c })),
-    ]);
-    const kinds = [...new Set(out.map((e) => kindOf(e.place)))];
-    return kinds.flatMap((k) => out.filter((e) => kindOf(e.place) === k));
+    const of = new Map<string, { x: Entry | null; place: Place }[]>();
+    const put = (x: Entry | null, { compound, field, part }: Place): void => { const had = of.get(compound), e = { x, place: { compound, field, part } }; if (had) had.push(e); else of.set(compound, [e]); };
+    for (const x of open.values()) put(x, x);
+    for (const [k, place] of this.done) if (!open.has(k)) put(null, place);
+    const kinds = new Map<string, { x: Entry | null; place: Place; c: SiCompound }[]>();
+    for (const c of p.compounds) for (const e of of.get(c.id) ?? []) { const k = kindOf(e.place), had = kinds.get(k); if (had) had.push({ ...e, c }); else kinds.set(k, [{ ...e, c }]); }
+    return [...kinds.values()].flat();
   }
 
   draw(out: HTMLElement): void {
     const p = this.host.project();
     if (!p) return;
     this.keep();
-    const list = this.entries(p), todo = list.filter((e) => e.x && isOpen(e.x));
+    const list = this.entries(p), todo = list.filter((e) => this.isTodo(e));
     const card = el('div', 'si-card si-sug'), head = el('div', 'si-card-head');
     const h = el('h2', 'si-title', 'Review Suggestions');
     addInfo(h, 'Values Chemweave read but wasn’t sure of. Each one stays blank, in the project and in what you export, until you accept it or type a value. Keys: A accepts, 1 to 9 choose a reading, R rejects, E edits, the up and down arrows move, and Ctrl+Z undoes.');
@@ -207,30 +217,32 @@ export class SuggestionsPage {
     this.isEditing = false;
     // on to the next one not decided, after the last of these first
     const from = list.findIndex((e) => keyOf(e.place) === keys[keys.length - 1]);
-    const next = [...list.slice(from + 1), ...list.slice(0, from)].find((e) => e.x && isOpen(e.x) && !keys.includes(keyOf(e.place)));
+    const next = [...list.slice(from + 1), ...list.slice(0, from)].find((e) => this.isTodo(e) && !keys.includes(keyOf(e.place)));
     if (next && !this.together) this.at = keyOf(next.place);
-    await this.host.decide(which, label);
+    for (const k of keys) this.saving.add(k);
     this.again();
+    try { await this.host.decide(which, label); } finally { for (const k of keys) this.saving.delete(k); this.again(); }
     const p = this.host.project();
     if (!next && p && !suggestionsOf(p).length) this.host.flash('Every suggestion is decided.');
   }
-  private one(x: Entry, next: (v: Json) => Json): Decision { return { c: x.c, field: x.field, part: x.part, next }; }
+  private one(x: Entry, next: Next): Decision { return { c: x.c, field: x.field, part: x.part, next }; }
 
   private key(e: KeyboardEvent, p: SiProject, list: { x: Entry | null; place: Place }[], now: { x: Entry | null }): void {
     if (e.ctrlKey || e.metaKey || e.altKey || this.together || (e.target as Element).closest('input, select, textarea, [contenteditable="true"]')) return;
-    const k = e.key.toLowerCase(), x = now.x && isOpen(now.x) && !p.readOnly ? now.x : null;
+    const k = e.key.toLowerCase(), x = this.isTodo(now) && !p.readOnly ? now.x : null;
     const did = (f: () => void): void => { e.preventDefault(); e.stopPropagation(); f(); };
     if (k === 'arrowdown') did(() => this.go(list, 1));
     else if (k === 'arrowup') did(() => this.go(list, -1));
     else if (!x || e.repeat) return;
-    else if (k === 'a' && x.s.readings.length === 1) did(() => void this.decide(list, [this.one(x, take(x.s.readings[0], x.part))], 'Accept Suggestion'));
-    else if (/^[1-9]$/.test(k) && x.s.readings[Number(k) - 1]) did(() => void this.decide(list, [this.one(x, take(x.s.readings[Number(k) - 1], x.part))], 'Accept Suggestion'));
-    else if (k === 'r') did(() => void this.decide(list, [this.one(x, no(p, x.part))], 'Reject Suggestion'));
+    else if (k === 'a' && x.s.readings.length === 1) did(() => void this.decide(list, [this.one(x, take(x.s, x.s.readings[0], x.part))], 'Accept Suggestion'));
+    else if (/^[1-9]$/.test(k) && x.s.readings[Number(k) - 1]) did(() => void this.decide(list, [this.one(x, take(x.s, x.s.readings[Number(k) - 1], x.part))], 'Accept Suggestion'));
+    else if (k === 'r') did(() => void this.decide(list, [this.one(x, no(x.s, p, x.part))], 'Reject Suggestion'));
     else if (k === 'e') did(() => { this.isEditing = true; this.again(); });
   }
 
   /** What a decided box became. */
   private became(c: SiCompound, place: Place): string {
+    if (this.saving.has(keyOf(place))) return '…';
     const v = fieldValue(c, place.field)[place.part], text = typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '';
     return text || 'left blank';
   }
@@ -242,11 +254,11 @@ export class SuggestionsPage {
       const k = kindOf(e.place), key = keyOf(e.place);
       if (k !== kind) {
         kind = k;
-        const h = el('div', 'si-sug-kind', k), n = list.filter((y) => kindOf(y.place) === k && y.x && isOpen(y.x) && y.x.s.readings.length === 1).length;
+        const h = el('div', 'si-sug-kind', k), n = list.filter((y) => kindOf(y.place) === k && this.isTodo(y) && y.x.s.readings.length === 1).length;
         if (n > 1 && this.together !== k) h.append(button('Show Together', `See these ${n} with their original lines, and accept them at once`, () => { this.together = k; this.isEditing = false; this.again(); }, 'si-link'));
         box.append(h);
       }
-      const isDone = !e.x || !isOpen(e.x), row = button('', this.host.nameOf(e.c), () => { this.at = key; this.together = ''; this.isEditing = false; this.again(); }, `si-sug-item${key === this.at && !this.together ? ' on' : ''}${isDone ? ' done' : ''}`);
+      const isDone = !this.isTodo(e), row = button('', this.host.nameOf(e.c), () => { this.at = key; this.together = ''; this.isEditing = false; this.again(); }, `si-sug-item${key === this.at && !this.together ? ' on' : ''}${isDone ? ' done' : ''}`);
       const n = e.x?.s.readings.length ?? 0;
       row.append(el('b', '', this.host.idOf(e.c)), el('span', '', isDone ? this.became(e.c, e.place) : n > 1 ? `${n} readings` : e.x!.s.readings[0]?.label ?? 'not read'));
       if (isDone) { const t = el('i', 'si-sug-tick'); t.innerHTML = YES; row.append(t); }
@@ -272,7 +284,7 @@ export class SuggestionsPage {
       const paper = this.text(e.x!.s), url = this.host.lines(e.place);
       if (url) { const img = el('img', 'si-sug-lines'); img.src = url; img.alt = 'The original lines, as in the PDF'; paper.prepend(img); }
       box.append(head, paper);
-    } else box.append(head, el('p', 'muted si-note', 'The original lines are kept only until a suggestion is decided. Undo brings them back.'));
+    } else box.append(head, el('p', 'muted si-note', 'The original lines are kept only until a value is accepted. Undo brings them back.'));
     const svg = this.host.drawing(c), facts = this.host.factsOf(c)?.info;
     const page = el('div', 'si-sug-mol');
     if (svg) { const pic = el('div', 'si-sug-pic'); pic.innerHTML = svg; page.append(pic); }
@@ -295,11 +307,11 @@ export class SuggestionsPage {
     top.append(el('div', 'muted', `${this.host.idOf(c)} ${this.host.nameOf(c)}`.trim()), el('b', 'si-sug-what', kind));
     box.append(top);
     const withKey = (b: HTMLButtonElement, k: string): HTMLButtonElement => { b.append(' ', el('kbd', '', k)); return b; };
-    if (x && isOpen(x)) {
+    if (x && this.isTodo(e)) {
       top.append(el('div', 'si-sug-why', x.s.why));
       const one = x.s.readings.length === 1;
       x.s.readings.forEach((r, i) => {
-        const b = button('', 'Accept this reading', () => void this.decide(list, [this.one(x, take(r, x.part))], 'Accept Suggestion'), 'si-sug-reading'), t = el('span');
+        const b = button('', 'Accept this reading', () => void this.decide(list, [this.one(x, take(x.s, r, x.part))], 'Accept Suggestion'), 'si-sug-reading'), t = el('span');
         b.disabled = p.readOnly;
         t.append(el('b', '', r.label), ...(r.note ? [el('small', '', r.note)] : []));
         b.append(el('kbd', '', one ? 'A' : String(i + 1)), t);
@@ -311,18 +323,18 @@ export class SuggestionsPage {
         for (const k of checks) { const li = el('li', k.isFor ? 'is-yes' : k.isFor === false ? 'is-no' : 'muted'); li.innerHTML = k.isFor ? YES : k.isFor === false ? NO : DASH; li.append(el('span', '', k.text)); ul.append(li); }
         box.append(ul);
       }
-      if (this.isEditing && !p.readOnly) box.append(editor(kind, x.s.readings[0]?.set[x.part] ?? '', (t) => void this.decide(list, [this.one(x, typed(t, x.part))], 'Edit Suggestion'), () => { this.isEditing = false; this.again(); }));
+      if (this.isEditing && !p.readOnly) box.append(editor(kind, x.s.readings[0]?.set[x.part] ?? '', (t) => void this.decide(list, [this.one(x, typed(x.s, t, x.part))], 'Edit Suggestion'), () => { this.isEditing = false; this.again(); }));
       else if (!p.readOnly) {
         const acts = el('div', 'si-sug-acts');
-        if (one) acts.append(withKey(button('Accept', 'Fill in this value', () => void this.decide(list, [this.one(x, take(x.s.readings[0], x.part))], 'Accept Suggestion'), 'si-btn si-sug-main si-sug-wide'), 'A'));
-        acts.append(withKey(button(x.s.readings.length > 1 ? 'Reject All' : x.s.readings.length ? 'Reject' : 'Leave Blank', 'Leave the box blank', () => void this.decide(list, [this.one(x, no(p, x.part))], 'Reject Suggestion')), 'R'),
+        if (one) acts.append(withKey(button('Accept', 'Fill in this value', () => void this.decide(list, [this.one(x, take(x.s, x.s.readings[0], x.part))], 'Accept Suggestion'), 'si-btn si-sug-main si-sug-wide'), 'A'));
+        acts.append(withKey(button(x.s.readings.length > 1 ? 'Reject All' : x.s.readings.length ? 'Reject' : 'Leave Blank', 'Leave the box blank', () => void this.decide(list, [this.one(x, no(x.s, p, x.part))], 'Reject Suggestion')), 'R'),
           withKey(button(x.s.readings.length ? 'Edit' : 'Type a Value', 'Type the value yourself', () => { this.isEditing = true; this.again(); }), 'E'));
         box.append(acts);
       }
     } else {
-      const text = this.became(c, e.place), done = el('div', 'si-sug-done', x ? 'Rejected: left blank' : text);
+      const text = this.became(c, e.place), done = el('div', 'si-sug-done', x?.s.rejected ? 'Rejected: left blank' : text);
       box.append(done);
-      if (x && !p.readOnly) done.append(button('Decide Again', 'Show the suggestion again', () => void this.host.decide([this.one(x, (v) => reopened(v, x.part))], 'Decide Again').then(() => this.again()), 'si-link'));
+      if (x?.s.rejected && !p.readOnly) done.append(button('Decide Again', 'Show the suggestion again', () => void this.host.decide([this.one(x, again(x.s, x.part))], 'Decide Again').then(() => this.again()), 'si-link'));
     }
     const foot = el('div', 'si-sug-foot');
     foot.append(button('‹ Previous', 'Previous (Up arrow)', () => this.go(list, -1)), button('Next ›', 'Next (Down arrow)', () => this.go(list, 1)));
@@ -334,17 +346,18 @@ export class SuggestionsPage {
   /** One kind together: each with its original line, and Accept All for those with a single reading. */
   private group(p: SiProject, list: { x: Entry | null; place: Place; c: SiCompound }[]): HTMLElement {
     const box = el('div', 'si-sug-group'), head = el('div', 'si-sug-bar');
-    const open = list.flatMap((e) => (e.x && isOpen(e.x) && e.x.s.readings.length === 1 ? [e.x] : []));
-    const all = button(`Accept All (${open.length})`, 'Accept every value listed here with a single reading, as one step of Undo', () => void this.decide(list, open.map((x) => this.one(x, take(x.s.readings[0], x.part))), 'Accept All Suggestions'), 'si-btn si-sug-main');
+    // (one that the structure or the mass speaks against is left to be decided by itself)
+    const open = list.flatMap((e) => (this.isTodo(e) && e.x.s.readings.length === 1 && !this.checks(e.x).some((k) => k.isFor === false) ? [e.x] : []));
+    const all = button(`Accept All (${open.length})`, 'Accept every value listed here with a single reading that nothing speaks against, as one step of Undo', () => void this.decide(list, open.map((x) => this.one(x, take(x.s, x.s.readings[0], x.part))), 'Accept All Suggestions'), 'si-btn si-sug-main');
     all.disabled = p.readOnly || !open.length;
     head.append(el('b', 'si-sug-what', this.together), button('One at a Time', 'Go through them one at a time', () => { this.together = ''; this.again(); }), all);
     box.append(head);
     for (const e of list) {
       const row = el('div', 'si-sug-row'), { x } = e;
       row.append(el('b', '', this.host.idOf(e.c)));
-      if (!x || !isOpen(x)) { row.append(el('span', 'muted', 'Decided'), el('b', '', this.became(e.c, e.place)), el('span')); box.append(row); continue; }
+      if (!x || !this.isTodo(e)) { row.append(el('span', 'muted', 'Decided'), el('b', '', this.became(e.c, e.place)), el('span')); box.append(row); continue; }
       const acts = el('span', 'si-sug-row-acts'), one = x.s.readings.length === 1;
-      if (one && !p.readOnly) acts.append(iconButton(YES, 'Accept', () => void this.decide(list, [this.one(x, take(x.s.readings[0], x.part))], 'Accept Suggestion'), 'is-yes'), iconButton(NO, 'Reject: leave the box blank', () => void this.decide(list, [this.one(x, no(p, x.part))], 'Reject Suggestion'), 'is-no'));
+      if (one && !p.readOnly) acts.append(iconButton(YES, 'Accept', () => void this.decide(list, [this.one(x, take(x.s, x.s.readings[0], x.part))], 'Accept Suggestion'), 'is-yes'), iconButton(NO, 'Reject: leave the box blank', () => void this.decide(list, [this.one(x, no(x.s, p, x.part))], 'Reject Suggestion'), 'is-no'));
       else acts.append(button('Review', 'Open this one', () => { this.at = keyOf(x); this.together = ''; this.again(); }, 'si-link'));
       const reads = el('span');
       reads.append(el('b', '', one ? x.s.readings[0].label : x.s.readings.length ? `${x.s.readings.length} readings` : 'not read'));

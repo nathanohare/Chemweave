@@ -6,7 +6,7 @@ import * as chem from './chem';
 import type { MolFacts, MolInfo } from './chem';
 import { ChemError } from './chem';
 import { hrmsSpecies } from './checks';
-import { ADDUCT_TYPED_KEY, negativeEsi, negativeIonization, partText } from './fields';
+import { ADDUCT_TYPED_KEY, eiIonization, negativeEsi, negativeIonization, partText } from './fields';
 import type { ImportedCompound } from './si-import';
 import { setSuggestion, type Reading } from './suggestions';
 
@@ -25,21 +25,26 @@ export interface AdductDoubt {
   mark: string;
   /** What the import window says of it, taken back once it is settled. */
   warnings: string[];
-  /** The ion's formula was printed with its charge, so the usual reading ([M+H]⁺) was taken: it still needs the structure or the name to bear it out. */
-  isUsual?: boolean;
-  /** The structure or the name settled it. */
-  isSettled?: boolean;
+  /** The reading goes by what is printed (EI is [M]⁺•, negative ESI [M−H]⁻, a salt's ion [M]±): it stands unless the structure or the name contradicts it. */
+  isPrinted?: boolean;
   /** What the ion could be by itself, "a quaternary ammonium ion", when its formula allows one. */
   quaternary?: string;
-  /** The metal that either the adduct or the compound holds. */
-  metal?: string;
+  /** What the compound's name says it is, and the name that was read. */
+  named?: { name: string; facts: MolFacts };
+  /** The adduct's box was changed by hand in the import window: emptied there, it isn't filled in again. */
+  isEdited?: boolean;
+  /** The reading last filled in. */
+  filled?: Reading;
   /** (from a PDF) a picture of the line (PNG), shown after the import and never saved. */
   picture?: Uint8Array;
 }
 
-/** The ions tried against the mass of a known compound; one with a charge as drawn is its own ion first. */
-const POSITIVE = ['[M+H]+', '[M+Na]+', '[M+NH4]+', '[M+K]+', '[M+Li]+', '[M]+', '[M−H]+', '[M−H2O+H]+', '[M+2H]2+', '[2M+H]+', '[2M+Na]+', '[M−Cl]+', '[M−Br]+', '[M−I]+'];
-const NEGATIVE = ['[M−H]−', '[M+Cl]−', '[M+HCOO]−', '[M+CH3COO]−', '[M]−', '[M−2H]2−', '[2M−H]−'];
+/** The ions tried against the mass of a known compound. */
+const POSITIVE = ['[M+H]+', '[M+Na]+', '[M+NH4]+', '[M+K]+', '[M+Li]+', '[M−H2O+H]+', '[M+2H]2+', '[2M+H]+', '[2M+Na]+', '[M−H+2Na]+', '[M−H+2K]+'];
+const NEGATIVE = ['[M−H]−', '[M+Cl]−', '[M+HCOO]−', '[M+CH3COO]−', '[M−2H]2−', '[2M−H]−'];
+/** Ions that are real but rare enough to be asked about even when only they have the mass: a radical cation from a soft source, a hydride or a covalent halide lost. */
+const RARE_POSITIVE = ['[M]+•', '[M−H]+', '[M−Cl]+', '[M−Br]+', '[M−I]+'], RARE_NEGATIVE = ['[M]−•'];
+const RARE_EI = ['[M−H2O]+•', '[M−CH3]+', '[M−H]+', '[M+H]+'];
 
 const ownIon = (info: MolInfo): string => `[M]${Math.abs(info.charge) > 1 ? Math.abs(info.charge) : ''}${info.charge < 0 ? '−' : '+'}`;
 /** A formula for M as the M formula box takes it, with its charge: "C16H36N+". */
@@ -51,93 +56,143 @@ const shownFormula = (f: string): string => f.replace(/(\[\d+)|\d/g, (d, label?:
 
 const quiet = <T>(f: () => T): T | null => { try { return f(); } catch (e) { if (e instanceof ChemError) return null; throw e; } };
 
-/** How far a calculated m/z may be from the one printed: its last digit, and an electron's mass that writers leave in. */
-const printedWithin = (t: string): number => 0.0006 + 0.6 * 10 ** -(t.split('.')[1]?.length ?? 0);
+/** Main-group elements with an odd number of electrons, and with an even one. */
+const ODD = new Set('H D T Li B N F Na Al P Cl K Ga As Br Rb In Sb I Cs Tl Bi'.split(' ')), EVEN = new Set('C O Si S Se Ge Sn Te Mg Ca Sr Ba Be Pb'.split(' '));
+/** Whether a formula has an unpaired electron: no ordinary compound then (false where a metal leaves it open). */
+function isRadical(counts: chem.Counts, charge = 0): boolean {
+  let n = charge;
+  for (const [k, c] of counts) {
+    const el = k.replace(/[^A-Za-z]/g, '');
+    if (ODD.has(el)) n += c; else if (!EVEN.has(el)) return false;
+  }
+  return Math.abs(n) % 2 === 1;
+}
+const infoOfReading = (r: Reading): MolInfo | null => { const m = quiet(() => chem.parseMFormulaAndCharge(r.set.formula ?? '')); return m && chem.infoFromCounts(m[0], m[1]); };
+const mzOf = (info: MolInfo, adduct: string): number | null => quiet(() => chem.ionMz(info, adduct))?.mz ?? null;
+const lastDigit = (t: string): number => 10 ** -(t.split('.')[1]?.length ?? 0);
 
-/** The usual ions of `of` that have the printed mass. */
-function byMass(of: (adduct: string) => MolInfo | null, d: AdductDoubt, hrms: Record<string, unknown>): Reading[] {
-  const found = partText(hrms.found), mz = Number(d.calcd || found), ionization = partText(hrms.ionization);
-  if (!(mz > 0)) return [];
-  const within = d.calcd ? printedWithin(d.calcd) : mz * 10e-6;
-  const fits = (adduct: string): Reading | null => {
-    const info = of(adduct), got = info && quiet(() => chem.ionMz(info, adduct));
-    return got && Math.abs(got.mz - mz) <= within ? { label: chem.adductDisplay(adduct), set: { adduct, formula: formulaOf(info) } } : null;
-  };
+/** What an ion read must agree with: the calculated m/z printed, else the one found. */
+interface Printed { calcd: string; found: string; sign: 1 | -1 | 0; isEi: boolean }
+
+/** Whether an m/z is the calculated one printed: to its last digit, and an electron's mass that writers leave in. */
+const isCalcd = (mz: number, d: Printed): boolean => (d.calcd ? Math.abs(mz - Number(d.calcd)) <= 0.0006 + 0.6 * lastDigit(d.calcd) : isFound(mz, d));
+const isFound = (mz: number, d: Printed): boolean => Number(d.found) > 0 && Math.abs(mz - Number(d.found)) <= mz * 10e-6 + 0.5 * lastDigit(d.found);
+/** Whether a found m/z can be this ion's at all: a worse error is the ppm warning's, another ion's mass is not. */
+const agrees = (mz: number, d: Printed): boolean => !(Number(d.found) > 0) || Math.abs(mz - Number(d.found)) <= 0.02 + 0.6 * lastDigit(d.found);
+
+/** The ions of `of` that have the printed mass: the usual ones and the rare. */
+function byMass(of: (adduct: string) => MolInfo | null, d: Printed, fits = isCalcd): { usual: Reading[]; rare: Reading[] } {
+  const ions = (list: readonly string[]): Reading[] => list.flatMap((adduct) => {
+    const info = of(adduct), mz = info && mzOf(info, adduct);
+    return info && mz && fits(mz, d) ? [{ label: chem.adductDisplay(adduct), note: `M is ${shownFormula(formulaOf(info))}`, set: { adduct, formula: formulaOf(info) } }] : [];
+  });
   const drawn = of('');
-  if (drawn?.charge) { const own = fits(ownIon(drawn)); if (own) return [own]; }
-  const isNegative = d.sign ? d.sign < 0 : negativeEsi(ionization) || negativeIonization(ionization);
-  return (isNegative ? NEGATIVE : POSITIVE).map(fits).filter((r): r is Reading => !!r);
+  if (drawn?.charge) { const own = ions([ownIon(drawn)]); if (own.length) return { usual: own, rare: [] }; }
+  // ("calcd for" the compound itself, not its ion: only the mass found tells which ion it was)
+  if (fits === isCalcd && d.calcd && !d.isEi && drawn && !drawn.charge && !isRadical(drawn.counts) && Math.abs(drawn.exact - Number(d.calcd)) <= 0.00025 + 0.5 * lastDigit(d.calcd)) return byMass(of, d, isFound);
+  if (d.isEi) return { usual: ions([d.sign < 0 ? '[M]−•' : '[M]+•']), rare: d.sign < 0 ? [] : ions(RARE_EI) };
+  return { usual: ions([...(d.sign < 0 ? [] : POSITIVE), ...(d.sign > 0 ? [] : NEGATIVE)]), rare: ions([...(d.sign < 0 ? [] : RARE_POSITIVE), ...(d.sign > 0 ? [] : RARE_NEGATIVE)]) };
 }
 
 /** Whether a reading's M is the structure, whole or one of its pieces. */
 function isDrawn(r: Reading, facts: MolFacts): boolean {
-  const m = quiet(() => chem.parseMFormulaAndCharge(r.set.formula ?? ''));
-  return !!m && [facts.info, ...facts.pieces.map((p) => p.info)].some((i) => !!i && i.charge === m[1] && chem.sameFormula(i.counts, m[0]));
+  const m = infoOfReading(r);
+  return !!m && [facts.info, ...facts.pieces.map((p) => p.info)].some((i) => !!i && i.charge === m.charge && chem.sameFormula(i.counts, m.counts));
 }
 
-const METAL_NAMES: Record<string, RegExp> = { Na: /sodi|natri|\bNa\b/i, K: /potass|kali|\bK\b/i, Li: /lithi|\bLi\b/i };
-
-/** The one reading the evidence leaves, or the ones it can't tell apart. */
-function weigh(c: ImportedCompound, d: AdductDoubt, facts: MolFacts | null): Reading | Reading[] {
-  const hrms = c.values.hrms as Record<string, unknown>;
-  if (facts?.info) {
-    const drawn = d.readings.filter((r) => isDrawn(r, facts));
-    if (drawn.length === 1) return drawn[0];
-    if (!drawn.length) {
-      const got = byMass((adduct) => quiet(() => hrmsSpecies(facts, { adduct }))?.info ?? null, d, hrms);
-      if (got.length === 1) return got[0];
-      if (got.length) return got;
-    }
-  }
-  // (a compound whose name has no sodium in it took the sodium on in the spectrometer)
-  if (d.metal && c.name.trim() && !METAL_NAMES[d.metal]?.test(c.name)) return d.readings[0];
-  if (d.readings.length || !d.ion) return d.readings;
-  // the formula printed: M's own when a usual ion of it has the mass, else the ion's
-  const counts = quiet(() => chem.labeledFormula(d.ion));
-  if (!counts) return [];
-  const m = chem.infoFromCounts(counts), got = byMass(() => m, d, hrms);
-  if (got.length !== 1) return got;
-  const own = got[0].set.adduct;
-  if (!/^\[M\][+−]$/.test(own)) return got[0];
-  const sign = own.endsWith('−') ? -1 : 1, h = (counts.get('H') ?? 0) - sign, ion = chem.hillFormula(counts);
-  if (h < 0) return [];
-  const neutral = new Map(counts);
-  if (h) neutral.set('H', h); else neutral.delete('H');
-  const proton = sign < 0 ? '[M−H]−' : '[M+H]+', f = chem.hillFormula(neutral);
-  return [
-    { label: chem.adductDisplay(proton), note: `M is ${shownFormula(f)}`, set: { adduct: proton, formula: f } },
-    // (any other ion that is the compound itself is rare: it can be typed)
-    ...(d.quaternary && sign > 0 ? [{ label: chem.adductDisplay(own), note: `M is ${d.quaternary}, ${shownFormula(ion + '+')}`, set: { adduct: own, formula: ion + '+' } }] : []),
+/** The readings of a formula printed for the ion itself, from its atoms alone. */
+function ofIon(counts: chem.Counts, d: AdductDoubt, p: Printed): Reading[] {
+  const without = (atoms: string, by = -1): MolInfo | null => {
+    const left = new Map(counts);
+    for (const [k, n] of chem.labeledFormula(atoms)) { const m = (left.get(k) ?? 0) + by * n; if (m < 0) return null; if (m) left.set(k, m); else left.delete(k); }
+    return left.size && !isRadical(left) ? chem.infoFromCounts(left) : null;
+  };
+  const read = (adduct: string, m: MolInfo | null, note = ''): Reading[] => {
+    const mz = m && mzOf(m, adduct);
+    return m && mz && isCalcd(mz, p) ? [{ label: chem.adductDisplay(adduct), note: note || `M is ${shownFormula(formulaOf(m))}`, set: { adduct, formula: formulaOf(m) } }] : [];
+  };
+  const own = chem.infoFromCounts(counts, 1);
+  const plus = p.sign < 0 ? [] : [
+    ...['Na', 'K', 'Li'].flatMap((m) => (counts.has(m) ? read(`[M+${m}]+`, without(m), `M is ${shownFormula(chem.hillFormula(without(m)?.counts ?? counts))}, which took on ${m}⁺`) : [])),
+    ...read('[M+H]+', without('H')),
+    ...(d.quaternary ? read('[M]+', own, `M is ${d.quaternary}, ${shownFormula(formulaOf(own))}`) : []),
   ];
+  const minus = p.sign > 0 ? [] : [...read('[M−H]−', without('H', 1)), ...(counts.has('Cl') ? read('[M+Cl]−', without('Cl')) : []), ...(p.sign < 0 ? read('[M+HCOO]−', without('CHO2')) : [])];
+  return [...plus, ...minus];
+}
+
+/** What the evidence says: the one reading it leaves, or those to ask about. */
+function weigh(d: AdductDoubt, facts: MolFacts | null, p: Printed): { fill?: Reading; ask: Reading[]; isAgainst?: boolean } {
+  const printed = d.readings.filter((r) => { const m = infoOfReading(r); return !m || !isRadical(m.counts, m.charge); });
+  if (facts?.info) {
+    const of = (adduct: string): MolInfo | null => quiet(() => hrmsSpecies(facts, { adduct }))?.info ?? null;
+    // (an ion that is M as it is needs M to have a charge, or an electron taken off it)
+    const drawn = printed.filter((r) => isDrawn(r, facts) && (p.isEi || infoOfReading(r)?.charge || !/^\[M\]/.test(r.set.adduct)));
+    if (drawn.length === 1) return { fill: drawn[0], ask: [] };
+    const { usual, rare } = byMass(of, p);
+    if (usual.length === 1 && !rare.length) return { fill: usual[0], ask: [] };
+    if (usual.length || rare.length) return { ask: [...usual, ...rare] };
+    return { ask: printed.length ? printed : asPrinted(d, p).ask, isAgainst: true };
+  }
+  if (d.isPrinted && printed.length) return { fill: printed[0], ask: [] };
+  const own = asPrinted(d, p), isSame = (a: Reading, b: Reading): boolean => a.set.adduct === b.set.adduct && shownFormula(a.set.formula ?? '') === shownFormula(b.set.formula ?? '');
+  return own.fill ? own : { ask: [...printed, ...own.ask.filter((r) => !printed.some((x) => isSame(x, r)))] };
+}
+
+/** What the line alone says: a formula with an unpaired electron is an ion's, which more than one compound can give; any other is M's own. */
+function asPrinted(d: AdductDoubt, p: Printed): { fill?: Reading; ask: Reading[] } {
+  const counts = d.ion ? quiet(() => chem.labeledFormula(d.ion)) : null;
+  if (!counts) return { ask: [] };
+  if (isRadical(counts)) return { ask: ofIon(counts, d, p) };
+  const m = chem.infoFromCounts(counts), { usual, rare } = byMass(() => m, p);
+  return usual.length === 1 && !rare.length ? { fill: usual[0], ask: [] } : { ask: [...usual, ...rare] };
 }
 
 /**
- * Settle an imported compound's HRMS adduct from `facts` (its structure's, or with `isName` its name's), or
- * leave its box empty with a suggestion. Called again when more is known; an adduct typed meanwhile stands.
+ * Settle an imported compound's HRMS adduct from `facts` (its structure's, else what its name says: `named`), or
+ * leave its box empty with a suggestion. Called again when the compound goes into its page, whose structure may
+ * say more; what was typed in the import window stands.
  */
-export function settleAdduct(c: ImportedCompound, facts: MolFacts | null, from: { file?: string; isName?: boolean } = {}): void {
+export function settleAdduct(c: ImportedCompound, facts: MolFacts | null, from: { file?: string; named?: MolFacts | null } = {}): void {
   const d = c.adduct_doubt, hrms = c.values.hrms as Record<string, unknown> | undefined;
   if (!d || !hrms) return;
-  if (partText(hrms.adduct).trim() && hrms[ADDUCT_TYPED_KEY] === true) { setSuggestion(hrms, 'adduct', null); c.adduct_doubt = undefined; return; }
-  // (settled before, and nothing new is known)
-  if (d.isSettled && !facts?.info) return;
-  const got = weigh(c, d, facts);
+  if (from.named) d.named = { name: c.name, facts: from.named };
+  const now = partText(hrms.adduct).trim(), isCleared = !!d.isEdited && !now;
+  if (now && hrms[ADDUCT_TYPED_KEY] === true) {
+    setSuggestion(hrms, 'adduct', null);
+    // (M as the reading filled in before had it goes with that reading)
+    if (d.filled && chem.adductDisplay(now) !== chem.adductDisplay(d.filled.set.adduct) && hrms.formula === d.filled.set.formula) delete hrms.formula;
+    c.adduct_doubt = undefined;
+    return;
+  }
+  // (a name changed since says something else)
+  const known = facts?.info ? facts : d.named?.name === c.name ? d.named.facts : null, ionization = partText(hrms.ionization);
+  const p: Printed = { calcd: d.calcd, found: partText(hrms.found), isEi: eiIonization(ionization), sign: d.sign || (negativeEsi(ionization) || negativeIonization(ionization) ? -1 : 0) };
+  const got = weigh(d, known, p);
+  let { fill, ask } = got, why = got.isAgainst ? `The printed ion doesn’t fit the ${facts?.info ? 'structure' : 'name'}` : d.why;
+  if (fill) {
+    const m = infoOfReading(fill), mz = m && mzOf(m, fill.set.adduct);
+    if (m && mz && !agrees(mz, p)) {
+      // (the mass found is another ion's: shown with those of the same compound that have it)
+      const at = byMass(() => m, p, isFound);
+      ask = [fill, ...at.usual, ...at.rare];
+      fill = undefined;
+      why = 'The calculated and found m/z are of different ions';
+    } else if (isCleared) { ask = [fill]; fill = undefined; why = 'Emptied in the import window'; }
+  }
   const said = new Set(d.warnings);
   c.warnings = c.warnings.filter((w) => !said.has(w));
   d.warnings = [];
-  if (!Array.isArray(got)) {
-    hrms.adduct = got.set.adduct;
-    hrms.formula = got.set.formula ?? '';
+  if (fill) {
+    hrms.adduct = fill.set.adduct;
+    hrms.formula = fill.set.formula ?? '';
+    d.filled = fill;
     setSuggestion(hrms, 'adduct', null);
-    // (kept: it may still meet the structure of the page it is merged into)
-    d.isSettled = true;
     return;
   }
   delete hrms.adduct;
   delete hrms.formula;
-  d.isSettled = false;
-  const why = d.isUsual && facts?.info ? `The printed ion doesn’t fit the ${from.isName ? 'name' : 'structure'}` : d.why;
-  setSuggestion(hrms, 'adduct', { why, readings: got, source: { text: d.text, mark: d.mark, ...(from.file ? { file: from.file } : {}), ...(c.page ? { page: c.page } : {}) } });
+  setSuggestion(hrms, 'adduct', { why, readings: ask, source: { text: d.text, mark: d.mark, ...(from.file ? { file: from.file } : {}), ...(c.page ? { page: c.page } : {}) } });
   d.warnings = [`HRMS adduct: ${why[0].toLowerCase()}${why.slice(1)}, so it is left empty. Review Suggestions asks about it after the import.`];
   c.warnings = [...c.warnings, ...d.warnings];
 }
@@ -149,8 +204,8 @@ export interface Check { isFor: boolean | null; text: string }
 export function readingChecks(facts: MolFacts | null, hrms: Record<string, unknown>, readings: readonly Reading[]): Check[] {
   const found = Number(partText(hrms.found));
   const each = readings.map((r) => {
-    const m = quiet(() => chem.parseMFormulaAndCharge(r.set.formula ?? '')), info = m && chem.infoFromCounts(m[0], m[1]);
-    return { r, info, mz: (info && quiet(() => chem.ionMz(info, r.set.adduct))?.mz.toFixed(4)) ?? '' };
+    const info = infoOfReading(r);
+    return { r, info, mz: (info && mzOf(info, r.set.adduct)?.toFixed(4)) ?? '' };
   });
   const drawn: Check[] = facts?.info ? each.flatMap(({ r, info }) => (info ? [{ isFor: isDrawn(r, facts), text: `${r.label}: M, ${shownFormula(formulaOf(info))}, is ${isDrawn(r, facts) ? '' : 'not '}the structure on the page` }] : [])) : [{ isFor: null, text: 'No structure to check M against' }];
   // (the readings of one ion have one mass: said once, as it can't tell them apart)

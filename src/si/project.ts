@@ -20,7 +20,6 @@
 // layout the folder already uses (pyjson.ts). Nothing here is user interface, so it is tested
 // directly (tests/si-project.test.ts).
 
-import { setSuggestion } from './suggestions';
 import { tick } from './asked';
 import { textBlockName } from './front-layout';
 import { sameBytes } from './journal';
@@ -456,8 +455,7 @@ export class SiProject {
   authorName: () => string = () => '';
   /** The name edits are recorded under: the lock's user, else the author's name. */
   private get who(): string { return this.lock?.user || this.authorName(); }
-  /** Who a record (a flag, a comment, a dismissal, a deletion) says made it: never blank, so a record of a project with no name set (the web version before Edit ▸ Settings has one) still names someone. */
-  /** Who decides, flags or deletes here. */
+  /** Who a record (a flag, a comment, a dismissal, a deletion, a decision) says made it: never blank, so a record of a project with no name set (the web version before Edit ▸ Settings has one) still names someone. */
   get byName(): string { return this.who || 'Unnamed'; }
   /** What the project is known by (linked documents, open tabs): its file, else its folder. */
   get key(): string { return this.file ?? this.folder.where; }
@@ -2844,8 +2842,6 @@ export class SiProject {
     v[part] = text;
     // (typed or chosen on the page, so never taken for the [M+H]+ earlier versions stored: Import SI and the assistant leave it)
     if (key === 'hrms' && part === 'adduct') markAdductTyped(v);
-    // (typed in the box: its suggestion is decided)
-    if (text.trim()) setSuggestion(v, part, null);
     await this.setValue(c, key, v);
   }
 
