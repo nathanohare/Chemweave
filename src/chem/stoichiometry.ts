@@ -152,10 +152,10 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
       if (read) t = t.slice(0, amounts.index).trim();
     }
     // (an amount with no brackets, before the name or after it: "5 mol% Pd2(dba)3", "1.2 equiv of NaH", "K2CO3 2 equiv")
-    const first = /^(\d{1,3}(?:[.,]\d{1,3})?|\.\d{1,3}) ?(equiv(?:alents?|s)?|eq|mol ?%)\.? (?:of )?(?=\S)/i.exec(t), last = first ? null : / (\d{1,3}(?:[.,]\d{1,3})?|\.\d{1,3}) ?(equiv(?:alents?|s)?|eq|mol ?%)\.?$/i.exec(t);
+    const first = /^(\d{1,3}(?:\.\d{1,3}|,\d{1,2})?|\.\d{1,3}) ?(equiv(?:alents?|s)?|eq|mol ?%)\.? (?:of )?(?=\S)/i.exec(t), last = first ? null : / (\d{1,3}(?:\.\d{1,3}|,\d{1,2})?|\.\d{1,3}) ?(equiv(?:alents?|s)?|eq|mol ?%)\.?$/i.exec(t);
     const bare = first ?? last, name = first ? t.slice(first[0].length) : t.slice(0, last?.index);
     // (only with a name of one word: "2 equiv each of NaH and MeI", "NaH 1 to 2 equiv" and "MeI 2 equiv 0 °C" are left as written)
-    if (bare && piece.equiv === undefined && /^\S*[A-Za-z\d)\]]$/.test(name) && !/^(?:each|total|excess|additional|another|extra|more|ca|up|per)$/i.test(name)) {
+    if (bare && piece.equiv === undefined && /^\S*[^\s,;:.–—-]$/.test(name) && /[A-Za-z]/.test(name) && !/^(?:each|total|excess|additional|another|extra|more|ca|up|per)$/i.test(name)) {
       piece.equiv = Number(bare[1].replace(',', '.')) / (/%/.test(bare[2]) ? 100 : 1);
       t = name;
     }
@@ -229,7 +229,7 @@ export function isStepResult(text: string): boolean {
 
 /**
  * A workbook with one sheet, "Stoichiometry": a heading row, then a row for each species. The
- * first starting material (or the first row with a weight) is the reference: 1 equivalent and
+ * first starting material (or, with none, the first row with a weight) is the reference: 1 equivalent (or its own, where written) and
  * `mmol` millimoles, typed in; every other row's millimoles are its equivalents times that.
  * Rows given as Conditions are not species: their text goes on one Conditions line under the table.
  */
@@ -242,10 +242,14 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
     STOICH_HEADINGS.forEach((h, c) => sh.setInput(0, c, h));
     sh.patchStyle({ r1: 0, c1: 0, r2: 0, c2: STOICH_HEADINGS.length - 1 }, { bold: true });
     // the reference row (sheet row index): the first starting material with a weight or drawn with an
-    // R group (its weight typed by hand), else the first row with a weight, else the first drawn with one
+    // R group (its weight typed by hand), else one that couldn't be read, "1a", where a reagent has equivalents of it written,
+    // else the first row with a weight and no other equivalents written, else the first drawn with one
     const sm = rows.findIndex((r) => r.role === 'Starting material' && (r.mw || r.generic));
-    const weighed = rows.findIndex((r) => r.mw);
-    const refRow = (sm >= 0 ? sm : weighed >= 0 ? weighed : rows.findIndex((r) => r.generic)) + 1;
+    const unread = rows.some((r) => r.equiv !== undefined) ? rows.findIndex((r) => r.role === 'Starting material') : -1;
+    const whole = rows.findIndex((r) => r.mw && (r.equiv ?? 1) === 1), weighed = whole >= 0 ? whole : rows.findIndex((r) => r.mw);
+    const refRow = (sm >= 0 ? sm : unread >= 0 ? unread : weighed >= 0 ? weighed : rows.findIndex((r) => r.generic)) + 1;
+    // (every row with other equivalents written, "5 mol% DMAP, 2 equiv Et3N": the reference keeps its own)
+    const refEquiv = sm >= 0 || unread >= 0 ? 1 : rows[refRow - 1]?.equiv || 1, per = refEquiv === 1 ? '' : `/$E$${refRow + 1}`;
     rows.forEach((r, i) => {
       const y = i + 1, n = y + 1;
       // (text kept as text: a compound numbered 2 or 1/2 is a name, not a number or a date)
@@ -261,18 +265,18 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
       if (!r.mw) {
         // a species the engine couldn't read (Rh(acac)(CO)2, dioxane): its weight is typed in by
         // hand, and the row works out as the others do once it is (and its equivalents, if not written)
-        if (y === refRow) { sh.setInput(y, 4, '1'); sh.setInput(y, 5, String(mmol)); }
+        if (y === refRow) { sh.setInput(y, 4, String(refEquiv)); sh.setInput(y, 5, String(mmol * refEquiv)); }
         else {
           if (r.equiv !== undefined) sh.setInput(y, 4, String(r.equiv));
-          sh.setInput(y, 5, `=IF(E${n}="","",E${n}*$F$${refRow + 1})`);
+          sh.setInput(y, 5, `=IF(E${n}="","",E${n}${per}*$F$${refRow + 1})`);
         }
         sh.setInput(y, 6, `=IF(OR(D${n}="",F${n}=""),"",${mass})`);
         sh.setInput(y, 10, `=IF(F${n}="","",IF(AND(G${n}="",NOT(${solution})),"",${volume}))`);
         return;
       }
       sh.setInput(y, 3, r.mw.toFixed(2));
-      if (y === refRow) { sh.setInput(y, 4, '1'); sh.setInput(y, 5, String(mmol)); }
-      else { sh.setInput(y, 4, String(r.equiv ?? 1)); sh.setInput(y, 5, `=E${n}*$F$${refRow + 1}`); }
+      if (y === refRow) { sh.setInput(y, 4, String(refEquiv)); sh.setInput(y, 5, String(mmol * refEquiv)); }
+      else { sh.setInput(y, 4, String(r.equiv ?? 1)); sh.setInput(y, 5, `=E${n}${per}*$F$${refRow + 1}`); }
       // mass weighed out: the compound's own mass over its purity. 98, 98% and 0.98 all mean 98%
       // (a number of 1 or less is a fraction); empty, 0 or text: pure
       sh.setInput(y, 6, `=${mass}`);

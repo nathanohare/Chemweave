@@ -223,7 +223,6 @@ const REAGENTS: SpeciesEntry[] = [
   { names: ['TPPO'], smiles: 'O=P(c1ccccc1)(c1ccccc1)c1ccccc1', name: 'triphenylphosphine oxide', kind: 'reagent' },
   { names: ['P(o-tol)3'], smiles: 'Cc1ccccc1P(c1ccccc1C)c1ccccc1C', name: 'tri(o-tolyl)phosphine', kind: 'reagent' },
   { names: ['KHF2'], smiles: '[K+].F.[F-]', name: 'potassium bifluoride', kind: 'reagent' },
-  { names: ['P2S5'], smiles: 'S=P(=S)SP(=S)=S', name: 'phosphorus pentasulfide', kind: 'reagent' },
   { names: ['P4S10'], smiles: 'S=P12SP3(=S)SP(=S)(S1)SP(=S)(S2)S3', name: 'phosphorus pentasulfide (tetraphosphorus decasulfide)', kind: 'reagent' },
   { names: ['DME'], smiles: 'COCCOC', name: '1,2-dimethoxyethane', kind: 'reagent' },
   { names: ['NMP'], smiles: 'CN1CCCC1=O', name: 'N-methyl-2-pyrrolidone', kind: 'reagent' },
