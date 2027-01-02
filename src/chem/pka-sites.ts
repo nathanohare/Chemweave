@@ -4,6 +4,7 @@
 // src/chem/pka-why.ts, and are left out where they don't bear the values out.
 
 import { neutralParent } from './pka';
+import { WHY_WEAK } from './pka/pka-model';
 import type { PkaAnswer, PkaLeftOut, PkaSiteValue } from './pka-answer';
 import KEY from '../kb/pka-key.json';
 import { explainPka, explainSites, simplestLike, siteKind, type Explanation, type Factor } from './pka-why';
@@ -96,18 +97,40 @@ function simplestOf(json: string, atom: number): { value: number; says: string }
 /** The sites without a value, those of one group left out for one reason on one line, acids first; with what is known of the like. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function listedLeftOut(RDKit: any, json: string, out: readonly PkaLeftOut[]): ExplainedOut[] {
+  // (nobody asks for the pKa of these, and nearly every structure has one)
+  const idle = new Set(['C–H', 'aromatic C–H', 'acid α C–H']);
   const lines: ExplainedOut[] = [], big = JSON.parse(json).molecules[0].atoms.length > MOST_ATOMS, own = big ? json : neutralJson(json);
-  for (const o of [...out].sort((p, q) => Number(p.kind === 'base') - Number(q.kind === 'base'))) {
+  for (const o of out.filter((x) => !(idle.has(x.group) && x.why === WHY_WEAK)).sort((p, q) => Number(p.kind === 'base') - Number(q.kind === 'base'))) {
     const like = o.kind === 'acid' && !big ? simplestOf(own, o.atom) : null, why = like ? `${o.why}\n${like.says}` : o.why;
     const same = lines.find((x) => x.kind === o.kind && x.group === o.group && x.why === why);
     if (same) { same.alike = [...new Set([...same.alike, ...o.alike])]; continue; }
     const line: ExplainedOut = { ...o, why };
     lines.push(line);
-    if (!like || lines.length > MOST_SITES) continue;
+    if (!like || lines.length > MOST_SITES || !/^[CN]–H$/.test(siteKind(own, o.atom, o.kind))) continue;
     // (the direction is sure without a value of its own: methane and ammonia are weaker acids than any of these)
     try { line.known = knownOf(RDKit, own, '', o.atom, 'acid', like.value, 'water'); } catch { /* without its reasons */ }
   }
   return lines;
+}
+
+/** Which separate piece of the drawing each atom is in, and the sites without a counterion's own (the HCl of a hydrochloride). */
+function piecesOf(json: string): number[] {
+  const m = JSON.parse(json).molecules[0], n = m.atoms.length, in_ = new Array<number>(n).fill(-1), nb: number[][] = Array.from({ length: n }, () => []);
+  for (const { atoms: [a, b] } of m.bonds ?? []) { nb[a].push(b); nb[b].push(a); }
+  for (let a = 0; a < n; a++) {
+    if (in_[a] >= 0) continue;
+    in_[a] = a;
+    for (const todo = [a]; todo.length;) for (const b of nb[todo.pop()!]) if (in_[b] < 0) { in_[b] = a; todo.push(b); }
+  }
+  return in_;
+}
+export function withoutCounterions(json: string, answer: PkaAnswer): PkaAnswer {
+  const p = piecesOf(json);
+  if (p.every((x) => x === p[0])) return answer;
+  const j = JSON.parse(json), z = (a: number) => j.molecules[0].atoms[a].z ?? j.defaults?.atom?.z ?? 6, size = (a: number) => p.filter((x) => x === p[a]).length;
+  // (with an organic piece beside it: HCl drawn with water is its own compound)
+  const organic = (a: number) => p.some((x, b) => x !== p[a] && z(b) === 6), stays = (s: { atom: number }) => !([9, 17, 35, 53].includes(z(s.atom)) && size(s.atom) === 1 && organic(s.atom));
+  return { ...answer, sites: answer.sites.filter(stays), leftOut: answer.leftOut.filter(stays) };
 }
 
 /** The atoms bonded to one, in RDKit's JSON. */
@@ -176,8 +199,9 @@ export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => strin
   let smiles = '';
   if (json === drawn) smiles = smilesOf();
   else { const m = RDKit.get_mol(json); if (m) { smiles = m.get_smiles(); m.delete(); } }
+  const pieces = piecesOf(json);
   return sites.map((s): ExplainedSite => {
-    const mates = sites.filter((x) => x.kind === s.kind && x.solvent === s.solvent), at = mates.indexOf(s);
+    const mates = sites.filter((x) => x.kind === s.kind && x.solvent === s.solvent && pieces[x.atom] === pieces[s.atom]), at = mates.indexOf(s);
     if (at >= MOST_SITES) return s;
     try {
       const boron = (x: PkaSiteValue) => x.kind === 'acid' && siteKind(json, x.atom, 'acid') === 'boron';

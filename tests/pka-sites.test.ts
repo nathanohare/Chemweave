@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { panelProps } from '../src/chem/props';
 import { ribbonRow, pkaDrawingAtoms, pkaListed, pkaMarks, pkaNumbers, pkaPreview, pkaPreviewLabel, analysisHtml } from '../src/ui/analysis-panel';
+import { WHY_WEAK } from '../src/chem/pka/pka-model';
 import type { ExplainedSite } from '../src/chem/pka-sites';
 import type { PkaAnswer, PkaFrom, PkaLeftOut, PkaSiteValue } from '../src/chem/pka-answer';
 
@@ -141,6 +142,38 @@ describe('values from a source of their own', () => {
     // (citric acid's end COOH, with two more in the molecule)
     expect(JSON.stringify(sitesOf('OC(=O)CC(O)(CC(=O)O)C(=O)O'))).not.toMatch(/COOH group[^"]*This carboxylic acid doesn't/);
   });
+  it.each([
+    // no source needed: names of groups only
+    ['N', 0, 'acid', 'ammonia N–H'], ['Cl', 0, 'acid', 'hydrogen halide'], ['O', 0, 'acid', 'water'], ['OO', 0, 'acid', 'peroxide OH'], ['CC(=O)OO', 4, 'acid', 'peroxy acid'],
+    ['N#CCC#N', 2, 'acid', 'activated C–H'], ['CC(=O)CC(C)=O', 3, 'acid', '1,3-dicarbonyl C–H'], ['CS(=O)O', 3, 'acid', 'sulfinic acid'], ['OS(=O)(=O)O', 0, 'acid', 'sulfuric acid'],
+    ['C#N', 0, 'acid', 'hydrogen cyanide'], ['CC#C', 2, 'acid', 'alkyne C–H'], ['C1=CCC=C1', 2, 'acid', 'C–H'], ['CCO', 2, 'acid', 'alcohol OH'], ['CCS', 2, 'acid', 'thiol SH'],
+    ['NC(N)=S', 0, 'acid', 'thioamide N–H'], ['NC(=N)c1ccccc1', 0, 'acid', 'amidine N–H'], ['CC(=O)NC(C)=O', 3, 'acid', 'imide N–H'], ['CC(O)=CC(C)=O', 2, 'acid', 'enol OH'],
+    ['CC1=CCC=CN1', 6, 'base', 'enamine N'], ['Nc1ncccn1', 0, 'base', 'amino N'], ['Nc1ccccc1', 0, 'base', 'aniline N'], ['CCCC(=O)CC', 2, 'acid', 'ketone α C–H'],
+  ] as const)('%s, atom %i: calls the %s %s', (smiles, atom, kind, name) => {
+    expect(given(smiles, answer([[kind, [atom], 'activated C-H', 9]])).pka[0].group).toBe(name);
+  });
+  it('sets a hydrochloride’s HCl aside, and compares nothing across separate molecules', () => {
+    // no source needed: made-up values
+    const salt = given('Cl.Oc1ccc(CCN)cc1', answer([['acid', [0], 'x', -7], ['acid', [1], 'x', 10]]));
+    expect(salt.pka.map((s) => [s.group, s.caveat])).toEqual([['phenol OH', undefined]]);
+    expect(given('Cl', answer([['acid', [0], 'x', -7]])).pka).toHaveLength(1);
+    const two = given('CC(=O)O.Oc1ccccc1', answer([['acid', [3], 'x', 4.8], ['acid', [4], 'x', 10]]));
+    expect(two.pka.map((s) => [!!s.next, s.caveat])).toEqual([[false, undefined], [false, undefined]]);
+  });
+  it('puts the value in DMSO of a site that has one in water behind its "i", and leaves out C–H sites nobody asks for', () => {
+    // Ref: ethyl acetoacetate 10.68 in water (Bell 1959) and 14.2 in DMSO (Bordwell 1988), both in src/kb/pka-key.json
+    const a = answer([['acid', [5], 'x', 10.68, measured('Ethyl acetoacetate', 'Bell')], ['acid', [5], 'x', 14.2, { solvent: 'DMSO', ...measured('Ethyl acetoacetate', 'Bordwell') }]]);
+    expect(shownIn(htmlFor('CCOC(=O)CC(C)=O', a))).toEqual(['10.68 measured']);
+    expect(tipsIn(htmlFor('CCOC(=O)CC(C)=O', a))[0]).toContain('Measured in DMSO, not comparable with water: 14.2.\nBordwell');
+    const weak = (atom: number): PkaLeftOut => ({ kind: 'acid', atom, alike: [atom], group: 'x', why: WHY_WEAK });
+    expect(given('CCCC(=O)O', answer([], [weak(2)])).pkaLeftOut ?? []).toEqual([]);
+    expect(given('CCCC(=O)CC', answer([], [weak(2)])).pkaLeftOut).toHaveLength(1);
+  });
+  it('calls a thiol no sulfide, and compares no sulfonium with its neutral relative', () => {
+    // no source needed: the wording only
+    expect(JSON.stringify(given('SCC(=O)O', answer([['acid', [4], 'x', 3.6]])).pka)).not.toContain('sulfide');
+    expect(given('C[S+](C)(C)=O', answer([], [{ kind: 'acid', atom: 0, alike: [0], group: 'x', why: 'y' }])).pkaLeftOut![0].why).toBe('y');
+  });
   it('keeps the other values when one is not a number or a left-out site is not in the molecule', () => {
     const p = given('Oc1ccccc1', answer([['acid', [0], 'phenol OH', 10], ['acid', [1], 'x', NaN]], [{ kind: 'acid', atom: 99, alike: [99], group: 'x', why: 'y' }]));
     expect(p.pka.map((s) => s.group)).toEqual(['phenol OH']);
@@ -220,7 +253,7 @@ describe('sites of one molecule in order', () => {
   });
   it('does not say the ring nitrogen both takes and gives back the lone pair of 4-(dimethylamino)pyridine', () => {
     // no source needed: the wording only
-    const e = sitesOf('CN(C)c1ccncc1').find((x) => x.group === 'aniline N')!.known!;
+    const e = sitesOf('CN(C)c1ccncc1').find((x) => x.group === 'amino N')!.known!;
     expect(e.against.map((f) => f.cls)).not.toContain('resonance');
   });
 

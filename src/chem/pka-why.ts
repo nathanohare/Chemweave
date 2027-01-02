@@ -209,7 +209,7 @@ const GROUP_NAME: Record<string, [string, string]> = {
   CHF2: ['CHF₂ group', 'CHF₂ groups'], CH2F: ['CH₂F group', 'CH₂F groups'], CH2Cl: ['CH₂Cl group', 'CH₂Cl groups'], CH2Br: ['CH₂Br group', 'CH₂Br groups'], CH2I: ['CH₂I group', 'CH₂I groups'],
   F: ['fluorine atom', 'fluorine atoms'], Cl: ['chlorine atom', 'chlorine atoms'], Br: ['bromine atom', 'bromine atoms'], I: ['iodine atom', 'iodine atoms'],
   OH: ['OH group', 'OH groups'], OR: ['alkoxy group', 'alkoxy groups'], OCOR: ['acyloxy group', 'acyloxy groups'], NH2: ['NH₂ group', 'NH₂ groups'], NR2: ['amino group', 'amino groups'],
-  NHCOR: ['amido group', 'amido groups'], SR: ['sulfide group', 'sulfide groups'], Me: ['methyl group', 'methyl groups'], alkyl: ['alkyl group', 'alkyl groups'],
+  NHCOR: ['amido group', 'amido groups'], SR: ['sulfide group', 'sulfide groups'], SH: ['SH group', 'SH groups'], Me: ['methyl group', 'methyl groups'], alkyl: ['alkyl group', 'alkyl groups'],
   aryl: ['heteroaryl ring', 'heteroaryl rings'], vinyl: ['C=C', 'C=C bonds'], alkynyl: ['alkynyl group', 'alkynyl groups'], aza: ['other ring nitrogen', 'other ring nitrogens'],
   NH3: ['NH₃⁺ group', 'NH₃⁺ groups'], NMe3: ['quaternary ammonium group', 'quaternary ammonium groups'], P: ['phosphonium group', 'phosphonium groups'], 'O-': ['CO₂⁻ group', 'CO₂⁻ groups'],
 };
@@ -224,7 +224,7 @@ const PULLS_BY: Record<string, string> = { F: 'fluorine', Cl: 'chlorine', Br: 'b
 const CHARGED = new Set(['NH3', 'NMe3', 'P', 'O-']);
 /** Groups that take a ring's electrons into themselves by resonance, and those that give a lone pair. */
 const ACCEPTOR = new Set(['NO2', 'CN', 'CHO', 'COR', 'CO2R', 'CO2H', 'CONR2', 'SO2R']);
-const LONE_PAIR = new Set(['OH', 'OR', 'OCOR', 'NH2', 'NR2', 'NHCOR', 'SR', 'F', 'Cl', 'Br', 'I']);
+const LONE_PAIR = new Set(['OH', 'OR', 'OCOR', 'NH2', 'NR2', 'NHCOR', 'SR', 'SH', 'F', 'Cl', 'Br', 'I']);
 const NUMBER = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 const many = (n: number, [one, more]: [string, string]) => (n === 1 ? `the ${one}` : `the ${NUMBER[n] ?? n} ${more}`);
 
@@ -279,7 +279,7 @@ function groupAt(g: Graph, x: number, from: number, kind: Kind, pka: number): { 
     const o = terminalO(g, x), acidic = rest.some((b) => g.z[b] === 8 && (g.hs[b] || g.chg[b] < 0) && !(g.chg[x] > 0));
     // (a sulfonic or sulfinic acid has lost its own H⁺ by here: neither constant fits it)
     if (acidic || rest.some((b) => order(g, x, b) === 2 && g.z[b] !== 8)) return null;
-    return { key: o.length === 2 ? 'SO2R' : o.length === 1 ? 'SOR' : 'SR', atoms: [x, ...o] };
+    return { key: o.length === 2 ? 'SO2R' : o.length === 1 ? 'SOR' : g.hs[x] ? 'SH' : 'SR', atoms: [x, ...o] };
   }
   if (g.z[x] !== 6) return null;
   if (g.arom.has(x)) {
@@ -415,19 +415,50 @@ export function siteKind(json: string, atom: number, kind: Kind): string {
   return next.filter((x) => isCarbonyl(g, x)).length > 1 ? 'dicarbonyl C–H' : 'C–H';
 }
 
-/** A group the structure names by itself where neither its family nor its simplest compound does: none otherwise. */
+/** What a chemist calls the group at `atom`, where the structure says it: null for the usual ones, which the rules (src/chem/pka.ts) or the simplest compound name. */
 export function groupHint(json: string, atom: number, kind: Kind): string | null {
-  const g = graphOf(json), next = to(g, atom), z = g.z[atom], ringed = next.some((x) => g.arom.has(x));
-  const so2 = next.some((x) => g.z[x] === 16 && terminalO(g, x).length === 2), acyl = next.filter((x) => isCarbonyl(g, x)).length;
-  if (kind === 'base') return z === 8 ? (next.some((x) => g.z[x] === 7) ? 'N-oxide O' : acyl ? 'carbonyl O' : 'oxygen') : z === 15 ? 'phosphine P' : null;
-  if (z === 8 && next.some((x) => g.z[x] === 6 && !g.arom.has(x) && !acyl && g.nb[x].some((b) => b.bo === 2 && g.z[b.to] === 6))) return 'enol OH';
-  if (z === 7) return so2 ? 'sulfonamide N–H' : acyl > 1 ? 'imide N–H' : g.arom.has(atom) ? 'aromatic N–H' : acyl ? 'amide N–H' : ringed ? 'aniline N–H' : null;
-  if (z !== 6 || acyl !== 1 || simplestLike(json, atom)) return null;
+  const g = graphOf(json), next = to(g, atom), z = g.z[atom], beside = (n: number) => next.filter((x) => g.z[x] === n);
+  const acyl = next.filter((x) => isCarbonyl(g, x)).length, oxo = (x: number) => terminalO(g, x).filter((o) => order(g, x, o) === 2).length;
+  const aryl = next.filter((x) => g.arom.has(x)), doubled = (x: number, n: number) => g.nb[x].some((b) => b.bo === 2 && g.z[b.to] === n);
+  const heteroaryl = aryl.some((x) => g.rings.some((r) => r.includes(x) && r.some((y) => g.z[y] !== 6)));
+  if (kind === 'base') {
+    if (z === 8) return !next.length ? 'water' : beside(7).length ? 'N-oxide O' : acyl ? 'carbonyl O' : 'oxygen';
+    if (z === 15) return 'phosphine P';
+    if (z === 16) return 'sulfur';
+    if (z !== 7 || g.arom.has(atom)) return null;
+    if (!next.length) return 'ammonia';
+    const single = next.every((x) => order(g, atom, x) === 1);
+    return !single ? null : acyl ? 'amide N' : heteroaryl ? 'amino N' : !aryl.length && !acyl && next.some((x) => doubled(x, 6)) ? 'enamine N' : null;
+  }
+  if (HALOGEN.has(z) && !next.length) return 'hydrogen halide';
+  if (z === 8) {
+    const s = beside(16)[0];
+    if (!next.length) return 'water';
+    if (beside(8).length) return next.some((x) => to(g, x).some((y) => isCarbonyl(g, y))) ? 'peroxy acid' : 'peroxide OH';
+    if (beside(14).length) return 'silanol OH';
+    if (s !== undefined) return oxo(s) < 2 ? 'sulfinic acid' : to(g, s).filter((x) => g.z[x] === 8 && g.hs[x]).length > 1 ? 'sulfuric acid' : null;
+    return next.some((x) => g.z[x] === 6 && !g.arom.has(x) && !acyl && doubled(x, 6)) ? 'enol OH' : null;
+  }
+  if (z === 15) return 'P–H';
+  if (z === 7) {
+    if (!next.length) return 'ammonia N–H';
+    if (g.arom.has(atom)) return null;
+    if (beside(16).some((x) => oxo(x) === 2)) return 'sulfonamide N–H';
+    if (acyl) return acyl > 1 ? 'imide N–H' : 'amide N–H';
+    if (next.some((x) => doubled(x, 16))) return 'thioamide N–H';
+    if (next.some((x) => doubled(x, 7))) return 'amidine N–H';
+    return aryl.length ? (heteroaryl ? 'amino N–H' : 'aniline N–H') : 'N–H';
+  }
+  if (z !== 6) return null;
+  if (hybrid(g, atom) === 1 && beside(7).length) return 'hydrogen cyanide';
+  if (g.arom.has(atom)) return 'aromatic C–H';
+  if (acyl !== 1 || simplestLike(json, atom) || next.length > 1 && siteKind(json, atom, kind) !== 'C–H') return null;
   const on = next.filter((x) => isCarbonyl(g, x)).flatMap((c) => to(g, c)).filter((x) => x !== atom);
   return on.some((x) => g.z[x] === 7) ? 'amide α C–H' : on.some((x) => g.z[x] === 8 && g.hs[x]) ? 'acid α C–H' : 'carbonyl α C–H';
 }
+const HALOGEN = new Set([9, 17, 35, 53]);
 
-/** The simplest compound (by its name in the Knowledge Base's Key pKa Values) with the group that makes a weak C–H or N–H acid one; none where two such groups, or an unusual one, do. */
+/** The simplest compound (by its name in the Knowledge Base's Key pKa Values) with the group that makes a site an acid, where the group is a common one; none where two such groups, or an unusual one, do. */
 export function simplestLike(json: string, atom: number): string | null {
   const g = graphOf(json), z = (x: number) => g.z[x], next = to(g, atom);
   const acyl = next.filter((x) => isCarbonyl(g, x)), ring = next.some((x) => g.arom.has(x));
@@ -435,8 +466,13 @@ export function simplestLike(json: string, atom: number): string | null {
   // (a C=S, C=N or N-acyl beside it moves an N–H far from aniline's)
   if (z(atom) === 7 && next.some((x) => !acyl.includes(x) && !g.arom.has(x) && g.nb[x].some((b) => b.bo > 1))) return null;
   if (z(atom) === 7) return acyl.length === 1 && next.every((x) => z(x) === 6) ? (ring ? 'Acetanilide' : 'Acetamide') : !acyl.length && ring && next.every((x) => z(x) === 6) ? 'Aniline (N–H)' : null;
+  if ((z(atom) === 8 || z(atom) === 16) && next.length === 1 && sp3Carbon(g, next[0])) return z(atom) === 8 ? 'Ethanol' : 'Ethanethiol';
+  if (z(atom) === 8 && next.length === 1 && z(next[0]) === 7) {
+    const on = to(g, next[0]).filter((x) => x !== atom);
+    return on.some((x) => isCarbonyl(g, x)) ? 'Acetohydroxamic acid' : on.length === 1 && order(g, next[0], on[0]) === 2 && z(on[0]) === 6 ? (to(g, on[0]).some((x) => g.arom.has(x)) ? null : 'Acetone oxime') : null;
+  }
   if (z(atom) !== 6) return null;
-  if (hybrid(g, atom) === 1) return 'Phenylacetylene';
+  if (hybrid(g, atom) === 1) return next.every((x) => z(x) === 6) ? 'Phenylacetylene' : null;
   if (!sp3Carbon(g, atom)) return null;
   const pulls = next.flatMap((x): string[] => {
     const oxo = terminalO(g, x).filter((o) => order(g, x, o) === 2).length;
@@ -445,7 +481,7 @@ export function simplestLike(json: string, atom: number): string | null {
       return [g.hs[x] ? 'Acetaldehyde' : on.some((y) => z(y) === 8) ? (on.some((y) => z(y) === 8 && g.hs[y]) ? '' : 'Ethyl acetate') : on.some((y) => z(y) === 7) ? '' : on.every((y) => z(y) === 6) ? 'Acetone' : ''];
     }
     if (z(x) === 6 && g.nb[x].some((b) => b.bo === 3 && z(b.to) === 7)) return ['Acetonitrile'];
-    if (z(x) === 16) return [oxo === 2 ? 'Dimethyl sulfone' : oxo === 1 ? 'Dimethyl sulfoxide' : ''];
+    if (z(x) === 16) return [g.chg[x] ? '' : oxo === 2 ? 'Dimethyl sulfone' : oxo === 1 ? 'Dimethyl sulfoxide' : ''];
     return z(x) === 6 || z(x) === 1 ? [] : [''];
   });
   return pulls.length ? (pulls.length === 1 && pulls[0]) || null : ring ? 'Toluene' : null;
@@ -476,7 +512,7 @@ function sharing(g: Graph, atoms: number[], more = 0): number {
 function pullOf(s: Site, q: Group): { sigma: number; pi: number } {
   if (typeof q.place === 'number') {
     if (q.key === 'O-') return { sigma: 3 * 0.4 ** q.place, pi: 0 };
-    if (s.family === 'amine') return { sigma: AMINE_INC[q.key]?.[q.place <= 1 ? 0 : 1] ?? (CHARGED.has(q.key) ? -3 : 0), pi: 0 };
+    if (s.family === 'amine') return { sigma: (AMINE_INC[q.key]?.[q.place <= 1 ? 0 : 1] ?? (CHARGED.has(q.key) ? -3 : 0)) * 0.4 ** Math.max(0, q.place - 2), pi: 0 };
     const rho = s.family === 'COOH' ? 1.62 : RHO[s.family];
     return { sigma: -rho * (G[q.key] ?? 0) * 0.4 ** q.place, pi: 0 };
   }
@@ -637,12 +673,12 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
 
   // ---- sulfur beside a carbanion (a dithiane)
   if (acid) {
-    const sulfides = (s: Site) => (s.g.z[s.a] === 6 ? s.groups.filter((q) => q.key === 'SR' && q.place === 0) : []);
+    const sulfides = (s: Site) => (s.g.z[s.a] === 6 ? s.groups.filter((q) => (q.key === 'SR' || q.key === 'SH') && q.place === 0) : []);
     const st = sulfides(t), sr = sulfides(r), n = st.length - sr.length;
     if (n) {
       const [s, many2] = n > 0 ? [t, st] as const : [r, sr] as const;
       add('induction', -n * 8, `The ${many2.length > 1 ? 'sulfur atoms' : 'sulfur atom'} bonded to the carbanion carbon of ${n > 0 ? 'the conjugate base' : ion(ref)} help${many2.length > 1 ? '' : 's'} to stabilize its negative charge, mainly because sulfur is large and polarizable.`, s === t || within ? many2.flatMap((q) => q.atoms) : []);
-      for (const x of [t, r]) x.groups = x.groups.filter((q) => !(q.key === 'SR' && q.place === 0));
+      for (const x of [t, r]) x.groups = x.groups.filter((q) => !((q.key === 'SR' || q.key === 'SH') && q.place === 0));
     }
   }
 

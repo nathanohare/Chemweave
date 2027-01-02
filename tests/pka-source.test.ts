@@ -28,7 +28,7 @@ describe('the panel’s pKa values while the model loads or works', () => {
     const { pka, predict, told } = setUp();
     pka.request(); await settled();
     told.mockClear();
-    const ask = () => { const of = pka.request(); return [0, 1, 2, 3].map((k) => of(chain(30, k))!.note); };
+    const ask = () => { const of = pka.request(); return [0, 1, 2, 3].map((k) => of(chain(20, k))!.note); };
     expect(ask()).toEqual([undefined, undefined, PKA_LOADING, PKA_LOADING]);
     await vi.runAllTimersAsync();
     expect([told.mock.calls.length, predict.mock.calls.length]).toEqual([1, 4]);
@@ -39,12 +39,21 @@ describe('the panel’s pKa values while the model loads or works', () => {
   it('gives the rules’ estimates, and says so, when the model can’t be loaded, and tries again a minute later', async () => {
     vi.useFakeTimers();
     const { pka, told, loading } = setUp(() => Promise.reject(new Error('offline')));
-    pka.request(1000); await settled();
+    pka.request(); await settled();
     expect(told).toHaveBeenCalledTimes(1);
-    expect(pka.request(2000)(chain(5))!.note).toBe(PKA_FAILED);
+    expect(pka.request()(chain(5))!.note).toBe(PKA_FAILED);
     expect(loading).toHaveBeenCalledTimes(1);
-    pka.request(62_000);
+    await vi.advanceTimersByTimeAsync(61_000);
+    pka.request();
     expect(loading).toHaveBeenCalledTimes(2);
+  });
+  it('waits a minute from the failure, not from the start of a slow download', async () => {
+    vi.useFakeTimers();
+    const { pka, told, loading } = setUp(() => new Promise((_, no) => { setTimeout(() => no(new Error('timed out')), 90_000); }));
+    told.mockImplementation(() => { pka.request(); });
+    pka.request();
+    await vi.advanceTimersByTimeAsync(95_000);
+    expect([loading.mock.calls.length, told.mock.calls.length]).toEqual([1, 1]);
   });
   it('keeps a very big structure away from the model', async () => {
     vi.useFakeTimers();

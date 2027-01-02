@@ -14,8 +14,8 @@ export const PKA_TOO_BIG = 'This structure is too big for the pKa model, so thes
 
 /** More atoms than this take the model over 2 s, and the engine can't write the SMILES of a very long chain (src/chem/engine-guard.ts). */
 const MOST_ATOMS = 200;
-/** How long one request may be held up, in the atoms worked out meanwhile (5 to 10 ms each): the rest follow after it. */
-const ATOMS_AT_ONCE = 60;
+/** One request is held up for this much work at most: the rest follows after it. (Most atoms take 2 to 5 ms, those of a big fused ring system up to 30.) */
+const ATOMS_AT_ONCE = 40, MS_AT_ONCE = 150;
 /** More than the panel ever shows at once (main.ts, ANALYZED_AT_ONCE), or it would ask for ever. */
 const MOST_KEPT = 200;
 const TRY_AGAIN_MS = 60_000;
@@ -36,28 +36,29 @@ export class PanelPka {
   constructor(private load: () => Promise<void>, private predict: (json: string) => PkaAnswer | null, private told: () => void) {}
 
   /** The values for the structures of one request. */
-  request(now = Date.now()): PkaSource {
-    this.fetch(now);
+  request(): PkaSource {
+    this.fetch();
     // (what an earlier request still waited for is asked for again by this one, if it is still shown)
     this.waiting = [];
     let left = ATOMS_AT_ONCE;
+    const until = Date.now() + MS_AT_ONCE;
     return (json) => {
       const n = size(json);
       if (n > MOST_ATOMS) return rough(json, PKA_TOO_BIG);
       if (!this.loaded) return this.failed ? rough(json, PKA_FAILED) : { sites: [], leftOut: [], note: PKA_LOADING };
       const had = this.kept.get(json);
       if (had) { this.kept.delete(json); this.kept.set(json, had); return had; }
-      if (n <= left) { left -= n; return this.work(json); }
+      if (n <= left && Date.now() < until) { left -= n; return this.work(json); }
       this.waiting.push(json);
       this.goOn();
       return { sites: [], leftOut: [], note: PKA_LOADING };
     };
   }
 
-  private fetch(now: number): void {
-    if (this.loaded || this.loading || (this.failed && now - this.failed < TRY_AGAIN_MS)) return;
+  private fetch(): void {
+    if (this.loaded || this.loading || (this.failed && Date.now() - this.failed < TRY_AGAIN_MS)) return;
     this.loading = true;
-    this.load().then(() => { this.loaded = true; }, () => { this.failed = now; }).finally(() => { this.loading = false; this.told(); });
+    this.load().then(() => { this.loaded = true; }, () => { this.failed = Date.now(); }).finally(() => { this.loading = false; this.told(); });
   }
 
   private work(json: string): PkaAnswer {
