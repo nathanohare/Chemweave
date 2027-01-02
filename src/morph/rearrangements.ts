@@ -64,7 +64,7 @@ function after(sc: MScene, move: Move): MScene {
  */
 export function byMechanism(doc: Doc, A: MScene, B: MScene, own: NodeMap, forced: NodeMap): NodeMap | null {
   const sum = (sc: MScene, k: string): number => Math.round((sc.nbr.get(k) ?? []).reduce((n, v) => n + orderOf(sc, k, v), 0));
-  const cost = (m: NodeMap): [number, number] => [A.bonds.size + B.bonds.size - 2 * matchBonds(A, B, m).size, [...m].filter(([a, b]) => sum(A, a) !== sum(B, b)).length];
+  const cost = (m: NodeMap): [number, number] => [A.bonds.size + B.bonds.size - 2 * matchBonds(A, B, m).size, [...m].filter(([a, b]) => sum(A, a) !== sum(B, b)).length + Math.min(A.nodes.size, B.nodes.size) - m.size];   // (an atom left without a partner counts as one that changes)
   const isIn = (m: NodeMap, move: Move): boolean => [...move.made, ...move.stay].every(([u, v]) => { const a = m.get(u), b = m.get(v); return a !== undefined && b !== undefined && B.bondBetween(a, b) !== undefined; });
   let now = A, best = own, was = cost(own), tries = MOST_TRIES, any = false;
   for (let round = 0; round < MOST_AT_ONCE; round++) {

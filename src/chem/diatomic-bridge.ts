@@ -86,7 +86,10 @@ export function chargedBridge(doc: Doc, a: Atom): boolean {
 }
 
 /** How a label between two atoms is joined by a bond at each end: its atoms, the bond that meets a later one of them, and which. The other bond meets the first. `gives`: as DiatomicBridge's. */
-export interface LabelBridge { graph: MiniGraph; second: number; at: number; gives?: number; /** Its one wedge, or plain bold or hashed bond, is at the later of the two atoms. */ later?: boolean }
+export interface LabelBridge { graph: MiniGraph; second: number; at: number; gives?: number; /** Its one wedge, or plain bold or hashed bond, is at the later of the two atoms. */ later?: boolean; /** The bond at the left end of its text as typed (not of N2 or O2). */ left?: number }
+
+/** Which end of a label's text as typed a bond has been said to be at (Bond.beginEnd): 1 the left, 2 the right, 0 none. */
+const endSaid = (b: Bond, a: Atom): 0 | 1 | 2 => { const s = b.a1 === a.id ? b.beginEnd : b.endEnd; return s && s.slice(2) === a.label ? (s[0] === 'L' ? 1 : 2) : 0; };
 
 /** What a group of a label is made of, atom layer by atom layer from the atom it is on, to tell two apart: the methyls of CMe2 are alike. */
 export function groupText(g: MiniGraph, from: number, to: number, order: number): string {
@@ -95,7 +98,8 @@ export function groupText(g: MiniGraph, from: number, to: number, order: number)
   for (let n = 0; n < 50 && layer.length; n++) {
     out.push(layer.map((k) => `${g.atoms[k].z}.${g.atoms[k].iso ?? 0}.${g.atoms[k].charge}.${g.atoms[k].hCount ?? ''}`).sort().join());
     const next = g.bonds.filter((b) => layer.includes(b.a) !== layer.includes(b.b)).map((b) => ({ to: layer.includes(b.a) ? b.b : b.a, order: b.order })).filter((x) => !seen.has(x.to));
-    out.push(next.map((x) => x.order).sort().join(''));
+    // (each with what it goes to: P(=O)(SMe) and P(=S)(OMe) differ)
+    out.push(next.map((x) => `${x.order}.${g.atoms[x.to].z}`).sort().join());
     layer = [...new Set(next.map((x) => x.to))];
     for (const k of layer) seen.add(k);
   }
@@ -122,6 +126,18 @@ export const showsLaterCentre = (doc: Doc, id: number): boolean => { const link 
 /** The atom of the label the bond meets, by the character it is drawn to (0: none said, or one past its end). */
 const charAt = (b: Bond, a: Atom): number => { const ch = (b.a1 === a.id ? b.beginAttach : b.endAttach) ?? 0; return ch < (a.label ?? '').length ? ch : 0; };
 
+/** Where the two ends of a label's text are, by their letters: the C and the O of CO2, and the last C of CH2CH(OH), not the O of the group on it. */
+export function endLetters(label: string): [first: number, last: number] {
+  const at: number[] = [];
+  let deep = 0;
+  for (let k = 0; k < label.length; k++) { if (label[k] === '(') deep++; else if (label[k] === ')') deep--; else if (!deep && /[A-GI-Z]/.test(label[k])) at.push(k); }
+  // (a label all in brackets but one atom, (CH2)2O or O(CH2)2: any letter)
+  const any = [...label].flatMap((c, k) => (/[A-GI-Z]/.test(c) ? [k] : [])), use = at.length > 1 ? at : any;
+  // (one group and its count, (CH2)2: the count is the other end)
+  const last = use.length === 1 && /\)\d+$/.test(label) ? label.length - 1 : use[use.length - 1];
+  return use.length ? [use[0], last] : [0, 0];
+}
+
 /** Whether a label is shown with its text turned round, CONH as HNOC, as one whose bonds lean to the right is (layoutLabel). */
 export function shownTurned(doc: Doc, a: Atom): boolean {
   const text = labelSpec(a.z, a.label, 0, 0, 1, 1, false, false), spec = text && { ...text, ...labelLook(a) }, dirs = labelBonds(doc, a);
@@ -134,7 +150,7 @@ export function shownTurned(doc: Doc, a: Atom): boolean {
 const ownBonds = (doc: Doc, a: Atom): Bond[] => (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => b.display !== 'hydrogen' && b.display !== 'ionic');
 
 /** The bonds a group between two atoms has at its ends: not a dative one, to or from a metal: the arrow from the OH of CH(OH)CH2. */
-const endBonds = (doc: Doc, a: Atom): Bond[] => ownBonds(doc, a).filter((b) => b.display !== 'dative');
+export const endBonds = (doc: Doc, a: Atom): Bond[] => ownBonds(doc, a).filter((b) => b.display !== 'dative');
 
 /** Whether `b` is drawn up or down at the label, a wedge from it or a plain bold, hashed or dashed bond, and `other` is not. */
 function onlyWedge(doc: Doc, a: Atom, b: Bond, other: Bond): boolean {
@@ -143,30 +159,44 @@ function onlyWedge(doc: Doc, a: Atom, b: Bond, other: Bond): boolean {
   return said(b) && !said(other);
 }
 
+/** Whether the page shows the later of a label's two bonds at the left end of its text as typed: by the characters they are drawn to, else by where they go. */
+function laterOnLeft(doc: Doc, a: Atom, bonds: readonly Bond[]): boolean {
+  const at = bonds.map((b) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!), [first] = endLetters(a.label!);
+  // (which end each says it is at: 1 the left, 2 the right, 0 none)
+  const [p, q] = bonds.map((b) => charAt(b, a)).map((c) => (!c ? 0 : c <= first ? 1 : 2)), dx = at[1].x - at[0].x, dy = at[1].y - at[0].y;
+  return p !== q ? p === 2 || q === 1 : (Math.abs(dx) > 1e-3 * Math.hypot(dx, dy) ? dx < 0 : dy < 0) !== shownTurned(doc, a);
+}
+
+/**
+ * For a label whose ends have been said but that isn't read as between two bonds for now, with a charge or one of them dative: the bond said to be at the
+ * left end of its text, and the one the page shows there. Null where the two bonds don't say.
+ */
+export function saidAndShown(doc: Doc, a: Atom): { said: number; shown: number } | null {
+  const two = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => endSaid(b, a));
+  if (two.length !== 2 || endSaid(two[0], a) === endSaid(two[1], a) || endBonds(doc, a).some((b) => !two.includes(b))) return null;
+  return { said: two[endSaid(two[0], a) === 1 ? 0 : 1].id, shown: two[laterOnLeft(doc, a, two) ? 1 : 0].id };
+}
+
 /**
  * A label with two bonds that stands for a group with a free valence at each end (linkRead): (CH2)2, CH2CH2, CONH,
- * OCH2. The bond on the left meets the left end of its text (from one above and one below, the upper), as it reads on the
+ * OCH2. Each bond meets the end it has been said to be at (Bond.beginEnd), as long as the label has its bonds. Said of neither, and for `page`, which
+ * leaves that out, the page tells: the bond on the left meets the left end of its text (from one above and one below, the upper), as it reads on the
  * page (CONH shown turned round, HNOC, by its shown ends); where the bonds say which character each meets, that decides. Null for any other label, joined as before by its
  * first atom, and where a bond is drawn to a later atom that can be told (labelJoinAt).
  */
-function linkBridge(doc: Doc, a: Atom, wedges: boolean): LabelBridge | null {
+function linkBridge(doc: Doc, a: Atom, wedges: boolean, page = false): LabelBridge | null {
   if (!a.label || a.group || a.charge || a.radical || isMetalAtom(a)) return null;
   const bonds = endBonds(doc, a);
   if (bonds.length !== 2 || bonds.some((b) => outsideValence(b) || ![1, 2, 3].includes(b.order))) return null;
   const own = bonds[0].order + bonds[1].order;
   // (one drawn to the last atom written and the other to the first is at the group's two ends)
-  const chars = bonds.map((b) => charAt(b, a)), atomAt = (k: number) => /[A-GI-Z]/.test(a.label![k]);
-  let first = 0, last = a.label.length - 1;
-  while (first < last && !atomAt(first)) first++;
-  while (last > first && !atomAt(last)) last--;
+  const chars = bonds.map((b) => charAt(b, a)), [first, last] = endLetters(a.label);
   const ends = Math.min(...chars) <= first && Math.max(...chars) >= last && last > first;
   if (!ends && bonds.some((b) => { const ch = charAt(b, a); return !!ch && !!labelJoinAt(a.label!, own, ch, joinValence(b), otherIsMetal(doc, b, a.id)).k; })) return null;
   // (nothing to work out for the labels that are no such group)
   if (!linkRead(a.label, bonds[0].order, bonds[1].order) && !linkRead(a.label, bonds[1].order, bonds[0].order)) return null;
-  const at = bonds.map((b) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1)!);
-  // (which end each says it is at: 1 the left, 2 the right, 0 none)
-  const [p, q] = chars.map((c) => (!c ? 0 : c <= first ? 1 : 2)), dx = at[1].x - at[0].x, dy = at[1].y - at[0].y;
-  const swap = p !== q ? p === 2 || q === 1 : (Math.abs(dx) > 1e-3 * Math.hypot(dx, dy) ? dx < 0 : dy < 0) !== shownTurned(doc, a);
+  const [u, v] = page ? [0, 0] : bonds.map((b) => endSaid(b, a));
+  const swap = u !== v ? u === 2 || v === 1 : laterOnLeft(doc, a, bonds);
   const [l, r] = swap ? [bonds[1], bonds[0]] : bonds;
   // (one double and one single bond: the other way round where only that is a group, =CH–CH2– for CHCH2)
   const read = linkRead(a.label, l.order, r.order), other = read || l.order === r.order ? null : linkRead(a.label, r.order, l.order);
@@ -174,8 +204,17 @@ function linkBridge(doc: Doc, a: Atom, wedges: boolean): LabelBridge | null {
   if (!link) return null;
   const [left, right] = read ? [l, r] : [r, l];
   const [near, far] = link.left ? [right, left] : [left, right];
-  return { graph: link.graph, second: far.id, at: link.left || link.right, ...(wedges && onlyWedge(doc, a, far, near) ? { later: true } : {}) };
+  return { graph: link.graph, second: far.id, at: link.left || link.right, left: left.id, ...(wedges && onlyWedge(doc, a, far, near) ? { later: true } : {}) };
 }
+
+/** The bond said to be at the left end of a label's text as typed, which a double bond that only goes at the other end may be read against. */
+export function leftAsSaid(doc: Doc, a: Atom): number | undefined {
+  const [p, q] = endBonds(doc, a), u = p && endSaid(p, a), v = q && endSaid(q, a);
+  return p && q && u !== v ? (u === 1 || v === 2 ? p : q).id : undefined;
+}
+
+/** The bond at the left end of a label's text as typed, as the page alone tells it. Undefined for a label with no bond at each end. */
+export const leftOnPage = (doc: Doc, a: Atom): number | undefined => (a.label && !diatomicOrder(a.label) ? linkBridge(doc, a, false, true)?.left : undefined);
 
 /**
  * How a label between two atoms has a bond at each end: N2 and O2 (diatomicBridge) and any group such as CH2CH2 or CONH.

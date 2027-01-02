@@ -11,6 +11,8 @@ import { parseMarkup, plainMarkup, plainWithPlaces } from '../src/si/markup';
 import * as Rd from '../src/si/si-import-read';
 import * as I from '../src/si/si-import';
 import * as A from '../src/si/si-import-apply';
+import { hrmsAdduct } from '../src/si/fields';
+import { suggestionOf } from '../src/si/suggestions';
 import { applyPrintedChange, applyToRaw } from '../src/si/preview-edit';
 
 const para = (markup: string): Rd.Para => Rd.newPara(Rd.mergeRuns(parseMarkup(markup)[0].runs));
@@ -54,12 +56,14 @@ describe('Import SI into a compound page that has only the program\'s defaults',
     const hrms = valuesOf(mine).hrms as Json;
     expect(hrms.found).toBe('122.0730');
     expect(hrms.ionization).toBe('EI');
-    // (an empty adduct is read as [M+H]+: an EI result with none printed is the radical cation)
-    expect(hrms.adduct).toBe('[M]+•');
+    // (an empty adduct isn't read as [M+H]+: none is printed and there is no structure here to settle it, so the radical cation is offered)
+    expect(hrms.adduct).toBeUndefined();
+    expect(suggestionOf(hrms, 'adduct')!.readings[0].set.adduct).toBe('[M]+•');
+    expect(hrmsAdduct(hrms)).toBe('');
     // (the same as a compound page the import makes itself)
     const fresh = await newProject();
     const again = await A.applyPlan(fresh, I.analyse(ei), 'si.docx');
-    expect((valuesOf(fresh.compound(again.created[0])).hrms as Json).adduct).toBe('[M]+•');
+    expect(suggestionOf(valuesOf(fresh.compound(again.created[0])).hrms as Json, 'adduct')!.readings[0].set.adduct).toBe('[M]+•');
   });
   it('writes an imported ee over the HPLC the page was given, and leaves the method empty when none is given', async () => {
     const withMethod = [para('**1-Methoxy-4-methylbenzene (5a).** Colorless oil (49.5 mg, 81%). 94% ee by SFC (Chiralpak AD-H, 10% iPrOH/hexanes, 1.0 mL/min, 254 nm).')];

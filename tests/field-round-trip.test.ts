@@ -659,6 +659,8 @@ type Column = 'cdxml' | 'pptx' | 'docx-drawing' | 'xlsx-drawing' | 'word' | 'exc
 /** "Type.field" -> reason, per format: the format has no place for it (a fact, not a bug). */
 const CANT_CARRY: Partial<Record<Column, Record<string, string>>> = {
   cdxml: {
+    'Bond.beginEnd': "which end of its label a bond is at: where the bonds go and the atoms saved inside the label tell it in the file",
+    'Bond.endEnd': "which end of its label a bond is at: where the bonds go and the atoms saved inside the label tell it in the file",
     'Arrow.ole': "ties it to a ChemDraw object kept in a PowerPoint file; only .pptx keeps that object",
     'Arrow.ppt': "marks a PowerPoint shape; only .pptx has them",
     'Atom.ole': "ties it to a ChemDraw object kept in a PowerPoint file; only .pptx keeps that object",
@@ -702,7 +704,10 @@ const CANT_CARRY: Partial<Record<Column, Record<string, string>>> = {
     'TextRun.ukind': "Word's and Excel's kinds of underline (double, wave…); a drawing's caption has one underline",
     'TextRun.wrx': "Word's own run properties as the file had them (src/model.ts \"Documents:\"): drawings' captions never have them",
   },
-  pptx: {},
+  pptx: {
+    'Bond.beginEnd': "which end of its label a bond is at: where the bonds go and the atoms saved inside the label tell it in the file",
+    'Bond.endEnd': "which end of its label a bond is at: where the bonds go and the atoms saved inside the label tell it in the file",
+  },
   'docx-drawing': {},
   'xlsx-drawing': {},
   word: {
