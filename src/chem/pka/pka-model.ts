@@ -313,7 +313,8 @@ function piecesOf(json: string): Piece[] {
     const bonds = bondsIn.filter((b) => at.has(b.atoms[0]) && at.has(b.atoms[1])).map((b) => ({
       ...b, bo: b.bo ?? defs.bond?.bo ?? 1, atoms: [at.get(b.atoms[0])!, at.get(b.atoms[1])!],
       ...(b.stereoAtoms ? { stereoAtoms: b.stereoAtoms.map((x) => at.get(x) ?? -1) } : {}),
-    })).filter((b) => !b.stereoAtoms || b.stereoAtoms.every((x) => x >= 0));
+    // (a bond whose stereo names a drawn H, folded into its atom's count, keeps its order, not its stereo)
+    })).map((b) => (b.stereoAtoms && !b.stereoAtoms.every((x) => x >= 0) ? (({ stereoAtoms: _, ...rest }) => ({ ...rest, stereo: 'unspecified' }))(b) : b));
     const make = (neutral: boolean) => {
       const skip = { acid: 0, base: 0 };
       const changed: number[] = [];
@@ -764,7 +765,8 @@ function answerFor(net: PkaNet, json: string, rd?: PkaRdkit): PkaAnswer {
   if (rd && drawn) for (const l of leftOut) { const n = nearestFor(rd, drawn, l.group, l.kind); if (n) l.nearest = n; }
   // (a compound-level value that is already on an atom, from the same compound, isn't listed twice)
   const onAtoms = sites.filter((x) => x.from.how === 'measured');
-  const listed = compound.filter((c) => !c.values.every((v) => onAtoms.some((x) => x.solvent === c.solvent && Math.abs(x.value - v) <= MOST_SPREAD)));
+  // (by the compound's name: in a drawing of several compounds, another's value doesn't hide it)
+  const listed = compound.filter((c) => !c.values.every((v) => onAtoms.some((x) => x.solvent === c.solvent && x.from.how === 'measured' && x.from.name === c.name && Math.abs(x.value - v) <= MOST_SPREAD)));
   const answer: PkaAnswer = { sites, compound: listed, leftOut };
   // (flagged, not withheld: the network learned closed-shell molecules only)
   const r0 = j0.defaults?.atom?.nRad ?? 0;
