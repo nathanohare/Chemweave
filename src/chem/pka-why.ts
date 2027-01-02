@@ -415,6 +415,18 @@ export function siteKind(json: string, atom: number, kind: Kind): string {
   return next.filter((x) => isCarbonyl(g, x)).length > 1 ? 'dicarbonyl C–H' : 'C–H';
 }
 
+/** Whether the group at `atom` is across a C=C from another polar group, where cis and trans differ (maleic and fumaric acid). */
+export function geometryMatters(json: string, atom: number): boolean {
+  const g = graphOf(json), polar = (x: number) => g.z[x] !== 6 || g.nb[x].some((b) => g.z[b.to] === 7 || g.z[b.to] === 8);
+  const carbon = (x: number) => g.z[x] === 6 && !g.arom.has(x);
+  return [atom, ...to(g, atom)].flatMap((x) => to(g, x).filter(carbon).map((near) => [x, near])).some(([from, near]) => g.nb[near].some(({ to: far, bo }) => {
+    // (one in a ring has one geometry only, and with two polar groups, or none, at an end there is nothing to tell apart)
+    if (bo !== 2 || far === from || !carbon(far) || g.rings.some((r) => r.includes(near) && r.includes(far))) return false;
+    const ends = (x: number, y: number) => to(g, x).filter((b) => b !== y && polar(b)).length;
+    return polar(from) && ends(near, far) === 1 && ends(far, near) === 1;
+  }));
+}
+
 /** What a chemist calls the group at `atom`, where the structure says it: null for the usual ones, which the rules (src/chem/pka.ts) or the simplest compound name. */
 export function groupHint(json: string, atom: number, kind: Kind): string | null {
   const g = graphOf(json), next = to(g, atom), z = g.z[atom], beside = (n: number) => next.filter((x) => g.z[x] === n);

@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { panelProps } from '../src/chem/props';
 import { ribbonRow, pkaDrawingAtoms, pkaListed, pkaMarks, pkaNumbers, pkaPreview, pkaPreviewLabel, analysisHtml } from '../src/ui/analysis-panel';
-import { WHY_WEAK } from '../src/chem/pka/pka-model';
+import { WHY_HBOND, WHY_WEAK } from '../src/chem/pka/pka-model';
 import type { ExplainedSite } from '../src/chem/pka-sites';
 import type { PkaAnswer, PkaFrom, PkaLeftOut, PkaSiteValue } from '../src/chem/pka-answer';
 
@@ -152,6 +152,25 @@ describe('values from a source of their own', () => {
     ['CC1=CCC=CN1', 6, 'base', 'enamine N'], ['Nc1ncccn1', 0, 'base', 'amino N'], ['Nc1ccccc1', 0, 'base', 'aniline N'], ['CCCC(=O)CC', 2, 'acid', 'ketone α C–H'],
   ] as const)('%s, atom %i: calls the %s %s', (smiles, atom, kind, name) => {
     expect(given(smiles, answer([[kind, [atom], 'activated C-H', 9]])).pka[0].group).toBe(name);
+  });
+  it('names a measured compound beside a site without a value only when it is the site’s parent', () => {
+    // no source needed: made-up values
+    const out = (smiles: string, atom: number, kind: 'acid' | 'base', near: [string, string, number], why = 'None.') =>
+      given(smiles, answer([], [{ kind, atom, alike: [atom], group: 'x', why, nearest: { name: near[0], smiles: near[1], atom: near[2], value: 9, paper: 'A paper', similarity: 0.5 } }])).pkaLeftOut![0].why;
+    expect(out('CN=C(N)N', 1, 'base', ['Guanidinium', 'N=C(N)N', 0])).toBe('None.\nThe closest compound measured, guanidinium, is 9 in water.\nA paper');
+    // (a different group, or only a similar compound)
+    expect(out('CC(C)=NO', 3, 'base', ['Acetone semicarbazone', 'CC(C)=NNC(N)=O', 3])).toBe('None.');
+    expect(out('O=c1cccc[nH]1', 6, 'acid', ['Uracil', 'O=c1cc[nH]c(=O)[nH]1', 4])).toBe('None.');
+    expect(out('Oc1ccccc1C(=O)O', 0, 'acid', ['Phenol', 'Oc1ccccc1', 0], WHY_HBOND)).toBe(WHY_HBOND);
+  });
+  it.each([
+    // no source needed: which molecules get the note only
+    ['OC(=O)C=CC(=O)O', 0, true], ['OC(=O)/C=C\\C(=O)O', 0, true], ['OC(=O)C=CCO', 0, true], ['OC(=O)C=C', 0, false], ['OC(=O)C=CC', 0, false], ['OC(=O)CCC(=O)O', 0, false],
+    ['OC(=O)c1ccccc1C(=O)O', 0, false], ['OC(=O)C1=C(C(=O)O)CCC1', 0, false], ['CC(=C(C(=O)O)C(=O)O)CO', 4, false],
+  ] as const)('%s: says that a prediction leaves cis and trans out: %s, %s', (smiles, atom, says) => {
+    const note = (more?: Partial<PkaSiteValue>) => /cis and the trans/.test(given(smiles, answer([['acid', [atom], 'x', 4, more]])).pka[0].caveat ?? '');
+    expect(note({ from: { how: 'predicted' } })).toBe(says);
+    expect(note({ from: { how: 'measured', paper: 'A paper', approx: false } as PkaSiteValue['from'] })).toBe(false);
   });
   it('sets a hydrochloride’s HCl aside, and compares nothing across separate molecules', () => {
     // no source needed: made-up values

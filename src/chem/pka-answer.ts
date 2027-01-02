@@ -3,7 +3,7 @@
 // list and its explanations (src/chem/pka-sites.ts) are built from this alone.
 
 import type { PkaSite } from './pka';
-import type { PkaOrigin, PkaSiteValue as ModelSite } from './pka/pka-model';
+import type { PkaNearest, PkaOrigin, PkaSiteValue as ModelSite } from './pka/pka-model';
 
 /** Where a value comes from. `estimated`: the rules of src/chem/pka.ts. */
 export type PkaFrom = PkaOrigin;
@@ -17,7 +17,7 @@ export type PkaSiteValue = Omit<ModelSite, 'range'> & {
 };
 
 /** A site that could lose or take an H⁺ but has no value, and why, in a sentence. */
-export interface PkaLeftOut { kind: 'acid' | 'base'; atom: number; alike: number[]; group: string; why: string }
+export interface PkaLeftOut { kind: 'acid' | 'base'; atom: number; alike: number[]; group: string; why: string; nearest?: PkaNearest }
 
 export interface PkaAnswer {
   sites: PkaSiteValue[];

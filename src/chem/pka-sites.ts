@@ -4,10 +4,11 @@
 // src/chem/pka-why.ts, and are left out where they don't bear the values out.
 
 import { neutralParent } from './pka';
-import { WHY_WEAK } from './pka/pka-model';
+import { WHY_HBOND, WHY_WEAK } from './pka/pka-model';
 import type { PkaAnswer, PkaLeftOut, PkaSiteValue } from './pka-answer';
 import KEY from '../kb/pka-key.json';
-import { explainPka, explainSites, simplestLike, siteKind, type Explanation, type Factor } from './pka-why';
+import { groupName } from './pka-groups';
+import { explainPka, explainSites, geometryMatters, simplestLike, siteKind, type Explanation, type Factor } from './pka-why';
 
 /** A simple compound with a measured value, its site the SMILES's first atom. */
 interface Known { name: string; smiles: string; pka: number; paper: string; /** In water it is too weak an acid to have a value, so the one here is for DMSO. */ beyond?: boolean }
@@ -94,6 +95,25 @@ function simplestOf(json: string, atom: number): { value: number; says: string }
   return { value: Number(value.replace('~', '')), says: `The simplest compound of this kind, ${name.replace(/ \(.*/, '').toLowerCase()}, is ${value.replace('~', 'about ')} in ${water ? 'water' : 'DMSO'}.\n${papers.map((p) => KEY.papers[p]).join('; ')}` };
 }
 
+/**
+ * What the model's nearest measured compound adds: said only when it is the site's parent, its whole
+ * structure found in the drawn one with the same group at the same place (guanidine in
+ * methylguanidine). One merely similar would mislead: a malonate's 13 beside a plain ester.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parentOf(RDKit: any, json: string, o: PkaLeftOut): string | null {
+  const n = o.nearest;
+  if (!n || o.why === WHY_HBOND) return null;
+  const like = read(RDKit, n.smiles);
+  if (!like || groupName(like.json, n.atom, o.kind, '', []) !== groupName(json, o.atom, o.kind, '', [])) return null;
+  const whole = RDKit.get_mol(json), part = RDKit.get_mol(n.smiles);
+  try {
+    const found: { atoms?: number[] }[] | { atoms?: number[] } = JSON.parse(whole.get_substruct_matches(part));
+    if (!Array.isArray(found) || !found.some((m) => o.alike.includes(m.atoms?.[n.atom] ?? -1))) return null;
+    return `The closest compound measured, ${n.name.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())}, is ${n.value} in water.\n${n.paper}`;
+  } finally { whole?.delete(); part?.delete(); }
+}
+
 /** The sites without a value, those of one group left out for one reason on one line, acids first; with what is known of the like. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function listedLeftOut(RDKit: any, json: string, out: readonly PkaLeftOut[]): ExplainedOut[] {
@@ -101,7 +121,7 @@ export function listedLeftOut(RDKit: any, json: string, out: readonly PkaLeftOut
   const idle = new Set(['C–H', 'aromatic C–H', 'acid α C–H']);
   const lines: ExplainedOut[] = [], big = JSON.parse(json).molecules[0].atoms.length > MOST_ATOMS, own = big ? json : neutralJson(json);
   for (const o of out.filter((x) => !(idle.has(x.group) && x.why === WHY_WEAK)).sort((p, q) => Number(p.kind === 'base') - Number(q.kind === 'base'))) {
-    const like = o.kind === 'acid' && !big ? simplestOf(own, o.atom) : null, why = like ? `${o.why}\n${like.says}` : o.why;
+    const like = o.kind === 'acid' && !big ? simplestOf(own, o.atom) : null, says = like?.says ?? (big ? null : parentOf(RDKit, own, o)), why = says ? `${o.why}\n${says}` : o.why;
     const same = lines.find((x) => x.kind === o.kind && x.group === o.group && x.why === why);
     if (same) { same.alike = [...new Set([...same.alike, ...o.alike])]; continue; }
     const line: ExplainedOut = { ...o, why };
@@ -149,6 +169,8 @@ export function neutralJson(json: string): string {
 
 /** More sites than this (a peptide, a polymer) are listed without reasons, and past this size none has one: nobody reads them, and the panel must keep up. */
 const MOST_SITES = 12, MOST_ATOMS = 120;
+
+const CIS_TRANS = 'The same for the cis and the trans isomer. Their real values can differ: only in the cis one are the two groups close enough for a hydrogen bond between them.';
 
 const parsed = new Map<string, { json: string; key: string }>();
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -209,6 +231,7 @@ export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => strin
       const out: ExplainedSite = { ...s }, first = mates[0], after = mates[at + 1];
       // (one weaker than about 14 is not ionized in water at all, and a value in DMSO says nothing of water)
       if (s.kind === 'acid' && s.solvent === 'water' && s.from.how !== 'measured' && first.value < 14 && s.value - first.value > 0.5 && !boron(first)) out.caveat = 'Assumes site 1 still has its H⁺. In water, site 1 has lost it before this one would, and a second negative charge is harder to make, so the real value is higher (less acidic).';
+      if (s.solvent === 'water' && s.from.how !== 'measured' && geometryMatters(json, s.atom)) out.caveat = [out.caveat, CIS_TRANS].filter(Boolean).join('\n');
       const ranked = (x: PkaSiteValue) => ({ atom: x.atom, pka: x.value, group: x.group });
       if (after && !boron(after)) out.next = borneOut(explainSites(json, ranked(after), ranked(s), s.kind));
       out.known = knownOf(RDKit, json, smiles, s.atom, s.kind, s.value, s.solvent);
