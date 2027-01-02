@@ -1564,32 +1564,39 @@ function eeOfAnother(text: string, at: number): boolean {
   const before = LABELLED_EE.exec(text.slice(Math.max(0, at - 300), at));
   return !!before && ofMaterial(before[2] + (/^[^()]{0,120}\)/.exec(text.slice(at, at + 122))?.[0] ?? ''), before[1]);
 }
-/** A solvent or a word of the eluent: a ratio after one is the eluent's, and so is a number right before one. */
-const ELUENT_WORD = '(?:hex(?:anes?)?|heptanes?|pentanes?|[ni]?-?PrOH|(?:iso|[12]-)?propanol|IPA|EtOH|ethanol|MeOH|methanol|MeCN|CH3CN|ACN|acetonitrile|water|H2O|CO2|CO₂|MTBE|TBME|THF|DCM|CH2Cl2|CHCl3|EtOAc|ethyl\\sacetate|v\\s?\\/\\s?v)';
-const ELUENT_NAMED = rx(`(?:^|[^A-Za-z])${ELUENT_WORD}(?![A-Za-z])|mobile\\sphase|eluent|eluant`, 'i'), ELUENT_NEXT = rx(`^\\s*[([]?\\s*(?:(?:n|i|iso|tert)-?)?${ELUENT_WORD}(?![A-Za-z])|^\\s*(?:to|in|[A-D])\\s`, 'i');
 /**
- * The ee or er a sentence states, "the enantiomeric excess was determined by HPLC (n-hexane/i-PrOH = 90:10) to be 95%": not what its brackets say of the eluent, nor
- * a ratio after a solvent's name, a number before one, "10% i-PrOH", or what the starting material had.
+ * A sentence that says the ee or er in words, in the plain forms only: "The enantiomeric excess (of the product) was (determined by HPLC _____ to be) 95%", "Enantiomeric ratio: 97:3",
+ * with its brackets blanked out. Any other, one that names an eluent, another material, a second value or the enantiomer in excess, is left unread and listed.
  */
+const EE_BY = '(?:chiral\\s)?(?:stationary\\sphase\\s)?(?:U?HPLC|UPLC|SFC|GC)(?:\\sanalysis)?(?:\\s_+)?(?:\\s(?:on|using|with)\\s(?:an?\\s)?(?:Daicel\\s)?Chiral(?:pak|cel)\\s[A-Z]{1,2}(?:-?[A-Z\\d]{1,2})?(?:\\scolumn)?(?:\\s_+)?)?';
+const EE_HOW = `(?:determined|measured|established|found|assigned)\\s(?:by|via|using|with)\\s${EE_BY}`;
+const EE_STATED = rx(`^\\s*(?:the\\s|its\\s)?enantiomeric\\s(?:excess|ratio)(?:\\s_+)?(?:\\s(?:S[:/]R|R[:/]S))?(?:\\sof\\s(?:the\\s)?(?:isolated\\s|purified\\s)?(?:product|title\\scompound|compound))?(?:\\s?[=:](?:\\s(?:${EE_HOW}|determined)(?:\\sto\\sbe|:))?|\\sof|,?\\s(?:as\\s)?${EE_HOW},?\\s(?:was|is)(?:\\sfound)?(?:\\sto\\sbe)?|\\s(?:was|is)(?:\\s${EE_HOW}(?:,?\\sto\\sbe|:)|\\s(?:determined|measured|found)\\sto\\sbe)?)\\s?(?P<v>[<≤>≥]?\\s?\\d{1,3}(?:\\.\\d{1,2})?\\s?(?:%|:\\s?\\d{1,3}(?:\\.\\d{1,2})?))(?:\\s_+)?(?:,?\\s(?:was\\s|as\\s)?${EE_HOW}|,?\\s(?:by|based\\son|according\\sto|from)\\s${EE_BY})?(?:(?:,|\\sand)\\s(?:the\\s|a\\s)?(?:dr|d\\.\\s?r)[^A-Za-z][^%]*|,\\s(?:Daicel\\s)?Chiral(?:pak|cel)[^%:]*)?\\s*$`, 'i');
+/** The ee or er a sentence states by EE_STATED, with the order of an er its brackets give; null where no sentence does, or more than one. */
 function statedRatio(text: string): { value: string; order: string } | null {
-  // ("was 90% and, after recrystallization, 99%": which one is the product's is not known)
-  if (/recrystalli[sz]/i.test(text) && (text.match(/\d\s?%|\d\s?:\s?\d/g)?.length ?? 0) > 1) return null;
   const hidden = (b: string): string => '_'.repeat(b.length);
-  let own = text.replace(/\([^()]*\)/g, hidden).replace(/\([^()]*\)/g, hidden);
-  for (let n = 0; n < 4; n++) { // bounded: four values at most
-    const m = search(rx('enantiomeric\\s+(?:excess|ratio)\\b(?P<by>[^.;]*?)(?P<is>to\\s+be|=|:|of|was)\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', 'i'), own);
-    if (!m) return null;
-    const v = m.group('v')!, by = m.group('by') ?? '', next = text.slice(m.end, m.end + 40);
-    const isEluent = !!search(ELUENT_NEXT, next) || (!v.endsWith('%') && !/^to/i.test(m.group('is')!) && !!search(ELUENT_NAMED, by));
-    if (!isEluent && !/yield\s*$|^\sof\s(?:the\s)?(?:starting|substrate|precursor|racem)/i.test(by)) {
-      // ("the enantiomeric ratio (S/R) was determined by HPLC to be 3:97")
-      const said = v.endsWith('%') ? null : /(?:^|[^A-Za-z])([SR])\s?[/:]\s?([SR])(?![A-Za-z])/.exec(text.slice(m.index, m.end - v.length));
-      return { value: v.replace(/\s+/g, ''), order: v.endsWith('%') ? '' : erOrder(text, m.end - v.length, m.end) || (said && said[1] !== said[2] ? ` (${said[1]}/${said[2]})` : '') };
+  const own = text.replace(/\([^()]*\)/g, hidden).replace(/\([^()]*\)/g, hidden).replace(/\[[^[\]]*\]/g, hidden), found: { value: string; order: string }[] = [];
+  let at = 0;
+  for (const part of own.split(/(?<sep>[.;](?=\s|$))/)) {
+    const m = search(EE_STATED, part);
+    if (m) {
+      const end = at + m.index + m[0].length, v = m.group('v')!.replace(/\s+/g, ''), sentence = text.slice(at + m.index, end);
+      // (brackets that speak of another material or time: "95% (99% after recrystallization)")
+      // (and "90:10 (hexane/iPrOH)" is the eluent)
+      if (ANOTHER_TIME.test(sentence) || (!v.endsWith('%') && /\d\s?\(\s?[A-Za-z-]{2,20}\s?[/:]\s?[A-Za-z-]{2,20}\s?\)/.test(sentence))) return null;
+      const said = v.endsWith('%') ? null : /(?:^|[^A-Za-z\d,-])([SR])\s?[/:]\s?([SR])(?![A-Za-z)]{0,1}-)/.exec(sentence);
+      found.push({ value: v, order: said && said[1] !== said[2] ? ` (${said[1]}/${said[2]})` : '' });
     }
-    own = own.slice(0, m.end - v.length) + hidden(v) + own.slice(m.end);
+    at += part.length;
   }
-  return null;
+  return found.length === 1 ? found[0] : null;
 }
+/** Words of another value beside an ee: after or before a recrystallization, or the starting material's. */
+const ANOTHER_TIME = /recrystalli[sz]|triturat|\b(?:before|after|starting\smaterial|substrate|precursor)\b/i;
+/** Whether what stands right after an ee or er says that it is not the last one: "90:10 before recrystallization", "90% ee (99% after recrystallization)". */
+const anotherTime = (text: string, end: number): boolean => {
+  const next = text.slice(end, end + 124), inside = /^\s?\([^()]{0,120}\)/.exec(next)?.[0] ?? '';
+  return /^\s?(?:before|prior\sto)\b/i.test(next) || (/recrystalli[sz]|triturat|\b(?:before|after)\b/i.test(inside) && /\d\s?(?:%|:\s?\d)/.test(inside));
+};
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
@@ -1601,7 +1608,7 @@ export function parseEe(textIn: string): Values {
   if (m && eeOfAnother(said, m.index)) m = null;
   // (over 100 is the end of a cut number, "98,555% ee": unread)
   if (m && parseFloat(m.group('v')!.replace(/^\D*/, '')) > 100) m = null;
-  else if (m) value.value = minusBefore(said, m.index, m.group('v')!) + '% ee';
+  else if (m && !anotherTime(said, m.end)) value.value = minusBefore(said, m.index, m.group('v')!) + '% ee';
   else {
     // (an ee's minus, for the other enantiomer: "ee = −94%"; a hyphen or a dash is one only after "=" or ":", "ee – 94%" has a dash)
     const signed = search(rx('\\b(?:ee|e\\.\\s?e\\.|enantiomeric\\s+excess)\\s*(?:(?:[=:]|of)\\s*(?P<w>[<≤>≥]?)\\s*[-−–]|−)\\s?(?P<v>\\d+(?:\\.\\d+)?)\\s*%'), said);
@@ -1610,14 +1617,18 @@ export function parseEe(textIn: string): Values {
     const minus = signed && plain && plain.index < signed.index ? null : signed;
     if (minus) value.value = `${minus.group('w') ?? ''}−${minus.group('v')}% ee`;
     m = minus ? null : plain
+      ?? search(rx('\\benantiomeric\\s(?:excess|ratio)\\s?(?:(?:\\([^()]{0,120}\\)\\s?)?[=:]\\s?|\\([SR][:/][SR]\\s?[=:]?\\s?)(?P<v>[<≤>≥]?\\s?\\d{1,3}(?:\\.\\d{1,3})?\\s?(?:%|:\\s?\\d{1,3}(?:\\.\\d{1,3})?))', 'i'), said)
       ?? search(RATIO_ER, said);
     const stated = minus || m ? null : statedRatio(said);
     if (stated) value.value = stated.value.endsWith('%') ? `${stated.value} ee` : `${stated.value} er${stated.order}`;
-    if (m) {
+    if (m && !anotherTime(said, m.end)) {
       const v = m.group('v')!.replace(/\s+/g, '');
       value.value = v.endsWith('%') ? `${v} ee` : `${v} er${erOrder(said, m.index, m.end)}`;
     }
   }
+  // ("(S)-1a of 99% ee … The enantiomeric excess was determined by HPLC to be 95%": two values, the first another material's)
+  const inWords = value.value ? statedRatio(said) : null;
+  if (inWords && !value.value!.toString().startsWith(inWords.value)) delete value.value;
   const method = search(rx('\\b(U?HPLC|UPLC|SFC|GC)\\b'), text);
   if (method) value.method = method.group(1);
   const col = columnIn(text);
@@ -2835,9 +2846,20 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'
 const CITED_LATER = (name: string, ids: string): string => `${ids} ${ids.includes(',') ? 'cite' : 'cites'} ${name} after other sentences: the text is kept as printed and not linked to it.`;
 /** A reference's raised number between a full stop and the next sentence. */
 const AFTER_REFERENCE = /\.\s?\^\{[^{}]{1,40}\}\s+(?=[A-Z]|\*\*)/;
-const GIVES = /\b(?:(?:to|which|and)\s(?:give|gave|afford|provide|yield|furnish|deliver|obtain)|(?:giv|afford|provid|yield|furnish|deliver)ing|gave|afforded|provided|yielded|furnished)/;
+const GIVES = /\b(?:(?:to|which|and)\s(?:give|gave|afford|provide|yield|furnish|deliver|obtain)|(?:giv|afford|provid|yield|furnish|deliver)ing|gave|afforded|provided|yielded|furnished|obtained|isolated)/;
 /** The amounts in mol, mmol or µmol a sentence names before its product: not "5 mol%", "0.1 mol/L" or "0.2 mmol mL−1"; an "L-alanine" after one is no liter. */
-const startingAmounts = (text: string): RegExpMatchArray[] => [...text.slice(0, GIVES.exec(text)?.index ?? text.length).matchAll(/(\d+(?:[.,]\d+)?)\s?([mµμ]?)mol(?![A-Za-z%/]|[\s-]?%|\s?\/|\sper\s|[\s·∙⋅•.]{0,2}[mµμ]?(?:L|g|dm)\s?(?:\^\{|<sup>)?[-−–⁻]\s?[1¹3³](?![,\d-])|\s[mµμ]?L(?:[\s).,;]|$))/g)];
+const startingAmounts = (text: string): RegExpMatchArray[] => [...text.slice(0, GIVES.exec(text)?.index ?? text.length).matchAll(/(\d+(?:[.,]\d+)?)[\s-]?([mµμ]?)mol(?![A-Za-z%/]|[\s-]?%|\s?\/|\sper\s|[\s·∙⋅•.]{0,2}[mµμ]?(?:L|g|dm)\s?(?:\^\{|<sup>)?[-−–⁻]\s?[1¹3³](?![,\d-])|\s[mµμ]?L(?:[\s).,;]|$))/g)];
+/**
+ * Whether the one amount in mol a sentence names before its product can be the reaction scale: no other number of moles (a concentration, "0.1 mmol mL−1", a resin's
+ * loading), no other reagent's mass, no "1.0 g scale", no yield before it, and in its brackets no percentage (a catalyst's, a yield) and no other number of equivalents than 1.
+ */
+const oneStart = (text: string): boolean => {
+  const before = text.slice(0, GIVES.exec(text)?.index ?? text.length), one = startingAmounts(text);
+  if (one.length !== 1 || (before.match(/\d[\s-]?[mµμ]?mol(?![A-Za-z%]|[\s-]?%)/g)?.length ?? 0) !== 1 || /\byield\b|\d\s?(?:g|mg)\sscale/.test(before)) return false;
+  const at = one[0].index!, open = before.lastIndexOf('(', at), close = before.indexOf(')', at), isIn = open > before.lastIndexOf(')', at) && close > 0;
+  const own = isIn ? before.slice(open, close + 1) : before.slice(at, at + 40), others = isIn ? before.slice(0, open) + before.slice(close + 1) : before;
+  return !(isIn ? /%/ : /^[^()]{0,16}%/).test(own) && ![...own.matchAll(/(\d+(?:[.,]\d+)?)\s?(?:equiv|eq)\b/g)].some((m) => Number(m[1].replace(',', '.')) !== 1) && !(isIn && /\(\s?\d+(?:[.,]\d+)?\s?m?g\b/.test(others));
+};
 const amountsSaid = (text: string): string => startingAmounts(text).map((m) => `${Number(amountPoints(m[1]) || m[1].replace(',', '.'))} ${m[2].replace('μ', 'µ')}`).join();
 /** The unit after an amount whose number alone differs between the compounds. */
 const AMOUNT_UNIT = /^\s?(mmol|[µμ]mol)(?![A-Za-z%/])/;
@@ -2891,7 +2913,7 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
     const induced = induceTemplate(texts);
     if (!induced) { plan.warnings.push(TOO_DIFFERENT(gp.name)); continue; }
     const [templ, values] = induced;
-    const pieces = [...templ], oneAmount = texts.every((t) => startingAmounts(t).length === 1);
+    const pieces = [...templ], oneAmount = texts.every(oneStart);
     const names: string[] = [];
     const used = new Set<string>();
     let out = '';
