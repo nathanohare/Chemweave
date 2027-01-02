@@ -1,0 +1,1 @@
+Fixed: SI Project: Import SI no longer saves the eluent of an HPLC or SFC: a part of one was often saved as the whole ("5% MeCN in water to 80%" as "5% MeCN in water"). The box stays empty and the line is listed under Not recognized, for you to type the eluent in.
