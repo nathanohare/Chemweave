@@ -964,17 +964,24 @@ export function noYield(text: string, start: number, end: number): boolean {
 /** The locants of a name, which are no compound numbers: the "1,4-" of 1,4-dimethoxybenzene, the "2-" of 2-(4-tolyl)pyridine; not "3-(S)". */
 const LOCANTS = /(^|[^\p{L}\d])\d{1,2}[′'″]?(?:,\d{1,2}[′'″]?){0,9}-(?=[a-z]{2}|[A-Z]|\((?![RSEZ]\)))/gu;
 
+/** Words beside a yield that make it the product's, though they name the starting material. */
+const OF_THE_PRODUCT = /\bbased\s+(?:up)?on\b|\bb\.?\s?r\.?\s?s\.?\s?m\b|\b(?:corrected|accounting)\s+for\b|\bafter\s/i;
+
 /** A table row's cells by meaning: {entry, product_id, yield, ee, …, footnotes}. */
 /**
  * Whether a result's cell tells only of the starting material: "unreacted 1a", "SM recovered (90%)", "90% SM". One that starts with a result of its own and has the
  * starting material after it, "45 (50 SM)", "45 + 50 SM", "quant. (no SM left)", doesn't.
  */
 function isLeftOver(cell: string): boolean {
+  // ("85% (based on recovered SM)", "85 (b.r.s.m.)": the product's own)
+  if (/^[^\p{L}\d]{0,3}(?:ca\.?\s?)?\d/iu.test(cell) && OF_THE_PRODUCT.test(cell)) return false;
   // ("90% (recovered SM)": a bracket of its words alone says whose the value is; not "85 (95 brsm)", "quant. (no SM left)")
   const inside = /^[^()[\]]*[([]([^()[\]%]*)[)\]]\W*$/.exec(cell)?.[1] ?? '';
-  if ([NOT_THE_PRODUCTS, LEFT_OVER].some((re) => re.test(`(${inside})`)) && !/^\s*no\b|\bbrsm\b|\d{2}/i.test(inside)) return true;
-  const at = [NOT_THE_PRODUCTS, LEFT_OVER].map((re) => re.exec(cell)?.index ?? Infinity), before = cell.slice(0, Math.min(...at)).replace(/^[^A-Za-z\d]+/, '');
-  return Math.min(...at) < Infinity && !/^(?:quant|(?:ca\.?\s?)?\d[^A-Za-z]*(?:[A-Za-z%][^([,;/|{]*)?(?:[([,;/|{]|\d))/i.test(before.replace(/^(\d+(?:[.,]\d+)?)\s?%?\s?$/, 'x'));
+  if ([NOT_THE_PRODUCTS, LEFT_OVER].some((re) => re.test(`(${inside})`)) && !/^\s*no\b|\bbrsm\b|(?:^|[,;/+])\s*\d{2}/i.test(inside)) return true;
+  const at = [NOT_THE_PRODUCTS, LEFT_OVER].map((re) => re.exec(cell)?.index ?? Infinity), before = cell.slice(0, Math.min(...at)).replace(/^[^A-Za-z\d]+/, '').replace(/^(?:ca|about|approx)\b\.?\s?/i, '');
+  // (what stands after its first number: "90% ee of recovered 1a" and "90% of 1a recovered" have no other value, "45 + 50% SM" has)
+  const rest = !/^\d/.test(before) ? undefined : before.replace(/^\d[\d.,]{0,7}/, '').replace(/\bof\s(?:the\s)?(?:\([^()]{1,8}\)-)?\d{1,3}[a-z]?(?![a-z\d])/i, '');
+  return Math.min(...at) < Infinity && !(/^quant/i.test(before) || (rest !== undefined && /[([,;/|{\d]/.test(rest)));
 }
 export function rowFields(cells: Record<string, string>): Values {
   const parsed: Values = {};

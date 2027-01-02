@@ -208,7 +208,7 @@ export function hrmsSpecies(facts: MolFacts | null, value: Json): HrmsSpecies | 
 
 // ---- salts that lose a counter-ion drawn with them ([M−Br]+, [M−OTf]+, [M−2Br]2+…)
 
-/** What an adduct only takes away ({Br: 1} for [M−Br]+); null when it adds anything, takes nothing away or can't be read. */
+/** What an adduct only takes away ({Br: 1} for [M−Br]+, and for [M−Br−Boc+H]+, whose compound has lost a group too); null when it adds anything, takes nothing away or can't be read. */
 function adductLosses(adduct: string): chem.Counts | null {
   return adductLoss(adduct)?.loss ?? null;
 }
@@ -216,7 +216,7 @@ function adductLoss(adduct: string): { loss: chem.Counts; charge: number; multim
   let a: chem.Adduct;
   try { a = chem.parseAdduct(adduct.trim() || '[M+H]+'); } catch (e) { if (e instanceof ChemError) return null; throw e; }
   const out: chem.Counts = new Map();
-  for (const [k, n] of a.delta) { if (n > 0) return null; if (n < 0) out.set(k, -n); }
+  for (const [k, d] of a.delta) { const n = d + (a.swapped.get(k) ?? 0); if (n > 0) return null; if (n < 0) out.set(k, -n); }
   return out.size ? { loss: out, charge: a.charge, multimer: a.multimer } : null;
 }
 
@@ -236,6 +236,9 @@ const ownIon = (info: MolInfo, adduct: string): string => {
   return chem.adductDisplay(`[M]${Math.abs(charge) > 1 ? Math.abs(charge) : ''}${charge < 0 ? '-' : '+'}`);
 };
 
+/** Whether `n` of a neutral piece are the anions taken away with a proton each: CF₃CO₂H for CF₃CO₂⁻. */
+const isAcidOf = (p: chem.Piece, n: number, loss: chem.Counts): boolean => chem.sameFormula(timesCounts(p.info.counts, n), new Map(loss).set('H', (loss.get('H') ?? 0) + n));
+
 /**
  * True when the adduct takes away whole pieces drawn in the structure: [M−Br]+ with a Br⁻ drawn
  * beside the cation, [M−2Br]2+ with two of them, or [M−BF4]+ with BF₄⁻ drawn in parts (BF₃ and F⁻,
@@ -250,6 +253,8 @@ export function drawnCounterIonLoss(facts: MolFacts | null, adduct: string): boo
   const leaves = (removed: number): boolean => charge === multimer * (facts.info?.charge ?? 0) - removed;
   for (const p of facts.pieces) for (let n = 1; n <= (p.copies ?? 1); n++) if (chem.sameFormula(timesCounts(p.info.counts, n), loss) && leaves(n * p.info.charge)) return true;
   const main = chem.mainSpecies(facts.pieces);
+  // (an acid drawn beside the free amine, with no charges: its anion is what goes, its proton stays)
+  for (const [i, p] of facts.pieces.entries()) if (i !== main && !p.info.charge) for (let n = 1; n <= (p.copies ?? 1); n++) if (isAcidOf(p, n, loss) && leaves(-n)) return true;
   const othersCharge = facts.pieces.reduce((t, p, i) => (i === main ? t : t + p.info.charge * (p.copies ?? 1)), 0);
   return chem.sameFormula(counterIonTotal(facts.pieces), loss) && leaves(othersCharge);
 }
@@ -266,7 +271,7 @@ function saltExtras(facts: MolFacts, adduct: string): chem.Counts {
   const main = chem.mainSpecies(facts.pieces);
   facts.pieces.forEach((p, i) => {
     if (i === main || p.info.charge || p.counterIon) return;
-    if ([...Array(p.copies ?? 1)].some((_x, n) => chem.sameFormula(timesCounts(p.info.counts, n + 1), loss))) return;
+    if ([...Array(p.copies ?? 1)].some((_x, n) => chem.sameFormula(timesCounts(p.info.counts, n + 1), loss) || isAcidOf(p, n + 1, loss))) return;
     for (const [k, v] of p.info.counts) out.set(k, (out.get(k) ?? 0) + v * (p.copies ?? 1));
   });
   return out;
