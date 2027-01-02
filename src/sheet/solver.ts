@@ -585,7 +585,7 @@ const UNCONVERGED = 'Solver stopped before it converged, with the best solution 
  * has a variable on its bound with nothing pushing it there, is searched for again with careful steps (bfgs), from a start
  * off the bounds. The better of the two is the answer.
  *
- * A `branch` of a whole-number model is searched again only where that has helped this model before: most of its
+ * A `branch` of a whole-number model is searched again only where that has helped this model before, or a better point was passed: most of its
  * branches have no answer, and each would be looked for twice.
  */
 function grg(p: Problem, ctr: Counter, branch = false): SolveResult {
@@ -600,8 +600,9 @@ function grg(p: Problem, ctr: Counter, branch = false): SolveResult {
       const on = first.x.map((v, j) => p.upper[j] > p.lower[j] && (v === p.lower[j] || v === p.upper[j]));
       return on.some(Boolean) && !!slopesAt(p, first.x, first, ctr)?.df.some((d, j) => on[j] && d === 0);
     };
-    const suspect = first.status === 'infeasible' || (kept(first) && (!settled(first) || worse(first.f, low) || idle()));
-    if (!suspect || ctr.out || (branch && !ctr.helped)) return first;
+    const passed = kept(first) && worse(first.f, low);
+    const suspect = first.status === 'infeasible' || passed || (kept(first) && (!settled(first) || idle()));
+    if (!suspect || ctr.out || (branch && !ctr.helped && !passed)) return first;
     const off = p.x0.map((v, j) => {
       const room = Math.min(1, (p.upper[j] - p.lower[j]) / 2);
       return v <= p.lower[j] ? p.lower[j] + room : v >= p.upper[j] ? p.upper[j] - room : v;
@@ -614,7 +615,8 @@ function grg(p: Problem, ctr: Counter, branch = false): SolveResult {
     const best = better(first, better(on, careful));
     if (best !== first) ctr.helped = true;
     // (stopped while it was still being looked for: not known to be the best)
-    const status = best === first && ctr.out && kept(first) ? 'limit' : best.status;
+    const open = best === first && ctr.out && kept(first) && (!settled(first) || first.f - low > p.precision || idle());
+    const status = open ? 'limit' : best.status;
     return { ...best, status, evaluations: ctr.evaluations };
   } finally { ctr.watch = null; }
 }

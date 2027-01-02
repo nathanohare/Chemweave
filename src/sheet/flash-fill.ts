@@ -101,20 +101,19 @@ function atomsFor(row: string[]): { atom: Atom; text: string }[] {
 
 const MAX_PROGRAMS = 4000;
 const MAX_PIECES = 9;
+/** First figures of numbers in one way, at most. */
+const MOST_FIRST_FIGURES = 2;
 
 /** The ways of making `out` from a row: pieces of fixed text and atoms, no two fixed texts in a row. */
 function programs(row: string[], out: string): Piece[][] {
   const all = atomsFor(row);
   // the atoms that give the text starting at each place of the example
   const at: Map<number, Atom[]>[] = Array.from({ length: out.length }, () => new Map());
-  const figure = (i: number) => i >= 0 && i < out.length && /\p{N}/u.test(out[i]);
   const letter = (i: number) => i >= 0 && i < out.length && /\p{L}/u.test(out[i]);
   for (const { atom, text } of all) {
     for (let p = out.indexOf(text); p >= 0; p = out.indexOf(text, p + 1)) {
       // one lowercase letter inside a word is part of fixed text, not some cell's first letter
       if (text.length === 1 && /\p{Ll}/u.test(text) && letter(p - 1) && letter(p + 1)) continue;
-      // nor is one figure inside a number the first of some cell's number (a phone number would be put together from them)
-      if (text.length === 1 && atom.change.startsWith('initial') && figure(p) && (figure(p - 1) || figure(p + 1))) continue;
       const m = at[p];
       const list = m.get(text.length) ?? [];
       list.push(atom);
@@ -220,6 +219,9 @@ export function flashFill(examples: FlashExample[], rows: string[][]): FlashResu
   // one example that takes nothing from its row shows no pattern (a column heading, copied down every row)
   if (ex.length === 1 && ranked[0].prog.every((p) => 'text' in p)) return null;
   const prog = ranked[0].prog.map((p) => ('text' in p ? p : { atoms: [best(p)!] }));
+  // (a number put together from the first figures of others is no pattern: a phone number made from ten plain digits)
+  const figures = prog.filter((p) => 'atoms' in p && p.atoms[0].change.startsWith('initial') && /^\p{N}/u.test(evalAtom(p.atoms[0], ref) ?? ''));
+  if (figures.length > MOST_FIRST_FIGURES) return null;
   const values = rows.map((row) => {
     let s = '';
     for (const p of prog) {

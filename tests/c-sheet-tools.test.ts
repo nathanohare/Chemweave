@@ -60,6 +60,14 @@ describe('Solver (GRG Nonlinear) where the objective or a limit is a product of 
     expect([r.status, Math.round(r.f)]).toEqual(['optimal', -3456]);
   });
 
+  // (no source needed: (150/3)³ / (2 · 4.4 · 6.7) = 2120 is the most without whole numbers)
+  it('finds a large whole-number box where only a branch falls to 0', () => {
+    const r = run({ x0: [52.9, 30.8, 27.3], upper: 50, whole: true, rel: ['<='], f: (x) => -product(x), g: (x) => [2 * x[0] + 4.4 * x[1] + 6.7 * x[2] - 150] });
+    expect(r.status).toBe('optimal');
+    expect(-r.f).toBeGreaterThan(2000);
+    expect(-r.f).toBeLessThanOrEqual(2120);
+  });
+
   it('finds the best whole numbers of a knapsack as before', () => {
     const v = [10, 13, 7, 8, 9, 4], w = [5, 7, 4, 3, 5, 2];
     const sum = (a: number[], x: number[]) => a.reduce((t, c, j) => t + c * x[j], 0);
@@ -118,6 +126,7 @@ describe('Flash Fill from one example', () => {
 
   it('still takes the first figure of a number by itself, and keeps typed letters as typed', () => {
     expect(fill(['Room 512'], 'Floor 5', [['Room 768']])).toEqual(['Floor 7']);
+    expect(fill(['v1.2.3'], '12', [['v4.5.6']])).toEqual(['45']);
     expect(fill(['Eve Ito'], 'eve@example.com', [['Ivan Sato']])).toEqual(['ivan@example.com']);
   });
 });
