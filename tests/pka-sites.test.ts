@@ -188,6 +188,14 @@ describe('values from a source of their own', () => {
     expect(given('[NH2+]=C(N)C', answer([['acid', [2], 'x', 27, { solvent: 'DMSO' }]])).pka[0].noPreview).toBe(true);
     expect(given('[NH3+]CC(=O)O', answer([['acid', [4], 'x', 2.3]])).pka[0].noPreview).toBeUndefined();
   });
+  it('shows what was measured for the whole compound on its own line, and no site as measured', () => {
+    // no source needed: made-up values
+    const html = htmlFor('NCC(=O)O', { ...answer([['acid', [4], 'x', 2.1], ['base', [0], 'x', 9.5]]), compound: [{ name: 'Glycine', solvent: 'water', values: [2.25, 9.75], paper: 'A paper', approx: false }] });
+    expect(html).toContain('Measured for this compound in water:</span><span class="pka-v">2.25, 9.75</span>');
+    expect(tipsIn(html).at(-1)).toMatch(/Glycine, in water\.\nA paper\n.*does not say which site/);
+    expect(shownIn(html).slice(0, 2)).toEqual(['2.1', '9.5']);
+    expect(htmlFor('NCC(=O)O', answer([['acid', [4], 'x', 2.1]]))).not.toContain('Measured for');
+  });
   it('numbers the site compared with by its place in the list, across a salt’s two ions', () => {
     // no source needed: made-up values
     const html = htmlFor('NCCC(=O)O.OC(=O)c1ccc(O)cc1', answer([['acid', [5], 'x', 4.1], ['acid', [6], 'x', 4.5], ['acid', [13], 'x', 9]]));

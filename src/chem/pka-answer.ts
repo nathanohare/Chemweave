@@ -19,9 +19,13 @@ export type PkaSiteValue = Omit<ModelSite, 'range'> & {
 /** A site that could lose or take an H⁺ but has no value, and why, in a sentence. */
 export interface PkaLeftOut { kind: 'acid' | 'base'; atom: number; alike: number[]; group: string; why: string; nearest?: PkaNearest }
 
+/** Values measured for the whole compound in one solvent, where no source says which site each belongs to. */
+export interface PkaCompound { name: string; solvent: 'water' | 'DMSO'; values: number[]; paper: string; approx?: boolean; note?: string }
+
 export interface PkaAnswer {
   sites: PkaSiteValue[];
   leftOut: PkaLeftOut[];
+  compound?: PkaCompound[];
   /** Something to say of the whole molecule: an element the source doesn't know, a counterion set aside. */
   note?: string;
 }

@@ -6,7 +6,7 @@ import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
 import { elementalAnalysis, ionCounts, isotopePattern, peakWindow, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, jobackTb, type IsotopePeak, type JobackResult } from '../chem/analysis';
-import type { PkaFrom } from '../chem/pka-answer';
+import type { PkaCompound, PkaFrom } from '../chem/pka-answer';
 import { upgradeInfoIcons } from './info-tip';
 import type { ExplainedOut, ExplainedSite, ListedSite } from '../chem/pka-sites';
 import type { Explanation, Factor, FactorClass } from '../chem/pka-why';
@@ -306,6 +306,12 @@ function pkaSitesHtml(sites: ExplainedSite[], i: number, out: readonly Explained
   };
   return part('acid') + part('base');
 }
+/** What was measured for the whole compound, a line for each solvent: no source says which site a value belongs to, so the sites keep their predicted ones. */
+const pkaCompoundHtml = (l: readonly PkaCompound[] = []): string => l.map((c) => {
+  const values = c.values.map((v) => fmtMeasured(v, c.approx)), tip = `${c.name}, in ${c.solvent}.\n${c.paper}${c.note ? `\n${c.note}` : ''}\n${values.length > 1 ? 'These are the compound’s successive pKa values. The source does not say which site each belongs to' : 'The source does not say which site this belongs to'}, so the sites above keep their predicted values.`;
+  return `<div class="pka-whole"><span class="pka-g">Measured for this compound in ${c.solvent}:</span><span class="pka-v">${values.join(', ')}</span>${pkaInfo(tip)}</div>`;
+}).join('');
+
 /** Every line of the list, as data-pka-site counts them. */
 export const pkaListed = (sites: readonly ExplainedSite[], out: readonly ExplainedOut[] = []): ListedSite[] => [...sites, ...out];
 
@@ -783,7 +789,7 @@ function propsHtml(r: FragmentResult, i: number, p: NonNullable<FragmentResult['
       ${p.density === null || p.density === undefined ? '' : `<tr><th title="${esc(BENCH_TIPS.density)}">Density (est.)</th><td>${p.density.toFixed(2)} g/mL</td></tr>`}
       <tr><th title="Water solubility at 25 °C by Delaney's ESOL equation (J. Chem. Inf. Comput. Sci. 2004, 44, 1000), log mol/L. Typical error 0.8 log units.">logS (est.)</th><td>${p.logS === null ? '<span class="muted">—</span>' : `${p.logS.toFixed(2).replace('-', '−')} <span class="muted">(${solubility(p.logS, r.mw)})</span>`}</td></tr>
       ${pkaRows(p.pka)}
-      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${pkaSitesHtml(p.pka, i, p.pkaLeftOut)}${p.pkaNote ? `<p class="muted small">${esc(p.pkaNote)}</p>` : ''}${thermoHtml(jb, p.vp, p.henry, tip, prefs)}</details>`;
+      </table>${jb.missing ? `<p class="muted small">${esc(jb.missing)}</p>` : ''}${pkaSitesHtml(p.pka, i, p.pkaLeftOut)}${pkaCompoundHtml(p.pkaCompound)}${p.pkaNote ? `<p class="muted small">${esc(p.pkaNote)}</p>` : ''}${thermoHtml(jb, p.vp, p.henry, tip, prefs)}</details>`;
 }
 
 /** Runs for a formula in formula style (digits lowered). */

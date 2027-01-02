@@ -9,7 +9,7 @@ import { leftOutStereo } from './left-out-stereo';
 import { cxForEngine } from './reaction-io';
 import { joback, esolLogS, vapourPressure, fishtine, henryConstant, oneCompound, jobackTb, type JobackResult } from './analysis';
 import { estimatePka, type PkaSite } from './pka';
-import { answerFromRules, type PkaAnswer, type PkaSource } from './pka-answer';
+import { answerFromRules, type PkaAnswer, type PkaCompound, type PkaSource } from './pka-answer';
 import { withGroupNames } from './pka-groups';
 import { withDrawnIons, explainAllSites, listedLeftOut, listedSites, neutralJson, withoutCounterions, type ExplainedOut, type ExplainedSite } from './pka-sites';
 import type { MolProps } from '../sheet/properties';
@@ -216,6 +216,8 @@ export interface PanelProps {
   atoms?: number;
   /** The sites that could lose or take an H⁺ but have no value, and why; absent for none. */
   pkaLeftOut?: ExplainedOut[];
+  /** Values measured for the whole compound, not for one site; absent for none. */
+  pkaCompound?: PkaCompound[];
   /** What the source of the pKa values says of the whole molecule. */
   pkaNote?: string;
   /** Estimated density as a liquid or solid, g/mL (Girolami); null when it can't be estimated. */
@@ -268,13 +270,14 @@ export function panelProps(RDKit: any, mol: any, pkaOf?: PkaSource): PanelProps 
   const logS = one ? esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) : null;
   const tb = jobackTb(jb);
   const vp = tb === null ? null : vapourPressure(tb, fishtine(jb.groups), jb.tm);
-  let pka: ExplainedSite[] = [], pkaLeftOut: ExplainedOut[] = [], pkaNote: string | undefined;
+  let pka: ExplainedSite[] = [], pkaLeftOut: ExplainedOut[] = [], pkaNote: string | undefined, pkaCompound: PkaCompound[] = [];
   try {
     let answer: PkaAnswer | null = null;
     try { answer = pkaOf?.(json) ?? null; } catch { /* the rules' values, which say that they are */ }
     answer ??= answerFromRules(estimatePka(json));
     try { answer = withGroupNames(withDrawnIons(json, withoutCounterions(json, answer)), neutralJson(json), () => estimatePka(json)); } catch { /* as the source names them */ }
     pkaNote = answer.note;
+    pkaCompound = (answer.compound ?? []).filter((c) => c.values.length);
     pka = listedSites(answer);
     // (a site measured in DMSO alone has its line already)
     const valued = pka;
@@ -294,6 +297,7 @@ export function panelProps(RDKit: any, mol: any, pkaOf?: PkaSource): PanelProps 
     counts, weights, clogp: one ? d.CrippenClogP : null, mr: one ? d.CrippenMR : null, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA,
     rotb: d.NumRotatableBonds, heavy: d.NumHeavyAtoms, fsp3: d.FractionCSP3, joback: jb,
     logS, vp, henry: vp === null || logS === null ? null : henryConstant(vp, logS), pka, atoms: parsedJson.molecules[0].atoms.length,
+    ...(pkaCompound.length ? { pkaCompound } : {}),
     ...(pkaNote ? { pkaNote } : {}),
     ...(pkaLeftOut.length ? { pkaLeftOut } : {}),
   };
