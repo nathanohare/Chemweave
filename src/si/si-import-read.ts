@@ -126,7 +126,7 @@ function matchingText(runs: Run[]): string {
       count = COUNT_NEXT.test(next);
     }
     // (a reference's number after an optical rotation, −12.5¹⁴, is none of its digits)
-    const cite = r.valign === 'super' && /^[^A-Za-z\d°]{0,2}\d[^A-Za-z°]{0,20}(?:[a-f][^A-Za-z°]{0,8}){0,4}$/.test(t) && /[\d°]/.test(last) && ROTATION_BEFORE.test(out.slice(-160)) && !/[×x·∙⋅•*]\s?10$/.test(out.slice(-4));
+    const cite = r.valign === 'super' && /^[([,.;:\s]{0,2}\d[^A-Za-z°+−⁻]{0,20}(?:[a-f][^A-Za-z°+−⁻]{0,8}){0,4}$/.test(t) && !/[–-]\s?$/.test(t) && /[\d°]/.test(last) && ROTATION_BEFORE.test(out.slice(-160)) && !/[×x·∙⋅•*]\s?10$/.test(out.slice(-4));
     out += (cite ? t.replace(/[^\da-f\s–-]/g, ',').replace(/[a-f]/g, (l) => 'ᵃᵇᶜᵈᵉᶠ'['abcdef'.indexOf(l)]) : t).replace(/\d/g, (d, at: number) => (count ? '₀₁₂₃₄₅₆₇₈₉'[Number(d)] : mass || cite || at < charge ? SUPER_DIGITS[Number(d)] : d));
     charge = Math.max(0, charge - t.length);
     last = t.at(-1) ?? last;

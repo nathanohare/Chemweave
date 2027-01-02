@@ -1363,7 +1363,7 @@ const BRACKETS_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\](?![^()]{0,24}(?:[+\-−–
  * What says that a value can be the literature's. Anywhere before a rotation in its paragraph it leaves the box empty and the text under Not recognized, whatever it is said
  * of: telling "(lit. 100 °C), [α]D …" from "Lit.: mp 100 °C, [α]D …" by the words went wrong each time, and an empty box is seen where another's value is not.
  */
-const PUBLISHED = /(?:^|[^A-Za-z])(?:litt?|literature|reported|published|known|refs?|references?|cf|natural|authentic)(?![A-Za-z])/i;
+const PUBLISHED = /(?:^|[^A-Za-z])(?:litt?|literature|reported|published|previously|known|refs?|references?|cf|natural|authentic)(?![A-Za-z])/i;
 const ROTATION_CITED = 'The text before the optical rotation speaks of the literature or a reference, so the value can be a published one: its box stays empty. If it is this compound’s own, type it in.';
 
 /** A rotation, and what stands after it that no box holds (", lit. +12.0 (c 1.0, CHCl3)"). */
@@ -1391,7 +1391,7 @@ function readRotation(textIn: string): { value: Values; left: string } {
   const rest = text.slice(m.end).replace(/^(\s?°)?,{0,2}[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[ᵃᵇᶜᵈᵉᶠ]?(?:\s?[,–−-]{1,2}\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[ᵃᵇᶜᵈᵉᶠ]?){0,4}(?:,{1,2}(?=\s|$))?/, '$1').replace(TENTH_UNIT, '');
   // ("[α]D 20 (c 1.0, CHCl3) −12.5" and "[α] 20 546 −12.5": a number with no sign, and one with a sign after it, is the temperature or the wavelength)
   if (/^\d/.test(m.group('v')!) && /^\s?°?\s?(?:[([][^()[\]]{0,80}[)\]]\s?)?[=:]?\s?(?:[+\-−–]\s?\d|\d{1,4}\.\d{1,3}\s?°?\s?\.?$)/.test(rest)) return none;
-  if (/^(?:\s?°\s?[CF](?![a-z])|\s?(?:K|nm)(?![A-Za-z])|[.,]\d|\s?[-–—−]\s?\d|[^(]{0,40}[=:]\s?[+\-−–]?\d)/.test(rest)) return none;
+  if (/^(?:\s?[°ºo]\s?[CF](?![a-z])|\s?(?:K|nm)(?![A-Za-z])|[.,]\d|\s?[-–—−]\s?\d|[^(]{0,40}[=:]\s?[+\-−–]?\d)/.test(rest)) return none;
   // (nor is the number before a power of ten, "−1.2 × 10²", before an arrow, "+112 → +52.7", or with a comma that can be the thousands', "−1,250")
   if (/^\s?°?\s?[×x·∙⋅•*]\s?10(?!\d?[.,]\d)|^\s?°?\s?(?:→|⟶|->|(?:to|and|or|\/)\s?[+\-−–]?\s?\d)/.test(rest) || /[1-9]\d{0,2},\d{3}$/.test(m.group('v')!)) return none;
   const value: Values = { value: m.group('v')!.replaceAll(' ', '').replaceAll('−', '-').replaceAll('–', '-').replace(',', '.') };
@@ -2067,7 +2067,7 @@ export function parseData(textIn: string, into: ImportedCompound, before = ''): 
     if (lm && kind !== 'references' && (spans[k + 1]?.[0] === 'nmr' || !lm.group('label')!.includes('('))) { nextLabel = lm.group('label')!; piece = rstrip(piece.slice(0, lm.index)); }
     piece = rstrip(piece, ' ;,');
     // ("…; lit. [α]D20 −12.5": a rotation that can be the literature's is left for the person to put in)
-    const maybeCited = kind === 'rotation' && PUBLISHED.test(before + text.slice(0, start));
+    const maybeCited = kind === 'rotation' && PUBLISHED.test(before + text.slice(0, start) + (/^[^\]]{0,20}\][^(+−–-]{0,40}/.exec(piece)?.[0] ?? ''));
     if (maybeCited && !into.values.rotation && !into.warnings.includes(ROTATION_CITED)) into.warnings.push(ROTATION_CITED);
     if ((maybeCited || !parseItem(kind, piece, into, labelNext)) && piece) into.unrecognised.push(piece);
     else if (alone) pushAll(into.unrecognised, saidAfter(piece));

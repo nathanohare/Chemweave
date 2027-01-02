@@ -78,10 +78,11 @@ describe('an optical rotation in Import SI', () => {
   });
   it('has no reference’s number after its brackets, and no part of a number', () => {
     for (const t of ['[α]_{D}^{20} (c 1.0, CHCl3) −12^{14}', '[α]_{D} (20 °C) −12^{14} (c 1.0, CHCl3)', ...['3b', '14a', '14, 15', '14 ', '(14)', '[14]', '14.', '14:', '14;15', '14*'].map((x) => `[α]_{D}^{20} −12^{${x}} (c 1.0, CHCl3)`)]) expect(read(t), t).toEqual([{ ...ALL, value: '-12' }, '']);
+    expect(read('[α]_{D} +5.0, ε 10^{−3}, m/z 149^{2+}')[1]).toMatch(/10−3.*149²\+/);
     const [r, left] = read('[α]_{D}^{20} −12.5 (c=1,250 mg/L, CHCl3)');
     expect(r).toEqual({ value: '-12.5', temperature: '20', solvent: 'CHCl3' });
     expect(left).toContain('c=1,250 mg/L');
-    for (const t of ['[α]_{D} (c 1.0, CHCl3) 20', '[α]_{D} (c 1.0, CHCl3) 589', '[α]_{D}^{20} (c 1.0, CHCl3) ‒12.5', '[α]D 20 [c 1.0, CHCl3] −12.5', '[α]_{D}^{20} −1.2° × 10^{2} (c 1.0, CHCl3)']) expect(read(t)[0], t).toBeUndefined();
+    for (const t of ['[α]_{D} 25^{o}C −12.5 (c 1.0, CHCl3)', '[α]_{D}^{20} lit. −13.0 (c 1.0, CHCl3)', '[α]_{D} (c 1.0, CHCl3) 20', '[α]_{D} (c 1.0, CHCl3) 589', '[α]_{D}^{20} (c 1.0, CHCl3) ‒12.5', '[α]D 20 [c 1.0, CHCl3] −12.5', '[α]_{D}^{20} −1.2° × 10^{2} (c 1.0, CHCl3)']) expect(read(t)[0], t).toBeUndefined();
     expect(read('[α]λ=546^{20} −12.5 (c 1.0, CHCl3)')[0]).toEqual({ ...ALL, value: '-12.5', wavelength: '546' });
   });
 });
