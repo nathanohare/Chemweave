@@ -102,6 +102,15 @@ export function reportNucleus(nucleus: string): string {
   return m && !/^\d+D$/.test(m[1]) ? m[1] : nucleus;
 }
 export const NUCLEI = ['1H', '13C', '19F', '31P', '11B', '15N', '29Si', '2H', '77Se', '119Sn', '195Pt'] as const;
+/** The elements by name, as a report may start with them ("proton NMR", "carbon-13 NMR") or a spectrum's file be named. */
+const ELEMENT_NUCLEI = new Map<string, string>([['proton', '1H'], ['hydrogen', '1H'], ['deuterium', '2H'], ['boron', '11B'], ['carbon', '13C'], ['nitrogen', '15N'],
+  ['fluorine', '19F'], ['silicon', '29Si'], ['phosphorus', '31P'], ['selenium', '77Se'], ['tin', '119Sn'], ['platinum', '195Pt'], ['d', '2H']]);
+/** The listed nucleus of an element, by its name or symbol in any case, and of this mass number where there is one; '' for none. */
+export function elementNucleus(element: string, mass = ''): string {
+  const el = element.toLowerCase();
+  const known = [ELEMENT_NUCLEI.get(el), ...NUCLEI.filter((n) => n.replace(/^\d+/, '').toLowerCase() === el)];
+  return known.find((n) => n && (!mass || /^\d+/.exec(n)![0] === mass)) ?? '';
+}
 export const SPECTRUM_TYPES = ['1H', '13C', '19F', '31P', '11B', 'Other NMR', '2D NMR', 'HPLC/SFC', 'IR', 'Other'] as const;
 export const SPECTRUM_TYPE_LABELS: Record<string, string> = { '1H': '¹H NMR', '13C': '¹³C NMR', '19F': '¹⁹F NMR', '31P': '³¹P NMR', '11B': '¹¹B NMR' };
 /** Where an additional file goes ("appendix" is kept for older projects: it is the Spectra section). */
