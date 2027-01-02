@@ -780,8 +780,8 @@ function lineOver(above: Row | undefined, c: Line): string {
   return over.length < 40 && !/^(?:table|scheme)\b/i.test(over) ? over : '';
 }
 const RESULT_FIELDS = ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'];
-/** Whether a cell in the row under a header makes it a row of values, not a second line of the heading: one with words of its own under a title that is no result's, the 3a under Product. */
-export const isValueUnder = (title: string, cell: string): boolean => !!title.trim() && !!cell.trim() && cell.trim() !== title.trim() && !/^[([]/.test(cell.trim()) && !RESULT_FIELDS.includes(headerField(title));
+/** Whether a cell in the row under a header makes it a row of values, not a second line of the heading: a compound's number under Product, "3a", "(S)-3a", not "(product 3)" or "No.". */
+export const isValueUnder = (title: string, cell: string): boolean => ['product_id', 'substrate_id'].includes(headerField(title)) && /^(?:\([^()\s]{1,6}\)-?)?(?:[A-Za-z]{1,4}-)?[A-Z]?\d{1,3}[a-z]{0,2}['′]?$/.test(splitFootnotes(cell.trim())[0].trim());
 /** A result's title with the words over it, or right under it, that say it is not the product's yield or ee: "Quantum" over "yield (%)", "Recovered 1" over "ee (%)". */
 export function withWordsOver(over: string, title: string, under = ''): string {
   if (!['yield', 'yield_nmr', 'ee', 'er', 'dr'].includes(headerField(title))) return title;
@@ -835,8 +835,9 @@ const shared = (L: Line, c: Line): number => Math.min(L.bbox[2], c.bbox[2]) - Ma
     const outRows = columnBlocks(names).flatMap((cols) => {
       const anchors = cellsIn.filter((L) => colOf(L) === cols[0]).sort((a, b) => a.bbox[1] - b.bbox[1]);
       // (a first row with no entry is a row of its own where the next has a product and a result too, not the upper line of that one)
-      const [top, next] = kept.map(([, row]) => row), has = (row: Row | undefined, fields: string[]): boolean => !!row?.lines.some((L) => cols.includes(colOf(L)) && fields.includes(headerField(plain[colOf(L)])));
-      const first = top && !top.lines.some((L) => colOf(L) === cols[0]) && [top, next].every((row) => has(row, ['product_id']) && has(row, RESULT_FIELDS)) && next.lines.some((L) => colOf(L) === cols[0]) ? top.lines.find((L) => cols.includes(colOf(L))) : undefined;
+      const [top, next] = kept.map(([, row]) => row), inCols = (row: Row | undefined): Line[] => row?.lines.filter((L) => cols.includes(colOf(L))) ?? [];
+      const isWhole = (row: Row | undefined): boolean => inCols(row).some((L) => isValueUnder(plain[colOf(L)], L.text)) && inCols(row).some(result);
+      const first = isWhole(top) && isWhole(next) && !inCols(top).some((L) => colOf(L) === cols[0]) && inCols(next).some((L) => colOf(L) === cols[0]) ? inCols(top)[0] : undefined;
       const mine = [...(first ? [{ ...first, text: '' }] : []), ...anchors].map((L) => ({ cells: { [names[cols[0]]]: L.text } as Record<string, string>, bbox: [...L.bbox] as [number, number, number, number], cy: (L.bbox[1] + L.bbox[3]) / 2, fields: {} as Values }));
       for (const L of inOrder) {
         const j = colOf(L);

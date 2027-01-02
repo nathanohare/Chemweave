@@ -64,6 +64,11 @@ describe('a table’s columns', () => {
       // (from a Word file and from a PDF)
       expect(read(['Entry', 'Product', f === 'yield' ? 'Yield (%)' : 'ee (%)'], ['', '3a', note], ['2', '3b', '85'], ['3', '3c', '91']).slice(1), `${f}: ${note}`).toEqual([{ ids: ['3b'], [f]: '85' }, { ids: ['3c'], [f]: '91' }]);
     }
+    expect(records(wordTable([['Entry', 'Product', 'Yield (%)'], ['', '(S)-3a', 'SM recovered'], ['2', '3b', '85']]))[1]).toEqual({ ids: ['3b'], yield: '85' });
+    // (a heading's second line in another column too; a product over two lines, its entry at the lower one)
+    for (const [title, h] of [['Time', 'h'], ['Selectivity', 'factor'], ['Catalyst', 'loading']]) expect(read(['Entry', 'Product', 'Yield (%)', 'ee (%)', title], ['', '', '', 'of SM', h], ['1', '3a', '45', '40', '2']).filter((r) => r.ids?.[0] === '3a').map((r) => r.ee), title).toEqual([undefined]);
+    const at = (text: string, c: number, y: number): Line => ({ text, bbox: [20 + 150 * c, y, 30 + 150 * c + 4 * text.length, y + 10], size: 10, bold_parts: [], starts_with_marker: false });
+    expect(records(findTables([at('Entry', 0, 100), at('Product', 1, 100), at('Yield (%)', 2, 100), at('ee (%)', 3, 100), at('methyl ester', 1, 115), at('85', 2, 115), at('1', 0, 127), at('3a', 1, 127), at('97', 3, 127), at('2', 0, 145), at('3b', 1, 145), at('80', 2, 145), at('96', 3, 145)])[0])[0]).toMatchObject({ ids: ['3a'], yield: '85', ee: '97' });
     for (const note of ['rec. SM', 's.m.', 'for SM', 'alcohol recovered', '% of SM']) expect(records(wordTable([['Entry', 'Product', 'Yield (%)', 'ee (%)', 'ee (%)'], ['', '', '', '', note], ['1', '3a', '45', '97', '40']])).filter((r) => r.ids?.[0] === '3a'), note).toEqual([{ ids: ['3a'], yield: '45', ee: '97' }]);
   });
   it('has no ee of the starting material left over', () => {
