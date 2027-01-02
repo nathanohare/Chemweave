@@ -166,7 +166,7 @@ describe('a torsion scan is kept under the energy method it was asked with', () 
     for (let i = 0; i < 6; i++) await tick();
     expect(asked).toEqual(['engine', 'mmff']);
     expect(page.querySelector<HTMLSelectElement>('select[name=cmethod]')!.value).toBe('mmff');
-    expect(page.querySelector('.np-chart-status')!.textContent).toMatch(/only\. Using MMFF94s\+ instead\.$/);
+    expect(page.querySelector('.np-chart-status')!.textContent).toMatch(/only\. Using the force field scan instead\.$/);
   });
   it('does not go back to MMFF94s+ when the MMFF94s+ scan under the engine failed', async () => {
     const page = document.createElement('div');
@@ -184,7 +184,19 @@ describe('a torsion scan is kept under the energy method it was asked with', () 
     // (redoNewman runs inside main.ts, which runs the whole app when imported: its text is read here)
     const s = main.slice(main.indexOf('async function redoNewman('), main.indexOf('\n}\n', main.indexOf('async function redoNewman(')));
     expect(s).toMatch(/if \(method !== 'engine' \|\| .*'stopped' \|\| .*stage === 'mmff'\) throw e;\s*method = 'mmff';/);
-    expect(s).toContain('was recalculated with MMFF94s+');
+    expect(s).toContain('was recalculated with ${used}');
+  });
+  it('going back to MMFF94s+ after the engine failed reuses the force field scan, and the engine\'s cautions go with its energies', () => {
+    const s = main.slice(main.indexOf('    scan(rev: boolean,'), main.indexOf('    /** Each end named by its group'));
+    expect(s).toContain('const rawKey = `${rev}|${c.a}|${c.d}|${c.step}`;');
+    expect(s).toContain('await rawScans.get(rawKey,');
+    expect(s).not.toMatch(/const r = await model3d\.scan\(/);
+    expect(s).toMatch(/const caution = engineCaution\(m\);\s*if \(caution\) ran\.caution = caution;/);
+  });
+  it('the Newman list says how many force field conformers the engine left out', () => {
+    const s = main.slice(main.indexOf('    async list(rev: boolean, method: NewmanMethod'), main.indexOf('    async drawn(rev: boolean)'));
+    expect(s).toContain('the ${engineLeft} highest-energy force field conformers are left out');
+    expect(main).toContain('engineLeft = m.conformers.length - chosen.length;');
   });
   it('the scan itself reads the choice once, before its key and its awaits', () => {
     const s = main.slice(main.indexOf('    scan(rev: boolean,'), main.indexOf('    /** Each end named by its group'));

@@ -48,6 +48,7 @@ describe('picture sizes need the format\'s own signature', () => {
 describe('the Energy Chart\'s scan note', () => {
   it('says a rigid scan was rigid, and which engine\'s energies were taken at which shapes', () => {
     expect(scanNote(10, { relaxed: true })).toBe('A relaxed scan in 10° steps: the torsion held at each angle and everything else relaxed (MMFF94s+), fitted with a cosine series.');
+    expect(scanNote(10, { relaxed: true, energies: '3-D engine', caution: 'The engine is less accurate for phosphorus compounds.' })).toMatch(/cosine series\. The engine is less accurate for phosphorus compounds\.$/);
     const rigid = scanNote(30, { relaxed: false });
     expect(rigid).toMatch(/^A rigid scan in 30° steps/);
     expect(rigid).not.toMatch(/relaxed/);

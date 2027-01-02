@@ -390,7 +390,7 @@ import { NameReader, captionName, attachmentAtoms, cxNotes } from './chem/names'
 import { Model3dBuilder } from './chem/model3d';
 import { KeptShapes, refinedBy, unplaced, type ShapeSource } from './chem/shape-source';
 import { engineRunner } from './chem/engine3d/engine-client';
-import { ENGINE_COUNT, ENGINE_NAME, engineEnergiesAt, engineProblem, engineRefiner, refineWithEngine } from './chem/engine3d/engine-refine';
+import { ENGINE_COUNT, ENGINE_NAME, engineCaution, engineEnergiesAt, engineProblem, engineRefiner, refineWithEngine } from './chem/engine3d/engine-refine';
 import { parseView3dPrefs, type View3dPrefs } from './ui/view3d-prefs';
 import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type NameTools } from './chem/namer';
 import { placeView, unclearStereoMessage } from './chem/place3d';
@@ -3852,6 +3852,8 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
   const models = new KeptRuns<Model3d>();
   // (the engine runs still waited for: those of a method or scan left for another are not gone on with)
   const conformerRuns = new WantedRuns(), scanRuns = new WantedRuns();
+  /** How many of the force field's conformers the engine's run left out (the highest in energy). */
+  let engineLeft = 0;
   const modelFor = (method: NewmanMethod, progress: (t: string) => void): Promise<Model3d> => models.get(method, () => conformerRuns.run(method), (stopped) => {
     const opts = { starts: 120, window: 6, rmsd: 0.3 };
     return method === 'mmff'
@@ -3867,6 +3869,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
         const byEnergy = m.conformers.map((_, i) => i).sort((p, q) => (m.conformers[p].energy ?? 0) - (m.conformers[q].energy ?? 0));
         for (const i of byEnergy) if (views.size < ENGINE_COUNT) views.add(i);
         const chosen = byEnergy.filter((i) => views.has(i)).map((i) => m.conformers[i]);
+        engineLeft = m.conformers.length - chosen.length;
         const r = await refineWithEngine({ ...m, conformers: chosen }, chosen.length, engine3d, stopped, { progress: (done, total) => progress(`3-D engine: ${done} of ${total} conformers done…`) });
         // (the reason it said for keeping the force field's shapes, without the 3-D Model window's advice)
         if (r.method !== ENGINE_NAME) throw new Error((r.unrefined ?? 'The 3-D engine couldn’t refine these conformers.').replace(/ The shapes shown are from [^.]*\.| Select the structure again to try again\./g, ''));
@@ -3888,6 +3891,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
     return raw === 'R' || raw === 'S' ? raw : undefined;
   };
   const scans = new KeptRuns<ChartScan>();
+  const rawScans = new KeptRuns<Awaited<ReturnType<typeof model3d.scan>>>();
   return {
     ids, ex, fi, bi, atomRs,
     hasStereo(): boolean {
@@ -3920,7 +3924,9 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
         const [m] = await Promise.all([modelFor('mmff', progress), stereoReady]).catch(mmffStage);
         const [f, b] = ends(rev);
         const xyz0 = m.conformers[0].xyz;
-        const r = await model3d.scan(ex.molblock, xyz0, [c.a, f, b, c.d], c.step, (done, total) => progress(`Scanning the bond… ${Math.round((100 * done) / total)}%`)).catch(mmffStage);
+        // (the force field's scan is kept apart from the method: going back to MMFF94s+ after the engine failed doesn't scan again)
+        const rawKey = `${rev}|${c.a}|${c.d}|${c.step}`;
+        const r = await rawScans.get(rawKey, () => scanRuns.run(key), () => model3d.scan(ex.molblock, xyz0, [c.a, f, b, c.d], c.step, (done, total) => progress(`Scanning the bond… ${Math.round((100 * done) / total)}%`))).catch(mmffStage);
         let points = r.points.map((q) => ({ phi: q.phi, energy: q.energy }));
         const ran: ScanRan = { relaxed: r.relaxed };
         let method = r.relaxed ? `${r.method}, relaxed scan` : `${r.method}, rigid scan`;
@@ -3929,6 +3935,8 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
           const es = await engineEnergiesAt(m, r.points.map((q) => q.xyz), engine3d, stopped, (done, total) => progress(`3-D engine energies: ${done} of ${total}…`));
           points = points.map((q, i) => ({ phi: q.phi, energy: es[i] }));
           ran.energies = ENGINE_NAME;
+          const caution = engineCaution(m);
+          if (caution) ran.caution = caution;
           method = `${ENGINE_NAME} at MMFF94s+ ${r.relaxed ? 'relaxed' : 'rigid'} scan shapes`;
         }
         const profile = fitProfile(points);
@@ -3956,7 +3964,11 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       const cs = newmanConformers(m, m.conformers, f, b, { drawn });
       const out: NewmanConformer[] & { note?: string } = m.method === NOT_RELAXED ? cs.map((c) => ({ ...c, unrelaxed: true as const })) : cs;
       // (the engine's cautions and what it left out, said under the list)
-      if (m.method === ENGINE_NAME && m.unrefined) out.note = m.unrefined;
+      if (m.method === ENGINE_NAME) {
+        const left = engineLeft > 0 ? `The populations are from the ${m.conformers.length} conformers the 3-D engine refined; the ${engineLeft} highest-energy force field conformers are left out.` : '';
+        const note = [m.unrefined, left].filter(Boolean).join(' ');
+        if (note) out.note = note;
+      }
       return out;
     },
     async drawn(rev: boolean): Promise<NewmanConformer | string> {
@@ -4365,7 +4377,8 @@ async function redoNewman(id: number): Promise<void> {
         if (method !== 'engine' || (e as Error)?.message === 'stopped' || (e as { stage?: string })?.stage === 'mmff') throw e;
         method = 'mmff';
         conf = (await w.list(false, method, () => {}))[0];
-        flash(`The Newman projection was recalculated with MMFF94s+: ${((e as Error)?.message ?? String(e)).replace(/\.?$/, '.')}`);
+        const used = conf && typeof conf !== 'string' && conf.unrelaxed ? 'unrelaxed torsion-library shapes (MMFF94s+ has no parameters for this structure)' : 'MMFF94s+';
+        flash(`The Newman projection was recalculated with ${used}: ${((e as Error)?.message ?? String(e)).replace(/\.?$/, '.')}`);
       }
     }
     if (!conf || typeof conf === 'string') throw new Error(typeof conf === 'string' ? conf : 'No conformer was found.');

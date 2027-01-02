@@ -258,7 +258,7 @@ describe('Newman Projection: a search that fails', () => {
     expect(d.querySelector<HTMLSelectElement>('select[name=method]')!.value).toBe('mmff');
     expect((host.list as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[1])).toEqual(['engine', 'mmff']);
     expect(d.querySelectorAll('tbody tr')).toHaveLength(1);
-    expect(d.querySelector('.np-status')!.textContent).toBe('The 3-D engine’s file couldn’t be downloaded. Using MMFF94s+ instead.');
+    expect(d.querySelector('.np-status')!.textContent).toBe('The 3-D engine’s file couldn’t be downloaded. Using the force field instead.');
   });
 });
 

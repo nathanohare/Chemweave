@@ -269,7 +269,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
           // (the other method's list is in another order: its first conformer, not the one that was picked in this one)
           choice.index = 0;
           fillList();
-          void load(`${msg.replace(/\.?$/, '.')} Using MMFF94s+ instead.`);
+          void load(`${msg.replace(/\.?$/, '.')} Using the force field instead.`);
           return;
         }
       } finally {

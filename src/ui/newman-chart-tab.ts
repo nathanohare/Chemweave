@@ -44,6 +44,8 @@ export interface ScanRan {
   relaxed: boolean;
   /** What gave the energies, when not the MMFF94s+ scan itself: "3-D engine". */
   energies?: string;
+  /** The engine's cautions for this molecule (radicals, phosphorus, charges), said with the scan. */
+  caution?: string;
 }
 
 /** The scan's note, from what the scan says it was, not from the choice asked for: one that couldn't relax its shapes isn't called relaxed. */
@@ -51,7 +53,7 @@ export function scanNote(step: number, ran: ScanRan): string {
   const kind = ran.relaxed ? 'relaxed' : 'rigid';
   const energies = ran.energies ? `${ran.energies} energies at MMFF94s+ ${kind} shapes` : 'MMFF94s+';
   const how = ran.relaxed ? 'the torsion held at each angle and everything else relaxed' : 'the bond turned to each angle and the rest of the molecule left as it was';
-  return `A ${kind} scan in ${step}° steps: ${how} (${energies}), fitted with a cosine series.`;
+  return `A ${kind} scan in ${step}° steps: ${how} (${energies}), fitted with a cosine series.${ran.caution ? ` ${ran.caution}` : ''}`;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -168,7 +170,7 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
       if (c.method === 'engine' && msg !== 'stopped' && (e as { stage?: string })?.stage !== 'mmff') {
         c.method = 'mmff';
         methodSel.value = 'mmff';
-        await scanOnce(ask, `${msg.replace(/\.?$/, '.')} Using MMFF94s+ instead.`);
+        await scanOnce(ask, `${msg.replace(/\.?$/, '.')} Using the force field scan instead.`);
         return;
       }
     }
