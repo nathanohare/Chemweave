@@ -147,8 +147,8 @@ function countsLeading(n: number, rest: string): boolean {
   const full = bonds + charge, isCount = n + others === full && 1 + others !== full;
   if (!isCount) return false;
   if (after && !(charge && POSITIVE.test(rest.slice(at))) && !/^(?:[\s,.;:)\]/·•→>]|-BH3)/.test(after)) return false;
-  // (one of a list with its values, "R2O = OMe", is numbered)
-  return !/^\s*=/.test(after);
+  // (one of a list with its values, "R2O = OMe", is numbered, and so is one counted in brackets, "(R2O)2PCl": a whole molecule is no group)
+  return !/^(?:\s*=|[)\]]\d)/.test(after);
 }
 
 /**
@@ -160,15 +160,9 @@ function countsLeading(n: number, rest: string): boolean {
  */
 export function rNumberDigits(text: string, formula = false): number[] {
   const out: number[] = [];
-  // (groups of other numbers with the same rest, "R1O, R2O", are a list of numbered groups)
-  let listed: Map<string, string> | undefined;
-  const isListed = (n: string, at: number): boolean => {
-    if (!listed) {
-      listed = new Map();
-      for (const x of text.matchAll(/R(\d+)([A-Za-z\d]{0,12})/g)) listed.set(x[2], listed.has(x[2]) && listed.get(x[2]) !== x[1] ? '' : x[1]);
-    }
-    return listed.get(/^[A-Za-z\d]{0,12}/.exec(text.slice(at, at + 12))![0]) !== n;
-  };
+  // (a count at a formula's start, by its place; it is one only where no other R in the text is a numbered group: "R1O, R2O", "(R2O)2P(=O)R1" and
+  // "R2O or R2S (R2 = Me)" name their groups, and all keep their numbers raised)
+  const counts: number[] = [];
   for (const m of text.matchAll(/R(\d+)(?![\d.])/g)) {
     const at = m.index!;
     // the letters just before the R: none (R1, CO2R1, N(R1)2), or the atoms it hangs on (OR1, NR2, CHR2)
@@ -177,7 +171,7 @@ export function rNumberDigits(text: string, formula = false): number[] {
     let from = at;
     while (from > 0 && /[A-Za-z]/.test(text[from - 1])) from--;
     const letters = text.slice(from, at);
-    if (!letters && formula && !/[\d)\]]/.test(text[at - 1] ?? '') && countsLeading(Number(m[1]), text.slice(at + 1 + m[1].length, at + 41)) && !isListed(m[1], at + 1 + m[1].length)) continue;
+    if (!letters && formula && !/[\d)\]]/.test(text[at - 1] ?? '') && countsLeading(Number(m[1]), text.slice(at + 1 + m[1].length, at + 41)) ) { for (let i = 0; i < m[1].length; i++) counts.push(at + 1 + i); continue; }
     if (letters) {
       // (a group written before the atom, ArNHR2, PhNHR2, HetNHR2, is a group, not argon: Ar, Het,
       // Ph, Me and the like take one of that atom's places)
@@ -242,5 +236,5 @@ export function rNumberDigits(text: string, formula = false): number[] {
     }
     for (let i = 0; i < m[1].length; i++) out.push(at + 1 + i);
   }
-  return out;
+  return out.length && counts.length ? [...out, ...counts].sort((a, b) => a - b) : out;
 }
