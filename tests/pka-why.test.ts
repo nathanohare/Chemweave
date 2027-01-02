@@ -373,4 +373,16 @@ describe('what the outside review found', () => {
   it('does not say that carbonic acid has a hydrogen on its carboxyl group', () => {
     expect(JSON.stringify(acid(['acetic acid', 'OC(C)=O', 4.76], ['x', 'OC(=O)O', 6.35]))).not.toMatch(/only a hydrogen/); // Ref: KEY
   });
+  it('calls no oxygen, nitrogen or sulfur a donor unless all that is on it is hydrogen or plain carbon', () => {
+    // no source needed: whether a donor is named. Made-up values
+    const DONORS = /donates? a lone pair|delocalized onto the (oxygen|sulfur|other nitrogen)|donates? electron density/;
+    const odd = ['OS(C)(=O)=O', 'OC(F)(F)F', 'OC(F)F', 'SC(F)(F)F', 'OP(=O)(OC)OC', 'OC(=O)OC', 'OC(=O)C(F)(F)F', 'OS(=O)(=O)OC', 'N(OC)C', 'N(C)N(C)C', 'N(C(C)=O)C(C)=O', 'N(C)C(F)(F)F', 'ON(C)C', 'OCC(F)(F)F', 'S(=O)(=O)OC', 'N(C)S(C)(=O)=O', 'O[Si](C)(C)C', 'N(C)C#N'];
+    for (const x of odd) for (const v of [3, 4.1, 5, 7]) {
+      for (const s of [`n1ccc(${x})cc1`, `n1ccccc1${x}`, `n1cccc(${x})c1`]) expect([s, v, DONORS.exec(JSON.stringify(base(['pyridine', 'n1ccccc1', 5.14], ['x', s, v])))?.[0]]).toEqual([s, v, undefined]);
+      expect([x, v, DONORS.exec(JSON.stringify(acid(benzoic, ['x', `OC(=O)c1ccc(${x})cc1`, v])))?.[0]]).toEqual([x, v, undefined]);
+      expect([x, v, DONORS.exec(JSON.stringify(acid(['acetone', 'CC(C)=O', 19.16], ['x', `CC(=O)${x}`, 10 + v * 3])))?.[0]]).toEqual([x, v, undefined]);
+      expect([x, v, DONORS.exec(JSON.stringify(base(['x', `N=C(C)${x}`, v], ['y', 'N=C(C)C', 8])))?.[0]]).toEqual([x, v, undefined]);
+    }
+    for (const x of ['OC', 'O', 'N', 'N(C)C', 'OCC', 'Oc2ccccc2']) expect([x, DONORS.test(says(base(['pyridine', 'n1ccccc1', 5.14], ['x', `n1ccc(${x})cc1`, 8])))]).toEqual([x, true]);
+  });
 });

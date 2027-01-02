@@ -138,7 +138,7 @@ describe('values from a source of their own', () => {
   });
   it('compares no compound with itself beside its counterion, and no group with one it has too', () => {
     // no source needed: what is compared only
-    expect(sitesOf('CC(=O)[O-].[Na+]').find((s) => s.kind === 'acid')!.known?.name).toBe('ethanol');
+    expect(sitesOf('CC(=O)O.[Na+]').find((s) => s.kind === 'acid')!.known?.name).toBe('ethanol');
     // (citric acid's end COOH, with two more in the molecule)
     expect(JSON.stringify(sitesOf('OC(=O)CC(O)(CC(=O)O)C(=O)O'))).not.toMatch(/COOH group[^"]*This carboxylic acid doesn't/);
   });
@@ -389,9 +389,24 @@ describe('sites of one molecule in order', () => {
 
   // no source needed: these check what is told of a site, not a value
   it('tells the same story however an amino acid is drawn', () => {
-    const told = (s: string) => sitesOf(s).map((x) => [x.group, x.known?.reasons.map((f) => f.text)]);
+    const told = (s: string) => sitesOf(s).filter((x) => x.group.endsWith('amine')).map((x) => [x.group, x.known?.reasons.map((f) => f.text)]);
     expect(told('[NH3+]C(C)C(=O)[O-]')).toEqual(told('NC(C)C(=O)O'));
-    expect(sitesOf('[O-]c1ccccc1')[0].known?.name).toBe('ethanol');
+    expect(told('NC(C)C(=O)O')[0][1]).toHaveLength(1);
+    // (an anion is a base, and the number is its conjugate acid's)
+    expect(sitesOf('[O-]c1ccccc1').map((x) => [x.kind, x.group, x.known])).toEqual([['base', 'phenoxide', undefined]]);
+  });
+  it('takes an acid salt’s site from the oxygen with the H⁺ whatever the source names, and leaves the charged one out of the count', () => {
+    // no source needed: which atoms only
+    for (const named of [[0], [3], [0, 3, 4]]) expect(given('[O-]P(=O)(O)O', answer([['acid', named, 'x', 7]])).pka[0]).toMatchObject({ kind: 'acid', atom: 3, ionized: [0] });
+    expect(given('[O-]P(=O)(O)O', answer([['acid', [0, 3, 4], 'x', 7]])).pka[0].alike).toEqual([3, 4]);
+  });
+  it('gives no reasons for an acid beside a carboxylate drawn as one, and names an N-oxide’s O⁻', () => {
+    // no source needed: whether there are reasons, and names
+    expect(given('[O-]C(=O)c1ccc(O)cc1', answer([['acid', [7], 'x', 9.3]])).pka[0]).toMatchObject({ group: 'phenol OH' });
+    expect(given('[O-]C(=O)c1ccc(O)cc1', answer([['acid', [7], 'x', 9.3]])).pka[0].known).toBeUndefined();
+    expect(given('[O-][N+](=O)c1ccc(O)cc1', answer([['acid', [7], 'x', 7.1]])).pka[0].known?.name).toBe('phenol');
+    expect(given('[O-][n+]1ccccc1', answer([['base', [0], 'x', 0.8]])).pka[0].group).toBe('N-oxide O');
+    expect(given('COS(=O)(=O)[O-]', answer([['base', [5], 'x', -3]])).pka[0].group).toBe('sulfate ester O–H (anion)');
   });
   it('says of a second acid that the first still has its H⁺ in the estimate', () => {
     const acids = sitesOf('O=C(O)c1ccccc1O').filter((x) => x.kind === 'acid');

@@ -191,11 +191,13 @@ export function withDrawnIons(json: string, answer: PkaAnswer): PkaAnswer {
   const of = <T extends { kind: 'acid' | 'base'; atom: number; alike: number[] }>(s: T): T & { ionized?: number[] } => {
     if (s.kind !== 'acid') return s;
     if (chg(s.atom) > 0 && hs(s.atom)) return { ...s, kind: 'base' };
-    const atom = s.alike.find((a) => hs(a));
-    if (atom === undefined) return s;
+    // (a source that names the acid's O⁻ means the oxygen beside it that still has its H⁺)
+    const atom = s.alike.find((a) => hs(a)) ?? (chg(s.atom) < 0 ? acidOxygens(j.molecules[0], s.atom).find((a) => j.molecules[0].atoms[a].z === 8 && hs(a) && !chg(a)) : undefined);
+    // (an O⁻ with no H⁺ left in its acid is a base: the number is its conjugate acid's, as with the cations above)
+    if (atom === undefined) return chg(s.atom) < 0 && !bonded(s.atom).some((x) => chg(x) > 0) ? { ...s, kind: 'base' } : s;
     // (the same acid's other oxygens that have lost theirs, whether or not the source counts them as alike)
     const ionized = [...new Set([...s.alike, ...acidOxygens(j.molecules[0], atom)])].filter((a) => a !== atom && chg(a) < 0);
-    return ionized.length ? { ...s, atom, ionized } : s;
+    return ionized.length ? { ...s, atom, alike: [...new Set([atom, ...s.alike])].filter((a) => chg(a) >= 0).sort((a, b) => a - b), ionized } : s;
   };
   const sites = answer.sites.map(of);
   return { ...answer, sites, leftOut: answer.leftOut.map(of).filter((o) => !sites.some((s) => s.kind === o.kind && s.alike.includes(o.atom))) };
@@ -217,6 +219,8 @@ export function withIonNames(json: string, answer: PkaAnswer): PkaAnswer {
   if (!m.atoms.some((a: { chg?: number }) => (a.chg ?? 0) < 0)) return answer;
   const own = neutralJson(json);
   const named = <T extends { atom: number; kind: 'acid' | 'base'; group: string; ionized?: number[] }>(s: T): T & { anion?: string } => {
+    // (an N-oxide's O⁻ is half of a charge-separated bond: it has lost no H⁺)
+    if (s.kind === 'base' && chg(s.atom) < 0 && bondedTo(m, s.atom).some((x) => chg(x) > 0)) return { ...s, group: bondedTo(m, s.atom).some((x) => m.atoms[x].z === 7) ? 'N-oxide O' : 'oxygen' };
     const anion = s.kind === 'base' && chg(s.atom) < 0;
     if (!anion && !s.ionized) return s;
     const acid = anion ? groupName(own, s.atom, 'acid', '', []) : s.group;
@@ -299,10 +303,13 @@ export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => strin
   let smiles = '';
   if (json === drawn) smiles = smilesOf();
   else { const m = RDKit.get_mol(json); if (m) { smiles = m.get_smiles(); m.delete(); } }
-  const pieces = piecesOf(json);
+  const pieces = piecesOf(json), d = JSON.parse(drawn).molecules[0];
+  // (the reasons are found on the neutral compound, where a carboxylate drawn elsewhere in it would be told as a COOH group)
+  const otherAnion = (a: number) => d.atoms.some((x: { chg?: number }, i: number) => i !== a && (x.chg ?? 0) < 0 && pieces[i] === pieces[a] && !bondedTo(d, i).some((y) => (d.atoms[y].chg ?? 0) > 0));
   return sites.map((s0): ExplainedSite => {
     const s: ExplainedSite = s0;
     // (the value is its conjugate acid's. The reasons compare neutral bases, so an anion gets none)
+    if (s.kind === 'acid' && otherAnion(s.atom)) return { ...s, ...(laterThanDrawn(drawn, s, s.value) ? { noPreview: true } : {}) };
     if (s.anion) return { ...s, caveat: `This is the pKa of the conjugate acid (${/^\S+ acid$/.test(s.anion) ? 'the ' : ''}${s.anion}).` };
     const mates = sites.filter((x) => x.kind === s.kind && x.solvent === s.solvent && pieces[x.atom] === pieces[s.atom]), at = mates.indexOf(s0);
     if (at >= MOST_SITES) return s;
