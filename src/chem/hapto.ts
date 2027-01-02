@@ -394,8 +394,8 @@ function metalTriple(doc: Doc, a: Atom, end: number, carries: number, inSet?: Re
   const byLabel = !!a.label;
   if (a.charge || (byLabel ? !carries || firstElement(a, 3) !== end : a.z !== end)) return null;
   // (what is written: a ligand is read from the atoms that go with it, so a selection that leaves the
-  // R of M–C≡N–R out is a cyanide as it is drawn, not an isocyanide with its R missing)
-  if (inSet && !inSet.has(a.id)) return null;
+  // R of M–C≡N–R out is a cyanide as it is drawn, not an isocyanide with its R missing. The metal
+  // itself may be left out: the ligand copied alone is still that ligand, charges and all)
   const all = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !inSet || inSet.has(b.a1 === a.id ? b.a2 : b.a1));
   const plain = all.filter((b) => b.display !== 'hydrogen' && b.display !== 'dative' && !outsideValence(b));
   if (all.length !== plain.length || plain.length !== (byLabel ? 1 : 1 + carries)) return null;
@@ -404,11 +404,8 @@ function metalTriple(doc: Doc, a: Atom, end: number, carries: number, inSet?: Re
   const far = plain.filter((b) => b !== triple).map((b) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1));
   if (far.some((x) => !x || x.z !== 6 || isMetalAtom(x))) return null;
   const c = doc.atoms.get(triple.a1 === a.id ? triple.a2 : triple.a1);
-  if (!c || c.z !== 6 || c.label || c.charge || (inSet && !inSet.has(c.id))) return null;
-  return (doc.adj.get(c.id) ?? []).some((id) => {
-    const b = doc.bonds.get(id)!, m = doc.atoms.get(b.a1 === c.id ? b.a2 : b.a1);
-    return isMetalAtom(m) && (!inSet || (m !== undefined && inSet.has(m.id)));
-  }) ? c : null;
+  if (!c || c.z !== 6 || c.label || c.charge) return null;
+  return (doc.adj.get(c.id) ?? []).some((id) => { const b = doc.bonds.get(id)!; return isMetalAtom(doc.atoms.get(b.a1 === c.id ? b.a2 : b.a1)); }) ? c : null;
 }
 
 /** The carbon of a carbonyl ligand drawn M–C≡O, given its oxygen (metalTriple). `inSet`: the atoms written, where only some are. */
