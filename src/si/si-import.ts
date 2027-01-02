@@ -223,13 +223,18 @@ export function compoundHeading(textIn: string, series?: ReadonlySet<string>): [
   return null;
 }
 
-/** A verb that says what a procedure did, "General Procedure A gave …": no title has one. */
-const SAYS = /\b(?:was|were|is|are|followed|used|gave|gives|afforded|affords|provided|provides|yielded|yields|furnished|delivered|produced)\b/i;
-/** Whether the text after a procedure's name goes on as a sentence, "(0.5 mmol scale) gave it", ", 24 h" or "from aniline": a title starts after a colon, a point or a dash, with a capital or with "for" or "of". */
-const goesOn = (rest: string): boolean => /^\s*(?:\([^()]*\)\s*)?(?:,|(?!(?:for|of)\b)\p{Ll})/u.test(rest);
+/** Whether a verb follows a procedure's name, "General Procedure A (0.5 mmol scale) gave it": a sentence about it, no heading. */
+const says = (rest: string): boolean => /^\s?(?:\([^()]*\)\s)?(?:was|were|is|are|has|gives?|gave|affords?|afforded|provides?|provided|yields?|yielded|furnished|delivered|produced)\b/i.test(rest);
+/** Whether the text after a procedure's name goes on in the same sentence: ", 24 h", "from aniline". A title stands after a colon or a point, or starts with a capital, "for" or "of". */
+const goesOn = (rest: string): boolean => /^\s?(?:\([^()]*\)\s?)?(?:,|(?!(?:for|of)\b)\p{Ll})/u.test(rest);
+/** What a paragraph says after the name and the label of a general procedure at its start. */
+function afterGpName(text: string): string {
+  const rest = match(GP, text)?.group('rest') ?? '';
+  return rest.slice(labelAtStart(rest)?.end ?? 0);
+}
 
-/** [label, title] of a general procedure's heading ("" when it has no label/title); `plain`: it is not formatted as a heading. */
-export function gpHeading(textIn: string, plain = false): [string, string] | null {
+/** [label, title] of a general procedure's heading ("" when it has no label/title). */
+export function gpHeading(textIn: string): [string, string] | null {
   const text = cleanSpace(textIn);
   const m = match(GP, text);
   if (!m) return null;
@@ -240,7 +245,7 @@ export function gpHeading(textIn: string, plain = false): [string, string] | nul
     label = lm.label;
     rest = rest.slice(lm.end);
   }
-  if (plain && (label || text.endsWith('.')) && goesOn(rest)) return null;
+  if (says(rest)) return null;
   const inside = labelInside(rest);
   if (inside) {
     label = label || inside.label;
@@ -249,7 +254,8 @@ export function gpHeading(textIn: string, plain = false): [string, string] | nul
   let title = strip(rest, ' :.,–—-');
   title = sub(rx('^(?:for|of)\\s+(?:the\\s+)?', 'i'), '', title);
   if (title) title = title[0].toUpperCase() + title.slice(1);
-  return SAYS.test(title) ? null : [label, title];   // (null: a sentence about a GP)
+  if (search(rx('\\b(?:was|were|is|are|followed|used)\\b', 'i'), title)) return null;   // a sentence about a GP
+  return [label, title];
 }
 
 export function isSectionHeading(p: Para, bodySize: number): boolean {
@@ -2456,7 +2462,7 @@ const ONLY_ID = rx(`${STEREO}(?P<id>${HEAD_ID})${STEREO_AFTER}\\s*[.:]`);
 /** A paragraph that starts a block: [kind, head, heading runs, the rest as a paragraph or null]; ["", [], [], null] if it starts none. `series`: as for compoundHeading. */
 export function splitRunIn(p: Para, series?: ReadonlySet<string>): [string, string[], Run[], Para | null] {
   const text = paraText(p);
-  const wholeGp = text.length <= 200 && !rstrip(text, '.').includes('. ') ? gpHeading(text, !p.heading && boldShare(p) < 0.8) : null;
+  const wholeGp = text.length <= 200 && !rstrip(text, '.').includes('. ') ? gpHeading(text) : null;
   const [headRuns, restRuns] = boldPrefix(p.runs);
   const headText = plainOf(headRuns);
   let restPara: Para | null = null;
@@ -2482,13 +2488,13 @@ export function splitRunIn(p: Para, series?: ReadonlySet<string>): [string, stri
   if (headRuns.length && restPara) {
     const g = gpHeading(headText);
     // ("**General Procedure A** was followed with …" is a sentence)
-    if (g && !(!/[:.]$/.test(headText) && goesOn(plainOf(restRuns)))) return ['gp', g, headRuns, restPara];
+    if (g && (/[:.]$/.test(headText) || !says(plainOf(restRuns)))) return ['gp', g, headRuns, restPara];
   }
   m = match(GP, text);
   if (m) {
     const colon = match(rx('^(.{0,80}?):\\s+(?P<rest>\\S.*)$', 's'), text);
     if (colon) {
-      const g = gpHeading(colon.group(1)!, true);
+      const g = gpHeading(colon.group(1)!);
       if (g) {
         const cut = text.indexOf(colon.group('rest')!, colon.index + colon.group(1)!.length);
         return ['gp', g, [], newPara(splitRuns(p.runs, cut)[1], { page: p.page, size: p.size })];
@@ -2540,8 +2546,9 @@ export function analyse(paras: Para[]): ImportPlan {
       continue;
     }
     const [kind, head, , rest] = splitRunIn(p, series);
-    // (in a compound's text, a procedure that the SI has already is cited there: only a line formatted as a heading starts another one of that name)
-    const cited = kind === 'gp' && !!head[0] && last().kind === 'compound' && !p.heading && (!!rest || boldShare(p) < 0.8) && blocks.some((b) => b.kind === 'gp' && b.head[0] === head[0]);
+    // (before a compound's data, a procedure that the SI has already, or whose name goes on in a sentence, is cited there: only a line formatted as a heading starts one)
+    const cited = kind === 'gp' && last().kind === 'compound' && !p.heading && (!!rest || boldShare(p) < 0.8) && !last().paras.some((q) => isData(paraText(q)))
+      && (goesOn(afterGpName(text)) || (!!head[0] && blocks.some((b) => b.kind === 'gp' && b.head[0] === head[0])));
     if (kind && !cited) {
       // The Data section's name: the heading above the first compound (or above the first GP).
       if (kind === 'compound' && !compoundSeen) {
@@ -2663,7 +2670,8 @@ export function sentences(markup: string): string[] {
 /** Whether a citation names `gp`, one of `gps`: by its whole label, or as "the general procedure" where it is the `onlyOne`. */
 function namesGp(cited: GpCitation, gp: ImportedGP, onlyOne: boolean, gps: readonly ImportedGP[]): boolean {
   if (cited.glued && cited.label === 'C' && !gp.glued) return false;      // (gel permeation chromatography)
-  if (!cited.label) return onlyOne && !cited.literature;
+  if (cited.literature) return false;
+  if (!cited.label) return onlyOne;
   const at = findLabel(cited.label, gps.map((g) => g.label));
   return at >= 0 && gps[at].label === gp.label;
 }
@@ -2911,8 +2919,8 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
   }
   // a label that no procedure here has (one from a paper, or a heading that was not recognized): said, as nothing is linked
   const unknown = new Map<string, string[]>();
-  if (plan.gps.length) for (const c of plan.compounds) for (const { label, glued } of gpCitations(c.original)) {
-    if (!label || (glued && !/\d/.test(label)) || findLabel(label, plan.gps.map((g) => g.label)) >= 0) continue;
+  for (const c of plan.compounds) for (const { label, glued, literature } of gpCitations(c.original)) {
+    if (!label || literature || (glued && !/\d/.test(label)) || findLabel(label, plan.gps.map((g) => g.label)) >= 0) continue;
     const ids = unknown.get(label) ?? [];
     if (!ids.includes(c.cid)) unknown.set(label, [...ids, c.cid]);
   }

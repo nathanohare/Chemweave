@@ -2,19 +2,21 @@
 // and in a sentence that cites it. A label is read whole or not at all, never cut at its point or hyphen ("A-1" is not A).
 
 /**
- * Capitals, numbers and Roman numerals ("IIa"); a small letter alone too, but "a" and "i" only at the end of a phrase ("general procedure a
- * solution of"). A number before a unit is an amount ("the general procedure, 2 mmol"). Then a part after a point or a hyphen, "A1.1", "A-1"; also
- * "A–C", several procedures, which is so not taken for A.
+ * Capitals, numbers and Roman numerals ("IIa"); a small letter alone too, but "a" and "i" only at the end of a phrase or before "was" ("general
+ * procedure a solution of"). A number before a unit is an amount ("the general procedure, 2 mmol"), and "C–H" and "N-Alkylation" are a title's words.
+ * Then a prime, or a part after a point or a hyphen, "A1.1", "A-1"; also "A–D", several procedures, which is so not taken for A.
  */
-const LABEL = /^(?:[IVX]{1,4}[a-d]?|[A-Z]{1,2}\d{1,2}[a-z]?|[A-Z][a-d]|[A-Z]{1,2}|[b-hj-z](?!\.\p{L})|[ai](?=\*{0,3}\s?(?:[,.;:)]|$))|[1-9]\d?(?:[A-Za-z]|(?!\s?(?:[mµμn]?mol|[mµμk]?g|[mµμ]?L|equiv|h|min)(?![\p{L}\p{N}]))))(?:[.‐‑‒–−-]\d{1,2}[a-z]?|[‐‑‒–−-](?:[IVX]{1,4}|[A-Za-z])){0,2}(?![\p{L}\p{N}]|[.‐‑‒–−-]\p{N})/u;
+const LABEL = /^(?![CHNOPS][‐‑–−-]\p{L})(?:[IVX]{1,4}[a-d]?|[A-Z]{1,2}\d{1,2}[a-z]?|[A-Z]{1,2}|[b-hj-z](?!\.\p{L})|[ai](?=\*{0,3}\)?\s?(?:[,.;:)]|$|(?:was|were)\b))|[1-9]\d?(?:[A-Za-z]|(?!\s?(?:[%°]|(?:[mµμn]?mol|[mµμk]?g|[mµμ]?L|M|eq|equiv|wt|h|hrs?|hours?|min|minutes|days?)(?![\p{L}\p{N}])))))(?:[.‐‑‒–−-]\d{1,2}[a-z]?|[‐‑‒–−-](?:[IVX]{1,4}|[A-Za-z])){0,2}[′'’]?(?![\p{L}\p{N}]|[.‐‑‒–−-]\p{N}|_\{)/u;
 /** A number with a letter in parentheses, "Typical procedure (2a)", is a compound's. */
 const COMPOUND_ID = /^\d+[a-z]$/;
 
-/** The label at the start of `text`, in parentheses or not; `end`: where it ends. */
+/** The label at the start of `text`, in parentheses or not, also as "GP1" after the whole name; `end`: where it ends. */
 function labelAt(text: string): { label: string; end: number; inParens: boolean } | null {
-  const inParens = text.startsWith('('), label = LABEL.exec(text.slice(inParens ? 1 : 0, 60))?.[0] ?? '';
-  if (!label || (inParens && (text[label.length + 1] !== ')' || COMPOUND_ID.test(label)))) return null;
-  return { label, end: label.length + (inParens ? 2 : 0), inParens };
+  const inParens = text.startsWith('('), marks = inParens ? /^\*{0,3}/.exec(text.slice(1, 4))![0] : '';
+  const start = (inParens ? 1 : 0) + marks.length, name = /^GP[\s‐‑–-]?(?=[A-Z\d])/.exec(text.slice(start, start + 4))?.[0] ?? '';
+  const label = LABEL.exec(text.slice(start + name.length, start + 60))?.[0] ?? '', end = start + name.length + label.length;
+  if (!label || (inParens && (!text.startsWith(`${marks})`, end) || (!name && COMPOUND_ID.test(label))))) return null;
+  return { label, end: inParens ? end + marks.length + 1 : end, inParens };
 }
 
 /** The label at the start of what follows "General Procedure" in a heading, and where it ends; null without one. */
@@ -35,7 +37,7 @@ export function labelInside(text: string): { label: string; index: number; end: 
 }
 
 /** A label as it is compared: every kind of hyphen alike. */
-const labelKey = (label: string): string => label.replace(/[‐‑‒–−]/g, '-');
+const labelKey = (label: string): string => label.replace(/[‐‑‒–−]/g, '-').replace(/[′’]/g, "'");
 
 /** Which of `labels` is `label`: the same one, or the only one that differs in capitals alone; -1 for none. */
 export function findLabel(label: string, labels: readonly string[]): number {
@@ -62,7 +64,7 @@ const CITATION = /(general\s+(?:experimental\s+)?procedure)(s?)(?!\p{L})/giu, GP
 /** What can stand between the name and its label: bold or italic ends or starts, a space, a hyphen. */
 const BETWEEN = /^(\*{0,3}\s*(?:[‐‑–-]\s*)?)(\*{0,3})/;
 const LITERATURE_BEFORE = /\b(?:reported|published|literature|known)\s(?:\p{L}+\s)?\**$/iu;
-const LITERATURE_AFTER = /^\**\s*(?:\^\{|(?:of|by|from)\s+\p{Lu}\p{Ll}+|(?:previously\s+)?(?:reported|published)|(?:described|developed)\s+(?:by|in\s+(?:the\s+)?literature))/u;
+const LITERATURE_AFTER = /^\**\s?(?:of\s\p{Lu}\p{Ll}+|(?:previously\s)?(?:reported|published|described|developed)\s(?:by|in\s(?:the\s)?literature|previously))/u;
 
 /** Where a sentence (markup) names a general procedure. A raised or lowered number after it is a reference's, no label. */
 export function gpCitations(markup: string): GpCitation[] {
@@ -72,6 +74,7 @@ export function gpCitations(markup: string): GpCitation[] {
   const out: GpCitation[] = [];
   for (const s of starts.sort((a, b) => a.at - b.at)) {
     if (/[\p{L}\p{N}]/u.test(markup[s.at - 1] ?? '')) continue;
+    if (s.at < (out[out.length - 1]?.end ?? 0)) continue;   // ("General Procedure (GP1)")
     const after = markup.slice(s.end, s.end + 120), between = BETWEEN.exec(after)!, glued = s.name === 'GP' && /^\p{L}/u.test(after);
     const found = s.plural ? null : labelAt(after.slice(between[0].length));
     // ("GPCR", "GPS" name no procedure, nor does "GPC", gel permeation chromatography, without its heading: `glued`)
@@ -81,11 +84,12 @@ export function gpCitations(markup: string): GpCitation[] {
     let end = s.end, marks = '';
     if (label) {
       end += between[0].length + found!.end;
-      const opened = (between[1].match(/\*+/)?.[0] ?? '') + between[2];
-      if (opened && markup.startsWith(opened, end)) end += opened.length;
-      else marks = opened;
+      // (the name's own marks end before the label, "**General Procedure** **A**", or open it, "GP**A**")
+      const ofName = between[1].match(/\*+/)?.[0] ?? '', opened = between[2] || ofName;
+      if (opened && markup.startsWith(opened, end)) { end += opened.length; marks = between[2] ? ofName : ''; } else marks = ofName + between[2];
     }
-    out.push({ label, index: s.at, end, glued, literature: !label && (LITERATURE_BEFORE.test(markup.slice(Math.max(0, s.at - 40), s.at)) || LITERATURE_AFTER.test(after)), marks });
+    out.push({ label, index: s.at, end, glued, marks,
+      literature: LITERATURE_AFTER.test(markup.slice(end, end + 80)) || (!label && (/^\**\^\{/.test(after) || LITERATURE_BEFORE.test(markup.slice(Math.max(0, s.at - 40), s.at)))) });
   }
   return out;
 }
