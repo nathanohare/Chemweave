@@ -17,8 +17,8 @@ interface Atom {
   from: number;
   to: number;
   change: Change;
-  /** Taken out of brackets or quotes in the example: a row that has none there isn't filled. */
-  enclosed?: true;
+  /** Has figures, and was taken out of brackets or quotes: a row with neither there isn't filled. */
+  figures?: true;
 }
 
 type Piece = { text: string } | { atoms: Atom[] };
@@ -29,12 +29,12 @@ const CHANGES: Change[] = ['same', 'lower', 'upper', 'proper', 'initial', 'initi
 const OPENERS = '([{"“«', CLOSERS = ')]}"”»';
 
 /**
- * Where a word is without the brackets, quotes, commas, semicolons and colons around it. A sign, a decimal point and a charge
+ * Where a word is without the brackets, quotes, commas, semicolons and colons around it, or the full stop after a bracket. A sign, a decimal point and a charge
  * are part of it (-12.5, .75, Cl-), and so is a bracket closed inside it: (S)-BINAP, Iron(III).
  */
 function bare(w: string): [number, number] {
   let from = 0, to = w.length;
-  while (to > from && ',;:'.includes(w[to - 1])) to--;
+  while (to > from && (',;:'.includes(w[to - 1]) || (w[to - 1] === '.' && CLOSERS.includes(w[to - 2] ?? ' ')))) to--;
   // the bracket that goes with the one at `at`, looking on (1) or back (-1); -1 where there is none
   const partner = (at: number, own: string, other: string, step: 1 | -1): number => {
     let depth = 0;
@@ -88,7 +88,7 @@ function evalAtom(a: Atom, row: string[], memo?: Map<string, [number, number][]>
   if (!sp) { sp = spans(text, a.cut); memo?.set(key, sp); }
   const i = a.from < 0 ? sp.length + a.from : a.from, j = a.to < 0 ? sp.length + a.to : a.to;
   if (i < 0 || j < i || j >= sp.length) return null;
-  if (a.enclosed && !enclosed(text, sp[i][0], sp[j][1])) return null;
+  if (a.figures && !enclosed(text, sp[i][0], sp[j][1]) && !/\d/.test(text.slice(sp[i][0], sp[j][1]))) return null;
   const t = changed(text.slice(sp[i][0], sp[j][1]), a.change);
   return t || null;
 }
@@ -114,11 +114,12 @@ function atomsFor(row: string[]): { atom: Atom; text: string }[] {
       if (!n || n > 30) continue;
       for (let i = 0; i < n; i++) {
         for (let j = i; j < n; j++) {
+          const part = text.slice(cuts[i][0], cuts[j][1]);
           // each piece counted from the start and from the end
           for (const from of [i, i - n]) for (const to of [j, j - n]) {
             for (const change of CHANGES) {
               if ((change === 'initial' || change === 'initial-upper') && i !== j) continue;
-              const atom: Atom = { col, cut, from, to, change, ...(cut === 'bare' && enclosed(text, cuts[i][0], cuts[j][1]) ? { enclosed: true as const } : {}) };
+              const atom: Atom = { col, cut, from, to, change, ...(cut === 'bare' && /\d/.test(part) && enclosed(text, cuts[i][0], cuts[j][1]) ? { figures: true as const } : {}) };
               const t = evalAtom(atom, row, memo);
               if (!t) continue;
               const id = `${col}|${cut}|${from}|${to}|${change}`;

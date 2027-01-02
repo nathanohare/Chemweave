@@ -590,8 +590,8 @@ function grg(p: Problem, ctr: Counter): SolveResult {
   const seen: { x: number[]; at: At } = { x: p.x0, at: { f: Infinity, g: [] } };
   ctr.watch = (x, at) => {
     if (Number.isNaN(start)) start = at.f;
-    // (kept to the last digits: what Constraint Precision lets through can be far off where the numbers are small)
-    if (at.f < seen.at.f && violation(p, x, at.g) <= 1e-12) { seen.x = x.slice(); seen.at = at; }
+    // (fully kept: what any tolerance lets through can be far off where the numbers are small)
+    if (at.f < seen.at.f && violation(p, x, at.g) === 0) { seen.x = x.slice(); seen.at = at; }
   };
   try {
     const first = search(p, ctr);
@@ -600,7 +600,7 @@ function grg(p: Problem, ctr: Counter): SolveResult {
     // (next to how far the search has come: a large constant in the objective would hide any gain)
     const worse = (f: number, than: number) => {
       const size = Math.max(Math.abs(f), Math.abs(than)), come = Math.max(Math.abs(f - start), Math.abs(than - start));
-      return f - than > Math.max(1e-4 * Math.min(size, come), 1e-8 * size);
+      return f - than > Math.max(1e-4 * Math.min(size, come), 1e-8 * size, 1e-15 * come);
     };
     const idle = () => {
       const on = first.x.map((v, j) => p.upper[j] > p.lower[j] && (v === p.lower[j] || v === p.upper[j]));
@@ -654,7 +654,8 @@ function settledStraight(p: Problem, r: SolveResult, x: number[], at: At, ctr: C
   const rows = (s: { df: number[]; dg: number[][] }) => (r.status === 'infeasible' ? s.dg : [s.df, ...s.dg]), other = rows(b);
   return rows(a).every((row, i) => {
     const most = row.reduce((m, v, j) => Math.max(m, Math.abs(v), Math.abs(other[i][j])), 0);
-    return row.every((v, j) => Math.abs(v - other[i][j]) <= 1e-4 * most);
+    // (each slope by itself, down to the noise of slopes taken by differences)
+    return row.every((v, j) => Math.abs(v - other[i][j]) <= Math.max(1e-4 * Math.max(Math.abs(v), Math.abs(other[i][j])), 1e-7 * most));
   });
 }
 

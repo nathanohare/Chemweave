@@ -71,6 +71,14 @@ describe('Solver (GRG Nonlinear) where the objective or a limit is a product of 
     expect(-r.f).toBeLessThanOrEqual(2120);
   });
 
+  it('keeps a right answer of very small numbers, and sees a small slope beside a large one', () => {
+    // (no source needed: the root of x² + 1e-8 x − 2.5e-11, then 50000 · 2 + 15 · 15)
+    const acid = run({ x0: [0], rel: ['='], f: (x) => x[0], g: (x) => [x[0] ** 2 - 1e-8 * (0.0025 - x[0])] });
+    expect([acid.status, acid.x[0].toPrecision(4)]).toEqual(['optimal', ((-1e-8 + Math.sqrt(1e-16 + 1e-10)) / 2).toPrecision(4)]);
+    const both = run({ x0: [0, 0, 0], rel: ['<=', '<='], f: (x) => -(50000 * x[2] + x[0] * x[1]), g: (x) => [x[0] + x[1] - 30, x[2] - 2] });
+    expect([both.status, Math.round(-both.f)]).toEqual(['optimal', 100225]);
+  });
+
   it('searches a branch of a whole-number model again too', () => {
     // (no source needed: every whole number from 0 to 15 is tried)
     const sums = (x: number[]) => [7 * x[0] + 9 * x[1] + 6 * x[2] - 49, 3 * x[0] + 4 * x[1] + x[2] - 57];
@@ -158,6 +166,8 @@ describe('Flash Fill from one example', () => {
   it('takes what is in brackets, whatever number of words comes before', () => {
     // CAS numbers: PubChem CID 241, 1140 and 176
     expect(fill(['Benzene (71-43-2)'], '71-43-2', [['Toluene (108-88-3)'], ['Acetic acid (64-19-7)']])).toEqual(['108-88-3', '64-19-7']);
+    expect(fill(['Smith, J. (2020)'], '2020', [['Roe, B. (2022).']])).toEqual(['2022']);
+    expect(fill(['Yield: (85%)'], '85%', [['Yield: 72%']])).toEqual(['72%']);
     // (a name with no number has none to give)
     expect(fill(['Benzene (71-43-2)'], '71-43-2', [['Sodium chloride'], ['Acetic acid (64-19-7)']])).toEqual([null, '64-19-7']);
   });
