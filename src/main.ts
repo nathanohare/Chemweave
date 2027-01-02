@@ -388,7 +388,9 @@ import { structureWarnings, type FileWarnings, type WarnedDrawing } from './ui/s
 import { warningsSettingsPage } from './ui/warnings-settings';
 import { NameReader, captionName, attachmentAtoms, cxNotes } from './chem/names';
 import { Model3dBuilder } from './chem/model3d';
-import { KeptShapes, unplaced, type ShapeSource } from './chem/shape-source';
+import { KeptShapes, refinedBy, unplaced, type ShapeSource } from './chem/shape-source';
+import { engineRunner } from './chem/engine3d/engine-client';
+import { engineRefiner } from './chem/engine3d/engine-refine';
 import { parseView3dPrefs, type View3dPrefs } from './ui/view3d-prefs';
 import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type NameTools } from './chem/namer';
 import { placeView, unclearStereoMessage } from './chem/place3d';
@@ -3431,7 +3433,8 @@ function selectNewAtoms(ids: number[], brackets: number[] = []): void {
 const model3d = new Model3dBuilder(new URL('ocl-resources.json', document.baseURI).href);
 let viewer3d: Viewer3d | null = null;
 /** The 3-D Model window's shapes, apart from the builder above, so following the selection never stops a Newman search. A better engine goes here (shape-source.ts); the builder above is NMR's, Newman projections' and 3-D Perspective's. */
-const shapes3d: ShapeSource = new KeptShapes(new Model3dBuilder(new URL('ocl-resources.json', document.baseURI).href));
+// (the force field's shapes, each refined by the built-in 3-D engine where it covers the structure)
+const shapes3d: ShapeSource = new KeptShapes(refinedBy(new Model3dBuilder(new URL('ocl-resources.json', document.baseURI).href), engineRefiner(engineRunner(new URL('engine3d/engine3d-v1.2.dat', document.baseURI).href))));
 const view3dPrefs: View3dPrefs = parseView3dPrefs(null);
 
 /**
