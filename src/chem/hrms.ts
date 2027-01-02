@@ -42,22 +42,11 @@ export const ALIASES: Record<string, string> = {
   Boc: 'C5H9O2', Cbz: 'C8H7O2', Fmoc: 'C15H11O2', tBu: 'C4H9', Bu: 'C4H9', iPr: 'C3H7', Me: 'CH3', Et: 'C2H5', Ph: 'C6H5', Bn: 'C7H7',
   TMS: 'C3H9Si', TES: 'C6H15Si', TBS: 'C6H15Si', TBDMS: 'C6H15Si', TIPS: 'C9H21Si',
 };
-const LOST_GROUPS = new Set(['Boc', 'Cbz', 'Fmoc', 'tBu', 'Bu', 'iPr', 'Me', 'Et', 'Ph', 'Bn', 'TMS', 'TES', 'TBS', 'TBDMS', 'TIPS']);
+/** Those of them that leave as a radical, one bond cut. */
+export const LOST_GROUPS: ReadonlySet<string> = new Set(['Boc', 'Cbz', 'Fmoc', 'tBu', 'Bu', 'iPr', 'Me', 'Et', 'Ph', 'Bn', 'TMS', 'TES', 'TBS', 'TBDMS', 'TIPS']);
 
 /** A group's name with its hyphen left out: −t-Bu as −tBu. */
 export const plainGroupNames = (adduct: string): string => adduct.replace(/([+\-−–]\s?\d?)([ti])[-−–‐‑](?=(?:Bu|Pr)(?![a-z]))/g, '$1$2');
-
-/**
- * What to write in place of an adduct that loses a group by name and would leave a radical, [M−Boc+H]+: most often meant is the group changed
- * for a proton, [M−Boc+2H]+, one hydrogen more. '' where the electrons are paired. `parts`: each part's count (below 0 taken away) and its name.
- */
-export function lostGroupAdvice(parts: readonly { n: number; name: string }[], z: number): string {
-  const lost = parts.find((p) => p.n < 0 && LOST_GROUPS.has(p.name));
-  if (!lost) return '';
-  // (each H, halogen, alkali metal, N, P or B makes an odd number of bonds: the ion's electrons are paired where their number and the charge are both odd or both even)
-  const odd = parts.reduce((t, p) => t + p.n * [...unalias(p.name).matchAll(/(H|F|Cl|Br|I|Li|Na|K|Rb|Cs|N|P|B|Ag|Cu|Au|D)(?![a-z])(\d*)/g)].reduce((s, m) => s + Number(m[2] || 1), 0), 0);
-  return (odd - z) % 2 ? `would be a radical. Where the ${lost.name} group is lost and a hydrogen takes its place, write one H more, like “[M-${lost.name}+2H]+”; for a radical write “•” before the charge.` : '';
-}
 
 /** An alias's formula, or the text itself (an own key only: "constructor" is not an alias). */
 export const unalias = (formula: string): string => (Object.hasOwn(ALIASES, formula) ? ALIASES[formula] : formula);
@@ -198,8 +187,6 @@ export function parseAdduct(text: string): Adduct {
   if (written !== null) z = written;
   else if (m[3]) throw new Error(`Add + or − after the charge in ${text}.`);
   else z = ionCharge;
-  const advice = /[•·.]/.test(text) ? '' : lostGroupAdvice(pieces.map((p) => ({ n: (p[1] === '+' ? 1 : -1) * Number(p[2] || 1), name: p[3] })), z);
-  if (advice && z) throw new Error(`“${text}” ${advice}`);
   if (z === 0) throw new Error(`“${text}” has no charge. Write the charge after it, like “[M+H]+”.`);
   // (an isotope written back raised: [M+⁷Li]+)
   const up = (d: string) => d.replace(/\d/g, (c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(c)]);

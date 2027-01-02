@@ -702,7 +702,11 @@ export function readPeaks(text: string, /** The report's own nucleus, "13C{1H}",
     if (!overlong && (carbon || ofCarbon ? Math.min(a, b) < -50 || Math.max(a, b) > MAX_CARBON : ofProton && Math.max(a, b) > 20 && standsAsShift(data, m.index, m.index + m[1].length))) { if (standsAsShift(data, m.index, m.index + m[1].length)) range.push(m[2] ? `${m[1]}–${m[2]}` : m[1]); }
     else if (!overlong) { readAt.push([m.index, mEnd]); out.push({ shift: num(m[1]), end: m[2] ? num(m[2]) : null, details }); }
   }
-  for (let k = 0; k + 1 < out.length; k++) if (!out[k].details && out[k + 1].details && pairedBy(data.slice(readAt[k][1], readAt[k + 1][0]), out[k + 1].details)) out[k].shared = true;
+  for (let k = out.length - 2, others = 0; k >= 0; k--) {
+    const next = out[k + 1], holder = out[k + 1 + others];
+    others = !out[k].details && holder.details && pairedBy(data.slice(readAt[k][1], readAt[k + 1][0]), holder.details, others + 2) ? others + 1 : 0;
+    if (others && (next.shared || next === holder)) out[k].shared = true;
+  }
   const shifts = out.flatMap((p) => (p.end === null ? [p.shift] : [p.shift, p.end]));
   return { peaks: out, note: longNumberNote(long, shifts, leftOut, { range, groups: unreadGroups(data, readAt, text), squares: carbon ? squaresOf(out, text) : [], carbon: headings.length ? headings.every((h) => isCarbon(h[1])) : carbon }) };
 }
@@ -789,8 +793,9 @@ export function couplings(text: string): Coupling[] {
 export const carbonSignalCount = (text: string, read: readonly Peak[] = peaks(text)): number => read.length;
 /** The carbons of the listed signals, a "(2C)" as two. */
 export const carbonCount = (read: readonly Peak[]): number => read.reduce((n, p) => n + (peakCount(p.details, 'C') ?? 1), 0);
-/** Whether what stands between two shifts joins them as one peak's: "4.32 and 4.22 (…)", or a comma where the brackets tell of two, "1.46, 1.41 (2 × s, 9H)". */
-const pairedBy = (between: string, details: string): boolean => /^\s{0,3}(?:and|&|\/)\s{0,3}$/.test(between) || (/^\s{0,3},\s{0,3}$/.test(between) && /^(?:2|two)\s{0,2}[×x]?\s{0,2}(?:br\s{0,2})?[sdtqm]|rotamer/i.test(details));
+/** Whether what stands between two shifts joins them as one peak's: "4.32 and 4.22 (…)", or a comma where the brackets tell of that many, "1.46, 1.41 (2 × s, 9H)". */
+const pairedBy = (between: string, details: string, many: number): boolean => (many === 2 && /^\s{0,3}(?:ppm\s{0,3})?(?:and|&|\/)\s{0,3}$/.test(between))
+  || (/^\s{0,3}(?:,|and|&|\/)\s{0,3}$/.test(between) && Number(/^([2-4])\s{0,2}[×x]?\s{0,2}(?:br\s{0,2})?[sdtqm]/i.exec(details)?.[1] ?? (/rotamer/i.test(details) ? 2 : 0)) >= many);
 /** Sum of the integrations: "(m, 5H)" + "(d, 1H)" = 6. */
 export const protonCount = (text: string, read: readonly Peak[] = peaks(text)): number => read.reduce((n, p) => n + (integration(p) ?? 0), 0);
 /** The peaks with no integration: 0 H each in protonCount. */

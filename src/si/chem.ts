@@ -14,7 +14,7 @@
 // has them through RDKit); the electron mass is CODATA 2018 (chem/hrms.ts).
 
 import { ISOTOPES, hydrogenLabelKey, tooManyForPattern } from '../chem/analysis';
-import { countedSigns, lostGroupAdvice, plainGroupNames, ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, partCharge, raisedMassNumbers } from '../chem/hrms';
+import { countedSigns, LOST_GROUPS, plainGroupNames, ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, partCharge, raisedMassNumbers } from '../chem/hrms';
 import { elementNumber, SYMBOLS } from '../chem/elements';
 import { symmetryClasses } from '../chem/symmetry-classes';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
@@ -355,6 +355,22 @@ export interface Adduct {
   radical: boolean;
 }
 
+/** The atoms that make an odd number of bonds, and those that make an even one: with only these in it, a formula tells whether its electrons are paired. */
+const ODD_BONDS = /^(?:H|D|T|F|Cl|Br|I|Li|Na|K|Cs|B|N|P)$/, EVEN_BONDS = /^(?:C|O|S|Se|Si|Ge)$/;
+const oddBonds = (counts: Counts): number | null => {
+  let n = 0;
+  for (const [k, c] of counts) { const s = splitKey(k)[0]; if (ODD_BONDS.test(s)) n += c; else if (!EVEN_BONDS.test(s)) return null; }
+  return n;
+};
+/** What to say of an adduct that loses a group by name and leaves a radical of this M by a hydrogen too few, [M−Boc+H]+; '' for any other. */
+export function radicalByLoss(info: MolInfo, adduct: string): string {
+  const lost = /[-−–](?:\d?)([A-Za-z]+)/g, a = parseAdduct(adduct);
+  const group = [...plainGroupNames(adduct).matchAll(lost)].map((m) => m[1]).find((g) => LOST_GROUPS.has(g));
+  const m = oddBonds(info.counts), d = oddBonds(a.delta);
+  if (!group || a.radical || m === null || d === null || (m - info.charge) % 2 || (d - a.charge + a.multimer * info.charge) % 2 === 0) return '';
+  return `The ion ${adductDisplay(adduct)} would be a radical. Where a hydrogen takes the place of the ${group} group, add one more H, as in ${adductDisplay(`[M-${group}+2H]+`)}.`;
+}
+
 /**
  * Counter-ions an adduct may name by abbreviation, such as [M−OTf]+ for a triflate salt that has
  * lost its anion, read as these formulas. Only a whole part is read this way: "OTs" is tosylate,
@@ -422,15 +438,13 @@ export function parseAdduct(label: string): Adduct {
   const passed = (n: number, bare: Counts): boolean => said.some((q) => q.n >= -n && q.counts.size === bare.size && [...q.counts].every(([k, c]) => c === (bare.get(k) ?? 0) + (k === 'H' ? 1 : 0)));
   for (const { n, counts } of said) if (n < 0 && !passed(n, counts)) for (const [k, c] of counts) away.set(k, (away.get(k) ?? 0) - n * c);
   const z = (m[4] ? Number(m[4]) : 1) * (m[6] === '+' ? 1 : -1);
-  const advice = m[3] || m[5] || m[7] ? '' : lostGroupAdvice(pieces.map((p) => ({ n: (p[1] === '+' ? 1 : -1) * Number(p[2] || 1), name: p[3] })), z);
-  if (advice && z) throw new ChemError(`“${label.trim()}” ${advice}`);
   if (z === 0) throw new ChemError(`“${label}”: the ion's charge can't be 0. Use e.g. “[M+H]+”, “[M-H]-” or “[M+2H]2+”.`);
   return { label: raisedMassNumbers(label), multimer, delta, lost: away, charge: z, radical: !!(m[3] || m[5] || m[7]) };
 }
 
 /** "[M+NH4]+" → "[M+NH4]⁺" (the charge as superscript, minus signs as −). */
 export function adductDisplay(label: string): string {
-  const m = /^(\[.*\])\s*([•·.]?[\d⁰¹²³⁴-⁹]*[•·.]?[+\-−⁺⁻][•·.]?)$/.exec(countedSigns(label.trim()));
+  const m = /^(\[.*\])\s*([•·.]?[\d⁰¹²³⁴-⁹]*[•·.]?[+\-−⁺⁻][•·.]?)$/.exec(plainGroupNames(countedSigns(label.trim())));
   if (!m) return label;
   const charge = m[2].replace(/−/g, '-').replace(/[.·]/g, '•');
   return m[1].replace(/-/g, '−') + charge.replace(/[0-9+-]/g, (c) => '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'['0123456789+-'.indexOf(c)]);

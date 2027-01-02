@@ -27,13 +27,15 @@ const BOC = 'CC(C)(C)OC(=O)N1CCCC1', GLUCOSIDE = 'CC(=O)OC[C@H]1O[C@@H](OC)[C@H]
 
 describe('the warnings of a compound in an SI project', () => {
   it('say nothing of a missing integral where two shifts of rotamers share one', async () => {
-    for (const t of ['1.46 and 1.41 (2 × s, 9H, rotamers)', '1.46/1.41 (2s, 9H)', '1.46, 1.41 (2 × s, 9H)', '1.46 & 1.41 (s, 9H)']) expect(await nmr(BOC, '1H', `3.35–3.28 (m, 4H), 1.90–1.80 (m, 4H), ${t}`), t).toEqual([]);
-    for (const t of ['1.46, 1.41 (s, 9H)', '1.46; 1.41 (s, 9H)']) expect((await nmr(BOC, '1H', `3.35–3.28 (m, 4H), 1.90–1.80 (m, 4H), ${t}`)).join(), t).toContain('1.46');
+    for (const t of ['1.46 and 1.41 (2 × s, 9H, rotamers)', '1.46/1.41 (2s, 9H)', '1.46, 1.41 (2 × s, 9H)', '1.46 & 1.41 (s, 9H)', '1.50, 1.46 and 1.41 (3 × s, 9H)', '1.46 ppm and 1.41 (s, 9H)']) expect(await nmr(BOC, '1H', `3.35–3.28 (m, 4H), 1.90–1.80 (m, 4H), ${t}`), t).toEqual([]);
+    for (const t of ['1.46, 1.41 (s, 9H)', '1.46; 1.41 (s, 9H)', '1.46, 1.43 and 1.41 (2 × s, 9H)']) expect((await nmr(BOC, '1H', `3.35–3.28 (m, 4H), 1.90–1.80 (m, 4H), ${t}`)).join(), t).toContain('1.46');
   });
   it('count two carbons for a (2C) where that makes every carbon listed', async () => {
     const list = '170.8, 170.4, 169.6, 169.5, 101.7, 73.0, 71.9, 71.4, 68.5, 62.0, 57.1, 20.9, 20.8, ';
     expect(await nmr(GLUCOSIDE, '13C', `${list}20.7 (2C)`)).toEqual([]);
     expect(await nmr(GLUCOSIDE, '13C', `${list}20.7`)).toHaveLength(1);
+    // (a (2C) of two carbons that are alike makes up for no other: here a quaternary carbon is missing)
+    expect(await nmr('COc1ccc(C(C)=O)cc1', '13C', '196.8, 163.5, 130.6 (2C), 113.7, 55.5, 26.3')).toHaveLength(1);
     expect(await nmr('OCc1ccccc1', '13C', '141.0, 128.7 (2C), 127.8, 127.1 (2C), 65.5')).toEqual([]);
   });
   it('let the carbon on boron be left out', async () => {
@@ -42,7 +44,7 @@ describe('the warnings of a compound in an SI project', () => {
     expect(await nmr(BPIN, '13C', '134.9, 131.4, 127.8, 83.9')).toHaveLength(1);
   });
   it('allow for the last digit of a small mass, and a thousands comma', async () => {
-    // (4-methoxyacetophenone, C9H10O2, 150.18 g/mol)
+    // (4-methoxyacetophenone, C9H10O2, 150.18 g/mol from the IUPAC standard atomic weights)
     const said = async (mass: string, percent: string, mmol: string): Promise<number> => {
       const { p } = await openProject(), c = p.compounds[0], m = RDKit.get_mol('COc1ccc(C(C)=O)cc1');
       c.data.fields = [{ key: 'yield' }, { key: 'scale' }];
@@ -52,7 +54,7 @@ describe('the warnings of a compound in an SI project', () => {
       return allWarnings(p, c, p.idReport(), facts).filter((w) => w.check === 'yield').length;
     };
     for (const [mass, pct, mmol] of [['1.4', '91', '0.01'], ['1,426', '95', '10'], ['28,5', '95', '0.2'], ['28.5', '95', '0.20']]) expect(await said(mass, pct, mmol), mass).toBe(0);
-    for (const [mass, pct, mmol] of [['1.4', '85', '0.01'], ['1,426', '85', '10'], ['28.5', '92', '0.20']]) expect(await said(mass, pct, mmol), mass).toBe(1);
+    for (const [mass, pct, mmol] of [['1.4', '85', '0.01'], ['1,426', '85', '10'], ['28.5', '92', '0.20'], ['1', '50', '0.01']]) expect(await said(mass, pct, mmol), mass).toBe(1);
   });
 });
 
@@ -62,10 +64,11 @@ describe('an adduct that loses a group by its name', () => {
     for (const [a, mz] of [['[M−Boc+2H]+', '72.0808'], ['[M−tBu+2H]+', '116.0706'], ['[M−t-Bu+2H]⁺', '116.0706'], ['[M−tBu]+', '114.0550'], ['[M−C4H8+H]+', '116.0706']]) expect((await check(BOC, 'hrms', { adduct: a, found: mz }, 'hrms'))[1], a).toBe(mz);
     expect(analysisAdduct('[M−Boc+2H]+').parts.map((p) => p.formula)).toEqual(['Boc', 'H']);
   });
-  it('is refused, with what to write, where it would leave a radical by mistake', async () => {
-    const [, said] = await check(BOC, 'hrms', { adduct: '[M−Boc+H]+', found: '72.0808' }, 'hrms');
-    expect(said).toContain('[M-Boc+2H]+');
-    expect(() => analysisAdduct('[M−Boc+H]+')).toThrow('2H');
-    expect((await check(BOC, 'hrms', { adduct: '[M−tBu+H]+•', found: '115.0628' }, 'hrms'))[1]).toBe('115.0628');
+  it('says so where a hydrogen too few leaves a radical', async () => {
+    const said = async (smiles: string, adduct: string, found: string) => (await check(smiles, 'hrms', { adduct, found }, 'hrms'))[0].filter((t) => t.includes('radical'));
+    for (const a of ['[M−Boc+H]+', '[M−tBu+Na]+', '[2M−Boc+H]+']) expect(await said(BOC, a, '71.0730'), a).toEqual([expect.stringContaining('+2H]⁺')]);
+    for (const a of ['[M−Boc+2H]+', '[M−tBu+H]+•', '[M−Boc+H+Na]+', '[M−TFA−Boc+H]+', '[M−Boc]−', '[M−C4H8+H]+']) expect(await said(BOC, a, '71.0730'), a).toEqual([]);
+    // (an ammonium's own charge: there [M−Boc+H]⁺ is right)
+    expect(await said('CC(C)(C)OC(=O)NCC[N+](C)(C)C', '[M−Boc+H]+', '103.1230')).toEqual([]);
   });
 });

@@ -774,6 +774,8 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     if (sp) {
       const hint = chargedAdductHint(sp.info, hrmsAdduct(value));
       if (hint) out.push(w('hrms', 'hrms', hint, 'hrms:charged', f, old));
+      const radical = hrms ? chem.radicalByLoss(sp.info, hrmsAdduct(value)) : '';
+      if (radical) out.push(w('hrms', 'hrms', radical, 'hrms:radical', f, old));
       // a piece chosen as M while the adduct takes away a drawn counter-ion: its atoms are taken from that piece
       if (!sp.manual && sp.key.startsWith('frag:') && drawnCounterIonLoss(facts, hrmsAdduct(value))) out.push(w('hrms', 'hrms', `M is set to one piece (${chem.speciesLabel(sp.info)}), but ${chem.adductDisplay(hrmsAdduct(value))} takes away a counter-ion drawn in the structure, so its atoms are taken from that piece. Set “M is” to Automatic (the whole salt), or choose ${ownIon(sp.info, hrmsAdduct(value))}.`, 'hrms:chosen-piece', f, old));
       if (sp.manual && info) {
@@ -838,10 +840,10 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
         // (from the count without stereochemistry, SI Assistant's, to the count with diastereotopic
         // carbons told apart, which often overlap: any number in between is right)
         const lo = facts.uniqueCarbons, hi = Math.max(lo, facts.uniqueCarbonsMax ?? lo);
-        // (nor where a "(2C)" says that two carbons not alike share a signal, and with it every carbon is there)
-        const carbons = nmr.carbonCount(nmrRead[i].peaks);
+        // (nor where a "(2C)" says that two carbons share a signal, and with such notes every carbon of the structure is there)
+        const carbons = nmr.carbonCount(nmrRead[i].peaks), drawn = [...facts.info!.counts].reduce((t, [k, c]) => t + (/^(?:\[13C\]|13C|C)$/.test(k) ? c : 0), 0);
         // (a carbon on boron is often not seen, so a report may leave it out)
-        if (n && (n < lo - (facts.boronCarbons ?? 0) || n > hi) && !(n < lo && carbons >= lo && carbons <= hi)) {
+        if (n && (n < lo - (facts.boronCarbons ?? 0) || n > hi) && !(n < lo && carbons === drawn)) {
           const has = hi === lo ? `${lo} symmetry-distinct carbons` : `${lo} symmetry-distinct carbons, or ${hi} if its paired carbons (diastereotopic, or on a double bond or an amide’s N) each give their own signal`;
           out.push(w('c13', 'nmr', `¹³C NMR${label} lists ${n} signal${n === 1 ? '' : 's'}; the structure has ${has}. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)`, `c13:${rid}`, later(text, smiles)));
         }
@@ -924,9 +926,9 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const toMg = Object.hasOwn(MASS_TO_MG, mk) ? MASS_TO_MG[mk] : null, toMmol = Object.hasOwn(AMOUNT_TO_MMOL, sk) ? AMOUNT_TO_MMOL[sk] : null;
     if (pct !== null && mass && scale && toMg !== null && toMmol !== null) {
       const expected = ((mass * toMg) / (scale * toMmol * info.mw)) * 100;
-      // (beside 1%, what the mass was rounded to: 1.4 mg can be 1.35 to 1.45; and "1,426 mg" can be a thousand or 1.426)
+      // (beside 1%, what the mass was rounded to, 1.4 mg can be 1.35 to 1.45, up to a twentieth of it; and "1,426 mg" can be a thousand or 1.426)
       const typedMass = partText(y.mass).trim(), decimals = /[.,](\d+)$/.exec(typedMass)?.[1].length ?? 0;
-      const within = Math.abs(expected - pct) <= 1 + expected * (0.5 * 10 ** -decimals) / mass;
+      const within = Math.abs(expected - pct) <= 1 + expected * Math.min(0.05, (0.5 * 10 ** -decimals) / mass);
       if (!within && !(/^[1-9]\d{0,2},\d{3}$/.test(typedMass) && Math.abs(expected * 1000 - pct) <= 1)) out.push(w('yield', 'yield', `${partText(y.mass)} ${massUnit} of this compound (MW ${info.mw.toFixed(2)}) from ${partText(s.value)} ${scaleUnit} is ${expected.toFixed(1)}%, not ${pyG(pct)}%.`, 'yield', later(y, s, smiles)));
     }
   }
