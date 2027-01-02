@@ -71,6 +71,21 @@ describe('an HRMS line with no adduct', () => {
     expect(offered('CC(O)c1ccccc1')).toEqual([undefined, [['[M−H2O]+•', 'C8H10O']]]);
     expect(offered('C=Cc1ccccc1')).toEqual(['[M]+•', undefined]);
   });
+  it('reads the ion of a salt’s free amine or acid, however the salt is drawn or its mass is printed', () => {
+    // AME2020 (doi:10.1088/1674-1137/abddaf), less the electron's for an ion: C10H16N⁺ 150.1277, C4H13N2⁺ 89.1073, C4H6NO2⁺ 100.0393, C16H36N⁺ 242.2842; C16H36BrN 321.2031
+    const at = (smiles: string, line: string): unknown[] => { const c = read(`HRMS (ESI) m/z: calcd for ${line}.`); settleAdduct(c, factsOf(smiles)); return [hrms(c).adduct, hrms(c).formula, c.warnings.filter((w) => /^HRMS/.test(w))]; };
+    for (const n of ['[N@H+]', '[N@@H+]']) expect(at(`C${n}(Cc1ccccc1)CC.[Cl-]`, 'C10H16N+ 150.1277, found 150.1278')).toEqual(['[M+H]+', 'C10H15N', []]);
+    expect(at('[NH3+]CCCC[NH3+].[Cl-].[Cl-]', 'C4H13N2+ 89.1073, found 89.1075')).toEqual(['[M+H]+', 'C4H12N2', []]);
+    expect(at('O=C1CCC(=O)[N-]1.[K+]', 'C4H6NO2+ 100.0393, found 100.0394')).toEqual(['[M+H]+', 'C4H5NO2', []]);
+    // (calculated for the whole salt, found for its cation)
+    expect(at('CCCC[N+](CCCC)(CCCC)CCCC.[Br-]', 'C16H36BrN 321.2031, found 242.2840')).toEqual(['[M]+', 'C16H36N+', []]);
+  });
+  it('offers every way to count a metal complex’s electrons', () => {
+    // C10H10Fe⁺ 186.0126: AME2020, as above, less the electron's
+    const c = read('HRMS (ESI) m/z: calcd for C10H10Fe 186.0126, found 186.0125.');
+    settleAdduct(c, null);
+    expect(suggestionOf(hrms(c), 'adduct')!.readings.map((r) => r.set.adduct)).toEqual(['[M+H]+', '[M]+', '[M]+•']);
+  });
   it('offers no ion that the printed formula can’t give when the line has another', () => {
     // [C6H12O6+Cl]⁻ 215.0328: AME2020, as above, and the electron's mass added
     const c = read('HRMS (ESI−) m/z: calcd for C6H12O6 215.0328, found 215.0330.');
@@ -251,8 +266,13 @@ describe('a suggestion', () => {
   });
   it('drops the formula of a reading that the structure gives by itself', () => {
     const f = factsOf(CHLORO);
-    expect(withoutKnownFormula(f, { adduct: '[M+H]+', formula: 'C8H9ClO' })).toEqual({ adduct: '[M+H]+' });
-    expect(withoutKnownFormula(f, { adduct: '[M+H]+', formula: 'C8H7Cl' })).toEqual({ adduct: '[M+H]+', formula: 'C8H7Cl' });
+    const took = (formula: string): Json => accepted({ [UNDECIDED_KEY]: { adduct: { why: '', readings: [] } } }, 'adduct', { label: '', set: { adduct: '[M+H]+', formula } });
+    expect(withoutKnownFormula(f, took('C8H9ClO')).formula).toBeUndefined();
+    expect(withoutKnownFormula(f, took('C8H7Cl')).formula).toBe('C8H7Cl');
+    // (never one that was typed, the same or not: nor does a change of the adduct take it off)
+    const typed = withTyped(took('C8H9ClO'), 'formula', 'C8H9ClO');
+    expect(withoutKnownFormula(f, typed).formula).toBe('C8H9ClO');
+    expect(withTyped(typed, 'adduct', '[M+Na]+').formula).toBe('C8H9ClO');
   });
 });
 

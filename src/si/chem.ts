@@ -970,9 +970,10 @@ export function genericAtoms(molblock: string): string[] {
 /** Index of the automatic M of a salt: the largest piece that isn't a common counter-ion (else the largest). */
 export const mainSpecies = (pieces: Piece[]): number => Math.max(0, pieces.findIndex((p) => !p.counterIon));
 
-/** An N–H⁺ salt's free amine, or a carboxylate's acid: what its ion is reported as, however the salt is drawn. */
+/** An N–H⁺ salt's free amine, or the acid of a carboxylate, an imide's nitrogen or the like, of every charge: what its ion is reported as, however the salt is drawn. */
 export function neutralOf(info: MolInfo): MolInfo | null {
-  if (Math.abs(info.charge) !== 1 || !(info.charge > 0 ? /\[(?:N|n)H\d?\+/ : /\[O-\]|\[S-\]/).test(info.smiles)) return null;
+  const sites = info.smiles.match(info.charge > 0 ? /\[\d{0,3}[Nn]@{0,2}H\d?\+[\]:]/g : /\[\d{0,3}(?:O|S|Se|N|n)H?-[\]:]/g)?.length ?? 0;
+  if (!info.charge || sites < Math.abs(info.charge)) return null;
   const counts = new Map(info.counts);
   counts.set('H', (counts.get('H') ?? 0) - info.charge);
   return infoFromCounts(counts);

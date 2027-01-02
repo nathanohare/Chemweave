@@ -71,6 +71,9 @@ export function setSuggestion(value: Json, part: string, s: Suggestion | null): 
   if (Object.keys(all).length) value[UNDECIDED_KEY] = all; else delete value[UNDECIDED_KEY];
 }
 
+/** Whether a box holds what an accepted reading of `part` put there, not what someone typed. */
+export const isFilled = (value: Json, part: string, box: string): boolean => !!suggestionOf({ ...value, [part]: '' }, part)?.filled?.includes(box);
+
 /** The field's value with a reading accepted. Another box it fills (an HRMS formula) is left as it is when something is typed there. */
 export function accepted(value: Json, part: string, r: Reading): Json {
   const next = cloneJson(value) as Json, s = suggestionOf(next, part), filled: string[] = [];
@@ -85,6 +88,8 @@ export function accepted(value: Json, part: string, r: Reading): Json {
  */
 export function withTyped(value: Json, part: string, text: string, isSame: (a: string, b: string) => boolean = (a, b) => a === b): Json {
   const s = suggestionOf({ ...value, [part]: '' }, part), next = { ...value, [part]: text };
+  // (a box typed in by hand is no longer one that a reading filled)
+  if (isObj(next[UNDECIDED_KEY])) next[UNDECIDED_KEY] = Object.fromEntries(Object.entries(next[UNDECIDED_KEY]).map(([k, x]) => [k, isObj(x) && Array.isArray(x.filled) ? { ...x, filled: x.filled.filter((f) => f !== part) } : x]));
   if (!s) return next;
   const was = str(value[part]).trim(), same = (t: string) => s.readings.find((r) => t && isSame(r.set[part], t)), old = same(was), now = same(text.trim());
   if (old && old !== now) for (const [k, t] of Object.entries(old.set)) if (s.filled?.includes(k) && next[k] === t) delete next[k];
