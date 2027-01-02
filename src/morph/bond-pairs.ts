@@ -43,7 +43,9 @@ export function pairByBonds(doc: Doc, A: MScene, B: MScene, hint: NodeMap, pairs
  * Two kinds of step are told by what they are, and may change more C–C bonds: one molecule made into its isomer (the oxy-Cope
  * rearrangement, where moving the OH changes no C–C bond but more hydrogens), and a metathesis, which breaks and makes whole
  * C=C bonds and leaves every atom its hydrogens (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., the chapters on
- * sigmatropic reactions and on organometallic chemistry).
+ * sigmatropic reactions and on organometallic chemistry). Several metatheses drawn as one step are
+ * looked for with every C=C bond taken as broken at once, and one that gives an isomer of the starting material (a ring opened and
+ * another closed, or an enyne) is looked for as well, unless the pairing found is a Cope rearrangement.
  */
 function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: NodeMap, known: boolean): NodeMap {
   const own = chemMap(doc, A, B, hint, forced);
@@ -69,13 +71,19 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
   const first = changes(own);
   const isomers = A.nodes.size === B.nodes.size && components(A).length === 1 && components(B).length === 1;
   const rearranged = isomers && first.broken.length > 0 && first.made.length > 0 && first.all > first.bonds;
-  // (the C=C bonds of a side, and whether all a pairing changes are some of them)
-  const double = (sc: MScene, k: string) => { const b = sc.bonds.get(k)!; return carbons(b) && b.order === 2 && b.kekule === undefined; };
-  const doubles = [...A.bonds.keys()].filter((k) => double(A, k));
-  const exchanged = (c: ReturnType<typeof changes>) => c.broken.length > 1 && c.made.length > 0 && c.all === c.bonds && c.broken.every((k) => double(A, k)) && c.made.every((k) => double(B, k));
+  const doubles = [...A.bonds].filter(([, b]) => isMultiple(doc, b)).map(([k]) => k), triples = (sc: MScene) => [...sc.bonds.values()].filter((b) => isMultiple(doc, b, 3)).length;
+  const isEnyne = triples(A) > triples(B);
+  const exchanged = (c: ReturnType<typeof changes>) => c.all === c.bonds && exchange(doc, c.broken.map((k) => A.bonds.get(k)!), c.made.map((k) => B.bonds.get(k)!));
+  // (a C–C bond between two carbons each beside a C=C: the Cope rearrangement's)
+  const allylic = (k: string) => (A.nbr.get(k) ?? []).some((v) => orderOf(A, k, v) === 1 && (A.nbr.get(v) ?? []).some((w) => orderOf(A, v, w) === 2));
+  const single = first.broken.map((k) => A.bonds.get(k)!).filter((b) => carbons(b) && b.order === 1);
   // (one found with atoms of both sides left over is looked at again)
   const whole = (m: NodeMap) => m.size === Math.min(A.nodes.size, B.nodes.size);
-  const metathesis = !isomers && doubles.length > 1 && !(exchanged(first) && whole(own)) && first.broken.some((k) => carbons(A.bonds.get(k)!)) && first.made.some((k) => carbons(B.bonds.get(k)!));
+  const isCope = isomers && single.length === 1 && allylic(single[0].b) && allylic(single[0].e);
+  // (2-buten-1-ol with itself can look like one molecule handing its OH to the methyl group of the other: no C–C bond made, but carbons change their hydrogens)
+  const handed = !isomers && !known && first.broken.length > 0 && first.made.length > 0 && first.ch > 0;
+  const metathesis = doubles.length > 1 && !isCope && !(exchanged(first) && whole(own)) && (handed || (first.made.some((k) => carbons(B.bonds.get(k)!))
+    && (first.broken.some((k) => carbons(A.bonds.get(k)!)) || (isEnyne && first.ch > 0))));
   const swapped = !known && first.cc === 0 && first.broken.length > 0 && first.made.length > 0 && (first.ch > 0 || (first.broken.length > 1 && first.made.length > 1));
   if (!first.several && !rearranged && !metathesis && !swapped) return own;
   const without = (sc: MScene, ...keys: string[]) => {
@@ -107,12 +115,14 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
     if (less || (c.all < best.all && c.bonds <= first.bonds && (isomers || (c.bonds + c.cc < first.bonds + first.cc && c.cc <= first.cc)))) best = c;
   };
   if (metathesis) {
-    for (let i = 0; i < doubles.length; i++) for (let j = i + 1; j < doubles.length && left > 0; j++) {
-      left--;
-      const c = changes(chemMap(doc, without(A, doubles[i], doubles[j]), B, hint, forced, held));
-      if (exchanged(c) && c.all <= first.all && whole(c.m)) return c.m;
+    // (two bonds at a time, then all of them at once, for several metatheses in a step: one try is kept for that)
+    const pairs = doubles.flatMap((a, i) => doubles.slice(i + 1).map((b) => [a, b])), all = doubles.length > 2 ? [doubles] : [];
+    for (const cut of [...(isEnyne ? doubles.map((k) => [k]) : []), ...pairs].slice(0, Math.max(0, left - all.length)).concat(all)) {
+      if (left-- <= 0) break;
+      const c = changes(chemMap(doc, without(A, ...cut), B, hint, forced, held));
+      if (exchanged(c) && whole(c.m) && (c.all <= first.all || single.length > 0 || isEnyne)) return c.m;
     }
-    if (!first.several && !rearranged) return own;
+    if (!first.several && !rearranged && !swapped) return own;
   }
   // (the two sides in turn, so that a large step has the nearest bonds of both tried)
   for (let i = 0; i < Math.max(cutA.length, cutB.length) && left > 0; i++) {
@@ -125,6 +135,16 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
     for (const key of cutA) { if (left <= 0) break; const a = without(A, key); for (const b of cuts) see(a, b); }
   }
   return best.m;
+}
+
+type Bond = MScene['bonds'] extends Map<string, infer T> ? T : never;
+/** Whether a bond is a C=C or C≡C (or of one order), not of an aromatic ring. */
+function isMultiple(doc: Doc, b: Bond, order?: number): boolean {
+  return b.kekule === undefined && (order ? b.order === order : b.order === 2 || b.order === 3) && [b.b, b.e].every((k) => doc.atoms.get(Number(k))?.z === 6);
+}
+/** Whether what a step breaks and makes is a metathesis: whole C=C or C≡C bonds, two or more broken, or an enyne's one broken and two made, whose C≡C stays as a single bond. */
+export function exchange(doc: Doc, broken: Bond[], made: Bond[]): boolean {
+  return (broken.length > 1 ? made.length > 0 : broken.length === 1 && made.length === 2) && [...broken, ...made].every((b) => isMultiple(doc, b));
 }
 
 /** How much `leastChanged` may try: pairings times the size of the step, for well under a second (a few at 50 atoms a side, each bond at 25). */
