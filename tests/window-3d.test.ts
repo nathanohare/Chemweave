@@ -812,6 +812,62 @@ describe('following the selection', () => {
   });
 
   // Lows left by the outside review of the window's following (coordinators #3076).
+  it('Build Model builds its own structure, not one selected since', async () => {
+    const d = new Doc(), a = chain(0, 0, 90, d).ids, b = chain(0, 90, 4, d).ids, { s, builds, follow3d, window3d } = app(d);
+    await window3d();
+    s.editor.sel.atoms = new Set([a[0]]);
+    follow3d(true);
+    await later();
+    expect(s.viewer3d!.action!.label).toBe('Build Model');
+    // (the other structure selected while the button stands there, with the window not following)
+    s.view3dPrefs.follow = false;
+    s.editor.sel.atoms = new Set([b[0]]);
+    s.viewer3d!.action!.run();
+    await later();
+    expect(builds.map((x) => readMolfile(x.mb)!.atoms.length)).toEqual([90]);
+  });
+  it('brings a structure in when its brackets are erased right after 3-D Model was asked for', () => {
+    const { d, a, b } = three();
+    const group = bracketsRound(d, a);
+    const { s, follow3d, page3d } = following(d);
+    s.editor.sel.atoms = new Set([b[0]]);
+    s.editor.lastEdited = b[0];
+    follow3d();
+    s.editor.sel.atoms = new Set();
+    expect(page3d.at).toBe(0);
+    d.edit('e', () => d.removeShape(group));
+    follow3d();
+    expect(s.shows.at(-1)).toBe(a[0]);
+  });
+  it('leaves the model showing when the structure edited is erased within the same moment', () => {
+    const { d, a, b } = three(), { s, follow3d } = following(d);
+    s.editor.sel.atoms = new Set([a[0]]);
+    follow3d();
+    s.editor.sel.atoms = new Set();
+    follow3d();
+    expect(s.shows.at(-1)).toBe(a[0]);
+    // (the other structure drawn on and erased again before the window caught up)
+    d.edit('n', () => d.updateAtom(b[1], { z: 7 }));
+    d.edit('x', () => { for (const id of b) d.removeAtom(id); });
+    follow3d();
+    expect(s.shows.at(-1)).toBe(a[0]);
+  });
+  it('does not take what changed in another slide for a change here', () => {
+    const { d, a, b } = three(), { s, follow3d } = following(d);
+    s.editor.sel.atoms = new Set([a[0]]);
+    follow3d();
+    s.editor.sel.atoms = new Set();
+    follow3d();
+    expect(s.shows.at(-1)).toBe(a[0]);
+    // (drawn on, then another slide looked at before the window caught up)
+    d.edit('n', () => d.updateAtom(b[1], { z: 7 }));
+    const other = three();
+    s.doc = other.d;
+    follow3d();
+    s.doc = d;
+    follow3d();
+    expect(s.shows.at(-1)).toBe(a[0]);
+  });
   it('brings a structure in when its repeat brackets are erased', () => {
     const { d, a, b } = three();
     const group = bracketsRound(d, a);
