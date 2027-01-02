@@ -50,7 +50,7 @@ import { cmdSel, htmlText } from './ui/escape';
 import { QUICK_ACCESS_FROM, buttonFor, buttonsFor, commandAt, commandOf, onDropArrow, setCommandTip, under } from './ui/command-button';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
-import { fileOrderShown, Doc, Atom, Bond, carryStereo, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, setBoxMeasure, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, type PageSetup, type PageWalls, takesAction } from './model';
+import { fileOrderShown, Doc, Atom, Bond, carryStereo, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, setBoxMeasure, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, type PageSetup, type PageWalls, takesAction, isMetalAtom } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { addInk } from './editor/stacking';
 import { Editor, TOOLS, typedElement, attachKindOf, type AttachKind, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
@@ -83,6 +83,7 @@ import { NMR_DESKTOP_ONLY, NmrCommandNotes, nmrCommandBlock, nmrCommandTitle } f
 import { endnotePages, goneAsShown, innerPages, pageTotals, paragraphPages } from './document/doc-file';
 import { hasChangesAnywhere, reviewAuthor, setReviewAuthor, type ReviewView } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
+import { ChargePanel } from './ui/charge-panel';
 import { BoxOwners } from './ui/box-owners';
 import { paintCanRun, clearCanRun, cantRun, fullCheckButton, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, LOCKED_WHY, LOCKED_FIG_WHY, SCHEME_BRACKETS_WHY, TURN_BRACKETS_WHY, NOTHING_TO_COPY, NO_STRUCTURE_TO_COPY, SELECT_STRUCTURE_TO_COPY, pastedReactionNote, NEEDS, type Picked } from './editor/can-run';
@@ -255,7 +256,7 @@ import { withTitle } from './design/dsplit';
 import { DiagramPane } from './ui/diagram-pane';
 import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
-import { implicitHydrogens, valenceOfBonds } from './chem/elements';
+import { implicitHydrogens, valenceOfBonds, SYMBOLS as ELEMENT_SYMBOLS } from './chem/elements';
 import { chairsDrawing } from './chem/chair-insert';
 import { percent, shareOf, type ChairRing, type ChairWork } from './chem/chair-energy';
 import { parseChairPrefs, type ChairPrefs } from './chem/chair-prefs';
@@ -387,7 +388,9 @@ import { structureWarnings, type FileWarnings, type WarnedDrawing } from './ui/s
 import { warningsSettingsPage } from './ui/warnings-settings';
 import { NameReader, captionName, attachmentAtoms, cxNotes } from './chem/names';
 import { Model3dBuilder } from './chem/model3d';
-import { KeptShapes, unplaced, type ShapeSource } from './chem/shape-source';
+import { KeptShapes, refinedBy, unplaced, type ShapeSource } from './chem/shape-source';
+import { engineRunner } from './chem/engine3d/engine-client';
+import { engineRefiner } from './chem/engine3d/engine-refine';
 import { parseView3dPrefs, type View3dPrefs } from './ui/view3d-prefs';
 import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type NameTools } from './chem/namer';
 import { placeView, unclearStereoMessage } from './chem/place3d';
@@ -3430,8 +3433,10 @@ function selectNewAtoms(ids: number[], brackets: number[] = []): void {
 const model3d = new Model3dBuilder(new URL('ocl-resources.json', document.baseURI).href);
 let viewer3d: Viewer3d | null = null;
 /** The 3-D Model window's shapes, apart from the builder above, so following the selection never stops a Newman search. A better engine goes here (shape-source.ts); the builder above is NMR's, Newman projections' and 3-D Perspective's. */
-const shapes3d: ShapeSource = new KeptShapes(new Model3dBuilder(new URL('ocl-resources.json', document.baseURI).href));
+// (the force field's shapes, each refined by the built-in 3-D engine where it covers the structure)
 const view3dPrefs: View3dPrefs = parseView3dPrefs(null);
+// (the window's 3-D Engine button turns the engine off for the force field's own shapes; each way is kept apart)
+const shapes3d: ShapeSource = new KeptShapes(refinedBy(new Model3dBuilder(new URL('ocl-resources.json', document.baseURI).href), engineRefiner(engineRunner(new URL('engine3d/engine3d-v1.2.dat', document.baseURI).href)), () => view3dPrefs.engine), () => (view3dPrefs.engine ? 'engine' : 'force field'));
 
 /**
  * Chemistry > 3-D Model: the selected structure (or the one last drawn) built in 3-D in a window
@@ -3621,6 +3626,15 @@ async function window3d(): Promise<Viewer3d> {
   v.onPage = (step) => { page3d.at += step; follow3d(true); };
   v.onIdle = () => follow3dSoon();
   v.onClose = () => { shown3d = null; shapes3d.stop(); view3dBtn.setAttribute('aria-pressed', 'false'); };
+  // (the 3-D Engine button: the structure shown is built again, the new way)
+  v.onEngine = () => {
+    const root = shown3d?.in === doc.contentsKey ? shown3d.ids.find((id) => doc.atoms.has(id)) : undefined;
+    // (the structure shown is in a drawing not open now, or gone: the button's new setting is for the next one, said so)
+    if (root === undefined) { flash(`3-D Engine is now ${view3dPrefs.engine ? 'on' : 'off'}. It applies to the next structure you select.`); return; }
+    shown3d = null;
+    void show3dModel(true, root);
+  };
+  v.onSkip = () => shapes3d.skip?.();
   v.onPickAtom = (i, add) => {
     const id = shown3d?.in === doc.contentsKey ? shown3d.map[i] ?? -1 : -1;
     if (!doc.atoms.has(id)) return;
@@ -3748,7 +3762,7 @@ async function show3dModel(following = false, at: number | null = null, of = 1):
   const drawn = () => (shown3d?.ids === ids && shown3d.in === doc.contentsKey ? seen = places() : seen);
   try {
     viewer3d.tools = conformerTools(ex.molblock, shapes3d);
-    const m = await shapes3d.build(ex.molblock, 12, 1, (first) => { if (request === model3dRequest) { viewer3d!.showFirst(building, first, drawn); mark3d(); } });
+    const m = await shapes3d.build(ex.molblock, 12, 1, (first) => { if (request === model3dRequest) { viewer3d!.showFirst(building, first, drawn); mark3d(); } }, (text) => { if (request === model3dRequest) viewer3d!.buildProgress(building, text); });
     if (shown3d?.ids === ids) shown3d.building = false;
     // (closed meanwhile, with × or Esc: the person no longer wants it, so it stays closed)
     if (request !== model3dRequest || !viewer3d.waiting(building)) return;
@@ -3789,7 +3803,7 @@ async function show3dModel(following = false, at: number | null = null, of = 1):
           flash(unclearStereoMessage(true, true, otherAxis), 7000);
         } else flash(unclearStereoMessage(false, placed !== stepBefore, otherAxis), 7000);
       }
-    }, drawn, { key: unplaced(ex.molblock), quiet: following });
+    }, drawn, { key: `${view3dPrefs.engine ? 'engine' : 'force field'}|${unplaced(ex.molblock)}`, quiet: following });
     mark3d();
   } catch (e) {
     if (request !== model3dRequest || !viewer3d.waiting(building)) return;
@@ -4601,6 +4615,15 @@ async function editTorsion(id: number): Promise<void> {
 // ------------------------------------------------------------------ name to structure
 
 const names = new NameReader(new URL('opsin/opsin-data.dat', document.baseURI).href);
+const chargePanel = new ChargePanel({
+  url: new URL('charges/charge-net-compact.dat', document.baseURI).href,
+  graph: async (molblock) => {
+    const { graph } = await chem.namerGraph(molblock);
+    if (!graph) throw new Error('The chemistry engine couldn\'t read this structure.');
+    return graph;
+  },
+  redraw: () => editor.requestOverlay(),
+});
 const nmrPanel = new NmrPanel({
   unavailable: nmrHere ? undefined : `Predicted NMR spectra are in the desktop app for Windows, Mac and Linux. <a href="https://github.com/nathanohare/Chemweave/releases/latest" target="_blank" rel="noopener">Download it</a>.`,
   url: new URL('nmr/nmr-hose.dat', document.baseURI).href, measuredUrl: new URL('nmr/nmr-measured.dat', document.baseURI).href, netUrl: new URL('nmr/nmr-net.dat', document.baseURI).href, splitUrl: new URL('nmr/nmr-ch2split.json', document.baseURI).href, fpUrl: new URL('nmr/nmr-fp.dat', document.baseURI).href,
@@ -22125,7 +22148,8 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
   // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
   // molfile's atom indices, so a bracket beside it is cut where the bond now is
   const moved = movedCuts(x, ex);
-  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved, names, groups, joins: haptoJoins(x.doc, ex) };
+  // (a copied unit's atoms are in no drawn place: their owners are masked as their places are, so nothing lands on another atom)
+  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), owners: ex.owners.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved, names, groups, joins: haptoJoins(x.doc, ex) };
 }
 
 /**
@@ -22415,6 +22439,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     panel.innerHTML = '<p class="muted" title="Or select text read as chemistry, such as BF₄⁻ or DMAP, or draw a structure.">Select a structure to see its formula and masses.</p>';
     // (nor does the NMR Spectrum window keep showing, and exporting, the last one's spectrum)
     nmrPanel.attach(panel, [], true);
+    chargePanel.attach(panel, []);
     analysisBox.set(null);
     labCalcPane?.setStructure(null);
     $('#si-section').hidden = true;
@@ -22431,6 +22456,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   // (the NMR Spectrum window lets go of the last selection's spectrum now, not once this one is
   // analysed, nor never when the analysis fails)
   nmrPanel.attach(panel, []);
+  chargePanel.attach(panel, []);
   const res = await chem.analyze(exports.map((e) => ({ molblock: e.molblock, map: e.map }))).catch((e) => { panel.textContent = String(e); return null; });
   if (!res || stale()) return;
   const roundTrip = performance.now() - t0;
@@ -22513,6 +22539,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     // (the Compound Library keeps it as Add to Compound Library does: its labels, stereo groups and chiral flag too)
     return { molblock: exports[i].molblock, map: exports[i].map, library: libraryForms(doc, { atoms: [...frags[i]], ions: extras[i] }, nmrOwners), drawing: shownKey, ...(cellEdit ? { owner: cellEdit.owner } : {}), ...(notes.length ? { notes } : {}) };
   }));
+  chargePanel.attach(panel, results.map((r, i) => (!prefs.rows.some((x) => x.key === 'charges' && x.on) || r.error || !r.smiles || polymers[i] || r.partial ? null : { molblock: exports[i].molblock, map: exports[i].map, owners: exports[i].owners, ...chargeProblem(frags[i]) })));
   // the NMR section goes where its row is in the order
   for (const frag of panel.querySelectorAll<HTMLElement>(':scope > .frag')) {
     const slot = frag.querySelector('.an-nmr-slot'), nmr = frag.querySelector(':scope > details.nmr');
@@ -22520,6 +22547,21 @@ async function runAnalysis(force: boolean): Promise<void> {
   }
   void showSiCards(results.map((r, i) => (r.error || polymers[i] || r.partial ? '' : r.smiles)), seq);
   updatePanels();
+}
+
+/**
+ * Why the partial charge network can't take a structure as drawn, where the molfile it gets would
+ * hide that: a metal bonded to anything or written as a label with what is on it (ferrocene,
+ * Ag(NH3)2+, a CuSO4 label) reaches it as separate ions, and a variable attachment as two molecules.
+ */
+function chargeProblem(ids: ReadonlySet<number>): { problem?: string } {
+  for (const id of ids) {
+    const a = doc.atoms.get(id);
+    if (!a) continue;
+    if (a.multi && a.variable) return { problem: 'Partial charges aren\'t predicted for a group drawn on one of several atoms (a variable attachment). Draw it on one atom to see them.' };
+    if (a.multi || (isMetalAtom(a) && (!!doc.adj.get(id)?.length || (!!a.label && a.label.trim() !== ELEMENT_SYMBOLS[a.z])))) return { problem: 'Partial charges aren\'t predicted for metal complexes or metal salts written as one label: the network covers organic molecules and ions, and a salt\'s lone metal or halide ions.' };
+  }
+  return {};
 }
 
 /**
@@ -25694,7 +25736,11 @@ editor.underlay = (ctx) => {
   if (p && pageLook.grid) paintPages(ctx, pageLook, renderer, p, pageExtent(p, doc.bounds()), pagesInUse(p), dark.on, dark.on ? null : darkSurround, graySurround ? GRAY_ROOM_EXTRA : undefined);
   else paintTint(ctx, orientPrefs, renderer, doc.bounds(), doc.style.labelSize * 1.5 + doc.style.bondLength);
 };
-editor.overlayTop = (ctx) => nmrPanel.drawMarks(ctx, renderer.view.scale, (id) => doc.atoms.get(id), (id) => doc.neighbors(id), getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#0e7c86');
+editor.overlayTop = (ctx) => {
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#0e7c86';
+  chargePanel.drawMarks(ctx, renderer.view.scale, (id) => doc.atoms.get(id), (id) => doc.neighbors(id), accent, editor.dark);
+  nmrPanel.drawMarks(ctx, renderer.view.scale, (id) => doc.atoms.get(id), (id) => doc.neighbors(id), accent);
+};
 // Fit on an empty drawing shows its first page
 editor.emptyArea = () => { const p = gridPage(); return p ? { x1: 0, y1: 0, x2: p.w, y2: p.h } : null; };
 // nothing is drawn or moved past a fixed edge of the page grid

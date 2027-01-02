@@ -4562,6 +4562,7 @@ body.mode-window header .tab-close, body.mode-window header .tab-ctl { color: rg
 .v3d-seg button { border: 0; border-radius: 0; }
 .v3d-seg button + button { border-left: 1px solid var(--line); }
 .v3d-seg button[aria-pressed='true'] { background: var(--accent-soft); font-weight: 600; }
+.v3d-engine[aria-pressed='true'] { background: var(--accent-soft); font-weight: 600; }
 .v3d-note { color: var(--muted); font-size: 0.88em; line-height: 1.3; }
 .v3d-note button.link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
 .v3d-list { max-height: 8.6em; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r-control); font-size: 0.9em; flex: none; }
@@ -5817,6 +5818,12 @@ details.nmr > summary .nmr-solvent { float: right; font: inherit; font-size: var
 .nmr-src.loose { background: color-mix(in srgb, #d99a1e 22%, transparent); color: #8a5a00; }
 details.nmr .an-buttons { margin-top: 3px; }
 details.nmr .nmr-marks[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+details.charges { margin-top: 4px; }
+details.charges > summary { cursor: pointer; line-height: 20px; }
+details.charges > summary .info-icon { vertical-align: -2px; margin-left: 3px; }
+details.charges .an-buttons { margin-top: 3px; }
+details.charges .ch-marks[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+details.charges select { font: inherit; font-size: var(--fs-xs); color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-control); }
 details.nmr > summary .nmr-nuc { display: inline-flex; margin-left: 6px; vertical-align: 1px; border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; }
 details.nmr > summary .nmr-nuc[hidden] { display: none; }
 details.nmr > summary .nmr-nuc button { border: 0; border-radius: 0; padding: 0 7px; min-height: 0; font-size: var(--fs-xs); line-height: 16px; background: var(--panel); color: var(--text); }

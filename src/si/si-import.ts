@@ -893,7 +893,7 @@ function foundBefore(text: string): string {
 }
 
 /** Thousands a comma apart inside a mass are taken out before it is read: "1,167.5789" is one number, not 167.5789. */
-const plainThousands = (text: string): string => text.replace(/(?<![A-Za-z\d.,+\-\u2212\u2013])\d{1,3}(?:,\d{3})+(?=\.\d)/g, (w) => w.replace(/,/g, ''));
+const plainThousands = (text: string): string => text.replace(/(^|[^A-Za-z\d.,+\-\u2212\u2013])(\d{1,3}(?:,\d{3})+)(?=\.\d)/g, (_all, before: string, num: string) => before + num.replace(/,/g, ''));
 
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed, a charge of two or more as "²+" at its end] from an HRMS sentence. */
 export function parseHrms(textIn: string): [Values, string, string] {

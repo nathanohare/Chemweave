@@ -124,7 +124,8 @@ export async function refineWithXtb(m: Model3d, opts: XtbOptions, run: XtbRunner
   // (a multiplicity other than the lowest is named, so a triplet's energies are not taken for the singlet's)
   const spin = multiplicity !== lowest ? `, multiplicity ${multiplicity}` : '';
   // (the model keeps the multiplicity, so the QM input and a later refine on it use it too)
-  const { multiplicity: _old, ...rest } = m;
+  // (and the 3-D engine's note, which was about the shapes xTB started from, not its own)
+  const { multiplicity: _old, unrefined: _note, transient: _t, ...rest } = m;
   return { ...rest, ...(multiplicity !== lowest ? { multiplicity } : {}), conformers: opts.opt ? kept : withPopulations(kept), method: `GFN2-xTB${opts.solvent ? ` (ALPB ${opts.solvent})` : ''}${opts.opt ? '' : ' single points'}${spin}` };
 }
 
