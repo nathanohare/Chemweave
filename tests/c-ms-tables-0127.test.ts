@@ -82,8 +82,11 @@ describe('a table’s columns', () => {
     // (two products at one entry)
     expect(records(findTables([...head, at('3a', 100, 120), at('45', 200, 120), at('1', 20, 127), at('3b', 100, 134), at('40', 200, 134)])[0])).toEqual([{ ids: ['3a'], yield: '45' }, { ids: ['3b'], yield: '40' }]);
     for (const cell of ['unreacted 1a', 'SM recovered (90%)', '90% SM', 'recovered 1a', '95% recovered SM']) expect(read(['Entry', 'Product', 'Yield (%)'], ['1', '3a', cell]), cell).toEqual([{ ids: ['3a'] }]);
-    for (const [cell, y] of [['45 (50 SM)', '45'], ['85 (95 brsm)', '85'], ['85% (recovered SM 10%)', '85'], ['45, 50% SM', '45']]) expect(read(['Entry', 'Product', 'Yield (%)'], ['1', '3a', cell]), cell).toEqual([{ ids: ['3a'], yield: y }]);
-    for (const label of ['6A', 'trans-7a', '3a·HCl', '3a-d', '(±)-3a']) expect(read(['Entry', 'Product', 'Yield (%)'], ['', label, 'SM recovered'], ['2', '3b', '85'])[1], label).toEqual({ ids: ['3b'], yield: '85' });
+    for (const [cell, y] of [['45a (50 SM)', '45'], ['quant. (no SM remaining)', 'quant.'], ['45% yield (50% SM)', '45'], ['ca. 45 (50 SM)', '45'], ['45 + 50 SM', '45'], ['45 isolated, 50 recovered', '45'], ['(45) (50 SM)', '45'], ['45 (50 SM)', '45'], ['85 (95 brsm)', '85'], ['85% (recovered SM 10%)', '85'], ['45, 50% SM', '45']]) expect(read(['Entry', 'Product', 'Yield (%)'], ['1', '3a', cell]), cell).toEqual([{ ids: ['3a'], yield: y }]);
+    for (const label of ['6A', 'trans-7a', '3a·HCl', '3a-d', '(±)-3a']) expect(read(['Entry', 'Product', 'Yield (%)'], ['', label, 'SM recovered'], ['2', '3b', '85']).filter((x) => x.ids?.[0] === '3b'), label).toEqual([{ ids: ['3b'], yield: '85' }]);
+    // (one result for two lines under Product: a substituent, or two isomers)
+    for (const low of ['4-Me', '4-Cl', '3a′']) for (const y of [116, 119]) expect(records(findTables([...head, at('3a', 100, 111), at(low, 100, 120), at('1', 20, y), at('85', 200, y), at('2', 20, 134), at('3b', 100, 134), at('72', 200, 134)])[0]).map((x) => [x.ids?.[0], x.yield]), low + y).toEqual([['3a', '85'], ['3b', '72']]);
+    for (const [over, under] of [[['Conv. (%)', 'Yield (%)', 'ee (%)'], ['', '', 'of SM']], [['Yield (%)', 'er', 'ee (%)'], ['', '', '(recovered 1)']]]) for (const n of ['3', '(S)-3']) expect(wrapped(['Entry', 'Product', ...over], ['', n, ...under], ['1', '3a', '52', over[1] === 'er' ? '97:3' : '45', '40']).find((x) => x.ids?.[0] === '3a')?.ee).not.toBe('40');
     // (a heading whose second line numbers the product: the second ee is still the recovered material's)
     expect(wrapped(['Entry', 'Product', 'Yield (%)', 'ee (%)', 'ee (%)'], ['', '3', '', '', '(recovered SM)'], ['1', '3a', '45', '97', '40']).filter((x) => x.ids?.[0] === '3a')).toEqual([{ ids: ['3a'], yield: '45', ee: '97' }]);
   });

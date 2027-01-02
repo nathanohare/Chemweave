@@ -781,12 +781,15 @@ function lineOver(above: Row | undefined, c: Line): string {
 }
 const RESULT_FIELDS = ['yield', 'yield_nmr', 'ee', 'er', 'dr', 'conversion'];
 /** Whether a cell in the row under a header makes it a row of values, not a second line of the heading: a compound's number under Product, "3a", "(S)-3a", not "(product 3)" or "No.". */
-export const isValueUnder = (title: string, cell: string): boolean => ['product_id', 'substrate_id'].includes(headerField(title)) && /^(?:\([^()\s]{1,6}\)-?)?(?:[A-Za-z]{1,6}-)?[A-Z]?\d{1,3}[A-Za-z]{0,2}['′]?(?:[·∙⋅•][A-Za-z\d]{1,8}|-[A-Za-z]{1,2}\d{0,2})?$/.test(splitFootnotes(cell.trim())[0].trim());
+export const isValueUnder = (title: string, cell: string): boolean => ['product_id', 'substrate_id'].includes(headerField(title)) && /^(?:\([^()\s]{1,6}\)-?)?(?:[A-Za-z]{1,6}-)?[A-Z]?\d{1,3}[A-Za-z]{0,2}['′]?(?:[·∙⋅•][A-Za-z\d]{1,8}|-[a-z]\d{0,2})?$/.test(splitFootnotes(cell.trim())[0].trim());
+/** Whether a number is that of a series the next label is of: "3" or "(S)-3" over "3a". */
+const isSeriesOf = (number: string, label: string): boolean => { const n = /(\d{1,3})['′]?$/.exec(number.trim())?.[1]; return !!n && (/(\d{1,3})[a-z]/.exec(label)?.[1] ?? '') === n; };
 /**
  * Whether the row under a header has values, as told by a compound's number in it. Not where a result's title is there twice and the row says which of them is
- * of the recovered material: "3" under Product and "(recovered SM)" under the second "ee (%)" are the heading's second line.
+ * of the recovered material: "3" under Product and "(recovered SM)" under the second "ee (%)" are the heading's second line. Nor where the number is the one
+ * that the next row's compound has with a letter: "3" or "(S)-3" over "3a".
  */
-export const isValueRow = (titles: readonly string[], cells: readonly string[]): boolean => titles.some((t, k) => isValueUnder(t, cells[k] ?? ''))
+export const isValueRow = (titles: readonly string[], cells: readonly string[], next: readonly string[] = []): boolean => titles.some((t, k) => isValueUnder(t, cells[k] ?? '') && !isSeriesOf(cells[k] ?? '', next[k] ?? ''))
   && !titles.some((t, k) => (NOT_THE_PRODUCTS.test(cells[k] ?? '') || LEFT_OVER.test(cells[k] ?? '')) && RESULT_FIELDS.includes(headerField(t)) && titles.filter((x) => headerField(x) === headerField(t)).length > 1);
 /** A result's title with the words over it, or right under it, that say it is not the product's yield or ee: "Quantum" over "yield (%)", "Recovered 1" over "ee (%)". */
 export function withWordsOver(over: string, title: string, under = ''): string {
@@ -807,7 +810,8 @@ const shared = (L: Line, c: Line): number => Math.min(L.bbox[2], c.bbox[2]) - Ma
 // (in a row with nothing in the first column: in one with an entry, "n.r. (SM recovered)" is a value)
     const left = cells[0], nextRow = ys[i + 1];
     const below = cells.map((cell) => nextRow?.lines.find((L) => shared(L, cell) > 0 && cells.every((x) => x === cell || shared(L, x) < shared(L, cell)))?.text ?? '');
-    const noteRow = nextRow?.lines.some((L) => shared(L, left) > 0 || L.bbox[0] < left.bbox[2]) || isValueRow(plain, below) ? undefined : nextRow;
+    const after = cells.map((cell) => ys[i + 2]?.lines.find((L) => shared(L, cell) > 0 && cells.every((x) => x === cell || shared(L, x) < shared(L, cell)))?.text ?? '');
+    const noteRow = nextRow?.lines.some((L) => shared(L, left) > 0 || L.bbox[0] < left.bbox[2]) || isValueRow(plain, below, after) ? undefined : nextRow;
     const under = noteRow ? below : cells.map(() => '');
     // (not in a table of two halves, which are told by their titles)
     const names = columnBlocks(plain).length > 1 ? plain : plain.map((t, k) => withWordsOver(lineOver(ys[i - 1], cells[k]), t, under[k]));
@@ -850,7 +854,10 @@ const shared = (L: Line, c: Line): number => Math.min(L.bbox[2], c.bbox[2]) - Ma
         const own = numbers.filter((n) => anchors.every((a) => a === L || Math.abs(middle(a) - middle(n)) > Math.abs(middle(L) - middle(n)) || (Math.abs(middle(a) - middle(n)) === Math.abs(middle(L) - middle(n)) && anchors.indexOf(a) > anchors.indexOf(L))));
         // (the entry's number stands by the one nearest to it)
         const nearest = own.reduce((m, n) => (Math.abs(middle(n) - middle(L)) < Math.abs(middle(m) - middle(L)) ? n : m), own[0]);
-        return (own.length > 1 ? own : [L]).map((n) => ({ cells: { [names[cols[0]]]: n === L || n === nearest ? L.text : '' } as Record<string, string>, bbox: [...L.bbox] as [number, number, number, number], cy: middle(n), fields: {} as Values }));
+        // (one result for both, "3a" and "3a′" beside one 85, is one row)
+        const results = cellsIn.filter((x) => result(x)), nearer = (x: Line): Line => own.reduce((m, n) => (Math.abs(middle(n) - middle(x)) < Math.abs(middle(m) - middle(x)) ? n : m));
+        const isEach = own.length > 1 && own.every((n) => results.some((x) => anchors.every((a) => Math.abs(middle(a) - middle(x)) >= Math.abs(middle(L) - middle(x)) || Math.abs(middle(n) - middle(x)) < 3) && nearer(x) === n));
+        return (isEach ? own : [L]).map((n) => ({ cells: { [names[cols[0]]]: n === L || n === nearest ? L.text : '' } as Record<string, string>, bbox: [...L.bbox] as [number, number, number, number], cy: middle(n), fields: {} as Values }));
       });
       for (const L of inOrder) {
         const j = colOf(L);
@@ -944,6 +951,14 @@ export function noYield(text: string, start: number, end: number): boolean {
 const LOCANTS = /(^|[^\p{L}\d])\d{1,2}[′'″]?(?:,\d{1,2}[′'″]?){0,9}-(?=[a-z]{2}|[A-Z]|\((?![RSEZ]\)))/gu;
 
 /** A table row's cells by meaning: {entry, product_id, yield, ee, …, footnotes}. */
+/**
+ * Whether a result's cell tells only of the starting material: "unreacted 1a", "SM recovered (90%)", "90% SM". One that starts with a result of its own and has the
+ * starting material after it, "45 (50 SM)", "45 + 50 SM", "quant. (no SM left)", doesn't.
+ */
+function isLeftOver(cell: string): boolean {
+  const at = [NOT_THE_PRODUCTS, LEFT_OVER].map((re) => re.exec(cell)?.index ?? Infinity), before = cell.slice(0, Math.min(...at)).replace(/^[^A-Za-z\d]+/, '');
+  return Math.min(...at) < Infinity && !/^(?:quant|(?:ca\.?\s?)?\d[^A-Za-z]*(?:[A-Za-z%][^([,;/|{]*)?(?:[([,;/|{]|\d))/i.test(before.replace(/^(\d+(?:[.,]\d+)?)\s?%?\s?$/, 'x'));
+}
 export function rowFields(cells: Record<string, string>): Values {
   const parsed: Values = {};
   for (const [k, v] of Object.entries(cells)) {
@@ -952,6 +967,7 @@ export function rowFields(cells: Record<string, string>): Values {
     let vv = clean.trim();
     // (decimal commas, "97,5:2,5", and an er with a slash, "97/3")
     if (['ee', 'er', 'dr'].includes(f)) vv = ratioPoints(f === 'dr' ? outsideRatios(vv, true) : slashErs(vv, true), f === 'dr' ? 'dr' : true);
+    if (RESULT_FIELDS.includes(f) && isLeftOver(vv)) continue;
     const ratio = ['ee', 'er', 'dr'].includes(f) ? new RegExp(f === 'dr' ? CELL_DR : RATIO).exec(vv) : null;
     // (an er under an "ee / er" column, 97:3, is the er: its first number alone isn't the ee. Only a
     // ratio that is the whole cell or is labelled er is; a dr beside an ee, "92 (dr 10:1)", is not,
@@ -995,8 +1011,6 @@ export function rowFields(cells: Record<string, string>): Values {
       else if (ee && Number(ee.replace(/^\D+/, '')) <= 100 && !('ee' in parsed)) parsed.ee = ee;
       if (ee) vv = a;
     }
-    // ("unreacted 1a", "SM recovered (90%)", "90% SM": a number there is the starting material's; "45 (50 SM)" starts with the product's)
-    if (RESULT_FIELDS.includes(f) && (NOT_THE_PRODUCTS.test(vv) || LEFT_OVER.test(vv)) && !/^[<>≥≤~]?\s?[-−–]?\d+(?:[.,:]\d+){0,3}\s?%?\s?(?:[ed][er])?\s?[([,;/]/.test(vv)) continue;
     const none = NO_NUMBER.exec(vv)?.[0].trim();
     if ((f === 'yield' || f === 'yield_nmr') && none && /[([]/.test(vv)) {
       // (the first number that is a yield: of "n.d. (24 h) (95%)" the 95; "n.d. (24 h)" and "quant. (95% ee)" have none, and say what stands before the brackets)

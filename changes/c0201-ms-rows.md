@@ -1,1 +1,1 @@
-Fixed: Manuscript Check: A yield or ee column is read where the table's first row has no entry number and says "no reaction (SM recovered)". Since the last version its values, "85" and "91" in the rows below, were left out.
+Fixed: Manuscript Check: A yield or ee column is read where the table's first row has no entry number and says "no reaction (SM recovered)". Since the last version its values, "85" and "91" in the rows below, were left out. In a PDF, a compound in a row with no entry keeps its own values, and "SM recovered (90%)" is no yield.
