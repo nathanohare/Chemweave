@@ -1,11 +1,16 @@
 // The spelling check on words of chemistry papers, with the word lists the app ships.
 // (no source needed: no chemistry values, only spelling)
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
-import { Speller } from '../src/text/spelling';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { loadSpeller, type Speller } from '../src/text/spelling';
 
-const list = (name: string) => readFileSync(`public/dict/${name}.txt`, 'utf8');
-const speller = new Speller({ english: list('english'), chemistry: list('chemistry'), lab: `${list('lab-words')}\n${list('name-reactions')}` });
+const read = (name: string) => readFileSync(`public/dict/${name}`, 'utf8');
+let speller: Speller;
+beforeAll(async () => {
+  vi.stubGlobal('fetch', async (url: unknown) => new Response(read(String(url).split('/').pop()!)));
+  speller = await loadSpeller();
+});
+afterAll(() => vi.unstubAllGlobals());
 const marked = (text: string) => speller.misspelled(text).map(([a, b]) => text.slice(a, b));
 
 describe('the spelling check on a chemistry paper', () => {
@@ -20,9 +25,8 @@ describe('the spelling check on a chemistry paper', () => {
     expect(marked(wrong.join(', '))).toEqual(wrong);
     expect(speller.suggestions('hydroxilation')).toContain('hydroxylation');
   });
-  it('has each word once, in plain lines, in our own list', () => {
-    const own = list('name-reactions').split('\n').filter((l) => l && !l.startsWith('#'));
-    expect(own.filter((w) => !/^[\p{Ll}'-]+$/u.test(w))).toEqual([]);
-    expect(own.length - new Set(own).size).toBe(0);
+  it('offers an everyday word before a surname that is one letter away', () => {
+    expect(['taht', 'curtian', 'toda', 'ruosh'].map((w) => speller.suggestions(w)[0])).toEqual(['that', 'curtain', 'today', 'rush']);
+    expect(marked('glorius')).toEqual(['glorius']);
   });
 });
