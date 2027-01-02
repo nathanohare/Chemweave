@@ -350,7 +350,6 @@ describe('dialog Hero-Preview layout and periphery controls', () => {
       list: vi.fn(async () => [anti]),
       drawn: vi.fn(async () => anti),
       paint: vi.fn(),
-      xtb: false,
       stop: vi.fn(),
       presets: {
         list: [
