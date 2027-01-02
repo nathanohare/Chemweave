@@ -35,8 +35,11 @@ const GROUPS = new Set(['Ar', 'Het', 'Ph', 'Me', 'Et', 'Pr', 'iPr', 'nPr', 'Bu',
 // (each of NAMED, a name before any shorter one it starts with: Trt before Tr, Allyl before Al)
 const GROUP_OR_ATOM = /TBDMS|TBDPS|Alloc|Allyl|Fmoc|MTPA|TIPS|Troc|Boc|Cbz|Tos|TMS|TES|TBS|PMB|MPM|MOM|MEM|SEM|THP|Trt|Mes|Tol|PMP|Piv|Pv|Ns|Np|Tr|Ad|Het|[nist]?(?:Pr|Bu)|[A-Z][a-z]?/g;
 
-/** One of those groups where a text starts with it. */
-const GROUP_NEXT = /^(?:TBDMS|TBDPS|Boc|Cbz|Fmoc|Trt|TMS|TES|TBS|TIPS|Mes|Tol|Ph|Me|Et|Bn|Bz|Ac|Ts|Ms|Tf|Cy|Ar|[nist]?(?:Pr|Bu))(?![a-z])/;
+/** The group of GROUPS that stands at `at` in a text, the longest (Trt before Tr), or ''. */
+function groupAt(text: string, at: number): string {
+  for (let n = 5; n > 0; n--) if (GROUPS.has(text.slice(at, at + n)) && !/[a-z]/.test(text[at + n] ?? '')) return text.slice(at, at + n); // bounded: five lengths
+  return '';
+}
 
 /** The groups written as letters in a formula, for every reader of formulas in text (the digits lowered in captions and the SI, Raise Charge Digits), so one list serves them all. */
 export const FORMULA_GROUP_NAMES: readonly string[] = [...GROUPS, 'Cp'];
@@ -116,7 +119,7 @@ const PLAIN_BONDS: Record<string, number> = { B: 3, Al: 3, Ga: 3, In: 3, C: 4, S
 /** What takes one bond of that atom after it: hydrogen, a halogen, OH, a lithium, or a group with a name. */
 const ONE_BOND = /^(?:OH|OMe|OEt|OTf|OAc|SH|NH2|CN|MgBr|MgCl|MgI|H|D|F|Cl|Br|I|Li|Na|K|X)(?![a-z])/;
 /**
- * Whether the number after an R that a formula starts with counts R groups: R3SiCl, R2NH, R2C=O, R4N+. It does where that many groups
+ * Whether the number after an R that a formula starts with (`rest` is the next 40 characters) counts R groups: R3SiCl, R2NH, R2C=O, R4N+. It does where that many groups
  * give the atom after them its plain number of bonds and one group wouldn't; R2OH and R2NH2 are R²'s, and anything not read to its end
  * (R2CO2H, R1MgBr) is left as it was.
  */
@@ -124,8 +127,8 @@ function countsLeading(n: number, rest: string): boolean {
   const atom = /^(?:[A-Z][a-z]?)/.exec(rest)?.[0] ?? '', el = atom in PLAIN_BONDS ? atom : atom[0], bonds = PLAIN_BONDS[el];
   if (!bonds || n < 2) return false;
   let at = el.length, others = 0;
-  while (at < rest.length) { // bounded: each pass goes on in the formula
-    const group = ONE_BOND.exec(rest.slice(at, at + 5))?.[0] ?? GROUP_NEXT.exec(rest.slice(at, at + 6))?.[0];
+  while (at < rest.length) { // bounded: each pass takes a group of a text of 40 characters
+    const group = ONE_BOND.exec(rest.slice(at, at + 5))?.[0] ?? groupAt(rest, at);
     if (!group) break;
     at += group.length;
     const many = /^[2-4](?!\d)/.exec(rest.slice(at, at + 2))?.[0];
@@ -139,10 +142,13 @@ function countsLeading(n: number, rest: string): boolean {
   const double = /^(?:=(?:O|S|NH|NR\d?|CR2|CH2)|O2?)(?![A-Za-z\d])/.exec(rest.slice(at, at + 6))?.[0];
   if (double) { others += el === 'P' || el === 'As' || el === 'S' || el === 'Se' ? 0 : 2; at += double.length; }
   // (an onium's + gives it one place more; its anion may follow)
+  if (/^\][+⁺]/.test(rest.slice(at))) at++;
   const charge = onium && /^[+⁺]/.test(rest.slice(at)) ? 1 : 0, after = rest.slice(at + charge);
-  if (after && !(charge && POSITIVE.test(rest.slice(at))) && !/^[\s,.;:)\]/]/.test(after)) return false;
-  const full = bonds + charge;
-  return n + others === full && 1 + others !== full;
+  const full = bonds + charge, isCount = n + others === full && 1 + others !== full;
+  if (!isCount) return false;
+  if (after && !(charge && POSITIVE.test(rest.slice(at))) && !/^(?:[\s,.;:)\]/·•→>]|-BH3)/.test(after)) return false;
+  // (one of a list with its values, "R2O = OMe", is numbered)
+  return !/^\s*=/.test(after);
 }
 
 /**
@@ -154,6 +160,15 @@ function countsLeading(n: number, rest: string): boolean {
  */
 export function rNumberDigits(text: string, formula = false): number[] {
   const out: number[] = [];
+  // (groups of other numbers with the same rest, "R1O, R2O", are a list of numbered groups)
+  let listed: Map<string, string> | undefined;
+  const isListed = (n: string, at: number): boolean => {
+    if (!listed) {
+      listed = new Map();
+      for (const x of text.matchAll(/R(\d+)([A-Za-z\d]{0,12})/g)) listed.set(x[2], listed.has(x[2]) && listed.get(x[2]) !== x[1] ? '' : x[1]);
+    }
+    return listed.get(/^[A-Za-z\d]{0,12}/.exec(text.slice(at, at + 12))![0]) !== n;
+  };
   for (const m of text.matchAll(/R(\d+)(?![\d.])/g)) {
     const at = m.index!;
     // the letters just before the R: none (R1, CO2R1, N(R1)2), or the atoms it hangs on (OR1, NR2, CHR2)
@@ -162,7 +177,7 @@ export function rNumberDigits(text: string, formula = false): number[] {
     let from = at;
     while (from > 0 && /[A-Za-z]/.test(text[from - 1])) from--;
     const letters = text.slice(from, at);
-    if (!letters && formula && !/[\d)\]]/.test(text[at - 1] ?? '') && countsLeading(Number(m[1]), text.slice(at + 1 + m[1].length, at + 40))) continue;
+    if (!letters && formula && !/[\d)\]]/.test(text[at - 1] ?? '') && countsLeading(Number(m[1]), text.slice(at + 1 + m[1].length, at + 41)) && !isListed(m[1], at + 1 + m[1].length)) continue;
     if (letters) {
       // (a group written before the atom, ArNHR2, PhNHR2, HetNHR2, is a group, not argon: Ar, Het,
       // Ph, Me and the like take one of that atom's places)
