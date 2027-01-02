@@ -3,6 +3,7 @@
 // Nothing here is filled in until the person accepts or types it.
 
 import type { MolFacts } from '../si/chem';
+import { hrmsTolerance } from '../si/checks';
 import { fieldDef, sameAdduct } from '../si/fields';
 import { readingChecks, type Check } from '../si/hrms-evidence';
 import { localIso, fieldKeys, valuesOf, type SiCompound, type SiProject } from '../si/project';
@@ -299,7 +300,7 @@ export class SuggestionsPage {
   }
 
   private checks(x: Entry): Check[] {
-    return x.field === 'hrms' && x.part === 'adduct' ? readingChecks(this.host.factsOf(x.c), x.value, x.s.readings) : [];
+    return x.field === 'hrms' && x.part === 'adduct' ? readingChecks(this.host.factsOf(x.c), x.value, x.s.readings, hrmsTolerance(this.host.project()?.settings ?? {})) : [];
   }
 
   private decision(p: SiProject, list: { x: Entry | null; place: Place; c: SiCompound }[], e: { x: Entry | null; place: Place; c: SiCompound }): HTMLElement {

@@ -74,6 +74,12 @@ const infoOfReading = (r: Reading): MolInfo | null => { const m = quiet(() => ch
 const mzOf = (info: MolInfo, adduct: string): number | null => quiet(() => chem.ionMz(info, adduct))?.mz ?? null;
 /** An ion's m/z at each of its main isotope peaks, the most common first: with several Br or Cl, papers quote the strongest. */
 const peaksOf = (info: MolInfo, adduct: string): number[] => { const mz = mzOf(info, adduct); return mz === null ? [] : [mz, ...(quiet(() => chem.isotopePattern(info, adduct, 20)) ?? []).map((p) => p.mz)]; };
+/** A formula without its isotope labels: a paper names the peak it measured, C₈H₈[⁸¹Br]O. */
+function unlabeled(counts: chem.Counts): chem.Counts {
+  const out: chem.Counts = new Map();
+  for (const [k, n] of counts) { const el = k.replace(/[^A-Za-z]/g, ''); out.set(el, (out.get(el) ?? 0) + n); }
+  return out;
+}
 const lastDigit = (t: string): number => 10 ** -(t.split('.')[1]?.length ?? 0);
 
 /** What an ion read must agree with: the calculated m/z printed, else the one found. */
@@ -229,8 +235,8 @@ export function settleAdduct(c: ImportedCompound, facts: MolFacts | null, from: 
     hrms.adduct = fill.set.adduct;
     hrms.formula = fill.set.formula ?? '';
     d.filled = fill;
-    const m = infoOfReading(fill), ion = m && quiet(() => chem.ionMz(m, fill.set.adduct)), f = d.ion ? quiet(() => chem.labeledFormula(d.ion)) : null;
-    if (m && ion && f && ![m.counts, chem.labeledFormula(ion.formula)].some((x) => chem.sameFormula(x, f))) {
+    const m = infoOfReading(fill), ion = m && quiet(() => chem.ionMz(m, fill.set.adduct)), f = d.ion ? quiet(() => unlabeled(chem.labeledFormula(d.ion))) : null;
+    if (m && ion && f && ![m.counts, chem.labeledFormula(ion.formula)].some((x) => chem.sameFormula(unlabeled(x), f))) {
       d.warnings = [`HRMS: the m/z printed is that of ${fill.label}, but the formula printed, ${shownFormula(d.ion)}, is not: check it.`];
       c.warnings = [...c.warnings, ...d.warnings];
     }
@@ -249,21 +255,21 @@ export function settleAdduct(c: ImportedCompound, facts: MolFacts | null, from: 
 /** One line of what helps to decide, and whether it speaks for the reading (null: what couldn't be checked). */
 export interface Check { isFor: boolean | null; text: string }
 
-/** What the structure and the found mass say of each reading. */
-export function readingChecks(facts: MolFacts | null, hrms: Record<string, unknown>, readings: readonly Reading[]): Check[] {
+/** What the structure and the found mass say of each reading; `tolerance` is the project's, in ppm. */
+export function readingChecks(facts: MolFacts | null, hrms: Record<string, unknown>, readings: readonly Reading[], tolerance = 10): Check[] {
   const found = Number(partText(hrms.found));
   const each = readings.map((r) => {
     const info = infoOfReading(r);
     return { r, info, mz: (info && mzOf(info, r.set.adduct)?.toFixed(4)) ?? '' };
   });
-  const drawn: Check[] = facts?.info ? each.flatMap(({ r, info }) => (info ? [{ isFor: isDrawn(r, facts), text: `${r.label}: M, ${shownFormula(formulaOf(info))}, is ${isDrawn(r, facts) ? '' : 'not '}the structure on the page` }] : [])) : [{ isFor: null, text: 'No structure to check M against' }];
+  const drawn: Check[] = facts?.info ? each.flatMap(({ r, info }): Check[] => (info ? [{ isFor: isDrawn(r, facts), text: `${r.label}: M, ${shownFormula(formulaOf(info))}, is ${isDrawn(r, facts) ? '' : 'not '}the structure on the page` }] : [{ isFor: null, text: `${r.label}: M’s formula isn’t known, so it can’t be checked` }])) : [{ isFor: null, text: 'No structure to check M against' }];
   // (the readings of one ion have one mass: said once, as it can't tell them apart)
   const masses = [...new Set(each.map((x) => x.mz).filter(Boolean))];
   const mass = !(found > 0) ? [] : masses.map((first): Check => {
     // (of its main isotope peaks, the one nearest)
     const at = each.find((x) => x.mz === first)!, mz = peaksOf(at.info!, at.r.set.adduct).reduce((a, b) => (Math.abs(b - found) < Math.abs(a - found) ? b : a)).toFixed(4);
     const ppm = chem.ppmError(found, Number(mz)), who = masses.length > 1 ? each.filter((x) => x.mz === first).map((x) => x.r.label).join(' and ') : each.length > 1 ? 'Every reading' : each[0].r.label;
-    return { isFor: Math.abs(ppm) <= 10, text: `${who} gives m/z ${mz}; found is ${ppm < 0 ? '−' : '+'}${Math.abs(ppm).toFixed(1)} ppm` };
+    return { isFor: Math.abs(ppm) <= tolerance, text: `${who} gives m/z ${mz}; found is ${ppm < 0 ? '−' : '+'}${Math.abs(ppm).toFixed(1)} ppm` };
   });
   return [...drawn, ...mass];
 }

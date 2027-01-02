@@ -17,7 +17,7 @@ import { molFacts, type MolFacts } from '../src/si/chem';
 import { hrmsAdduct, sameAdduct } from '../src/si/fields';
 import { hrmsSentence } from '../src/si/blocks';
 import { compoundHrms } from '../src/si/checks';
-import { settleAdduct, withoutKnownFormula } from '../src/si/hrms-evidence';
+import { readingChecks, settleAdduct, withoutKnownFormula } from '../src/si/hrms-evidence';
 import { accepted, isUndecided, rejected, reopened, suggestionOf, UNDECIDED_KEY, withTyped } from '../src/si/suggestions';
 import { suggestionsOf } from '../src/ui/si-suggestions';
 import { SiMode } from '../src/ui/si-mode';
@@ -62,6 +62,19 @@ describe('an HRMS line with no adduct', () => {
     expect(hrms(c).adduct).toBe('[M−H2O+H]+');
     expect(UNDECIDED_KEY in hrms(c)).toBe(false);
     expect(c.warnings.join(' ')).not.toContain('Review Suggestions');
+  });
+  it('says nothing of a formula printed with the isotope of its peak', () => {
+    // C8H8[⁸¹Br]O⁺ 200.9733: AME2020 (doi:10.1088/1674-1137/abddaf), less the electron's
+    const c = read('HRMS (ESI) m/z: calcd for C8H8[81Br]O+ 200.9733, found 200.9735.');
+    settleAdduct(c, factsOf('CC(=O)c1ccc(Br)cc1'));
+    expect(hrms(c)).toMatchObject({ adduct: '[M+H]+', formula: 'C8H7BrO' });
+    expect(c.warnings.join(' ')).not.toContain('check it');
+  });
+  it('checks a reading against the project’s own tolerance, and says when M isn’t known', () => {
+    // C8H9O⁺ 121.0648: AME2020, as above; 121.0657 is 7.4 ppm more
+    const at = (ppm: number) => readingChecks(null, { found: '121.0657' }, [{ label: '[M+H]⁺', set: { adduct: '[M+H]+', formula: 'C8H8O' } }], ppm).at(-1)!.isFor;
+    expect([at(5), at(10)]).toEqual([false, true]);
+    expect(readingChecks(factsOf('CC(=O)c1ccccc1'), { found: '121.0650' }, [{ label: '[M+H]⁺', set: { adduct: '[M+H]+' } }])[0]).toMatchObject({ isFor: null });
   });
   it('offers the ion itself too when its formula allows a quaternary one', () => {
     const c = read('HRMS (ESI) m/z: calcd for C16H36N 242.2842; found 242.2840.');
