@@ -180,13 +180,13 @@ const bond = {
   id: 0, a1: 0, a2: 0, order: 0, fileOrder: (v: unknown) => typeof v === 'string' && fileOrderShown(v) !== null,
   display: oneOf('solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'),
   dpos: oneOf('auto', 'left', 'right', 'center'), color: '', s: 0, boldWidth: 0, hashSpacing: length, marginWidth: 0, bondLength: length, bondSpacing: 0,
-  circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, ignoreWarnings: true, ignored: ignoredOnes, hybrid: (v) => hybridsOnPage.allowed && (v === 1.5 || v === 2 || v === 3),
+  circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, beginEnd: '', endEnd: '', ignoreWarnings: true, ignored: ignoredOnes, hybrid: (v) => hybridsOnPage.allowed && (v === 1.5 || v === 2 || v === 3),
   sigma: true, spokes: true, faceGuessed: true, shapeWavy: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
 } satisfies Record<keyof Bond, Spec>;
 const caption = {
   ...common, x: 0, y: 0, runs: [run], justify: oneOf('left', 'center', 'right', 'justify'), width: 0, lineHeight: 0, lineSpacing: 0, inkLines: true,
   wrap: 0, paras: [para], ph: oneOf('title', 'subtitle', 'body'), boxH: 0, refsBox: true, attach: attachment, ignoreWarnings: true, ignored: ignoredOnes, results: true,
-  chem: true, rot: 0, name: '', hidden: true, cols: 0, colGap: 0, fit: oneOf('shrink', 'fixed'), dir: oneOf('vert', 'vert270'), pbox: '',
+  chem: true, rot: 0, name: '', hidden: true, cols: 0, colGap: 0, fit: oneOf('shrink', 'fixed'), dir: oneOf('vert', 'vert270'), ownDir: true, pbox: '',
   inBox: { l: 0, t: 0, r: 0, b: 0, dy: 0, anchor: oneOf('ctr', 'b') },
 } satisfies Record<keyof Caption, Spec>;
 const arrowHead = oneOf('none', 'full', 'halfLeft', 'halfRight');

@@ -11,11 +11,14 @@ import type { NamerGraph } from '../chem/namer-graph';
 import type { HammettResult } from '../chem/hammett-match';
 import type { MolFacts } from '../si/chem';
 import { respond, engineWorks } from './chem-respond';
+import { panelPka, type PanelPka } from './pka-source';
+import { PKA_MODEL_FILE } from '../chem/pka/pka-net';
 type InitRDKit = (opts: { locateFile: () => string }) => Promise<any>;
 
 export type ChemRequest =
-  | { type: 'init'; js: string; wasm: string }
-  | { type: 'analyze'; id: number; mols: { molblock: string; map: number[] }[] }
+  | { type: 'init'; js: string; wasm: string; /** The folder of the pKa model's file, fetched once the Analysis panel asks for values. */ pka: string }
+  /** `pka`: with the acidic and basic sites, for the Analysis panel. */
+  | { type: 'analyze'; id: number; mols: { molblock: string; map: number[] }[]; pka?: boolean }
   /** Only the SMILES of each molfile (and why not, for one the engine can't read): `analyze` without the properties, for telling structures apart. */
   | { type: 'smiles'; id: number; mols: { molblock: string }[] }
   | { type: 'stereo'; id: number; mols: { molblock: string; skip: number[]; generic: [number, string][] }[] }
@@ -80,6 +83,8 @@ export type ChemResponse =
   | { type: 'ready'; ms: number; version: string }
   /** `fatal`: the engine broke while answering (its WebAssembly module no longer works): the worker must be restarted. */
   | { type: 'error'; id?: number; message: string; fatal?: boolean }
+  /** pKa values that an analysis said were on their way are there (or never will be): it can be asked for again. */
+  | { type: 'pkaReady' }
   /** Still working on a long request (so the client's watchdog doesn't take it for a hang). */
   | { type: 'alive' }
   | { type: 'analyze'; id: number; results: FragmentResult[]; ms: number }
@@ -100,7 +105,7 @@ export type ChemResponse =
   | { type: 'canonical'; id: number; smiles: string | null }
   | { type: 'siFacts'; id: number; results: (MolFacts | null)[] };
 
-let RDKit: any = null;
+let RDKit: any = null, pka: PanelPka | null = null;
 const post = (m: ChemResponse) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(m);
 
 // The built app runs this worker as a classic script, where importScripts loads RDKit.
@@ -139,6 +144,7 @@ self.onmessage = async (e: MessageEvent<ChemRequest>) => {
       const t0 = performance.now();
       const initRDKitModule = await loadRDKitScript(m.js);
       RDKit = await initRDKitModule({ locateFile: () => m.wasm });
+      pka = panelPka(RDKit, m.pka + PKA_MODEL_FILE, () => post({ type: 'pkaReady' }));
       post({ type: 'ready', ms: performance.now() - t0, version: RDKit.version() });
     } catch (err) {
       post({ type: 'error', message: String(err) });
@@ -152,7 +158,7 @@ self.onmessage = async (e: MessageEvent<ChemRequest>) => {
   // so instead, and restarts the worker)
   let answer: ChemResponse;
   try {
-    answer = respond(RDKit, m, beat);
+    answer = respond(RDKit, m, beat, m.type === 'analyze' && m.pka ? pka?.request() : undefined);
   } catch (err) {
     answer = { type: 'error', id, message: String(err), ...(err instanceof WebAssembly.RuntimeError ? { fatal: true } : {}) };
   }

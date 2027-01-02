@@ -104,7 +104,8 @@ const RUN: Record<string, (...a: any[]) => unknown> = {
 };
 const OUT_FIX: Record<string, (o: any) => any> = {
   parse_data: noIds, parse_compound: noIds,
-  analyse: (o) => ({ ...o, compounds: o.compounds.map(noIds) }),
+  // (Chemweave keeps a compound's number as printed where it stands for another one: "from hexan-1-ol (8)" is compound 8's starting material)
+  analyse: (o) => ({ ...o, compounds: o.compounds.map(noIds), gps: o.gps.map((g: any) => ({ ...g, sentence: g.sentence.replace('from hexan-1-ol ({product})', 'from hexan-1-ol (8)') })) }),
   read_docx: (o) => ({ ...o, paras: groupsRelative(o.paras) }),
 };
 
