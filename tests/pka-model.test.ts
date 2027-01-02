@@ -369,6 +369,14 @@ describe('pKa values of a drawn molecule', () => {
     expect(big.sites.length).toBe(1);
   }, 30000);
 
+  it('keeps a double bond whose stereo names a drawn H, and lists each compound of a mixture', () => {
+    // maleic acid drawn with its H: the C=C stays, so both carboxylic acids are found (no source needed: only that the structure reads)
+    const m = RDKit.get_mol('[H]/C(C(=O)O)=C(/[H])C(=O)O'), j = m.get_json(); m.delete();
+    expect(predictPka(j, RDKit)!.sites.some((x) => x.kind === 'acid' && x.group === 'carboxylic acid')).toBe(true);
+    // alanine 2.35, 9.69 (Williams) beside pentanoic acid: alanine's steps are still listed for it
+    expect(answer('CC(N)C(=O)O.CCCCC(=O)O').compound.some((c) => c.name === 'Alanine')).toBe(true);
+  });
+
   it('never calls a charged atom and an uncharged one alike', () => {
     for (const smi of ['OC([O-])=O', '[O-]C(=O)C(=O)O', 'CC(=O)[O-].c1cc[nH+]cc1', '[NH3+]CC([O-])=O']) {
       const m = RDKit.get_mol(smi), atoms = JSON.parse(m.get_json()).molecules[0].atoms; m.delete();
