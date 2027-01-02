@@ -20649,6 +20649,9 @@ async function officeExportPreferences(): Promise<void> {
       { value: 'underline', label: 'An amber dotted underline and a flag' }, { value: 'fill', label: 'An amber fill and a bar' }],
       help: 'Text typed directly in Live Preview outside any field is preserved and listed on the Warnings page.' },
     { name: 'siWhiteSpace', label: 'Show white space between SI pages', type: 'checkbox', value: String(siPreviewPrefs.whiteSpace) },
+
+    { name: 'hSiProject', label: 'SI Project', type: 'heading', value: '', sec: 'si-project' },
+    { name: 'siImportNotice', label: 'Show known limitations before Import SI', type: 'checkbox', value: String(siPreviewPrefs.importNotice) },
   ], {
     ok: 'Save',
     ...(platform === 'windows' ? {
@@ -20681,6 +20684,7 @@ async function officeExportPreferences(): Promise<void> {
   siPreviewPrefs.link = r.siLink === 'bracket' ? 'bracket' : 'tint';
   siPreviewPrefs.custom = r.siCustom === 'fill' ? 'fill' : 'underline';
   siPreviewPrefs.whiteSpace = r.siWhiteSpace === 'true';
+  siPreviewPrefs.importNotice = r.siImportNotice === 'true';
   siPreviewPrefs.changed?.();
   storeSettings();
 }
@@ -21131,7 +21135,7 @@ function currentSettings(): Settings {
     docRuler: docRulerPrefs.shown,
     docCropMarks: docPagePrefs.cropMarks,
     docWhiteSpace: docPagePrefs.whiteSpace,
-    siPreview: { dim: siPreviewPrefs.dim, link: siPreviewPrefs.link, custom: siPreviewPrefs.custom, whiteSpace: siPreviewPrefs.whiteSpace, ruler: siPreviewPrefs.ruler },
+    siPreview: { dim: siPreviewPrefs.dim, link: siPreviewPrefs.link, custom: siPreviewPrefs.custom, whiteSpace: siPreviewPrefs.whiteSpace, ruler: siPreviewPrefs.ruler, importNotice: siPreviewPrefs.importNotice },
     sheetFormulaBar: formulaBarPrefs.shown,
     slideRuler: slideLook.ruler,
     slidePanes: { ...chemPanes },
@@ -25834,11 +25838,11 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 4: Documents, Export and AI
   {
     id: 'office', group: 'Documents, Export and AI', title: 'Documents, Sheets and Export',
-    words: 'export picture png tiff svg emf pdf resolution dpi 150 300 600 background transparent white embed editable word powerpoint excel docx pptx xlsx other programs chemdraw objects redraw figures citation reference style acs rsc wiley nature crop marks white space spreadsheet units smiles cells enter direction move selection csv separator comma semicolon tab delimiter si live preview dim unlinked',
+    words: 'export picture png tiff svg emf pdf resolution dpi 150 300 600 background transparent white embed editable word powerpoint excel docx pptx xlsx other programs chemdraw objects redraw figures citation reference style acs rsc wiley nature crop marks white space spreadsheet units smiles cells enter direction move selection csv separator comma semicolon tab delimiter si live preview dim unlinked import si known limitations notice',
     open: officeExportPreferences,
     reset: () => resetSettingsKeys(['exportDpi', 'exportBackground', 'pictureDrawing', 'officeStructures', 'convertChemDraw', 'offerFigures', 'citeStyle', 'citeOptions', 'docCropMarks', 'docWhiteSpace', 'sheetTemplateUnits', 'sheetSmilesStructures', 'csvSeparator', 'sheetEnter'],
       // (SI Live Preview's ruler is switched from View ▸ Ruler, not on this page)
-      { siPreview: ['dim', 'link', 'custom', 'whiteSpace'] }),
+      { siPreview: ['dim', 'link', 'custom', 'whiteSpace', 'importNotice'] }),
   },
   {
     id: 'autosave', group: 'Documents, Export and AI', title: 'AutoSave and Recovery',
