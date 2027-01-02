@@ -91,8 +91,8 @@ const withoutOrdinary = (text: string): string => ORDINARY.reduce((t, x) => t.re
 /** A percentage alone, or over some steps: "85%", "(85%)", "85% over 2 steps". */
 const YIELD_ALONE = /(?:^|\()\s?(?:[<>≥≤~≈]|ca\.)?\s?\d+(?:[.,]\d+)?(?:\s?[–-]\s?\d+(?:[.,]\d+)?)?\s?%\s?(?:,?\s?(?:over|for|in)\s(?:\d|two|three|four|five|six)\ssteps|\s(?:in (?:one pot|a single step)|after [a-z]{1,20}(?: chromatography)?)(?![\sA-Za-z\d])|\)|(?=[,;])|$)/g;
 /** A yield's brackets after it, with ordinary numbers and its own words only, "85% (2 steps)", "85% (1.2 g, white solid)", or a ratio, "85% (α:β = 3:1)". */
-// redos-ok: read only from a text cut at 300 characters
-const YIELD_WORDS = /^(?:[\s,;.:<>≥≤~≈]|(?:single\s)?(?:dia|en)[a-z]*mers?|(?:two|three|four|five|six)\ssteps|over|isolated|yield|after\s[a-z]{1,20}\.?(?:\schromatography)?|(?:brsm|rsm|combined|overall|unoptimized|LCMS|crude|by|scale|isomers?|¹?H?\s?NMR|GC|LC|HPLC)(?![a-z])|[de]\.?\s?r\.?|(?:white|yellow|colorless|off-white|pale|orange|red|brown)|solid|oil|crystals|foam|powder)*$/;
+// redos-ok: read only from a text cut at 300 characters, and no text can be split into these words in more than a few ways
+const YIELD_WORDS = /^(?:[\s,;.:<>≥≤~≈]|(?:single\s)?(?:dia|en)[a-z]{0,20}mers?(?![a-z])|(?:two|three|four|five|six)\ssteps|over|isolated|yield|after\s[a-z]{1,20}(?![a-z])(?:\.?\schromatography)?|(?:brsm|rsm|combined|overall|unoptimized|LCMS|crude|by|scale|isomers?|(?:¹H?|H)\s?NMR|NMR|GC|LC|HPLC)(?![a-z])|[de]\.?\s?r|(?:white|yellow|colorless|off-white|pale|orange|red|brown)|solid|oil|crystals|foam|powder)*$/;
 /** Whether a text has a number that is none of a step's ordinary ones (ORDINARY): it may be a reagent's strength, in whatever words. */
 export function hasOddNumber(text: string): boolean {
   const t = oneSpace(text).slice(0, 300).replace(/^\s?\(?\d+[.)]\s/, '').replace(/\b([ed])\.\s?e\b\.?/gi, '$1e');
