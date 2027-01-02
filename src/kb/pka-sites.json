@@ -12,7 +12,8 @@
   "Albert and Phillips, J. Chem. Soc. 1956, 1294",
   "Bell, The Proton in Chemistry, Cornell University Press, 1959",
   "Lehninger, Biochemistry, 2nd ed., Worth, 1975, p. 1104, as PubChem's Hazardous Substances Data Bank record for L-tyrosine cites it: 2.20, 9.11 and 10.07 for the acid, amino and phenol groups",
-  "Edsall, Martin and Hollingworth, Proc. Natl. Acad. Sci. USA 1958, 44, 505"
+  "Edsall, Martin and Hollingworth, Proc. Natl. Acad. Sci. USA 1958, 44, 505",
+  "Drauz et al., Ullmann's Encyclopedia of Industrial Chemistry, 7th ed., Wiley, 2008, Amino Acids, as PubChem's Hazardous Substances Data Bank record for L-methionine cites it"
  ],
  "rows": [
   {
@@ -741,6 +742,27 @@
    ],
    "cited": true,
    "cid": 6057
+  },
+  {
+   "name": "Methionine",
+   "smiles": "CSCCC([NH3+:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.28
+    ],
+    [
+     2,
+     9.21
+    ]
+   ],
+   "papers": [
+    13
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 2) and the ammonium (about 9 to 10) are groups of clearly different kinds, far apart",
+   "cited": true,
+   "cid": 6137
   }
  ]
 }

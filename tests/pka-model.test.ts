@@ -401,6 +401,8 @@ describe('pKa values of a drawn molecule', () => {
     const tyr = answer('NC(Cc1ccc(O)cc1)C(=O)O').sites.find((x) => x.value === 10.07)!;
     expect(tyr.kind).toBe('acid');
     expect(tyr.from.how === 'measured' && tyr.from.coupled?.length).toBe(1);
+    // methionine 2.28, 9.21 (Ullmann's, via PubChem's HSDB record)
+    expect(answer('CSCCC(N)C(=O)O').sites.filter((x) => x.solvent === 'water').map((x) => x.value)).toEqual([2.28, 9.21]);
     // lactic acid 3.86 (Williams) at its carboxylic acid
     expect(val('CC(O)C(=O)O')).toEqual([['acid', 5, 3.86, 'measured']]);
   });
