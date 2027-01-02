@@ -11,7 +11,7 @@
 import type { Atom, Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
 import { chargedWithRepeats, chargeWithRepeats, chemText, ionCharge, ionWithCount, NO_REAGENT, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
-import { afterStrength, hasOddNumber, saysBareStrength, isConcentrationAlone, isCondition, isNumberAlone, isStepResult, isStrengthAlone, reagentPieces, saysPercent, saysStrength, strength, type ReagentPiece, type StoichRow } from './stoichiometry';
+import { afterStrength, hasOddNumber, saysBareStrength, isConcentrationAlone, isCondition, isNumberAlone, isPlainNote, isStepResult, isStrengthAlone, reagentPieces, saysPercent, saysStrength, strength, type ReagentPiece, type StoichRow } from './stoichiometry';
 import { isSolventName } from './nmr/solvents';
 import { genericNamesOf } from './markush';
 import { isPolymer } from './polymer-smiles';
@@ -57,6 +57,24 @@ const isAmountAlone = (text: string): boolean => /\d/.test(text) && !/[^\s.]/.te
 /** Whether a text that names no compound says a strength, in words or by a number that is no ordinary one of a step. */
 const isStrengthSaid = (text: string): boolean => saysStrength(text) || hasOddNumber(text);
 
+/** Whether a name is a solvent that reagents are sold or made up in. */
+const isSolutionSolvent = (name: string): boolean => isReactionSolvent(name) || /^(?:Et2O|(?:diethyl )?ether|H2O|water|brine|DCM|CH2Cl2|CHCl3|IPA|(?:iso)?propanol|butanol|[a-z-]*(?:pentane|hexane|heptane|octane)s?)$/i.test(name.trim().replace(/₂/g, '2'));
+/**
+ * Whether a text is a strength and the one solvent it is in, "in Et2O (3 M)", "25 wt%/MeOH", "solution in THF (1 M)": of a reagent written elsewhere.
+ * "aq. MeOH", "95% EtOH" and "5% MeOH in DCM" are solvents.
+ */
+function isSolutionAlone(text: string): boolean {
+  const t = text.slice(0, 120);
+  if (!isStrengthSaid(t) || !(/(?:^|[\s(])(?:in|from|solution|soln|dissolved)(?=[\s.,;)]|$)/i.test(t) || /%\s?\//.test(t))) return false;
+  const words = t.split(/[\s/,;()]+/).filter((w) => /[A-Za-z]{2}/.test(w) && !/^(?:\d.*|wt\.?%?|vol\.?|m[MLg]|mol|kg|an?|the|as|in|from|of|stock|solution|soln\.?|dissolved|aq\.?)$/i.test(w));
+  return words.length > 0 && words.every(isSolutionSolvent) && (words.length === 1 || /^\(?in\s/i.test(t));
+}
+/** What a reagent's brackets say beside its amount that is not known to be no strength: "in hexanes", "technical"; not "cat.", "dropwise" or another name of it. */
+const unknownBeside = (p: ReagentPiece): string | undefined => {
+  if (p.conc !== undefined || p.purity !== undefined || p.percent) return undefined;
+  return p.others?.filter((x) => isSolutionSolvent(x) || (!isPlainNote(x) && !readReagent(x))).join(', ') || undefined;
+};
+
 /**
  * Whether a strength in a text over an arrow is of no compound that the text names: 'none' where it names none ("30% aq.", "conc. dropwise at 0 °C"), 'maybe'
  * where a word may be one ("sat. rochelle salt", "added as an aq. solution"), 'named' where there is no strength, or one written with its reagent ("1 M HCl").
@@ -69,6 +87,7 @@ function looseStrength(p: ReagentPiece, isUnread: boolean, names: readonly strin
   // (a percentage and a mass are a yield, "85% (1.2 g)")
   const isYield = /^[^A-Za-z]*%$/.test(rest) && !/eq|mol ?%/i.test(text);
   if (rest !== text && !isYield && isStrengthSaid(text) && (isStrengthAlone(rest, true) || isConcentrationAlone(rest) || (isStrengthSaid(rest) && afterStrength(rest) === 'none'))) return 'none';
+  if (isUnread && p.equiv === undefined && isSolutionAlone(text)) return 'none';
   if (isStrengthAlone(p.name, p.equiv !== undefined, names) || strength(p.name) === 'bare' || isConcentrationAlone(p.name) || (!isStepResult(p.name) && isNumberAlone(p.name))) return 'none';
   if (!isUnread) return 'named';
   const isNone = isCondition(p.name) || isStepResult(p.name) || namesNoReagent(p.name);
@@ -139,6 +158,8 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         isYieldSaid = false;
         isAfterSolvent = piece.name.replace(/\([^()]*\)$/, '').split('/').every(isReactionSolvent);
         const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}), ...strengthOf(piece) };
+        const unknown = row.percent ? undefined : unknownBeside(piece);
+        if (unknown) row.percent = unknown;
         if (!sp) { rows.push(row); continue; }
         if (counted && row.equiv === undefined) row.equiv = counted.n;
         if (sp.equivNote) row.equivNote = sp.equivNote;

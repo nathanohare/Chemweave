@@ -1,0 +1,2 @@
+Fixed: Stoichiometry Table: A reagent whose brackets say its strength in another word or as a mass fraction, "HCl (concd., 2 equiv)", "NaH (paraffin oil, 1.2 equiv)" or "NaOH (10 g per 100 g, 2 equiv)", has an empty mass and a note until you type the purity. Before, the table gave the mass of the pure compound.
+Fixed: Stoichiometry Table: A solution on a line of its own, "in Et₂O (3 M)" or "25 wt%/MeOH", is no reagent with a row of its own, and the reagents at the arrow with no strength are asked about. Before, they had the mass of the pure compound.
