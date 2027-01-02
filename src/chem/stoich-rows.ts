@@ -11,11 +11,17 @@
 import type { Atom, Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
 import { chargedWithRepeats, chargeWithRepeats, chemText, ionCharge, ionWithCount, NO_REAGENT, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
-import { isCondition, isStepResult, reagentPieces, strength, type StoichRow } from './stoichiometry';
+import { isCondition, isStepResult, reagentPieces, saysPercent, strength, type ReagentPiece, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { isPolymer } from './polymer-smiles';
 import { REPEAT_COUNT_MAX, visibleRepeatGroups, withoutIons } from './polymer';
 import { hasWildcard } from './formula';
+
+/** A reagent's strength as its row keeps it: read, or a percentage beside it or in its name ("H2O2 (30%)") that the table asks about. */
+function strengthOf(p: ReagentPiece): Partial<StoichRow> {
+  const percent = p.percent ?? (saysPercent(p.name) ? p.name : undefined);
+  return p.purity !== undefined ? { purity: p.purity } : percent ? { percent } : {};
+}
 
 /** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
 export type StoichAnalyze = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: ({ formula: string; mw: number; smiles?: string; props?: { unknownAtoms?: boolean }; error?: string } | undefined)[] } | null>;
@@ -59,12 +65,18 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         const bare = withoutPhase(piece.name);
         // ("2 Cl−" is two equivalents of chloride, and "2 K+" two of potassium, no temperature)
         const counted = w.cap?.chem === false ? null : ionWithCount(bare);
-        if ((!counted && isCondition(bare)) || isStepResult(piece.name) || (named && !counted && strength(piece.name) === 'bare')) { conditions.push(piece.name); continue; }
+        if ((!counted && isCondition(bare)) || isStepResult(piece.name) || (named && !counted && strength(piece.name) === 'bare')) {
+          conditions.push(piece.name);
+          // ("H2O2 (5 equiv), 30% (aq.)": the strength of the reagent before it)
+          const before = rows[rows.length - 1];
+          if (named && before?.role === 'Reagent' && before.purity === undefined && strength(piece.name) === 'bare') before.percent ??= piece.name;
+          continue;
+        }
         const sp = w.cap?.chem === false ? null : readReagent(piece.name) ?? counted?.ion;
         // (nor is "MW", "sealed tube" or "quant." a reagent; N2, which may be one, is)
         if (!sp && piece.equiv === undefined && piece.conc === undefined && NO_REAGENT.test(piece.name.replace(/ ?\([^()]*\)$/, ''))) { conditions.push(piece.name); continue; }
         named = true;
-        const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}) };
+        const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}), ...strengthOf(piece) };
         if (!sp) { rows.push(row); continue; }
         if (counted && row.equiv === undefined) row.equiv = counted.n;
         if (sp.equivNote) row.equivNote = sp.equivNote;
@@ -99,7 +111,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     // (read as the step's members are, a list number left off: "1. Oxone")
     const pieces = reagentPieces(name), one = pieces.length === 1 ? pieces[0].name : name;
     const equivNote = w.cap && w.cap.chem !== false ? readReagent(one)?.equivNote : undefined;
-    read({ role: w.role, name, ...(equivNote ? { equivNote } : {}) }, drawnOutMolfile(doc, w.atoms, { species: w.species }), w.atoms);
+    read({ role: w.role, name, ...(equivNote ? { equivNote } : {}), ...(pieces.length === 1 ? strengthOf(pieces[0]) : {}) }, drawnOutMolfile(doc, w.atoms, { species: w.species }), w.atoms);
   }
   if (conditions.length) rows.push({ role: 'Conditions', name: conditions.join(', ') });
   const res = mols.length ? await analyze(mols).catch(() => null) : null;

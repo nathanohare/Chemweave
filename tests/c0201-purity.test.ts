@@ -1,0 +1,62 @@
+// The Stoichiometry Table made from a drawn step never weighs a reagent of a written strength as the pure compound
+// (coordinators #3059). The weights are made up, 100 g/mol, and the masses worked out from them by hand.
+import { describe, expect, it } from 'vitest';
+import { Doc, type Caption } from '../src/model';
+import { stoichRows } from '../src/chem/stoich-rows';
+import { stoichiometryBook, type StoichRow } from '../src/chem/stoichiometry';
+import type { StepMember } from '../src/chem/species';
+
+const rows = async (text: string, role = 'Conditions'): Promise<StoichRow[]> => stoichRows(new Doc(), [{ role, cap: { runs: [{ text }], chem: true } as unknown as Caption, atoms: [], species: [] } as unknown as StepMember], async (m) => ({ results: m.map(() => ({ formula: 'X', mw: 100 })) }));
+/** The table of 1 mmol of a starting material and the text's reagents. */
+const table = (r: StoichRow[]) => stoichiometryBook([{ role: 'Starting material', name: 'A', mw: 100 }, ...r], 1).sheets[0];
+
+describe('a reagent’s strength', () => {
+  it('goes to the Purity column in its plain forms', async () => {
+    // 2 equiv of 100 g/mol to 1 mmol is 200 mg of the pure compound: at 60% 333.3 mg, at 30% 666.7 mg
+    for (const [t, purity, mass] of [['NaH (60% in mineral oil, 2 equiv)', 60, 200 / 0.6], ['NaH (2 equiv, 60% dispersion in mineral oil)', 60, 200 / 0.6], ['H2O2 (30% aq., 2 equiv)', 30, 200 / 0.3], ['H₂O₂ (30 wt% aq., 2 equiv)', 30, 200 / 0.3]] as const) {
+      const sh = table(await rows(t));
+      expect(sh.value(2, 7), t).toBe(purity);
+      expect(Number(sh.value(2, 6)), t).toBeCloseTo(mass, 6);
+      expect(sh.noteAt(2, 7), t).toBeFalsy();
+    }
+  });
+  it('leaves the mass empty, with a note, in any other form until a number is typed', async () => {
+    for (const [t, said] of [['NaOH (50 wt%, 2 equiv)', '50 wt%'], ['NaH (60%, 2 equiv)', '60%'], ['HCl (37%, 2 equiv)', '37%'], ['NaOH (50% w/w, 2 equiv)', '50% w/w'], ['m-CPBA (≤77%, 2 equiv)', '≤77%'], ['m-CPBA (25% water, 2 equiv)', '25% water'],
+      ['NaH (40 wt% mineral oil, 2 equiv)', '40 wt% mineral oil'], ['H2O2 (30%, w/v, 2 equiv)', '30%'], ['H2O2 (30% aq., w/v, 2 equiv)', '30% aq.'], ['HCl (12 M / 37% aq., 2 equiv)', '12 M / 37% aq.'], ['NaOH (.5 wt%, 2 equiv)', '.5 wt%'], ['NaOH (50 wt\u2011%, 2 equiv)', '50 wt\u2011%'],
+      ['EtOH (95% aq., 2 equiv)', '95% aq.'], ['HCl (35–37%, 2 equiv)', '35–37%'], ['H2O2 (2 equiv), 30% (aq.)', '30% (aq.)'], ['MeI (85%, 2 equiv)', '85%'], ['NaOH (50 weight percent, 2 equiv)', '50 weight percent']] as const) {
+      const r = await rows(t), sh = table(r);
+      expect([r[0].mw, r[0].equiv, r[0].purity], t).toEqual([100, 2, undefined]);
+      expect(sh.noteAt(2, 7)?.text, t).toContain(`“${said}”`);
+      expect(sh.value(2, 6), t).toBe('');
+      for (const typed of ['50 wt%', '0', '-5', 'neat']) { sh.setInput(2, 7, typed); expect(sh.value(2, 6), `${t}: ${typed}`).toBe(''); }
+      // 200 mg at 50%
+      for (const typed of ['50', '50%', '0.5']) { sh.setInput(2, 7, typed); expect(Number(sh.value(2, 6)), `${t}: ${typed}`).toBeCloseTo(400, 6); }
+      sh.setInput(2, 7, '');
+      expect(sh.value(2, 6), t).toBe('');
+    }
+  });
+  it('is asked for once the weight of a row that couldn’t be read is typed', async () => {
+    const sh = table([{ role: 'Reagent', name: 'H2O2 (30%)', equiv: 2, percent: '30%' }]);
+    sh.setInput(2, 3, '100');
+    expect(sh.value(2, 6)).toBe('');
+    sh.setInput(2, 7, '50');
+    expect(Number(sh.value(2, 6))).toBeCloseTo(400, 6);
+  });
+  it('is asked for where the name keeps it', async () => {
+    for (const t of ['H2O2 (30%) (2 equiv)', '30% H2O2 (2 equiv)', 'H2O2 (30%)']) expect((await rows(t))[0].percent, t).toContain('30%');
+  });
+  it('is no loading, ee or plain amount', async () => {
+    for (const t of ['MeI (2 equiv)', 'MeI (200 mol%)', 'MeI (200 mol %)', 'MeI (2 equiv, 98% ee)', 'MeI (2 equiv, 98% de)']) {
+      const sh = table(await rows(t));
+      expect(Number(sh.value(2, 6)), t).toBeCloseTo(200, 6);
+      expect(sh.noteAt(2, 7), t).toBeFalsy();
+    }
+    // (a solution's volume needs no purity: 2 mmol ÷ 2.5 M = 800 µL)
+    expect(Number(table(await rows('n-BuLi (2.5 M in hexanes, 2 equiv)')).value(2, 10))).toBeCloseTo(800, 6);
+  });
+  it('is asked for beside a starting material written as text too', async () => {
+    const r = await rows('NaOH (50 wt%, 1 equiv)', 'Starting material');
+    expect(r[0].percent).toBe('50 wt%');
+    expect(stoichiometryBook(r, 1).sheets[0].value(1, 6)).toBe('');
+  });
+});

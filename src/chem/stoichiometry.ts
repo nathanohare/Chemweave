@@ -31,6 +31,10 @@ export interface StoichRow {
   equivNote?: string;
   /** A solution's concentration written with it, as "n-BuLi (2.5 M in hexanes)" (mol/L). */
   conc?: number;
+  /** Its strength written with it, as "NaH (60% in mineral oil, 1.2 equiv)" (% by mass). */
+  purity?: number;
+  /** A percentage written with it that isn't read as a strength, as typed ("50 wt%"): the row has no mass until its purity is typed. */
+  percent?: string;
   /** Drawn with an R group or an element list: several compounds, so no formula or weight of its own. */
   generic?: boolean;
 }
@@ -48,7 +52,17 @@ export function yieldRows(n: number, conditions = false): { conditions: number; 
 }
 
 /** One thing named in a reagent text box: its name, with any amount written beside it. */
-export interface ReagentPiece { name: string; equiv?: number; conc?: number }
+export interface ReagentPiece { name: string; equiv?: number; conc?: number; purity?: number; percent?: string }
+
+/** Whether a text says a percentage other than a loading, "60% in oil", "50 wt%" (not "5 mol%", "98% ee"): it may be the reagent's strength. */
+export const saysPercent = (text: string): boolean => /[%％﹪‰]|percent|per cent/i.test(text.replace(/mol(?:ar|e)?\.?[\s-]?(?:%|percent)|%\s?(?:ee|de)(?![A-Za-z])/gi, ''));
+/** The only forms of a strength that are read, "60% in mineral oil" and, beside a reagent sold so, "30% aq.": of any other ("25% water", "30% w/v") the person is asked. */
+function plainStrength(text: string, name: string): number | undefined {
+  const m = /^(\d{2}(?:\.\d+)?)\s?(?:wt\.?\s?)?%\s(?:((?:dispersion\s)?in\s(?:mineral\s)?oil)|aq\.?)$/i.exec(text);
+  return m && (m[2] ? /^(?:NaH|KH)$/ : SOLD_AS_STRENGTH).test(plainDigits(name)) ? Number(m[1]) : undefined;
+}
+/** A formula with its lowered digits on the line, as a caption over an arrow gives them: H₂O₂ as H2O2. */
+const plainDigits = (text: string): string => text.replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050));
 
 /**
  * Whether the comma at `i` joins locants inside one name: between digits (1,2-, 2,6-lutidine) or
@@ -139,6 +153,7 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
     const amounts = /\s*\(([^()]*)\)\s*$/.exec(t);
     if (amounts) {
       let read = false;
+      const unread: string[] = [];
       // (a decimal comma, "1,5 equiv", is one number; "1,500 equiv" may be either and is left as written, its
       // comma kept from the split as \u0001; any other comma parts two amounts, "2 M,1.5 equiv")
       for (const bit of amounts[1].replace(/(\d),(\d{1,2})(?!\d)/g, '$1.$2').replace(/(\d),(?=\d)/g, '$1\u0001').split(/[;,]/)) {
@@ -147,9 +162,16 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
         const molar = /^\s*(\d*\.?\d+)\s*M\b/.exec(bit);
         if (eq) { piece.equiv = Number(eq[1]); read = true; }
         else if (pc) { piece.equiv = Number(pc[1]) / 100; read = true; }
-        else if (molar) { piece.conc = Number(molar[1]); read = true; }
+        else if (molar) { piece.conc = Number(molar[1]); read = true; if (saysPercent(bit)) unread.push(bit); }
+        else unread.push(bit);
       }
-      if (read) t = t.slice(0, amounts.index).trim();
+      if (read) {
+        t = t.slice(0, amounts.index).trim();
+        // (the brackets go from the name, so a percentage in them that no one reads must be said: without it the mass is the pure compound's)
+        const left = unread.map((x) => x.replace(/\u0001/g, ',').trim()).filter(Boolean), strong = left.length === 1 ? plainStrength(left[0], t) : undefined;
+        if (strong !== undefined) piece.purity = strong;
+        else if (left.some(saysPercent)) piece.percent = left.filter(saysPercent).join(', ');
+      }
     }
     piece.name = t;
     if (t) out.push(piece);
@@ -190,7 +212,7 @@ const SOLD_AS_STRENGTH = /^(?:(?:aq\.?|aqueous|conc\.?|concentrated|dilute|fumin
  */
 export function strength(text: string): 'named' | 'bare' | null {
   // (a formula's digits lowered, as a caption over an arrow gives them: 98% (H₂SO₄))
-  const m = /^(\d+(?:[.,]\d+)?(?: ?[–-] ?\d+(?:[.,]\d+)?)?) ?%((?: ?\([^()]*\)){1,3})$/.exec(oneSpace(text).trim().replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050)));
+  const m = /^(\d+(?:[.,]\d+)?(?: ?[–-] ?\d+(?:[.,]\d+)?)?) ?%((?: ?\([^()]*\)){1,3})$/.exec(plainDigits(oneSpace(text).trim()));
   if (!m) return null;
   const inside = [...m[2].matchAll(/\(([^()]*)\)/g)].map((x) => x[1].trim());
   const named = (x: string): boolean => SOLD_AS_STRENGTH.test(x.replace(/ (?:in (?:water|H2O)|solution)$/i, '')) || (/^(?:EtOH|ethanol)$/i.test(x) && /^(?:9[56](?: ?[–-] ?9[56])?|70)$/.test(m[1]));
@@ -245,8 +267,13 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
       sh.setInput(y, 1, r.role);
       if (r.formula) sh.setInput(y, 2, valueInput(r.formula));
       if (r.conc) sh.setInput(y, 9, String(r.conc));
+      // (a percentage that isn't read as the strength: no mass, rather than the pure compound's, until a purity is typed)
+      const isAsked = !!r.percent && r.purity === undefined;
+      if (r.purity !== undefined) sh.setInput(y, 7, String(r.purity));
+      if (isAsked) sh.setNote(y, 7, { kind: 'note', author: '', date: '', text: `The drawing says “${r.percent}”. Type the purity here as a number, in % by mass (100 if that is no purity). The mass stays empty until then.`, noAuthorLine: true });
       if (r.equivNote) sh.setNote(y, 4, { kind: 'note', author: '', date: '', text: r.equivNote, noAuthorLine: true });
-      const mass = `IF(OR(H${n}="",NOT(ISNUMBER(H${n}))),F${n}*D${n},IF(H${n}<=0,F${n}*D${n},IF(H${n}<=1,F${n}*D${n}/H${n},F${n}*D${n}*100/H${n})))`;
+      const weighed = `IF(OR(H${n}="",NOT(ISNUMBER(H${n}))),F${n}*D${n},IF(H${n}<=0,F${n}*D${n},IF(H${n}<=1,F${n}*D${n}/H${n},F${n}*D${n}*100/H${n})))`;
+      const mass = isAsked ? `IF(NOT(ISNUMBER(H${n})),"",IF(H${n}<=0,"",${weighed}))` : weighed;
       const solution = `IF(ISNUMBER(J${n}),J${n}>0,FALSE)`;
       // (a density of 0 or text, or a mass that is text, leaves the volume empty, not #DIV/0! or #VALUE!)
       const volume = `IF(${solution},1000*F${n}/J${n},IF(NOT(AND(ISNUMBER(I${n}),ISNUMBER(G${n}))),"",IF(I${n}<=0,"",G${n}/I${n})))`;
