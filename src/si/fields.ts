@@ -142,6 +142,29 @@ export function eeWithUnit(value: string): string {
 /** A yield's percent as it prints: "94" → "94%"; words ("quant.", as Import SI keeps it) and a value with its own % sign as they are. */
 export const percentText = (value: string): string => (/\d/.test(value) && !value.includes('%') ? `${value}%` : value);
 
+/** The units a value may have been typed or pasted with, by the unit that the program writes after it. */
+const UNITS_SAID: Record<string, RegExp> = {
+  '°C': /(?:[°º˚o]\s?C|℃|\d\s?C|deg\.?\s?C)(?![A-Za-z])/,
+  'cm−1': /cm\s?(?:\^?\{?\s?[-‐‑−–⁻]\s?[1¹])/,
+  'mL/min': /(?:^|[^A-Za-z])(?:m|[µμu])[Ll]\s?(?:\/|[\s·]?min)/,
+  nm: /(?:\d|\s)nm\b/,
+  min: /\d\s?min(?:s|utes?)?\b/,
+  mg: /\d\s?(?:mg|g|[µμ]g|kg)\b/,
+};
+/** Where a note starts in a value: "(dec.)", " dec.", ", lit. 188 °C". */
+const NOTE_START = /\s?\(|[,;]?\s(?:lit|dec|subl)/i;
+/**
+ * A typed value with its unit once: [the value, the unit to write after it, the rest]. A value pasted with its unit, "102–104 °C", gets none;
+ * a melting point's goes before its note, ">300 °C (dec.)". A unit in a note, "187–189 (lit. 188 °C)", is the note's, not the value's.
+ */
+export function withUnit(value: string, unit: string): [string, string, string] {
+  const said = UNITS_SAID[unit], at = value.search(NOTE_START), head = at > 0 ? value.slice(0, at) : value, tail = value.slice(head.length);
+  // (what is in brackets or after "lit." or "dec." is a note: "2925 (w), 1715 cm⁻¹ (C=O)" and "250 (dec.) °C" have their unit)
+  const bare = value.replace(/\([^()]*\)/g, ' ').replace(/\s+/g, ' ').replace(/[,;]?\s(?:lit|dec|subl).*$/i, '');
+  if (!said || said.test(bare)) return [value, said ? '' : unit, ''];
+  return tail && unit === '°C' ? [head, unit, /^[\s,;]/.test(tail) ? tail : ` ${tail}`] : [value, unit, ''];
+}
+
 const num = (key: string, label = '', more: Partial<Part> = {}): Part => ({ key, label, kind: 'number', ...more });
 const text = (key: string, label = '', more: Partial<Part> = {}): Part => ({ key, label, kind: 'text', ...more });
 
