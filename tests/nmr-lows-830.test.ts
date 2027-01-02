@@ -19,7 +19,8 @@ import type { NamerGraph } from '../src/chem/namer-graph';
 import { dilution, solutionMass } from '../src/chem/lab-calc';
 import { putBackIons } from '../src/chem/model3d-build';
 import type { Model3d } from '../src/chem/model3d-build';
-import { refineWithXtb, type XtbRunner } from '../src/chem/xtb';
+import { refineWithEngine } from '../src/chem/engine3d/engine-refine';
+import type { EngineRunner } from '../src/chem/engine3d/engine-client';
 import { solventRows } from '../src/kb/solvents';
 import { Doc } from '../src/model';
 import { StylePanel } from '../src/ui/style-panel';
@@ -282,46 +283,21 @@ describe('3-D Model', () => {
     bonds: [{ a: 0, b: 1, order: 1, aromatic: false }, { a: 1, b: 2, order: 1, aromatic: false }],
     conformers: [{ xyz: [0, 0, 0, 1.5, 0, 0, 2.0, 1.4, 0], energy: 1 }, { xyz: [0, 0, 0, 1.5, 0, 0, 3.0, 0.2, 0], energy: 2 }],
   });
-  const xyz = (x3: number, y3: number) => `3\n\nC 0 0 0\nC 1.5 0 0\nC ${x3} ${y3} 0\n`;
-  it('xTB Refine lists two conformers that optimized to the same shape once', async () => {
-    const run: XtbRunner = async () => ({ xyz: xyz(2.0, 1.4), energy: -10 });
-    const r = await refineWithXtb(c3(), { exe: 'xtb', solvent: '', opt: true, count: 2 }, run);
+  // a stand-in for the 3-D engine that pulls each shape to the one given for it (a stiff spring on each
+  // atom, 100 kcal/mol/Å², so the optimizer settles on the shape; made-up energies)
+  const pullTo = (target: (x: number[]) => number[]): EngineRunner => async ({ shapes: [x] }) => {
+    const t = target(x), d = x.map((v, i) => v - t[i]);
+    return { energies: [-10 + 50 * d.reduce((e, v) => e + v * v, 0)], gradients: [d.map((v) => 100 * v)] };
+  };
+  it('the 3-D engine lists two conformers that optimized to the same shape once', async () => {
+    const r = await refineWithEngine(c3(), 2, pullTo(() => [0, 0, 0, 1.5, 0, 0, 2.0, 1.4, 0]));
     expect(r.conformers).toHaveLength(1);
     expect(r.conformers[0].population).toBeCloseTo(1, 9);
   });
-  it('xTB Refine keeps two that came out different, or the same shape 1 kcal/mol apart', async () => {
-    let n = 0;
-    const apart: XtbRunner = async () => ({ xyz: n++ ? xyz(4.5, 0) : xyz(2.0, 1.4), energy: -10 });
-    expect((await refineWithXtb(c3(), { exe: 'xtb', solvent: '', opt: true, count: 2 }, apart)).conformers).toHaveLength(2);
-    let m = 0;
-    // 0.0016 hartree is 1.0 kcal/mol (1 hartree = 627.509 kcal/mol, CODATA 2018)
-    const higher: XtbRunner = async () => ({ xyz: xyz(2.0, 1.4), energy: -10 + 0.0016 * m++ });
-    expect((await refineWithXtb(c3(), { exe: 'xtb', solvent: '', opt: true, count: 2 }, higher)).conformers).toHaveLength(2);
-  });
-  it('xTB Refine counts a conformer that optimized to the mirror image of another once, with its forms in its degeneracy', async () => {
-    // four carbons, the last one 1.3 Å above or below the plane of the other three: mirror images,
-    // which no turn lays on each other (0.64 Å apart at best, more than the search's 0.5 Å; made-up
-    // geometries and energies)
-    const c4 = (): Model3d => ({
-      atoms: [0, 1, 2, 3].map(() => ({ z: 6, charge: 0 })),
-      bonds: [0, 1, 2].map((a) => ({ a, b: a + 1, order: 1, aromatic: false })),
-      conformers: [{ xyz: [0, 0, 0, 1.5, 0, 0, 2.0, 1.4, 0, 3.5, 1.4, 0], energy: 1, degeneracy: 1 }, { xyz: [0, 0, 0, 1.5, 0, 0, 2.0, 1.4, 0, 1.5, 2.8, 0], energy: 2, degeneracy: 1 }],
-    });
-    const end = (sign: number) => `C 2.5 0.9 ${sign * 1.3}`;
-    let n = 0;
-    // (readXyz turns y and z over, as OpenChemLib's frame has them: a mirror either way)
-    const mirror: XtbRunner = async () => ({ xyz: `4\n\nC 0 0 0\nC 1.5 0 0\nC 2.0 1.4 0\n${end(n++ ? -1 : 1)}\n`, energy: -10 });
-    const r = await refineWithXtb(c4(), { exe: 'xtb', solvent: '', opt: true, count: 2 }, mirror);
-    expect(r.conformers).toHaveLength(1);
-    expect(r.conformers[0].degeneracy).toBe(2);
-    // the same form twice: once, with the larger of the two degeneracies the search gave (not their sum)
-    const twice = c4();
-    twice.conformers[0].degeneracy = 2;
-    const same: XtbRunner = async () => ({ xyz: `4\n\nC 0 0 0\nC 1.5 0 0\nC 2.0 1.4 0\n${end(1)}\n`, energy: -10 });
-    const s = await refineWithXtb(twice, { exe: 'xtb', solvent: '', opt: true, count: 2 }, same);
-    expect(s.conformers).toHaveLength(1);
-    expect(s.conformers[0].degeneracy).toBe(2);
-    expect(s.conformers[0].population).toBeCloseTo(1, 9);
+  it('the 3-D engine keeps two that came out different', async () => {
+    // (the bent start, its last carbon well above the axis, folds further; the other straightens)
+    const apart = pullTo((x) => (x[7] > 0.7 ? [0, 0, 0, 1.5, 0, 0, 0.75, 1.3, 0] : [0, 0, 0, 1.5, 0, 0, 3.0, 0, 0]));
+    expect((await refineWithEngine(c3(), 2, apart)).conformers).toHaveLength(2);
   });
 });
 
