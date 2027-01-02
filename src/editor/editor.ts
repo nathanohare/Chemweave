@@ -11138,16 +11138,18 @@ export class Editor {
         if (change.kind === 'dir') {
           const q = (d?: Caption['dir']) => (d === 'vert' ? 90 : d === 'vert270' ? -90 : 0);
           const by = q(change.dir) - q(c.dir);
-          if (!by) continue;
+          // (a placeholder given the direction it has already: it is its own from now on, and no longer its layout's)
+          const own = c.ph ? { ownDir: true as const } : {};
+          if (!by) { if (c.ph && !c.ownDir) doc.updateCaption(c.id, own); continue; }
           // a placeholder's box stays as it is, its text run the other way in it: a title's, turned with it, would go off the slide
           const kept = runTextIn(c, change.dir, doc.textStyles);
-          if (kept) { doc.updateCaption(c.id, kept); continue; }
+          if (kept) { doc.updateCaption(c.id, { ...kept, ...own }); continue; }
           // another text box turns a quarter about its middle for each step, so it stays where it was
           const box = this.r.captionBox(c);
           const mid = { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 };
           const at = turnAbout(c, mid, by);
           const rot = normDegrees((c.rot ?? 0) + by);
-          doc.updateCaption(c.id, { x: at.x, y: at.y, rot: rot || undefined, dir: change.dir });
+          doc.updateCaption(c.id, { x: at.x, y: at.y, rot: rot || undefined, dir: change.dir, ...own });
         } else if (change.kind === 'cols') {
           const n = Math.max(1, Math.min(16, Math.round(change.cols)));
           if (n === 1) { doc.updateCaption(c.id, { cols: undefined, colGap: undefined }); continue; }
