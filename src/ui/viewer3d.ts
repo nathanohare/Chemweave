@@ -24,6 +24,7 @@ import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
 import { DEFAULT_SEARCH, NOT_RELAXED, type SearchOptions } from '../chem/conformer-rank';
 import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity, type XtbOptions, type XtbRunner } from '../chem/xtb';
+import { ENGINE_NAME } from '../chem/engine3d/engine-refine';
 import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
 import { keyForWindowOver } from './window-drop';
 import { conformerEnergyUnit, fromKcal } from '../energy-unit';
@@ -40,7 +41,7 @@ const COMPLEX_METAL = (z: number): boolean => (z >= 21 && z <= 30) || (z >= 39 &
 /** What the conformer tiers need from the app. */
 export interface ConformerTools {
   /** A conformer search of the structure the window shows. */
-  search(opts: Omit<SearchOptions, 'progress'>, progress: (done: number, total: number) => void): Promise<Model3d>;
+  search(opts: Omit<SearchOptions, 'progress'>, progress: (done: number, total: number, what?: string) => void): Promise<Model3d>;
   /** Stop a search. */
   stop(): void;
   /** Runs xtb on one conformer (desktop app only). */
@@ -59,8 +60,8 @@ type Tier = 'quick' | 'search' | 'xtb';
 const TIERS: Tier[] = ['quick', 'search', 'xtb'];
 const TIER_NAMES: Record<Tier, string> = { quick: 'Quick', search: 'Full Search', xtb: 'xTB Refine' };
 export const TIER_TIPS: Record<Tier, string> = {
-  quick: 'About a dozen likely shapes, each relaxed with the MMFF94s+ force field. Takes seconds.',
-  search: 'Hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed. Finds shapes Quick misses; under a minute for most molecules.',
+  quick: 'About a dozen likely shapes, each relaxed with the MMFF94s+ force field, the lowest then optimized by the 3-D engine when it is on. Takes seconds.',
+  search: 'Hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed, the lowest then optimized by the 3-D engine when it is on. Finds shapes Quick misses; under a minute for most molecules.',
   xtb: 'Ranks the lowest conformers by GFN2-xTB, a fast quantum-chemical method more reliable than a force field: each is re-optimized, or, with "Optimize each conformer" cleared, only its energy is calculated. Takes minutes; desktop app with xtb installed.',
 };
 
@@ -128,6 +129,7 @@ export class Viewer3d {
   private results: Partial<Record<Tier, Model3d>> = {};
   private tier: Tier = 'quick';
   private stopBtn: HTMLButtonElement;
+  private engineBtn: HTMLButtonElement;
   private busy = false;
   private stopped = false;
   /** Counts the structures shown: a search or xTB run answers only if it is still the same one. */
@@ -166,6 +168,10 @@ export class Viewer3d {
   onPickAtom: (i: number, add: boolean) => void = () => {};
   /** A search or xTB run has ended. */
   onIdle: () => void = () => {};
+  /** The 3-D Engine button was pressed: build the structure shown again, the new way. */
+  onEngine: () => void = () => {};
+  /** Stop was pressed while the 3-D engine refines a new model: finish with the force field's shapes. */
+  onSkip: () => void = () => {};
   onClose: () => void = () => {};
 
   constructor(private flash: (msg: string) => void, private prefs: View3dPrefs = parseView3dPrefs(null), private savePrefs: () => void = () => {}) {
@@ -273,6 +279,19 @@ export class Viewer3d {
       seg.append(x);
     }
     this.tierBar = seg;
+    // (the built-in 3-D engine on the force field's shapes, or the force field's own)
+    this.engineBtn = document.createElement('button');
+    this.engineBtn.type = 'button';
+    this.engineBtn.className = 'v3d-engine';
+    this.engineBtn.textContent = '3-D Engine';
+    this.engineBtn.title = 'Optimize the lowest conformers with the built-in 3-D engine, a neural network trained on DFT, and rank them by its energies. Turn it off to see the MMFF94s+ force field\'s own shapes and energies.';
+    this.engineBtn.setAttribute('aria-pressed', String(this.prefs.engine));
+    this.engineBtn.addEventListener('click', () => {
+      this.prefs.engine = !this.prefs.engine;
+      this.engineBtn.setAttribute('aria-pressed', String(this.prefs.engine));
+      this.savePrefs();
+      this.onEngine();
+    });
     const spacer = document.createElement('span');
     spacer.style.flex = '1';
     this.exportBtn = document.createElement('button');
@@ -283,7 +302,7 @@ export class Viewer3d {
     this.exportBtn.setAttribute('aria-haspopup', 'menu');
     this.exportBtn.addEventListener('click', () => this.exportMenu());
     this.tierInfo = infoIcon('');
-    methodBar.append(seg, this.tierInfo, spacer);
+    methodBar.append(seg, this.tierInfo, this.engineBtn, spacer);
     // what the chosen method is, and what it found
     this.note = document.createElement('div');
     this.note.className = 'v3d-note';
@@ -312,7 +331,8 @@ export class Viewer3d {
     this.stopBtn.type = 'button';
     this.stopBtn.textContent = 'Stop';
     this.stopBtn.hidden = true;
-    this.stopBtn.addEventListener('click', () => { this.stopped = true; this.tools?.stop(); });
+    // (while the 3-D engine works on a new model, Stop keeps the force field's shapes; during a search or xTB run, it stops that)
+    this.stopBtn.addEventListener('click', () => { if (this.early && !this.busy) { this.stopBtn.hidden = true; this.onSkip(); return; } this.stopped = true; this.tools?.stop(); });
     this.fold = document.createElement('button');
     this.fold.type = 'button';
     this.fold.className = 'v3d-fold';
@@ -448,6 +468,13 @@ export class Viewer3d {
     this.info.textContent = 'Finding other conformers…';
     this.reset();
     this.draw();
+  }
+
+  /** What the build showBusy gave this number is doing now, after its first shape (the 3-D engine's progress), with Stop to keep what is shown. */
+  buildProgress(build: number, text: string): void {
+    if (!this.waiting(build) || this.early?.run !== build) return;
+    this.info.textContent = text;
+    this.stopBtn.hidden = false;
   }
 
   /** The turn that shows this conformer as `seen` shows the one before it. */
@@ -628,8 +655,9 @@ export class Viewer3d {
     const m = this.results[this.tier];
     const n = m?.conformers.length ?? 0;
     // what the method does is help, behind the "i"; the line under the switch only says what it found
-    setInfo(this.tierInfo, this.tier === 'quick' ? 'Quick: about a dozen likely shapes, each relaxed with the MMFF94s+ force field. Fast, but it can miss shapes: try Full Search.'
-      : this.tier === 'search' ? 'Full Search: hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed.'
+    const engine = ' With 3-D Engine on, the lowest 10 are then optimized by the built-in 3-D engine, a neural network trained on DFT, and ranked by its energies; turn it off for the force field\'s own shapes and energies.';
+    setInfo(this.tierInfo, this.tier === 'quick' ? `Quick: about a dozen likely shapes, each relaxed with the MMFF94s+ force field. Fast, but it can miss shapes: try Full Search.${engine}`
+      : this.tier === 'search' ? `Full Search: hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed.${engine}`
       : 'xTB Refine: re-optimizes the lowest few with GFN2-xTB, a fast quantum-chemical method (or, with "Optimize each conformer" cleared, only calculates their energies), using the xtb program on this computer (desktop app only), and ranks them again.');
     const text = this.tier === 'search' ? (m ? `${n} distinct conformer${n === 1 ? '' : 's'} from ${m.starts} starting shapes.` : '')
       : this.tier === 'xtb' ? (m ? xtbFoundText(n, m.method ?? 'GFN2-xTB') : this.tools?.xtb ? '' : 'xTB Refine needs the desktop app.')
@@ -1157,10 +1185,10 @@ export class Viewer3d {
     const opts = { starts: Math.round(num(got.starts, DEFAULT_SEARCH.starts, 10, 2000)), window: got.window === asShown(DEFAULT_SEARCH.window) ? DEFAULT_SEARCH.window : num(String(parseFloat(got.window) / fromKcal(1, unit)), DEFAULT_SEARCH.window, 0.5, 50), rmsd: num(got.rmsd, DEFAULT_SEARCH.rmsd, 0.05, 2) };
     this.setBusy(true, `Searching… 0 of ${opts.starts}`);
     try {
-      const m = await t.search(opts, (done, total) => { if (this.busy && run === this.run) this.info.textContent = `Searching… ${done} of ${total}`; });
+      const m = await t.search(opts, (done, total, what) => { if (this.busy && run === this.run) this.info.textContent = what ?? `Searching… ${done} of ${total}`; });
       if (run !== this.run) return;
       this.replaceModel(m, 'search');
-      this.flash(`Found ${m.conformers.length} conformer${m.conformers.length === 1 ? '' : 's'} within ${asShown(opts.window)} ${unit} from ${m.starts} starting points.`);
+      this.flash(m.method === ENGINE_NAME ? `Found conformers within ${asShown(opts.window)} ${unit} from ${m.starts} starting points; the 3-D engine optimized the lowest ${m.conformers.length === 1 ? 'one' : m.conformers.length}.` : `Found ${m.conformers.length} conformer${m.conformers.length === 1 ? '' : 's'} within ${asShown(opts.window)} ${unit} from ${m.starts} starting points.`);
     } catch (e) {
       if (run === this.run) this.flash(this.stopped ? 'Search stopped.' : (e as Error).message);
     } finally {
@@ -1355,7 +1383,8 @@ export function conformerTip(method: string, energy: number | null, least: numbe
   const xtb = method.startsWith('GFN2');
   const de = e !== null && lowest !== null ? e - lowest : null;
   const unit = conformerEnergyUnit(), shown = (kcal: number) => `${fromKcal(kcal, unit).toFixed(2)} ${unit}`;
-  const own = e === null ? '' : xtb ? `${(e / KCAL_PER_HARTREE).toFixed(6)} Eh` : shown(e);
+  // (the 3-D engine's energies are from a reference of its own: only their differences mean anything)
+  const own = e === null || method === ENGINE_NAME ? '' : xtb ? `${(e / KCAL_PER_HARTREE).toFixed(6)} Eh` : shown(e);
   const one = de !== null ? `; this one ${de > 0 ? '+' : ''}${shown(de)} (its own energy ${own})` : own ? `; this one's own energy ${own}` : '';
   return `ΔE: energy above the lowest (${method})${one}. Population: Boltzmann population at 25 °C among the conformers listed.`;
 }

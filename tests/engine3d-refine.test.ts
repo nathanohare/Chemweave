@@ -3,9 +3,9 @@ import { Resources } from 'openchemlib';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildModel, type Model3d } from '../src/chem/model3d-build';
 import { Engine3dNet, SUPPORTED_ENGINE3D_ELEMENTS } from '../src/chem/engine3d/engine3d-net';
-import { ENGINE_NAME, engineCaution, engineProblem, engineRefiner, refineWithEngine } from '../src/chem/engine3d/engine-refine';
+import { brokenBy, ENGINE_NAME, engineCaution, engineProblem, engineRefiner, refineWithEngine } from '../src/chem/engine3d/engine-refine';
 import type { EngineRunner } from '../src/chem/engine3d/engine-client';
-import { refinedBy, type ShapeSource } from '../src/chem/shape-source';
+import { KeptShapes, refinedBy, type ShapeSource } from '../src/chem/shape-source';
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
@@ -57,6 +57,45 @@ describe('what the 3-D engine takes', () => {
     expect(engineProblem(model(flat(['C', 'C', 'O'], [[1, 2, 1], [2, 3, 2]], [], ['M  RAD  1   2   2'])))).toMatch(/σ radicals/);
     expect(engineProblem(model(flat(['C', 'C', 'C'], [[1, 2, 2], [2, 3, 1]], [], ['M  RAD  1   3   2'])))).toBeNull();
   });
+  it('refuses an aryl radical, whose ring is aromatic, and a carbene', () => {
+    // the phenyl radical, C6H5•, and the 3-pyridyl radical: σ radicals on a ring carbon; dichlorocarbene as a singlet
+    expect(engineProblem(model(flat(['C', 'C', 'C', 'C', 'C', 'C'], [[1, 2, 2], [2, 3, 1], [3, 4, 2], [4, 5, 1], [5, 6, 2], [6, 1, 1]], [], ['M  RAD  1   1   2'])))).toMatch(/σ radicals/);
+    expect(engineProblem(model(flat(['N', 'C', 'C', 'C', 'C', 'C'], [[1, 2, 2], [2, 3, 1], [3, 4, 2], [4, 5, 1], [5, 6, 2], [6, 1, 1]], [], ['M  RAD  1   3   2'])))).toMatch(/σ radicals/);
+    expect(engineProblem(model(flat(['C', 'Cl', 'Cl'], [[1, 2, 1], [1, 3, 1]], [], ['M  RAD  1   1   1'])))).toMatch(/carbenes/);
+    // the benzyl radical (a π radical on the CH2) is refined
+    expect(engineProblem(model(flat(['C', 'C', 'C', 'C', 'C', 'C', 'C'], [[1, 2, 2], [2, 3, 1], [3, 4, 2], [4, 5, 1], [5, 6, 2], [6, 1, 1], [1, 7, 1]], [], ['M  RAD  1   7   2'])))).toBeNull();
+  });
+  it('notes charged groups for an ion or a zwitterion, not for a nitro group', () => {
+    // nitromethane, CH3–N⁺(=O)–O⁻; glycine as its zwitterion, ⁺H3N–CH2–CO2⁻
+    expect(engineCaution(model(flat(['C', 'N', 'O', 'O'], [[1, 2, 1], [2, 3, 2], [2, 4, 1]], [[2, 1], [4, -1]])))).not.toMatch(/Charged/);
+    expect(engineCaution(model(flat(['N', 'C', 'C', 'O', 'O'], [[1, 2, 1], [2, 3, 1], [3, 4, 2], [3, 5, 1]], [[1, 1], [5, -1]])))).toMatch(/Charged/);
+  });
+});
+
+describe('what counts as a changed structure', () => {
+  const x = (...p: number[][]) => p.flat();
+  it('sees a new bond, an inverted center and a double bond turned over', () => {
+    // two separate methane-like carbons brought 1.5 Å apart: a bond the structure doesn't have
+    const apart = model(flat(['C', 'C', 'C'], [[1, 2, 1]]));
+    const n = apart.atoms.length, start = apart.conformers[0].xyz;
+    const moved = [...start];
+    for (let k = 0; k < 3; k++) moved[6 + k] = start[k] + (k === 0 ? 1.5 : 0);
+    expect(n).toBeGreaterThan(3);
+    expect(brokenBy(apart, start, start)).toBeNull();
+    // (with the hydrogens where they were: only the new C···C contact is new)
+    expect(brokenBy({ ...apart, atoms: apart.atoms.slice(0, 3), bonds: [{ a: 0, b: 1, order: 1, aromatic: false }] }, start.slice(0, 9), moved.slice(0, 9))).toMatch(/made a bond/);
+    // a center with four neighbors, mirrored through its plane: the other hand
+    const center = { atoms: [6, 9, 17, 35, 1].map((z) => ({ z, charge: 0 })), bonds: [1, 2, 3, 4].map((b) => ({ a: 0, b, order: 1, aromatic: false })), conformers: [] } as unknown as Model3d;
+    // (bond lengths short enough for every bond to count as one; only the hand matters here)
+    const tet = x([0, 0, 0], [0.7, 0.7, 0.7], [-0.7, -0.7, 0.7], [-0.7, 0.7, -0.7], [0.7, -0.7, -0.7]);
+    const mirror = tet.map((v, i) => (i % 3 === 2 ? -v : v));
+    expect(brokenBy(center, tet, mirror)).toMatch(/mirror image/);
+    // but-2-ene's torsion turned from trans to cis
+    const butene = { atoms: [6, 6, 6, 6].map((z) => ({ z, charge: 0 })), bonds: [{ a: 0, b: 1, order: 1, aromatic: false }, { a: 1, b: 2, order: 2, aromatic: false }, { a: 2, b: 3, order: 1, aromatic: false }], conformers: [] } as unknown as Model3d;
+    const trans = x([-1.2, -1.0, 0], [-0.67, 0, 0], [0.67, 0, 0], [1.2, 1.0, 0]);
+    const cis = x([-1.2, 1.0, 0], [-0.67, 0, 0], [0.67, 0, 0], [1.2, 1.0, 0]);
+    expect(brokenBy(butene, trans, cis)).toMatch(/E to Z/);
+  });
 });
 
 describe('refining shapes with the 3-D engine', () => {
@@ -80,7 +119,40 @@ describe('refining shapes with the 3-D engine', () => {
     const r = await refineWithEngine(m, 3, () => Promise.reject(new Error('The 3-D engine\'s file couldn\'t be downloaded.')));
     expect(r.conformers).toEqual(m.conformers);
     expect(r.method).toBe(m.method);
-    expect(r.unrefined).toMatch(/couldn't be downloaded.*MMFF94s\+/);
+    expect(r.unrefined).toMatch(/couldn't be downloaded\..*MMFF94s\+/);
+    // (kept by no one: asking again tries again)
+    expect(r.transient).toBe(true);
+  });
+  it('does not keep a failed refinement to go back to, and keeps a good one', async () => {
+    const m = ethanol();
+    let fail = true, builds = 0;
+    const start: ShapeSource = { build: async () => { builds++; return m; }, search: async () => m, stop() {} };
+    const flaky: typeof run = (job) => (fail ? Promise.reject(new Error('offline')) : run(job));
+    const kept = new KeptShapes(refinedBy(start, engineRefiner(flaky)));
+    expect((await kept.build('x')).transient).toBe(true);
+    fail = false;
+    expect((await kept.build('x')).method).toBe(ENGINE_NAME);
+    await kept.build('x');
+    expect(builds).toBe(2);
+  });
+  it('gives the force field\'s own shapes with the engine turned off, and keeps each way apart', async () => {
+    const m = ethanol();
+    let on = true;
+    const start: ShapeSource = { build: async () => m, search: async () => m, stop() {} };
+    const kept = new KeptShapes(refinedBy(start, engineRefiner(run), () => on), () => String(on));
+    expect((await kept.build('x')).method).toBe(ENGINE_NAME);
+    on = false;
+    expect(await kept.build('x')).toBe(m);
+  });
+  it('keeps the force field\'s shapes when Stop is pressed while the engine works', async () => {
+    const m = ethanol();
+    const engine = engineRefiner(run);
+    const p = engine.refine(m);
+    engine.skip!();
+    const r = await p;
+    expect(r.conformers).toEqual(m.conformers);
+    expect(r.unrefined).toMatch(/was stopped/);
+    expect(r.transient).toBe(true);
   });
   it('rejects with "stopped" when stopped, so no half-refined result is kept', async () => {
     const m = ethanol();
@@ -96,6 +168,6 @@ describe('refining shapes with the 3-D engine', () => {
     const start: ShapeSource = { build: async () => m, search: async () => m, stop() {} };
     const r = await refinedBy(start, engineRefiner(run)).build('', 4, 1);
     expect(r.conformers).toEqual(m.conformers);
-    expect(r.unrefined).toMatch(/doesn't cover this structure: it takes H, B, C/);
+    expect(r.unrefined).toMatch(/wasn’t used: it takes H, B, C/);
   });
 });

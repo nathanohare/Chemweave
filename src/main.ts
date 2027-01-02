@@ -3434,8 +3434,9 @@ const model3d = new Model3dBuilder(new URL('ocl-resources.json', document.baseUR
 let viewer3d: Viewer3d | null = null;
 /** The 3-D Model window's shapes, apart from the builder above, so following the selection never stops a Newman search. A better engine goes here (shape-source.ts); the builder above is NMR's, Newman projections' and 3-D Perspective's. */
 // (the force field's shapes, each refined by the built-in 3-D engine where it covers the structure)
-const shapes3d: ShapeSource = new KeptShapes(refinedBy(new Model3dBuilder(new URL('ocl-resources.json', document.baseURI).href), engineRefiner(engineRunner(new URL('engine3d/engine3d-v1.2.dat', document.baseURI).href))));
 const view3dPrefs: View3dPrefs = parseView3dPrefs(null);
+// (the window's 3-D Engine button turns the engine off for the force field's own shapes; each way is kept apart)
+const shapes3d: ShapeSource = new KeptShapes(refinedBy(new Model3dBuilder(new URL('ocl-resources.json', document.baseURI).href), engineRefiner(engineRunner(new URL('engine3d/engine3d-v1.2.dat', document.baseURI).href)), () => view3dPrefs.engine), () => (view3dPrefs.engine ? 'engine' : 'force field'));
 
 /**
  * Chemistry > 3-D Model: the selected structure (or the one last drawn) built in 3-D in a window
@@ -3625,6 +3626,9 @@ async function window3d(): Promise<Viewer3d> {
   v.onPage = (step) => { page3d.at += step; follow3d(true); };
   v.onIdle = () => follow3dSoon();
   v.onClose = () => { shown3d = null; shapes3d.stop(); view3dBtn.setAttribute('aria-pressed', 'false'); };
+  // (the 3-D Engine button: the structure shown is built again, the new way)
+  v.onEngine = () => { const root = shown3d?.in === doc.contentsKey ? shown3d.ids.find((id) => doc.atoms.has(id)) : undefined; shown3d = null; if (root !== undefined) void show3dModel(true, root); };
+  v.onSkip = () => shapes3d.skip?.();
   v.onPickAtom = (i, add) => {
     const id = shown3d?.in === doc.contentsKey ? shown3d.map[i] ?? -1 : -1;
     if (!doc.atoms.has(id)) return;
@@ -3752,7 +3756,7 @@ async function show3dModel(following = false, at: number | null = null, of = 1):
   const drawn = () => (shown3d?.ids === ids && shown3d.in === doc.contentsKey ? seen = places() : seen);
   try {
     viewer3d.tools = conformerTools(ex.molblock, shapes3d);
-    const m = await shapes3d.build(ex.molblock, 12, 1, (first) => { if (request === model3dRequest) { viewer3d!.showFirst(building, first, drawn); mark3d(); } });
+    const m = await shapes3d.build(ex.molblock, 12, 1, (first) => { if (request === model3dRequest) { viewer3d!.showFirst(building, first, drawn); mark3d(); } }, (text) => { if (request === model3dRequest) viewer3d!.buildProgress(building, text); });
     if (shown3d?.ids === ids) shown3d.building = false;
     // (closed meanwhile, with × or Esc: the person no longer wants it, so it stays closed)
     if (request !== model3dRequest || !viewer3d.waiting(building)) return;
@@ -3793,7 +3797,7 @@ async function show3dModel(following = false, at: number | null = null, of = 1):
           flash(unclearStereoMessage(true, true, otherAxis), 7000);
         } else flash(unclearStereoMessage(false, placed !== stepBefore, otherAxis), 7000);
       }
-    }, drawn, { key: unplaced(ex.molblock), quiet: following });
+    }, drawn, { key: `${view3dPrefs.engine ? 'engine' : 'force field'}|${unplaced(ex.molblock)}`, quiet: following });
     mark3d();
   } catch (e) {
     if (request !== model3dRequest || !viewer3d.waiting(building)) return;

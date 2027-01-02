@@ -430,27 +430,34 @@ export class Engine3dNet {
 
   private ensurePairs(P: number): void {
     if (P <= this.ws.maxP) return;
-    const newP = Math.max(P, this.ws.maxP * 2);
+    const newP = Math.max(P, Math.ceil(this.ws.maxP * 1.5));
     const F = this.head.width;
     const L = this.head.layers;
     const nRbf = this.head.rbf;
     const L3F = L * 3 * F;
+    // (every buffer made before any is swapped in, so running out of memory leaves the old, consistent set)
+    const next = {
+      pI: new Int32Array(newP), pJ: new Int32Array(newP), pDist: new Float64Array(newP), dir: new Float64Array(newP * 3),
+      fcut: new Float32Array(newP), dFcut: new Float32Array(newP), phi: new Float32Array(newP * nRbf), dPhi: new Float32Array(newP * nRbf),
+      rawFilters: new Float32Array(newP * L3F), filters: new Float32Array(newP * L3F), gFilters: new Float32Array(newP * L3F), gRawFilters: new Float32Array(newP * L3F),
+      gPhi: new Float32Array(newP * nRbf), gDir: new Float64Array(newP * 3), gDist: new Float64Array(newP),
+    };
+    Object.assign(this.ws, next);
     this.ws.maxP = newP;
-    this.ws.pI = new Int32Array(newP);
-    this.ws.pJ = new Int32Array(newP);
-    this.ws.pDist = new Float64Array(newP);
-    this.ws.dir = new Float64Array(newP * 3);
-    this.ws.fcut = new Float32Array(newP);
-    this.ws.dFcut = new Float32Array(newP);
-    this.ws.phi = new Float32Array(newP * nRbf);
-    this.ws.dPhi = new Float32Array(newP * nRbf);
-    this.ws.rawFilters = new Float32Array(newP * L3F);
-    this.ws.filters = new Float32Array(newP * L3F);
-    this.ws.gFilters = new Float32Array(newP * L3F);
-    this.ws.gRawFilters = new Float32Array(newP * L3F);
-    this.ws.gPhi = new Float32Array(newP * nRbf);
-    this.ws.gDir = new Float64Array(newP * 3);
-    this.ws.gDist = new Float64Array(newP);
+  }
+
+  /** How many pairs of atoms are within the cutoff: the pair buffers are made for these, not for every pair (150 atoms have 11,175 pairs, about 200 MB of buffers). */
+  private pairsWithin(N: number, pos: Float64Array | number[]): number {
+    const rc2 = this.cutoff * this.cutoff;
+    let P = 0;
+    for (let i = 0; i < N; i++) {
+      const xi = pos[3 * i], yi = pos[3 * i + 1], zi = pos[3 * i + 2];
+      for (let j = i + 1; j < N; j++) {
+        const rx = pos[3 * j] - xi, ry = pos[3 * j + 1] - yi, rz = pos[3 * j + 2] - zi;
+        if (rx * rx + ry * ry + rz * rz < rc2) P++;
+      }
+    }
+    return P;
   }
 
   private buildUndirectedPairs(N: number, pos: Float64Array | number[], withDeriv: boolean): number {
@@ -461,8 +468,8 @@ export class Engine3dNet {
     const inv2W2 = this.rbfInvNeg2W2;
     const offs = this.rbfOffsets;
 
-    // Worst-case cap ensures zero per-pair bounds realloc inside tight scan.
-    this.ensurePairs((N * (N - 1)) >> 1);
+    // (counted first, so the buffers fit the pairs there are and the scan below never outgrows them)
+    this.ensurePairs(this.pairsWithin(N, pos));
     const { pI, pJ, pDist, dir, fcut, dFcut, phi, dPhi } = this.ws;
 
     let P = 0;
