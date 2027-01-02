@@ -1537,8 +1537,8 @@ function eluentIn(line: string): { eluent: string; left: string } {
 }
 /** Whether a sentence is all made of what the text of an HPLC or SFC may say. */
 const isKnownMeasurement = (sentence: string): boolean => knownEnd(sentence, subToDigits(sentence), columnIn(sentence), 0, sentence.length).at >= sentence.length;
-/** What only the text of an HPLC or SFC run has: its column, its flow or its wavelength. */
-const ABOUT_ELUTION = /chiral(?:pak|cel)|\bm[Ll]\s?(?:\/\s?min|min\s?[-−–⁻])|\d\s?nm(?![A-Za-z])|\d\s?%[^%]{0,40}\b(?:HPLC|SFC)\b/i;
+/** What only the text of an HPLC or SFC run with its conditions has: its flow or its wavelength. */
+const ABOUT_ELUTION = /[Gg]radient|\bm[Ll]\s?(?:\/\s?min|min\s?[-−–⁻])|\d\s?nm(?![A-Za-z])/i;
 const isAllKnown = (text: string): boolean => text.split(/\.\s+(?=[A-Z])/).every(isKnownMeasurement);
 /** Words of a sentence about the elution wherever it stands among a compound's data: "The mobile phase was ramped to 80% MeCN." */
 const ELUTION_TOLD = /gradient|\bramp|mobile[\s-]phase|\belut\w+|eluent|eluant|co-?solvent|both\ssolvents|modifier|additive|buffer|timetable|isocratic|solvents?\s[A-D](?![\w-])|%\s?[A-D](?![\w-])|(?:raised|increas\w+|chang\w+|switched)\s(?:\w+\s)?to\s\d+\s?[%:]/i;
