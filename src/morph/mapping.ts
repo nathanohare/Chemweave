@@ -358,7 +358,8 @@ function fewerChanged(doc: Doc, A: MScene, B: MScene, own: NodeMap, other: NodeM
     return [changed.length, [...m].filter(([a, b]) => carbon(A, a) && bonded(A, a) !== bonded(B, b)).length, changed.filter(([sc, b]) => carbon(sc, b.b) && carbon(sc, b.e)).length, offTheAcyl(doc, A, changed.filter(([sc]) => sc === A).map(([, b]) => b))];
   };
   const whole = changes(other), broken = whole.filter(([sc]) => sc === A).length;
-  if (broken > 1 && whole.length > broken && whole.every(([sc, b]) => b.order === 2 && b.kekule === undefined && carbon(sc, b.b) && carbon(sc, b.e))
+  // (one broken and two made: an enyne's, whose C≡C stays as a single bond)
+  if ((broken > 1 ? whole.length > broken : broken === 1 && whole.length === 3) && whole.every(([sc, b]) => b.order === 2 && b.kekule === undefined && carbon(sc, b.b) && carbon(sc, b.e))
     && [...other].every(([a, b]) => bonded(A, a) === bonded(B, b))) return other;
   const was = cost(own), now = cost(other), at = was.findIndex((n, i) => n !== now[i]);
   return at >= 0 && now[at] < was[at] ? other : own;

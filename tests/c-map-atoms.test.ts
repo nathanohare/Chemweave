@@ -387,3 +387,30 @@ describe('Animate Reaction where fewer bonds are not the answer', () => {
     expect(tried).toBeGreaterThan(0);
   }));
 });
+
+describe('Map Atoms on metatheses of more than one pair of C=C bonds, or with one product', () => {
+  // Source for each: Clayden, Greeves and Warren: Organometallic chemistry: alkene metathesis by the Chauvin mechanism, which breaks and makes whole
+  // C=C bonds and leaves every carbon its hydrogens; for the enynes, Diver and Giessert, Chem. Rev. 2004, 104, 1317
+  it('maps two metatheses drawn as one step as four C=C bonds broken and four made', arial(() => {
+    const four = { made: 'C1=C1 C1=C1 C2=C2 C2=C2', broken: 'C1=C2 C1=C2 C1=C2 C1=C2', unmatched: 0 };
+    expect(mapped(['C=CCC(CC=C)(CC=C)CC=C'], ['C1C=CCC12CC=CC2', 'C=C', 'C=C'], true)).toEqual(four);
+    expect(animated()).toEqual({ made: 'C1–C1 C1–C1 C2–C2 C2–C2', broken: 'C1–C2 C1–C2 C1–C2 C1–C2' });
+    expect(mapped(['C=CCN(CC=C)C(=O)CCC(=O)N(CC=C)CC=C'], ['C1C=CCN1C(=O)CCC(=O)N1CC=CC1', 'C=C', 'C=C'], true)).toEqual(four);
+  }));
+
+  it('maps an enyne metathesis as one C=C bond broken and two made', arial(() => {
+    expect(mapped(['C=CCCCC#C'], ['C=CC1=CCCC1'], true)).toEqual({ made: 'C1=C2 C2=C3', broken: 'C1=C2', unmatched: 0 });
+    expect(animated()).toEqual({ made: 'C1–C2 C2–C3', broken: 'C1–C2' });
+  }));
+
+  it('maps a ring opened and another closed as two C=C bonds broken and two made', arial(() => {
+    expect(mapped(['C1=CCC1CCC=C'], ['C=CCC1C=CCC1'], true)).toEqual({ made: 'C1=C2 C2=C2', broken: 'C1=C2 C2=C2', unmatched: 0 });
+  }));
+
+  it('leaves the Cope rearrangement, its ring form and the vinylcyclopropane rearrangement as they were', arial(() => {
+    // Clayden, Greeves and Warren: Sigmatropic and electrocyclic reactions; Hudlicky and Reed, Angew. Chem. Int. Ed. 2010, 49, 4864
+    expect(mapped(['C=CC(C)C(C)C=C'], ['CC=CCCC=CC'], true)).toEqual({ made: 'C2–C2', broken: 'C3–C3', unmatched: 0 });
+    expect(mapped(['C=CC1CC1C=C'], ['C1=CCC=CCC1'], true)).toEqual({ made: 'C2–C2', broken: 'C3–C3', unmatched: 0 });
+    expect(mapped(['C=CC1CC1'], ['C1=CCCC1'], true)).toEqual({ made: 'C2–C2', broken: 'C2–C3', unmatched: 0 });
+  }));
+});
