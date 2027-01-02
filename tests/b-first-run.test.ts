@@ -8,7 +8,9 @@ const read = (f: string): string => readFileSync(new URL(`../${f}`, import.meta.
 
 describe('first run', () => {
   it('the welcome card sends people to a menu that is there', () => {
-    expect(read('index.html')).toContain('<b>File ▸ Edit ▸ Keyboard Shortcuts</b> lists them all.');
+    expect(read('index.html')).toContain('<b id="welcome-keys">Edit ▸ Keyboard Shortcuts</b> lists them all.');
+    // (with the menus in the File tab, as the web app comes, the card says so)
+    expect(read('src/main.ts')).toContain("$('#welcome-keys').textContent = `${on ? 'File ▸ ' : ''}Edit ▸ Keyboard Shortcuts`;");
   });
 
   it('a corner arrow leaves the middle of its button to the tool', () => {
@@ -40,6 +42,9 @@ describe('first run', () => {
     expect(got.error).toContain('"aspirin"');
     expect(got.error).not.toContain('spelling');
     expect(got.details).toContain('PubChem is busy just now.');
+    // (a spreadsheet cell keeps this message too, rather than its own about the spelling)
+    expect((got as { lookupFailed?: boolean }).lookupFailed).toBe(true);
+    expect(main).toContain('!named.lookupFailed && (named.bad !== undefined || named.details)');
   });
 });
 

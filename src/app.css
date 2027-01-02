@@ -371,7 +371,6 @@ label.check { display: inline-flex; align-items: center; gap: 4px; color: var(--
   html:not(.touch-ui) .toolbox.floating.upright:not(.collapsed) { min-width: 66px; }
 }
 .toolbox.vertical:not(.floating) > .tb-head > .tb-title, .toolbox.floating.upright:not(.collapsed) > .tb-head > .tb-title { order: -1; flex-basis: 100%; white-space: normal; line-height: 1.2; }
-.toolbox[data-id='main'].vertical:not(.floating) > .tb-head > .tb-title, .toolbox[data-id='main'].floating.upright:not(.collapsed) > .tb-head > .tb-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
 /* two columns wide: the padlock, fold and close keep comfortable hit targets */
 html:not(.touch-ui) .toolbox.upright:not(.collapsed) > .tb-head { column-gap: 2px; min-width: 64px; }
 html:not(.touch-ui) .toolbox.upright:not(.collapsed) > .tb-head > :is(.tb-lock, .tb-fold, .tb-close) { width: 18px; height: 18px; border-radius: var(--r-control); }
