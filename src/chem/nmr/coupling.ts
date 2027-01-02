@@ -9,7 +9,7 @@ import { groupKeys, ringInfo, type EnvGraph } from './env';
 import { elementNumber } from '../elements';
 import { equivalentCH2 } from './topicity';
 
-export interface JAtom { el: string; arom: boolean; h: number; q?: number; /** set on stereocentres */ legacy?: string | null; /** mass number when one is set (0 or none: natural) */ iso?: number }
+export interface JAtom { el: string; arom: boolean; h: number; q?: number; /** set on stereocentres */ legacy?: string | null; /** R, S, r or s by the current CIP rules, where the labeller gives one */ cip?: string | null; /** mass number when one is set (0 or none: natural) */ iso?: number }
 export interface JBond { u: number; v: number; o: number; ez?: 'E' | 'Z' | null }
 export interface JGraph { atoms: JAtom[]; bonds: JBond[] }
 
