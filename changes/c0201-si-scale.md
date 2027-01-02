@@ -1,0 +1,2 @@
+Fixed: SI Project: Import SI takes an amount for the Reaction scale only where the text calls it the scale ("on a 0.50 mmol scale") or names it as the only amount, after "from". The boxes stay empty otherwise, and the import says so. Before, each compound of a general procedure could get the amount of K2CO3.
+Fixed: SI Project: Import SI keeps a compound's steps in order where a raised reference number and a bold compound number stand between two sentences.

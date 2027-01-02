@@ -25,12 +25,23 @@ import { PkaNet, PKA_MODEL_FILE, type PkaRdkitPrediction, type PkaSitePrediction
 import { PKA_VALUES, type PkaValue } from '../../kb/pka';
 import KEY from '../../kb/pka-key.json';
 import NEAR from '../../kb/pka-near.json';
+import SITES from '../../kb/pka-sites.json';
 
 /** Where a value comes from. */
 export type PkaOrigin =
   | { how: 'predicted' }
   | { how: 'estimated' }
-  | { how: 'measured'; name: string; paper: string; approx: boolean; cid?: number; /** The source's note on the value, as printed (carbonic acid's: it counts dissolved CO₂). */ note?: string };
+  | {
+    how: 'measured'; name: string; paper: string; approx: boolean; cid?: number;
+    /** A note on the value: the source's, as printed (carbonic acid's: it counts dissolved CO₂), or the curated site table's (cysteine's overlapping steps). */
+    note?: string;
+    /** From the curated site table, how its site was settled: a source assigns it ('paper'), groups of clearly different kinds 3 or more apart ('gap'), symmetry, or the compound's one site ('single'). */
+    basis?: 'paper' | 'gap' | 'symmetry' | 'single';
+    /** The steps that follow at equivalent atoms (succinic acid's 5.48 after 4.19). */
+    later?: number[];
+    /** Atoms whose step overlaps this one (cysteine's S–H and NH₃⁺): neither value belongs to one group alone. */
+    coupled?: number[];
+  };
 
 /** One acidic hydrogen (kind 'acid') or basic atom (kind 'base': the value is its conjugate acid's pKa). */
 export interface PkaSiteValue {
@@ -389,6 +400,155 @@ function lookUp(rd: PkaRdkit, json: string): Hit[] {
   return out;
 }
 
+/**
+ * The curated site table (src/kb/pka-sites.json): compounds whose steps a source or a plain chemical
+ * argument settles atom by atom. Each entry is drawn in its most protonated form with every site
+ * atom-mapped, and gives its steps in order, [site, pKa, paper], each taking one proton off its mapped
+ * atom. `basis`
+ * says how the sites were settled: 'paper' (a source assigns them), 'gap' (groups of clearly
+ * different kinds whose steps lie 3 or more apart: an amino acid's COOH and NH₃⁺) or 'symmetry'
+ * (equivalent sites) or 'single' (the compound's one site). `coupled` lists steps, by index, that overlap between two sites (cysteine's
+ * S–H and NH₃⁺): each site shows its step with a note that neither belongs to one group alone.
+ */
+interface SiteEntry { name: string; smiles: string; steps: [number, number, number][]; papers: number[]; basis: 'paper' | 'gap' | 'symmetry' | 'single'; why: string; note?: string; coupled?: number[][]; cid?: number; /** Values cited by the entry itself, not taken from a table row (tyrosine). */ cited?: boolean; /** False: not a comparison for the nearest-compound table (a later step that belongs to an ion). */ near?: boolean; /** Usually drawn uncharged, though its steps' order makes that a minor form (an amino acid drawn neutral, not as its zwitterion): an uncharged drawing then gets each site's steps as they are. */ drawnNeutral?: boolean }
+const SITE_DATA = SITES as unknown as { papers: string[]; rows: SiteEntry[] };
+
+/** The atom-map number of each atom of a SMILES, in its atoms' order (0 where none). */
+function mapsOf(smiles: string): number[] {
+  const out: number[] = [];
+  // bounded: one per atom token of the SMILES
+  for (const m of smiles.matchAll(/\[[^\]]+\]|Br|Cl|[BCNOPSFIbcnops]/g)) out.push(m[0].startsWith('[') ? Number(/:(\d+)\]$/.exec(m[0])?.[1] ?? 0) : 0);
+  return out;
+}
+
+/** A curated entry, read: its neutral form's JSON and SMILES key, its H count at each atom, and each mapped site's atom. */
+interface SiteRef { e: SiteEntry; json: string; hs: number[]; at: Map<number, number> }
+let siteIndex: Map<string, SiteRef[]> | null = null;
+function sitesIndex(rd: PkaRdkit): Map<string, SiteRef[]> {
+  if (siteIndex) return siteIndex;
+  const m = new Map<string, SiteRef[]>();
+  for (const e of SITE_DATA.rows) {
+    const mol = rd.get_mol(e.smiles.replace(/:\d+\]/g, ']'));
+    try {
+      if (!mol?.is_valid()) continue;
+      const ps = piecesOf(mol.get_json?.() ?? "");
+      const drawn = ps.find((x) => !x.neutral), neutral = ps.find((x) => x.neutral) ?? drawn;
+      if (!drawn || !neutral) continue;
+      const nm = rd.get_mol(neutral.json);
+      try {
+        if (!nm?.is_valid()) continue;
+        const key = nm.get_smiles(FLAT);
+        const at = new Map<number, number>();
+        mapsOf(e.smiles).forEach((n, i) => { if (n) at.set(n, i); });
+        m.set(key, [...(m.get(key) ?? []), { e, json: neutral.json, hs: drawn.hs, at }]);
+      } finally { nm?.delete(); }
+    } finally { mol?.delete(); }
+  }
+  return (siteIndex = m);
+}
+
+/** A curated value at a drawn atom. */
+interface SiteValue { atom: number; kind: 'acid' | 'base'; value: number; paper: number; e: SiteEntry; later: number[]; coupled: number[] }
+
+/**
+ * The curated values of the drawing's pieces, as drawn: an atom that has lost the protons of some of
+ * its steps is a base with the last of them, and an acid with its next step if it has one (glycine
+ * drawn neutral: its NH₂ a base, 9.6, its COOH an acid, 2.34; drawn as the zwitterion, its COO⁻ a
+ * base, 2.34, its NH₃⁺ an acid, 9.6). The steps a drawing has taken must be the entry's first ones,
+ * in order, under some mapping of the entry onto it; if none is, the drawing is a minor form and gets
+ * none. Equivalent drawn atoms share their next step, an acid's lowest and a base's highest, and the
+ * steps after it are given as `later`. Also the pieces covered.
+ */
+function curatedFor(rd: PkaRdkit, json: string): { values: SiteValue[]; pieces: number[][] } {
+  const values: SiteValue[] = [];
+  const pieces: number[][] = [];
+  const ps = piecesOf(json);
+  for (const dr of ps) {
+    if (dr.neutral || dr.atoms.length > MAX_LOOKUP) continue;
+    const nt = ps.find((x) => x.neutral && x.atoms === dr.atoms) ?? dr;
+    const mol = rd.get_mol(nt.json);
+    try {
+      if (!mol?.is_valid() || !mol.get_substruct_matches) continue;
+      const refs = sitesIndex(rd).get(mol.get_smiles(FLAT)) ?? [];
+      for (const ref of refs) {
+        const q = rd.get_mol(ref.json);
+        try {
+          if (!q?.is_valid()) continue;
+          const found = stepsTaken(ref, matchesOf(mol.get_substruct_matches(q, SELF_MAPS)), dr.hs, nt === dr);
+          if (!found) continue;
+          pieces.push(dr.atoms);
+          const orbit = orbitsOf(rd, dr.json);
+          // bounded: one per site of the entry
+          for (const v of showSteps(ref, found.map, found.gone, orbit)) values.push({ ...v, atom: dr.atoms[v.atom], coupled: v.coupled.map((x) => dr.atoms[x]) });
+          break;
+        } finally { q?.delete(); }
+      }
+    } finally { mol?.delete(); }
+  }
+  return { values, pieces };
+}
+
+/**
+ * The mapping of the entry onto the drawing, and the steps gone at each site. A mapping under which
+ * the steps gone are the entry's first ones, in order, is taken first (hydrogen oxalate's O⁻ is the
+ * first step's); otherwise any under which each site has lost no more than its own steps (glycine
+ * drawn neutral: its NH₂ has lost its step, its COOH not yet).
+ */
+function stepsTaken(ref: SiteRef, maps: { atoms?: number[] }[], hs: number[], plain: boolean): { map: number[]; gone: Map<number, number> } | null {
+  const steps = ref.e.steps;
+  const sites = new Set(ref.at.values());
+  let any: { map: number[]; gone: Map<number, number> } | null = null;
+  // bounded: the mappings RDKit gives, at most SELF_MAPS' limit
+  for (const m of maps) {
+    const map = m.atoms;
+    if (!map) continue;
+    let ok = true;
+    const gone = new Map<number, number>();
+    for (const [n, i] of ref.at) { const d = ref.hs[i] - hs[map[i]]; if (d < 0 || d > steps.filter((x) => x[0] === n).length) ok = false; gone.set(n, d); }
+    // (every other atom must carry its H as in the entry)
+    for (let i = 0; i < map.length && ok; i++) if (!sites.has(i) && ref.hs[i] !== hs[map[i]]) ok = false;
+    if (!ok) continue;
+    const taken = [...gone.values()].reduce((x, y) => x + y, 0);
+    const first = new Map<number, number>();
+    for (const [n] of steps.slice(0, taken)) first.set(n, (first.get(n) ?? 0) + 1);
+    if ([...gone].every(([n, d]) => (first.get(n) ?? 0) === d)) return { map, gone };
+    // (out of order only for an uncharged drawing of an entry usually drawn so, as glycine or lysine
+    // drawn neutral; a minor ion, as barbituric acid's N-anion or lysine's α-NH₃⁺ ε-NH₂ form, gets none)
+    if (plain && ref.e.drawnNeutral) any ??= { map, gone };
+  }
+  return any;
+}
+
+function showSteps(ref: SiteRef, map: number[], gone: Map<number, number>, orbit: number[] | null): SiteValue[] {
+  const { e } = ref;
+  const stepOf = (i: number) => ({ atom: map[ref.at.get(e.steps[i][0])!], value: e.steps[i][1], paper: e.steps[i][2], i });
+  const coupledTo = (i: number) => (e.coupled ?? []).find((c) => c.includes(i))?.filter((j) => j !== i).map((j) => map[ref.at.get(e.steps[j][0])!]) ?? [];
+  // (each site's steps in order: those it has lost are behind it, the rest ahead)
+  const bases: ReturnType<typeof stepOf>[] = [], acids: ReturnType<typeof stepOf>[] = [];
+  for (const [n, d] of gone) {
+    const own = e.steps.map((x, i) => (x[0] === n ? i : -1)).filter((i) => i >= 0);
+    if (d > 0) bases.push(stepOf(own[d - 1]));
+    if (d < own.length) acids.push(stepOf(own[d]));
+  }
+  acids.sort((x, y) => x.value - y.value);
+  bases.sort((x, y) => y.value - x.value);
+  const out: SiteValue[] = [];
+  const same = (x: number, y: number) => x === y || (orbit !== null && orbit[x] === orbit[y]);
+  // (an acid: its next step; a base: the last step it lost; equivalent atoms share the first of
+  // theirs, an acid's lowest and a base's highest, and the rest follow it)
+  for (const [kind, list] of [['acid', acids], ['base', bases]] as const) {
+    const seen = new Set<number>();
+    for (const st of list) {
+      if (seen.has(st.atom)) continue;
+      const mates = list.filter((x) => same(x.atom, st.atom));
+      for (const x of mates) seen.add(x.atom);
+      const later = mates.filter((x) => x !== st).map((x) => x.value);
+      for (const at of new Set(mates.map((x) => x.atom))) out.push({ atom: at, kind, value: st.value, paper: st.paper, e, later, coupled: coupledTo(st.i) });
+    }
+  }
+  return out;
+}
+
 /** Sources more than this far apart are measuring something different (another step, another
  *  convention); below 0, where water can't measure, they are shown as a range instead. */
 const MOST_SPREAD = 1;
@@ -429,7 +589,7 @@ const oneElement = (site: string): number | undefined => { const m = /^([A-Z][a-
  *    the certain steps stepBack finds.
  * Everything else is listed for the compound as a whole (PkaCompoundValue).
  */
-function place(rd: PkaRdkit, hits: Hit[], classes: SiteClass[], z: (atom: number) => number, amides: Set<number>): { placed: Placed[]; compound: PkaCompoundValue[] } {
+function place(rd: PkaRdkit, hits: Hit[], classes: SiteClass[], z: (atom: number) => number, amides: Set<number>, curated: Set<string>): { placed: Placed[]; compound: PkaCompoundValue[] } {
   const placed: Placed[] = [];
   const compound: PkaCompoundValue[] = [];
   const whole = (row: PkaValue, parent: boolean) => {
@@ -437,7 +597,12 @@ function place(rd: PkaRdkit, hits: Hit[], classes: SiteClass[], z: (atom: number
     if (!values.length || compound.some((c) => c.name === row.name && c.solvent === solvent && c.values.join() === values.join())) return;
     compound.push({ name: row.name, solvent, values, paper: row.papers.join('; '), approx: row.pka.includes('~'), note: row.notes, parent, ...(row.cid ? { cid: row.cid } : {}) });
   };
-  for (const { piece, rows, keys } of hits) {
+  for (const hit of hits) {
+    const { piece } = hit;
+    // (a compound in the curated site table takes its water values from there alone)
+    const mineCurated = curated.has(piece.atoms.join());
+    const rows = mineCurated ? hit.rows.filter((r) => solventOf(r) !== 'water') : hit.rows;
+    const keys = mineCurated ? hit.keys.filter((k) => solventOf(k.row) !== 'water') : hit.keys;
     const mine = classes.filter((c) => piece.atoms.includes(c.atoms[0]));
     // (the class of this element and kind, if there is just one; unreported C–H only where there is no other)
     const onlyOf = (kind: 'acid' | 'base', el: number): SiteClass | null => {
@@ -716,7 +881,17 @@ function answerFor(net: PkaNet, json: string, rd?: PkaRdkit): PkaAnswer {
     const weak = weakOf(g.s);
     g.active = g.s.groupName !== UNREPORTED && (!weak || (g.s.groupName === FROM_RULES && ruleSites().some((x) => x.kind === 'acid' && g.atoms.includes(x.atom))));
   }
-  const { placed, compound } = rd ? place(rd, lookUp(rd, json), groups, (a) => zOf[a], amides) : { placed: [] as Placed[], compound: [] as PkaCompoundValue[] };
+  const cur = rd ? curatedFor(rd, json) : { values: [] as SiteValue[], pieces: [] as number[][] };
+  const { placed, compound } = rd ? place(rd, lookUp(rd, json), groups, (a) => zOf[a], amides, new Set(cur.pieces.map((x) => x.join()))) : { placed: [] as Placed[], compound: [] as PkaCompoundValue[] };
+  const curSite = (v: SiteValue, alike: number[], group: string): PkaSiteValue => ({
+    kind: v.kind, atom: alike[0], alike, group, value: v.value, range: [v.value, v.value], solvent: 'water',
+    from: {
+      how: 'measured', name: v.e.name, paper: SITE_DATA.papers[v.paper], approx: false, ...(v.e.cid ? { cid: v.e.cid } : {}),
+      // (an entry's note on overlapping steps goes only on the sites it is about)
+      ...(v.e.note && (!v.e.coupled || v.coupled.length) ? { note: v.e.note } : {}), basis: v.e.basis, ...(v.later.length ? { later: v.later } : {}), ...(v.coupled.length ? { coupled: v.coupled } : {}),
+    },
+  });
+  const curUsed = new Set<SiteValue>();
   const sites: PkaSiteValue[] = [];
   const leftOut: PkaAnswer['leftOut'] = [];
   const used = new Set<Placed>();
@@ -724,6 +899,16 @@ function answerFor(net: PkaNet, json: string, rd?: PkaRdkit): PkaAnswer {
     const { s } = g;
     const atom = g.atoms[0];
     // (the values at any of its equivalent atoms, together)
+    const c0 = cur.values.find((v) => v.kind === g.kind && g.atoms.includes(v.atom));
+    if (c0) {
+      for (const v of cur.values) if (v.kind === g.kind && g.atoms.includes(v.atom)) curUsed.add(v);
+      sites.push(curSite(c0, g.atoms, s.groupName));
+      // (its DMSO values stay)
+      const dm = placed.filter((p) => p.kind === g.kind && p.solvent === 'DMSO' && g.atoms.includes(p.atom));
+      for (const p of dm) used.add(p);
+      if (dm.length) { const v = measuredValue(dm, atom, g.atoms, s.groupName); if (v) sites.push(v); }
+      continue;
+    }
     const here = placed.filter((p) => p.kind === g.kind && g.atoms.includes(p.atom));
     for (const p of here) used.add(p);
     // (one row's values at equivalent atoms are its successive steps there: the group's own is the
@@ -758,6 +943,13 @@ function answerFor(net: PkaNet, json: string, rd?: PkaRdkit): PkaAnswer {
   const rest = new Map<string, Placed[]>();
   for (const p of placed) if (!used.has(p)) { const k = `${p.atom}|${p.kind}|${p.solvent}`; rest.set(k, [...(rest.get(k) ?? []), p]); }
   for (const ps of rest.values()) { const o = orbit?.[ps[0].atom]; const alike = o === undefined ? [ps[0].atom] : orbit!.map((x, i) => (x === o ? i : -1)).filter((i) => i >= 0); const v = measuredValue(ps, ps[0].atom, alike, ps[0].row.cls); if (v) sites.push(v); }
+  // (curated values at atoms the network has no site for, as amidines')
+  for (const v of cur.values) {
+    if (curUsed.has(v)) continue;
+    const alike = cur.values.filter((w) => w.kind === v.kind && w.value === v.value && w.e === v.e && (orbit ? orbit[w.atom] === orbit[v.atom] : w.atom === v.atom)).map((w) => w.atom).sort((a, b) => a - b);
+    for (const w of cur.values) if (w.kind === v.kind && alike.includes(w.atom)) curUsed.add(w);
+    sites.push(curSite(v, alike, v.e.name));
+  }
   const rank = (x: PkaSiteValue) => (x.solvent === 'water' ? 0 : 2) + (x.kind === 'acid' ? 0 : 1);
   sites.sort((a, b) => rank(a) - rank(b) || (a.kind === 'acid' ? a.value - b.value : b.value - a.value) || a.atom - b.atom);
   // (each left-out site's nearest measured compound, as a comparison)

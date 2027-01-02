@@ -187,6 +187,8 @@ const many = (n: number, [one, more]: [string, string]) => (n === 1 ? `the ${one
 
 /** By this pH an amine on sp³ carbon has mostly lost the H⁺ it took (amino acids' are near 9, simple amines' 10 to 11). */
 const AMINE_FREE = 9.3;
+/** By this pH a carboxylic acid (pKa 2 to 5) is its carboxylate. */
+const ACID_GONE = 6;
 
 /** Groups by their row in Table I of the Hammett survey (src/kb/hammett-data.ts): a carbon with halogens on a ring (no alkyl group, since it pulls), and sulfonate esters (OSO₂CF₃, OSO₂CH₃). */
 const HALOALKYL: Record<string, number> = { CHF2: 103, CH2F: 122, CH2Cl: 120, CH2Br: 119, CH2I: 125 }, BY_ROW: Record<string, number> = { ...HALOALKYL, OTf: 80, OSO2R: 150 };
@@ -203,7 +205,9 @@ function groupAt(g: Graph, x: number, from: number, kind: Kind, pka: number, own
   const q = knownGroup(g, x, from, own);
   // an amine on sp3 carbon next to an acid is protonated at the pH where the acid loses its hydrogen
   const ammonium = q && kind === 'acid' && pka < AMINE_FREE && (q.key === 'NH2' || q.key === 'NR2') && !g.arom.has(from) && to(g, x).every((b) => sp3Carbon(g, b));
-  return q && { key: ammonium ? 'NH3' : q.key, atoms: q.atoms };
+  // (and a COOH on a chain has lost its own by the pH where a thiol or an alcohol does)
+  const carboxylate = q && kind === 'acid' && pka > ACID_GONE && q.key === 'CO2H' && !g.arom.has(from);
+  return q && { key: ammonium ? 'NH3' : carboxylate ? 'O-' : q.key, atoms: q.atoms };
 }
 
 // ----------------------------------------------------------------------------- one compound
@@ -678,7 +682,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
   const byKind = (groups: Group[]) => { const m = new Map<string, Group[]>(); for (const q of groups) { const k = `${q.key}|${typeof q.place === 'number' ? 'chain' : q.place}|${q.twisted}`; m.set(k, [...(m.get(k) ?? []), q]); } return [...m.values()]; };
   const describe = (s: Site, same: Group[], sign: 1 | -1, resonanceTold = false) => {
     // (an acid beside an amine has lost its H⁺ long before the amine loses the one it took)
-    const lostH = !acid && same[0].key === 'CO2H' && s.family === 'amine' && target.pka > 6;
+    const lostH = !acid && same[0].key === 'CO2H' && s.family === 'amine' && target.pka > ACID_GONE;
     const q = same[0], n = same.length, words = lostH ? groupDef('O-')?.names
       : q.key === 'aza' && !s.g.arom.has(s.a) ? ['ring nitrogen', 'ring nitrogens'] as [string, string]
         : q.key === 'OR' ? oxyName(s.g, same) : namesOf(q.key, [s, same]);
@@ -704,7 +708,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     const lost = sign < 0 ? ` ${cap(target.name)} doesn't.` : '';
     if (isCharged(q.key)) {
       const plus = q.key !== 'O-';
-      const drawn = q.key === 'NH3' && !same.some((x) => s.g.chg[x.atoms[0]] > 0) ? ' (the amine is protonated at this pH)' : '';
+      const drawn = q.key === 'NH3' && !same.some((x) => s.g.chg[x.atoms[0]] > 0) ? ' (the amine is protonated at this pH)' : q.key === 'O-' && !same.some((x) => x.atoms.some((y) => s.g.chg[y] < 0)) ? ` (the acid${n > 1 ? 's have lost their' : ' has lost its'} H⁺ at this pH)` : '';
       add('charge', sign * sigma * damp, acid
         ? `${it}${sign > 0 ? drawn : ''} ${plus ? `withdraw${s1} electron density inductively and electrostatically stabilize${s1} the negative charge of the conjugate base.` : `already carr${n === 1 ? 'ies' : 'y'} a negative charge. Electrostatic repulsion makes a second negative charge nearby less stable.`}${lost}`
         : `${it}${sign > 0 ? drawn : ''} ${plus ? `already carr${n === 1 ? 'ies' : 'y'} a positive charge. Electrostatic repulsion makes a second positive charge nearby less stable.` : `electrostatically stabilize${s1} the positive charge of the conjugate acid.`}${lost}`, atoms);
