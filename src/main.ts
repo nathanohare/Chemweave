@@ -387,6 +387,8 @@ import { structureWarnings, type FileWarnings, type WarnedDrawing } from './ui/s
 import { warningsSettingsPage } from './ui/warnings-settings';
 import { NameReader, captionName, attachmentAtoms, cxNotes } from './chem/names';
 import { Model3dBuilder } from './chem/model3d';
+import { KeptShapes, unplaced, type ShapeSource } from './chem/shape-source';
+import { parseView3dPrefs, type View3dPrefs } from './ui/view3d-prefs';
 import { StructureNamer, confirmedName, nameRuns, namedWithStereoGroups, type NameTools } from './chem/namer';
 import { placeView, unclearStereoMessage } from './chem/place3d';
 import type { ConformerTools, Viewer3d } from './ui/viewer3d';
@@ -1178,7 +1180,15 @@ refreshDistributeTips();
 refreshAlignTips();
 const analysisBox = new AnalysisBox($('#analysis-section'));
 const warningsBox = new WarningsBox($('#warnings-section'));
-canvasRibbon.bodyEnd.append(analysisBox.el);
+/** Before Analysis, on every tab: opens the 3-D Model window, which follows the selection, and closes it. */
+const view3dBtn = document.createElement('button');
+view3dBtn.type = 'button';
+view3dBtn.className = 'rb-big cr-view3d';
+view3dBtn.title = '3-D Model: see the selected structure in three dimensions, in a window that follows the selection';
+view3dBtn.setAttribute('aria-pressed', 'false');
+view3dBtn.innerHTML = `<span class="rb-icon">${commandIcon('model-3d')}</span><span>3-D</span>`;
+view3dBtn.addEventListener('click', () => void toggle3dWindow());
+canvasRibbon.bodyEnd.append(view3dBtn, analysisBox.el);
 canvasRibbon.tabEnd.append(warningsBox.button);
 canvasRibbon.el.addEventListener('cr-tab', () => { fitRibbons(); refreshCanRun(); });
 // a flyout's commands are greyed as the ribbon's are, once it opens (its list was hidden till now)
@@ -3419,6 +3429,9 @@ function selectNewAtoms(ids: number[], brackets: number[] = []): void {
 
 const model3d = new Model3dBuilder(new URL('ocl-resources.json', document.baseURI).href);
 let viewer3d: Viewer3d | null = null;
+/** The 3-D Model window's shapes, apart from the builder above, so following the selection never stops a Newman search. A better engine goes here (shape-source.ts); the builder above is NMR's, Newman projections' and 3-D Perspective's. */
+const shapes3d: ShapeSource = new KeptShapes(new Model3dBuilder(new URL('ocl-resources.json', document.baseURI).href));
+const view3dPrefs: View3dPrefs = parseView3dPrefs(null);
 
 /**
  * Chemistry > 3-D Model: the selected structure (or the one last drawn) built in 3-D in a window
@@ -3534,11 +3547,11 @@ function stopXtb(): void {
 }
 
 /** The conformer tiers of the 3-D Model window, for the structure `molblock`. */
-function conformerTools(molblock: string): ConformerTools {
+function conformerTools(molblock: string, from: Pick<ShapeSource, 'search' | 'stop'> = model3d): ConformerTools {
   return {
-    search: (opts, progress) => model3d.search(molblock, opts, progress),
+    search: (opts, progress) => from.search(molblock, opts, progress),
     // (Stop ends the xtb running now too, rather than leaving it to finish its conformer)
-    stop: () => { model3d.stop(); stopXtb(); },
+    stop: () => { from.stop(); stopXtb(); },
     ...(isTauri() ? {
       xtb: (job) => invoke<{ xyz: string; energy: number }>('xtb_run', { job }),
       xtbVersion: (exe: string) => invoke<string>('xtb_version', { exe }),
@@ -3564,15 +3577,20 @@ function conformerTools(molblock: string): ConformerTools {
   };
 }
 
-/** What a structure is, not how it is drawn: its atoms (element, label, charge, isotope), how they are bonded, and the repeat groups over them, without wedges or places. */
+/** What a structure is, not how it is drawn: its atoms (element, label, charge, isotope, unpaired electrons, whether it is only a point of attachment), how they are bonded, and the repeat groups over them, without wedges or places. */
 function compoundKey(ids: Iterable<number>): string {
   const set = [...ids].filter((id) => doc.atoms.has(id)).sort((p, q) => p - q);
   const inSet = new Set(set);
-  const atoms = set.map((id) => { const a = doc.atoms.get(id)!; return `${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}`; });
+  const atoms = set.map((id) => { const a = doc.atoms.get(id)!; return `${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}:${a.radical ?? ''}${a.attach ? ':~' : ''}`; });
   const bonds: string[] = [];
   for (const id of set) for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid);
-    if (b && b.a1 === id && inSet.has(b.a2)) bonds.push(`${b.a1}-${b.a2}:${b.order}`);
+    if (b && b.a1 === id && inSet.has(b.a2)) {
+      // (which way a bond was drawn says nothing but for a dative one's: a wedge drawn again can start at its other end)
+      const kind = b.display === 'dative' || b.display === 'ionic' || b.display === 'hydrogen' ? b.display : '';
+      const [p, q] = kind === 'dative' || b.a1 < b.a2 ? [b.a1, b.a2] : [b.a2, b.a1];
+      bonds.push(`${p}-${q}:${b.order}${kind}`);
+    }
   }
   // (a repeat bracket says what the structure is: CH3-[CH2]4-CH3 is hexane, and the same atoms with
   // the bracket drawn or its count changed are another compound, which a model built before is not of)
@@ -3585,30 +3603,129 @@ function compoundKey(ids: Iterable<number>): string {
 
 /** Which 3-D Model request is the newest (the window is shared by all of them). */
 let model3dRequest = 0;
-async function show3dModel(): Promise<void> {
-  const root = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited;
-  if (root === null || !doc.atoms.has(root)) { flash(WHY.model3d); return; }
-  const ids = [...doc.fragmentOf(root)];
+/** What the 3-D Model window shows (or is building): which drawing's, its atoms, each model atom's drawn one (a label's atoms its own, -1 for a repeat group's units that aren't drawn), and the structure as it was then (and as Place on Page left it). */
+let shown3d: { in: object; ids: number[]; map: number[]; was: Set<string> } | null = null;
+/** A structure this big (heavy atoms) is only built when asked: it can take a minute or more. */
+const BIG_3D = 80;
+/** How many atoms but hydrogens a molfile has: what a structure's labels and repeat groups hold too. */
+const heavy3d = (molblock: string): number => readMolfile(molblock)?.atoms.filter((a) => a.sym !== 'H').length ?? 0;
+/** The big structure asked for. */
+let big3d = '';
+
+/** The window, made the first time it is asked for. */
+async function window3d(): Promise<Viewer3d> {
+  const { Viewer3d } = await import('./ui/viewer3d');
+  if (viewer3d) return viewer3d;
+  const v = new Viewer3d((m) => flash(m), view3dPrefs, () => storeSettings());
+  v.onFollow = (on) => { if (on) follow3d(); };
+  v.onPage = (step) => { page3d.at += step; follow3d(true); };
+  v.onIdle = () => follow3dSoon();
+  v.onClose = () => { shown3d = null; shapes3d.stop(); view3dBtn.setAttribute('aria-pressed', 'false'); };
+  v.onPickAtom = (i, add) => {
+    const id = shown3d?.in === doc.contentsKey ? shown3d.map[i] ?? -1 : -1;
+    if (!doc.atoms.has(id)) return;
+    if (!editor.pickableAtom(id)) { flash(editor.lockHolds(id) ? LOCKED_WHY : 'That is locked or hidden: unlock it or show it to change it.'); return; }
+    const atoms = new Set(add ? editor.sel.atoms : []);
+    if (add && atoms.has(id)) atoms.delete(id); else atoms.add(id);
+    editor.selectThese({ atoms, bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+  };
+  return viewer3d = v;
+}
+
+/** The ribbon's 3-D button: open the window on what is selected, or close it. */
+async function toggle3dWindow(): Promise<void> {
+  if (viewer3d?.open) { viewer3d.close(); return; }
+  await window3d();
+  follow3d(true);
+}
+
+/** Which of several selected structures shows, and which they are. */
+const page3d = { at: 0, of: '' };
+/** The atom last drawn or changed when the window last followed. */
+let edited3d: number | null = null;
+let follow3dTimer = 0;
+/** The selection or the drawing changed: the window catches up once it has stood still a moment. */
+function follow3dSoon(): void {
+  if (!viewer3d?.open) return;
+  mark3d();
+  clearTimeout(follow3dTimer);
+  follow3dTimer = window.setTimeout(() => follow3d(), 250);
+}
+
+/** Show what is selected, or with nothing selected the structure last drawn (else the one showing). `asked`: even when not following. */
+function follow3d(asked = false): void {
+  clearTimeout(follow3dTimer);
+  if (!viewer3d || (!asked && (!viewer3d.open || !view3dPrefs.follow)) || viewer3d.working) return;
+  const picked = new Set(editor.sel.atoms);
+  for (const id of editor.sel.bonds) { const b = doc.bonds.get(id); if (b) picked.add(b.a1).add(b.a2); }
+  const roots: number[] = [], seen = new Set<number>();
+  for (const id of picked) if (!seen.has(id) && doc.atoms.has(id)) { roots.push(id); for (const x of doc.fragmentOf(id)) seen.add(x); }
+  const last = editor.lastEdited !== null && doc.atoms.has(editor.lastEdited) ? editor.lastEdited : null;
+  if (!roots.length) {
+    const kept = shown3d?.in === doc.contentsKey ? shown3d.ids.find((id) => doc.atoms.has(id)) : undefined;
+    const root = last !== null && last !== edited3d ? last : kept ?? last;
+    if (root !== null) roots.push(root);
+    // (another drawing with nothing selected yet: the model stays till something is)
+    else if (viewer3d.open && shown3d && shown3d.in !== doc.contentsKey) return;
+  }
+  edited3d = last;
+  const of = roots.map((id) => [...doc.fragmentOf(id)].reduce((p, q) => Math.min(p, q))).join();
+  if (of !== page3d.of) { page3d.of = of; page3d.at = 0; }
+  page3d.at = roots.length ? (page3d.at + roots.length) % roots.length : 0;
+  viewer3d.page(page3d.at, roots.length);
+  if (roots.length) void show3dModel(true, roots[page3d.at]);
+  else { shown3d = null; viewer3d.showProblem('3-D Model', WHY.model3d); }
+  view3dBtn.setAttribute('aria-pressed', 'true');
+}
+
+/** Ring the selected atoms on the model, when only part of the structure is selected. */
+function mark3d(): void {
+  if (!viewer3d || !shown3d) return;
+  const on = new Set<number>();
+  if (shown3d.in === doc.contentsKey && !shown3d.ids.every((id) => editor.sel.atoms.has(id))) shown3d.map.forEach((id, i) => { if (editor.sel.atoms.has(id)) on.add(i); });
+  viewer3d.mark(on);
+}
+
+/** Show a structure's 3-D model: the selected one, or (`following`, for the window already open) the one `at` is in, its problems said in the window. */
+async function show3dModel(following = false, at: number | null = null): Promise<void> {
+  const root = at ?? (editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited);
+  // (what stops it: said in the window while it follows, where it isn't in the way of the drawing)
+  const no = (text: string, ms?: number) => { if (following) { shown3d = null; shapes3d.stop(); viewer3d?.showProblem('3-D Model', text); } else flash(text, ms); };
+  if (root === null || !doc.atoms.has(root)) { no(WHY.model3d); return; }
+  // (in the drawing's order, whichever atom was picked, so the same structure is the same model)
+  const ids = [...doc.fragmentOf(root)].sort((p, q) => p - q);
   // (a numbered repeat group drawn out: CH3-[CH2]4-CH3 is hexane, never the propane its drawn atoms are)
   const ex = drawnOutMolfile(doc, ids, { coordination: true });
-  if (ex.generic.length) { flash('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.'); return; }
-  if (ex.repeatLeft) { flash(REPEAT_LEFT_SHAPE, 7000); return; }
+  if (ex.generic.length) { no('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.'); return; }
+  if (ex.repeatLeft) { no(REPEAT_LEFT_SHAPE, 7000); return; }
   // (a ring drawn aromatic that no double bonds fit counts as single bonds, so its model would be the saturated ring's)
   const [notAromatic] = partAromatic(doc, new Set(ids.flatMap((id) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!)))).values();
-  if (notAromatic) { flash(notAromatic, 8000); return; }
+  if (notAromatic) { no(notAromatic, 8000); return; }
   const oneUnit = hasNumbered(doc, ids);
+  const key = compoundKey(ids), was3d = `${key}|${unplaced(ex.molblock)}`;
+  if (following && shown3d?.was.has(was3d) && shown3d.in === doc.contentsKey) { mark3d(); return; }
+  if (following && big3d !== was3d && heavy3d(ex.molblock) > BIG_3D) {
+    shown3d = null;
+    shapes3d.stop();
+    viewer3d?.showProblem('3-D Model', 'This is a large structure, and its model can take a minute or more to build.', { label: 'Build Model', run: () => { big3d = was3d; follow3d(true); } });
+    return;
+  }
   // the window stays open while other drawings show: Place on Page works only on the drawing and
   // the structure the model was built from (review F306)
   const here = sameDrawing('The 3-D view', 'placed', true);
-  const key = compoundKey(ids);
   // the window is shared: when another 3-D Model is asked for while this one is built, only the newer one is shown
   const request = ++model3dRequest;
-  if (!viewer3d) viewer3d = new (await import('./ui/viewer3d')).Viewer3d((m) => flash(m));
+  viewer3d = await window3d();
   if (request !== model3dRequest) return;
-  const building = viewer3d.showBusy('3-D Model');
+  const building = viewer3d.showBusy('3-D Model', following);
+  view3dBtn.setAttribute('aria-pressed', 'true');
+  if (!following) viewer3d.page(0, 1);
+  shown3d = { in: doc.contentsKey, ids, map: ex.owners.map((id) => (ids.includes(id) ? id : -1)), was: new Set([was3d]) };
+  const places = () => ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; });
+  const drawn = places();
   try {
-    viewer3d.tools = conformerTools(ex.molblock);
-    const m = await model3d.build(ex.molblock, 12, 1);
+    viewer3d.tools = conformerTools(ex.molblock, shapes3d);
+    const m = await shapes3d.build(ex.molblock, 12, 1, (first) => { if (request === model3dRequest) { viewer3d!.showFirst(building, first, drawn); mark3d(); } });
     // (closed meanwhile, with × or Esc: the person no longer wants it, so it stays closed)
     if (request !== model3dRequest || !viewer3d.waiting(building)) return;
     viewer3d.show(m, '3-D Model', async (v) => {
@@ -3627,6 +3744,9 @@ async function show3dModel(): Promise<void> {
       let unshown = 0, otherAxis: boolean | undefined;
       doc.edit('3-D Rotation', () => ({ unshown, otherAxis } = placeView(doc, ex.map, v.view)));
       editor.changed();
+      // (the drawing now stands as the model does: the same structure, which isn't built again, nor is it
+      // once the rotation is undone, so the model stays turned as it was to place it again)
+      if (shown3d?.ids === ids) { shown3d.was.add(`${key}|${unplaced(drawnOutMolfile(doc, ids, { coordination: true }).molblock)}`); viewer3d!.drawnAs(places()); }
       // (the rotation's own undo step: changes that join it later, a linked projection worked out again, don't count)
       const placed = doc.topStep, history = deckNow()?.historyLength;
       // the drawing must still mean the same compound: a view where a wedge can't read right is taken back
@@ -3642,14 +3762,19 @@ async function show3dModel(): Promise<void> {
         if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) settlePendingEdits();
         if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) {
           undo();
+          if (shown3d?.ids === ids) viewer3d!.drawnAs(places());
           flash(unclearStereoMessage(true, true, otherAxis), 7000);
         } else flash(unclearStereoMessage(false, placed !== stepBefore, otherAxis), 7000);
       }
-    }, ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; }));
+    }, drawn, { key: unplaced(ex.molblock), quiet: following });
+    mark3d();
   } catch (e) {
     if (request !== model3dRequest || !viewer3d.waiting(building)) return;
+    const why = (e as Error).message || 'Could not build a 3-D model of this structure.';
+    // (said in the window, which remembers the structure, so it isn't tried again at every change of the selection)
+    if (following) { viewer3d.showProblem('3-D Model', why); return; }
     viewer3d.close();
-    flash((e as Error).message || 'Could not build a 3-D model of this structure.');
+    flash(why);
   }
 }
 
@@ -20751,6 +20876,7 @@ function storeSettings(): void {
 function currentSettings(): Settings {
   return {
     hotkeys: keymap.overrides(),
+    view3d: { ...view3dPrefs },
     keepHotspotOnBond: editor.options.keepHotspotOnBond,
     stickyHotspot: editor.options.stickyHotspot,
     fixedLength: editor.options.fixedLength,
@@ -21083,6 +21209,8 @@ function applySettings(s: Settings): void {
   setAnalysisPrefs(s.analysis);
   newmanPrefs = structuredClone(s.newman);
   Object.assign(chairPrefs, structuredClone(s.chairs));
+  Object.assign(view3dPrefs, s.view3d);
+  viewer3d?.showPrefs();
   chairPanel?.settingsRead();
   showDevTools(s.devTools);
   showScrollBars(s.scrollBars);
@@ -26389,7 +26517,7 @@ editor.onOverlay = () => { smartPane.place(); diagramPane?.place(); buildHint.pl
 editor.onSmartAdded = (frame, cap) => smartPane.focusCaption(frame, cap);
 // (a Smart Scheme change that Lock Structures holds back says why)
 editor.onSmartLocked = () => flash(LOCKED_WHY, 6000);
-editor.onChange = () => { welcomeWatch?.(); chairPanel?.refreshSoon(); resonanceWatch?.(); showInk(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
+editor.onChange = () => { welcomeWatch?.(); follow3dSoon(); chairPanel?.refreshSoon(); resonanceWatch?.(); showInk(); refreshCanRun(); showToolStatus(); ($('#go-sel') as HTMLButtonElement).disabled = !editor.hasSelection(); showRibbonContext(); smartPane.refresh(); diagramPane?.refresh(); buildHint.refresh(); if (ws.active.mode === 'slides' || ws.active.mode === 'design') { textRibbonNow()?.refresh(); showContextTabs(); masterPanel?.refresh(); } textToolbox?.refresh(); canvasFont?.refresh(); animUi?.selectionChanged(); updateStereo(); scheduleAnalysis(); updatePanels(); ws.noteChange(); stylePanel.refresh(); void refreshDescriptors(); scheduleLabelCheck(); };
 chem.onReady = () => {
   (window as any).__chemReadyMs = performance.now() - startMs;
   // (an SI project's checks read before the engine was ready, or while it restarted, are read again)
