@@ -13,6 +13,7 @@ import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
 import { hasNumbered, repeatGroups, REPEAT_LEFT_SHAPE } from '../src/chem/polymer';
 import { partAromatic } from '../src/chem/warnings';
 import { readMolfile } from '../src/io/chem-formats';
+import { NOT_RELAXED } from '../src/chem/conformer-rank';
 import { Doc } from '../src/model';
 import { FloatBox } from '../src/ui/float-box';
 import { Viewer3d } from '../src/ui/viewer3d';
@@ -257,21 +258,31 @@ describe('the window', () => {
     expect(v.working).toBe(false);
   });
   it('Compact View puts the controls away, keeps the model its size, and marks a caution', () => {
-    const { v, prefs, save, inside } = viewer(), el = q('.viewer3d');
+    const { v, prefs, save } = viewer(), el = q('.viewer3d');
     v.show({ ...water(), otherHand: true }, 'Water', () => {});
     // (the controls take 90 px under a model 250 px tall)
     const compact = () => el.classList.contains('v3d-compact');
     Object.defineProperty(el, 'offsetHeight', { get: () => parseFloat(el.style.height) });
-    Object.defineProperty(inside.canvas, 'offsetHeight', { get: () => parseFloat(el.style.height) - (compact() ? 60 : 150) });
+    Object.defineProperty(q('.v3d-stage'), 'offsetHeight', { get: () => Math.max(0, parseFloat(el.style.height) - (compact() ? 60 : 150)) });
     button('Compact View').click();
     expect([compact(), prefs.compact, prefs.h]).toEqual([true, true, 310]);
     expect(save).toHaveBeenCalled();
     expect(q('.v3d-warn').hidden).toBe(false);
-    expect(q('.v3d-warn').title).toBe(q('.v3d-note').textContent!.trim());
+    expect(q('.v3d-warn').title).toContain(q('.v3d-note').textContent!.trim());
     q('.v3d-warn').click();
     expect([compact(), prefs.h]).toEqual([false, 400]);
     v.show(water(), 'Water', () => {});
     expect(q('.v3d-warn').hidden).toBe(true);
+    // (in a window too low for the rows, the model is what there was of it: still back where it was)
+    prefs.h = 260;
+    el.style.height = '260px';
+    button('Compact View').click();
+    expect(prefs.h).toBe(220);
+    button('Compact View').click();
+    expect(prefs.h).toBe(310);
+    // (shapes that were never relaxed are a caution too, which the line under the model says)
+    v.show({ ...water(), method: NOT_RELAXED }, 'Water', () => {});
+    expect(q('.v3d-warn').title).toMatch(/not relaxed/);
   });
   it('says why the better engine was not used', () => {
     const { v } = viewer();

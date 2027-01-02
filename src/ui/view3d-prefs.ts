@@ -34,7 +34,7 @@ export const DEFAULT_VIEW3D_PREFS: View3dPrefs = {
 /** The smallest the window can be made. */
 export const LEAST_W = 260, LEAST_H = 240;
 /** The least height of the compact view: room for the buttons on the model. */
-export const LEAST_COMPACT_H = 180;
+export const LEAST_COMPACT_H = 220;
 
 /** The settings as saved, keeping only what makes sense. */
 export function parseView3dPrefs(raw: unknown): View3dPrefs {

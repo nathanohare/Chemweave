@@ -139,6 +139,8 @@ export class Viewer3d {
   private compactBtn: HTMLButtonElement;
   /** On the model in the compact view, when the note put away with the controls is a caution about the shape. */
   private warn: HTMLButtonElement;
+  /** The model with the buttons over it. */
+  private stage: HTMLDivElement;
   /** The smallest it can be resized to. */
   private least = { w: LEAST_W, h: LEAST_H };
   private fold: HTMLButtonElement;
@@ -249,7 +251,7 @@ export class Viewer3d {
     this.say.className = 'v3d-say';
     this.say.setAttribute('role', 'status');
     this.say.hidden = true;
-    const stage = document.createElement('div');
+    const stage = this.stage = document.createElement('div');
     stage.className = 'v3d-stage';
     stage.append(this.canvas, this.say, this.pager, view, this.warn);
 
@@ -513,11 +515,24 @@ export class Viewer3d {
   /** Put the controls under the model away, or bring them back: the window grows or shrinks by their height, so the model stays as it is. */
   private setCompact(on: boolean): void {
     this.closeMenu?.();
-    const el = this.box.el, tall = el.offsetHeight, model = this.canvas.offsetHeight;
+    const el = this.box.el, tall = el.offsetHeight;
+    // (all but the model, measured with room for everything: in a low window the rows run past its
+    // foot. Without the line a running search adds, which goes when it ends)
+    const rows = () => {
+      const was = el.style.height, busy = el.classList.contains('v3d-busy');
+      el.style.height = el.style.maxHeight = '2000px';
+      el.classList.remove('v3d-busy');
+      const n = el.offsetHeight - this.stage.offsetHeight;
+      el.style.height = was;
+      el.style.maxHeight = '';
+      el.classList.toggle('v3d-busy', busy);
+      return n;
+    };
+    const before = this.box.docked ? 0 : rows();
     this.prefs.compact = on;
     this.showPrefs();
     if (tall && !this.box.docked) {
-      this.prefs.h = Math.max(this.least.h, Math.round(el.offsetHeight + model - this.canvas.offsetHeight));
+      this.prefs.h = Math.max(this.least.h, Math.round(tall + rows() - before));
       el.style.height = `${this.prefs.h}px`;
       // (near the foot of the window it moves up, so the controls that come back can be reached)
       const r = el.getBoundingClientRect();
@@ -629,9 +644,9 @@ export class Viewer3d {
     this.note.textContent = [text, rough, hand, m?.unrefined].filter(Boolean).map((t) => t + ' ').join('');
     if (m && this.tier !== 'quick') this.note.append(this.again);
     this.note.hidden = !this.note.childNodes.length;
-    const caution = [rough, hand, m?.unrefined].filter(Boolean).join(' ');
+    const caution = [m?.method === NOT_RELAXED ? UNRELAXED : '', rough, hand, m?.unrefined].filter(Boolean).join(' ');
     this.warn.hidden = !caution;
-    this.warn.title = caution;
+    this.warn.title = caution && `${caution} Click to leave Compact View.`;
     this.warn.setAttribute('aria-label', caution);
   }
 
@@ -1012,7 +1027,7 @@ export class Viewer3d {
   /** Whether another structure took the model's place since `run` (the window followed the selection while a dialog was open): said, as what was asked was for the one before. */
   private replaced(run: number): boolean {
     if (run === this.run) return false;
-    this.flash('The window now shows another structure, so nothing was run. Choose the command again for this one.');
+    this.flash('The model in the window changed while this was open, so nothing was run. Choose the command again.');
     return true;
   }
 
@@ -1329,6 +1344,8 @@ function fadeAmount(): number {
 }
 
 /** A conformer's energy, or null when it has none or it is not a number. */
+/** What shapes the force field could not relax are. */
+const UNRELAXED = 'MMFF94s+ has no parameters for one of the atoms, so these shapes are the torsion library\'s own, not relaxed, with no energies or populations.';
 const finiteEnergy = (e: number | null | undefined): number | null => (typeof e === 'number' && Number.isFinite(e) ? e : null);
 
 /**
@@ -1336,7 +1353,7 @@ const finiteEnergy = (e: number | null | undefined): number | null => (typeof e 
  * hartrees for xTB, the unit of the table for the force field), never beside the ΔE wording as if it were one.
  */
 export function conformerTip(method: string, energy: number | null, least: number | null): string {
-  if (method === NOT_RELAXED) return 'MMFF94s+ has no parameters for one of the atoms, so these shapes are the torsion library\'s own, not relaxed, with no energies or populations.';
+  if (method === NOT_RELAXED) return UNRELAXED;
   // (an energy that is not a number, from a run that went wrong, is none: never "NaN kcal/mol")
   const e = finiteEnergy(energy), lowest = finiteEnergy(least);
   const xtb = method.startsWith('GFN2');

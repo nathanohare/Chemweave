@@ -3577,11 +3577,11 @@ function conformerTools(molblock: string, from: Pick<ShapeSource, 'search' | 'st
   };
 }
 
-/** What a structure is, not how it is drawn: its atoms (element, label, charge, isotope, unpaired electrons), how they are bonded, and the repeat groups over them, without wedges or places. */
+/** What a structure is, not how it is drawn: its atoms (element, label, charge, isotope, unpaired electrons, whether it is only a point of attachment), how they are bonded, and the repeat groups over them, without wedges or places. */
 function compoundKey(ids: Iterable<number>): string {
   const set = [...ids].filter((id) => doc.atoms.has(id)).sort((p, q) => p - q);
   const inSet = new Set(set);
-  const atoms = set.map((id) => { const a = doc.atoms.get(id)!; return `${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}:${a.radical ?? ''}`; });
+  const atoms = set.map((id) => { const a = doc.atoms.get(id)!; return `${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}:${a.radical ?? ''}${a.attach ? ':~' : ''}`; });
   const bonds: string[] = [];
   for (const id of set) for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid);
