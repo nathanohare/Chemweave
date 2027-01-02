@@ -86,6 +86,8 @@ export const NEUTRAL_END = String.raw`(?:$|\s*(?:[,:;=)\d]|\.(?![A-Za-z0-9]))|\s
 const COUNT_NEXT = /^\s?[•·]{0,2}\s?(?:[2-9]\s?[•·]{0,2}\s?)?[+⁺\-−–⁻][•·+⁺\-−⁻]{0,3}(?![A-Za-z0-9([{])|^(?:$|\s*(?:[,:;=)\d]|\.(?![A-Za-z0-9]))|\s+(?:$|[Ff]ound|[Rr]equires|m\/z|[\[(]\s?\d?M(?![a-z])|M(?![A-Za-z0-9])))/;
 /** What before a "calcd" says that it is an elemental analysis's: after any other the HRMS reader takes its formula. */
 const ANALYSIS = /(?:\banal\.?|\belemental analysis)[\s:,]{0,3}$/i;
+/** An optical rotation up to the end of its value, "[α]D20 = −12.5" (not its temperature, "[α]54620"). */
+const ROTATION_BEFORE = /\[\s?[αa]\s?\]\s?(?:[^()[\]\s][^()[\]]{0,40}|[^()[\]]{0,24}\([^()]{1,84}\)[^()[\]]{0,12})[=:+\-−–\s]\s?\d{1,4}(?:[.,]\d{0,3})?\s?°?$|\[\s?[αa]\s?\]\s?[=:]?\s?[+\-−–]\s?\d{1,4}(?:[.,]\d{0,3})?\s?°?$/;
 /**
  * The runs' text for matching. A superscript run of up to three digits set right after a letter,
  * digit or bracket and right before a capital letter (inside a formula, "C¹³CH5O2") keeps its
@@ -123,7 +125,9 @@ function matchingText(runs: Run[]): string {
       for (let k = i + 1; k < runs.length && next.length < 12; k++) next += runs[k].text;
       count = COUNT_NEXT.test(next);
     }
-    out += t.replace(/\d/g, (d, at: number) => (count ? '₀₁₂₃₄₅₆₇₈₉'[Number(d)] : mass || at < charge ? SUPER_DIGITS[Number(d)] : d));
+    // (a reference's number after an optical rotation, −12.5¹⁴, is none of its digits)
+    const cite = r.valign === 'super' && /^[([,.;:\s]{0,2}\d[^A-Za-z°+−⁻]{0,20}(?:[a-f][^A-Za-z°+−⁻]{0,8}){0,4}$/.test(t) && !/[–-]\s?$/.test(t) && /[\d°.]/.test(last) && ROTATION_BEFORE.test(out.slice(-160)) && !/[×x·∙⋅•*]\s?10$/.test(out.slice(-4));
+    out += (cite ? t.replace(/[^\da-f\s–-]/g, ',').replace(/[a-f]/g, (l) => 'ᵃᵇᶜᵈᵉᶠ'['abcdef'.indexOf(l)]) : t).replace(/\d/g, (d, at: number) => (count ? '₀₁₂₃₄₅₆₇₈₉'[Number(d)] : mass || cite || at < charge ? SUPER_DIGITS[Number(d)] : d));
     charge = Math.max(0, charge - t.length);
     last = t.at(-1) ?? last;
   }
