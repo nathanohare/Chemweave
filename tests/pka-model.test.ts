@@ -3,7 +3,7 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { WHY_INACCURATE, predictPka, usePkaModel, type PkaAnswer } from '../src/chem/pka/pka-model';
+import { WHY_INACCURATE, WHY_UNPROVEN, WHY_WEAK, predictPka, usePkaModel, type PkaAnswer } from '../src/chem/pka/pka-model';
 
 let RDKit: any;
 const answer = (smiles: string, withTables = true): PkaAnswer => {
@@ -68,16 +68,16 @@ describe('pKa values of a drawn molecule', () => {
   });
 
   it('keeps water and DMSO values apart, water first', () => {
-    // acetylacetone: 8.95 and 9.0 in water (Williams), 13.3 in DMSO (Bordwell, as compiled by Reich)
+    // acetylacetone: 8.95 in water (the Key pKa Values, from Williams), 13.3 in DMSO (Bordwell, as compiled by Reich)
     const a = answer('CC(=O)CC(C)=O');
     const ch = a.sites.filter((x) => x.atom === 3);
     expect(ch.map((x) => x.solvent)).toEqual(['water', 'DMSO']);
+    expect(ch[0].value).toBe(8.95);
     expect(ch[1].value).toBe(13.3);
-    expect(ch[0].range[0]).toBeLessThan(ch[0].range[1]);
   });
 
   it('predicts a compound the tables lack, within the accuracy target', () => {
-    // acetaminophen, phenol OH 9.38 (The Merck Index, 15th ed., monograph 57)
+    // acetaminophen's phenolic OH, 9.38 (PubChem CID 1983, Dissociation Constants)
     const a = answer('CC(=O)Nc1ccc(O)cc1');
     const oh = a.sites.find((x) => x.kind === 'acid' && x.atom === 8)!;
     expect(oh.from.how).toBe('predicted');
@@ -102,6 +102,67 @@ describe('pKa values of a drawn molecule', () => {
     expect(a.sites.some((x) => x.kind === 'acid' && x.atom === nh!.atom)).toBe(false);
     // its basic N is still predicted
     expect(a.sites.some((x) => x.kind === 'base' && x.group === 'azole N')).toBe(true);
+  });
+
+  it('lists a plain amide N–H without a value', () => {
+    // N-methylacetamide's N–H: about 15 to 17 in water, and the network puts amides near 13 (no source needed: only the origin is checked)
+    const a = answer('CNC(C)=O');
+    expect(a.sites.some((x) => x.kind === 'acid' && x.atom === 1 && x.solvent === 'water')).toBe(false);
+    expect(a.leftOut.find((x) => x.kind === 'acid' && x.atom === 1)?.why).toMatch(/^(Too weak an acid|The pKa model isn't accurate)/);
+  });
+
+  it('takes a base\'s first protonation from a row of several, which lists it last', () => {
+    // ethylenediamine: Williams prints "7.52, 9.98"; 9.98 is the free base's pKaH, 7.52 the second proton's
+    const a = answer('NCCN');
+    const n = a.sites.find((x) => x.kind === 'base' && x.solvent === 'water')!;
+    expect(n.value).toBe(9.98);
+    expect(n.alike).toEqual([0, 3]);
+  });
+
+  it('finds an ion as drawn before its neutral parent', () => {
+    // potassium hydrogen phthalate: the monoanion's 5.41 (Williams' compilation), not phthalic acid's first pKa
+    const oh = answer('O=C([O-])c1ccccc1C(=O)O.[K+]').sites.find((x) => x.kind === 'acid' && x.solvent === 'water')!;
+    expect(oh.value).toBe(5.41);
+    expect(oh.from.how).toBe('measured');
+  });
+
+  it('finds the compound with drawn hydrogens, isotopes, and two organic pieces', () => {
+    // acetic acid 4.76 (Williams, Dippy et al. 1959); pyridine 5.14 (Williams)
+    for (const smi of ['[H]OC(=O)C', 'CC(=O)O[2H]']) {
+      const m = RDKit.get_mol(smi, JSON.stringify({ removeHs: false }));
+      try { expect(predictPka(m.get_json(), RDKit)!.sites.find((x) => x.kind === 'acid' && x.solvent === 'water')?.value, smi).toBe(4.76); } finally { m.delete(); }
+    }
+    const salt = answer('CC(=O)[O-].c1cc[nH+]cc1');
+    expect(salt.sites.find((x) => x.kind === 'acid' && x.solvent === 'water')?.value).toBe(4.76);
+  });
+
+  it('refuses a network file cut short', () => {
+    const b = readFileSync('public/pka/pka-net-clean.dat');
+    expect(() => usePkaModel(b.buffer.slice(b.byteOffset, b.byteOffset + 1_000_000))).toThrow(/incomplete/);
+  });
+
+  it('gives an empty answer with a note for a drawing it can\'t read', () => {
+    expect(predictPka('not json')?.note).toMatch(/could not be read/);
+    expect(predictPka('{"molecules":[{"atoms":[{"z":6}],"bonds":[{"atoms":[0,5]}]}]}')).not.toBeNull();
+  });
+
+  it('lists a weak C–H acid with the reason instead of dropping it', () => {
+    // propyne's C–H (about 25 to 26 in water, far past what the network predicts; no source needed: only the reason is checked)
+    const a = answer('CC#C');
+    expect(a.leftOut.find((x) => x.kind === 'acid' && x.atom === 2)?.why).toBe(WHY_WEAK);
+  });
+
+  it('gives no value for a group the network hasn\'t been checked on enough', () => {
+    // butylguanidine: in neither table; alkyl guanidines had too few measured compounds to check the network on
+    const a = answer('CCCCNC(N)=N');
+    const g = a.leftOut.find((x) => x.kind === 'base' && x.group === 'guanidine/amidine N');
+    expect(g?.why).toBe(WHY_UNPROVEN);
+  });
+
+  it('uses the Key pKa Values\' water value before the compilation\'s', () => {
+    // acetone C–H: 19.16 in the Key pKa Values (Chiang et al., J. Am. Chem. Soc. 1984, 106, 460); Williams prints about 20
+    const ch = answer('CC(C)=O').sites.find((x) => x.kind === 'acid' && x.solvent === 'water')!;
+    expect(ch.value).toBe(19.16);
   });
 
   it('lists nothing for sites too weak to matter in water', () => {
