@@ -409,7 +409,7 @@ function lookUp(rd: PkaRdkit, json: string): Hit[] {
  * (equivalent sites). `coupled` lists steps, by index, that overlap between two sites (cysteine's
  * S–H and NH₃⁺): each site shows its step with a note that neither belongs to one group alone.
  */
-interface SiteEntry { name: string; smiles: string; steps: [number, number][]; papers: number[]; basis: 'paper' | 'gap' | 'symmetry'; why: string; note?: string; coupled?: number[][]; cid?: number }
+interface SiteEntry { name: string; smiles: string; steps: [number, number][]; papers: number[]; basis: 'paper' | 'gap' | 'symmetry'; why: string; note?: string; coupled?: number[][]; cid?: number; /** Values cited by the entry itself, not taken from a table row (tyrosine). */ cited?: boolean }
 const SITE_DATA = SITES as unknown as { papers: string[]; rows: SiteEntry[] };
 
 /** The atom-map number of each atom of a SMILES, in its atoms' order (0 where none). */

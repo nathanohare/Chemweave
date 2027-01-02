@@ -393,12 +393,20 @@ describe('pKa values of a drawn molecule', () => {
     expect(val('OP(=O)(O)[O-]')).toEqual([['acid', 0, 6.82, 'measured'], ['base', 4, 1.97, 'measured']]);
     // barbituric acid 3.9, 12.5 (Williams): the first step is the C5–H's
     expect(answer('O=C1CC(=O)NC(=O)N1').sites.find((x) => x.value === 3.9)?.atom).toBe(2);
+    // histidine 1.82, 6.0, 9.17 (Dawson et al.): the imidazole's lone-pair N a base at 6.0, whichever N carries the H
+    for (const smi of ['NC(Cc1c[nH]cn1)C(=O)O', 'NC(Cc1cnc[nH]1)C(=O)O']) expect(answer(smi).sites.some((x) => x.kind === 'base' && x.value === 6 && x.solvent === 'water'), smi).toBe(true);
+    // arginine 2.17, 9.04, 12.48 (Dawson et al.): the guanidine a base at 12.48, with either C=N drawn
+    for (const smi of ['N=C(N)NCCCC(N)C(=O)O', 'NC(N)=NCCCC(N)C(=O)O']) expect(answer(smi).sites.some((x) => x.kind === 'base' && x.value === 12.48), smi).toBe(true);
+    // tyrosine 2.20, 9.11, 10.07 (Lehninger 1975, via PubChem's HSDB record): the phenol 10.07, coupled with the amine
+    const tyr = answer('NC(Cc1ccc(O)cc1)C(=O)O').sites.find((x) => x.value === 10.07)!;
+    expect(tyr.kind).toBe('acid');
+    expect(tyr.from.how === 'measured' && tyr.from.coupled?.length).toBe(1);
     // lactic acid 3.86 (Williams) at its carboxylic acid
     expect(val('CC(O)C(=O)O')).toEqual([['acid', 5, 3.86, 'measured']]);
   });
 
   it('every curated entry reads, and each value is a row of the compound\'s in the water table', () => {
-    const sites = JSON.parse(readFileSync('src/kb/pka-sites.json', 'utf8')) as { papers: string[]; rows: { name: string; smiles: string; steps: [number, number][]; papers: number[]; basis: string }[] };
+    const sites = JSON.parse(readFileSync('src/kb/pka-sites.json', 'utf8')) as { papers: string[]; rows: { name: string; smiles: string; steps: [number, number][]; papers: number[]; basis: string; cited?: boolean }[] };
     for (const e of sites.rows) {
       const m = RDKit.get_mol(e.smiles);
       expect(m?.is_valid(), e.name).toBe(true);
@@ -406,6 +414,8 @@ describe('pKa values of a drawn molecule', () => {
       for (const [n] of e.steps) expect(e.smiles.includes(`:${n}]`), `${e.name} site ${n}`).toBe(true);
       for (const i of e.papers) expect(sites.papers[i], e.name).toBeTruthy();
       expect(['paper', 'gap', 'symmetry']).toContain(e.basis);
+      // (an entry the table lacks, as tyrosine, cites its values itself)
+      if (e.cited) { expect(e.papers.length, e.name).toBeGreaterThan(0); continue; }
       const rows = PKA_VALUES.filter((v) => v.name === e.name && v.solvent === 'Water').map((v) => v.pka.replace(/~/g, '').split(',').map(Number));
       expect(rows.some((r) => r.length === e.steps.length && r.every((v, i) => Math.abs(v - e.steps[i][1]) < 1e-9)), e.name).toBe(true);
     }

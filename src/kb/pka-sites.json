@@ -10,7 +10,9 @@
   "Hall, J. Am. Chem. Soc. 1957, 79, 5441",
   "Bendich, in Chargaff and Davidson, The Nucleic Acids, Vol. I, Academic Press, 1955",
   "Albert and Phillips, J. Chem. Soc. 1956, 1294",
-  "Bell, The Proton in Chemistry, Cornell University Press, 1959"
+  "Bell, The Proton in Chemistry, Cornell University Press, 1959",
+  "Lehninger, Biochemistry, 2nd ed., Worth, 1975, p. 1104, as PubChem's Hazardous Substances Data Bank record for L-tyrosine cites it: 2.20, 9.11 and 10.07 for the acid, amino and phenol groups",
+  "Edsall, Martin and Hollingworth, Proc. Natl. Acad. Sci. USA 1958, 44, 505"
  ],
  "rows": [
   {
@@ -606,6 +608,139 @@
    "why": "its C–H is its only acidic hydrogen",
    "note": "Its C–H comes off slowly; its aci-nitro tautomer is a far stronger acid.",
    "cid": 6375
+  },
+  {
+   "name": "Histidine",
+   "smiles": "[NH3+:3]C(Cc1c[nH+:2]c[nH]1)C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     1.82
+    ],
+    [
+     2,
+     6.0
+    ],
+    [
+     3,
+     9.17
+    ]
+   ],
+   "papers": [
+    0,
+    1
+   ],
+   "basis": "paper",
+   "why": "the imidazolium is the 6.0 step and the α-ammonium the 9.17, as the standard assignment gives; either ring N can lose the imidazolium's proton, so each tautomer is an entry",
+   "cid": 773
+  },
+  {
+   "name": "Histidine",
+   "smiles": "[NH3+:3]C(Cc1c[nH]c[nH+:2]1)C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     1.82
+    ],
+    [
+     2,
+     6.0
+    ],
+    [
+     3,
+     9.17
+    ]
+   ],
+   "papers": [
+    0,
+    1
+   ],
+   "basis": "paper",
+   "why": "the imidazolium is the 6.0 step and the α-ammonium the 9.17, as the standard assignment gives; either ring N can lose the imidazolium's proton, so each tautomer is an entry",
+   "cid": 773
+  },
+  {
+   "name": "Arginine",
+   "smiles": "[NH2+:3]=C(N)NCCCC([NH3+:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.17
+    ],
+    [
+     2,
+     9.04
+    ],
+    [
+     3,
+     12.48
+    ]
+   ],
+   "papers": [
+    0,
+    1
+   ],
+   "basis": "paper",
+   "why": "the α-ammonium is the 9.04 step and the guanidinium the 12.48, as the standard assignment gives; the guanidine can be drawn with its C=N to either kind of N, so each is an entry",
+   "cid": 232
+  },
+  {
+   "name": "Arginine",
+   "smiles": "NC(N)=[NH+:3]CCCC([NH3+:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.17
+    ],
+    [
+     2,
+     9.04
+    ],
+    [
+     3,
+     12.48
+    ]
+   ],
+   "papers": [
+    0,
+    1
+   ],
+   "basis": "paper",
+   "why": "the α-ammonium is the 9.04 step and the guanidinium the 12.48, as the standard assignment gives; the guanidine can be drawn with its C=N to either kind of N, so each is an entry",
+   "cid": 232
+  },
+  {
+   "name": "Tyrosine",
+   "smiles": "[NH3+:2]C(Cc1ccc([OH:3])cc1)C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.2
+    ],
+    [
+     2,
+     9.11
+    ],
+    [
+     3,
+     10.07
+    ]
+   ],
+   "papers": [
+    11,
+    12
+   ],
+   "basis": "paper",
+   "why": "the source assigns 9.11 to the amino group and 10.07 to the phenol; the two steps overlap",
+   "note": "The NH₃⁺ and the phenol O–H lose their protons together: 9.11 and 10.07 are steps of the molecule, not of one group each.",
+   "coupled": [
+    [
+     1,
+     2
+    ]
+   ],
+   "cited": true,
+   "cid": 6057
   }
  ]
 }
