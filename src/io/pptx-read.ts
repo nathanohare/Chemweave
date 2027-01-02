@@ -4094,6 +4094,7 @@ class Reader {
     const tags = this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'));
     // text running down or up: read as text in the box the other way round, turned a quarter more
     // (a placeholder's own, or its layout's: 19.3.1.36 ph)
+    const own = kid(sp, 'txBody', 'bodyPr')?.getAttribute('vert');
     const vert = [sp, ...(ph ? from : [])].map((e) => kid(e, 'txBody', 'bodyPr')?.getAttribute('vert')).find((v) => v);
     const quarter = ROTATED_VERTS.has(vert ?? '') ? 90 : vert === 'vert270' ? -90 : 0;
     const tbox = quarter ? { ...box, ...swapBox(box), rot: box.rot + quarter } : box;
@@ -4102,6 +4103,8 @@ class Reader {
     const asSaved = !!ours && this.savedCaptions.has(ours);
     let c = ours ?? turned(this.text(sp, tbox, ph, from), tbox);
     if (c && quarter) c = { ...c, dir: quarter > 0 ? 'vert' : 'vert270' };
+    // (a direction the slide itself gives a placeholder is its own, not its layout's: it keeps it through a change of layout)
+    if (c && ph && own) c = { ...c, ownDir: true };
     // a text box or placeholder of PowerPoint's: its frame as the file had it (size, place, anchor
     // and margins), kept while it isn't resized here (a placeholder placed by its layout has none of
     // its own, and one that comes back as this program saved it keeps the frame in its tag)

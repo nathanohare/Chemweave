@@ -8,6 +8,7 @@ import { Vec, Rect, boundSweep, turnedCorners } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, boxOf, gluePoint, paintedBox, ELBOW_STUB, turnsIn } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
+import { drawOutCutLabels, keepLabelEnds } from './chem/label-ends';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { sigmaBonds } from './chem/orbital-follow';
 import { SYMBOLS, nickelBeside } from './chem/elements';
@@ -764,6 +765,14 @@ export interface Bond {
   beginAttach?: number;
   /** Which character of a2's label the bond meets, counted from 0 (ChemDraw's EndAttach; unset is the default). */
   endAttach?: number;
+  /**
+   * Which end of a1's label the bond is at, as the label is typed, for a label between two bonds: "L:CONH" its left end, the C=O, "R:CONH" its right, the N.
+   * Said once, as the label is given its bonds (keepLabelEnds), so that moving, joining or copying can't put the bond at the other end: read from the page,
+   * the bond on the left is at the left end. It holds for the label it names only. The label is shown so that the page says the same, and a file says it beside where the page can't (ENDS_TAG).
+   */
+  beginEnd?: string;
+  /** The same for a2's label. */
+  endEnd?: string;
   /** The person chose to ignore this bond's chemistry warnings. */
   ignoreWarnings?: boolean;
   /** Which of its warnings are ignored (as an atom's `ignored`). */
@@ -1236,6 +1245,12 @@ export interface Caption {
   fit?: 'shrink' | 'fixed';
   /** Text direction: the text runs down (rotated 90°) or up (270°). Its turn is in `rot`; this says it is the text's direction, for PowerPoint. */
   dir?: 'vert' | 'vert270';
+  /**
+   * Slides: this placeholder's text direction (`dir`) was given to it on its slide, by Text Direction
+   * or by the file (a `vert` of its own, ECMA-376 21.1.2.1.1 bodyPr), and is not its layout's. It
+   * keeps the direction through a change of layout or master, and through a layout with no such box.
+   */
+  ownDir?: boolean;
   /**
    * Slides: a PowerPoint text box's frame as the file had it (JSON, io/pptx-keep.ts): its size and
    * place, where its text sits in it (anchor, margins) and how it fits, written back (moved with the
@@ -2749,9 +2764,13 @@ export class Doc {
 
   /** Whether a step is being made (between `begin` and `commit`, such as during a drag). */
   get editing(): boolean { return this.tx !== null; }
+  /** Whether a change is being made that keeps no undo step, and is not tidied as it ends (`bulk`). */
+  get inBulk(): boolean { return !!this.tx?.bulk; }
 
   /** Whether an atom ('a') or a shape ('s') was added in the edit under way (a paste being put down), or in the step it joins (amend), not there before it. */
   addedNow(kind: 'a' | 's', id: number): boolean { return !!this.tx && (this.tx.before.get(kind + id) === null || this.joins?.before.get(kind + id) === null); }
+  /** The things the step under way has changed, as they were before it, by key (null for one it added). */
+  get stepBefore(): ReadonlyMap<string, unknown> { return this.tx?.before ?? new Map(); }
   /** The step an amend under way joins. */
   private joins: UndoEntry | undefined;
 
@@ -2768,6 +2787,10 @@ export class Doc {
     try {
       this.dropLoneCentres(tx.before);
       // arrow ends, lone pairs and charges stuck to atoms that moved go with them
+      // a label between two bonds whose bonds changed sides is shown turned round (before what is stuck to it follows)
+      if (tx.before.size) keepLabelEnds(this, tx.before);
+      // (and one left with a bond at one end only is drawn out, where its text would say another molecule)
+      if (tx.before.size) drawOutCutLabels(this, tx.before);
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before), tx.label);
       // what still names an atom the change took away (a frame, a label, a reaction step) lets go of it
@@ -2858,6 +2881,10 @@ export class Doc {
     this.joins = last;
     try {
       fn();
+      // a label between two bonds whose bonds changed sides is shown turned round (before what is stuck to it follows)
+      if (tx.before.size) keepLabelEnds(this, tx.before);
+      // (and one left with a bond at one end only is drawn out, where its text would say another molecule)
+      if (tx.before.size) drawOutCutLabels(this, tx.before);
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before), tx.label);
       if (tx.before.size) { const changed = forgetGoneAtoms(this, tx.before); if (changed.size && this.afterForget) this.afterForget(changed); }
@@ -3155,8 +3182,8 @@ export class Doc {
     } else if (kind === 'b') {
       this.dirtyBonds.add(id);
       const old = this.bonds.get(id), to = e as Bond | null | undefined;
-      // (one that keeps its two atoms keeps its place in their lists: a loop over an atom's bonds that changes them would pass over every other one)
-      const stays = !!old && !!to && old.a1 === to.a1 && old.a2 === to.a2;
+      // (one that keeps its two atoms, either way round, keeps its place in their lists: a loop over an atom's bonds that changes them would pass over every other one)
+      const stays = !!old && !!to && ((old.a1 === to.a1 && old.a2 === to.a2) || (old.a1 === to.a2 && old.a2 === to.a1));
       if (old) {
         if (old.sigma) this.sigmaBondCount--;
         this.bondLenShrunk = true;
@@ -3409,11 +3436,12 @@ export class Doc {
       // the label characters its bonds met (ChemDraw's BeginAttach/EndAttach) no longer name the same ones
       for (const bid of this.adj.get(id) ?? []) {
         const b = this.bonds.get(bid);
-        const key = b?.a1 === id ? 'beginAttach' : 'endAttach';
-        if (!b || b[key] === undefined) continue;
+        const [key, end] = b?.a1 === id ? ['beginAttach', 'beginEnd'] as const : ['endAttach', 'endEnd'] as const;
+        if (!b || (b[key] === undefined && b[end] === undefined)) continue;
         this.touch('b', bid);
         const next: Bond = { ...b };
         delete next[key];
+        delete next[end];
         this.rawSet('b', bid, next);
       }
     }
@@ -3600,6 +3628,15 @@ export class Doc {
       if (s) next.beginAttach = s;
       if (e) next.endAttach = e;
     }
+    if ((next.a1 !== b.a1 || next.a2 !== b.a2) && (b.beginEnd || b.endEnd) && !('beginEnd' in patch) && !('endEnd' in patch)) {
+      // (and so do the ends of their labels)
+      const at = (a: number) => (a === b.a1 ? b.beginEnd : a === b.a2 ? b.endEnd : undefined);
+      next.beginEnd = at(next.a1); next.endEnd = at(next.a2);
+    }
+    if (!next.beginEnd) delete next.beginEnd;
+    if (!next.endEnd) delete next.endEnd;
+    // (a bond as read from its file is still so once the ends of its labels are said)
+    if (this.source?.loaded?.has(b) && Object.keys(patch).every((k) => k === 'beginEnd' || k === 'endEnd')) this.source.loaded.add(next);
     this.rawSet('b', id, next);
   }
 

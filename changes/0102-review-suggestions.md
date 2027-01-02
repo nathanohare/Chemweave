@@ -1,0 +1,3 @@
+Added: SI Project: Import SI no longer fills in an HRMS adduct it isn't sure of. It checks the structure, the name and the printed mass first, and when those don't settle it, the box stays blank and the possible readings wait beside it to accept, reject or edit.
+Added: SI Project: Review ▸ Review Suggestions goes through every value that was read but isn't certain, one at a time or one kind together, each with its original line and the text in question highlighted.
+Changed: SI Project: when an SI prints an HRMS line with no adduct, Import SI now recognizes it from the structure or the name, such as [M−H₂O+H]⁺ for an alcohol that lost water.

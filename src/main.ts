@@ -62,7 +62,7 @@ import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
-import { speciesLeft, structuresLeft, withFrameMembers, withoutLeftOut } from './io/extract-drawing';
+import { speciesLeft, structuresLeft, withDrawnOut, withFrameMembers, withoutLeftOut } from './io/extract-drawing';
 import { svgDataUrl } from './io/xml';
 import { readCdxml, ReadStats, frameName, skippedText } from './io/cdxml';
 import type { Difference as RtDifference } from './io/round-trip-check';
@@ -98,7 +98,8 @@ import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, c
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
-import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, type NameState } from './ui/analysis-panel';
+import type { ListedSite } from './chem/pka-sites';
+import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, pkaListed, pkaMarks, pkaNumbers, pkaDrawingAtoms, pkaPreview, pkaPreviewLabel, openSections, reopenSections, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
 import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutStrays, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, POLYMER_NAME, POLYMER_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
@@ -256,7 +257,7 @@ import { withTitle } from './design/dsplit';
 import { DiagramPane } from './ui/diagram-pane';
 import { floatingToolboxes } from './ui/beside';
 import { popupHost } from './ui/popup-host';
-import { implicitHydrogens, valenceOfBonds, SYMBOLS as ELEMENT_SYMBOLS } from './chem/elements';
+import { elementNumber, implicitHydrogens, valenceOfBonds, SYMBOLS as ELEMENT_SYMBOLS } from './chem/elements';
 import { chairsDrawing } from './chem/chair-insert';
 import { percent, shareOf, type ChairRing, type ChairWork } from './chem/chair-energy';
 import { parseChairPrefs, type ChairPrefs } from './chem/chair-prefs';
@@ -456,6 +457,7 @@ import { closeResonanceCard, ResonanceTip, resonanceCardOpen, showPracticeCard, 
 import { resonanceOf, type NoResonance, type Resonance } from './chem/resonance';
 import { resonanceWithGroups } from './chem/resonance-groups';
 import { extent } from './chem/resonance-draw';
+import { sitePreview, type Dipole, type SitePreview } from './chem/conjugate-base';
 import { drawHint, drawResonance, placePracticeCopy, type Hint } from './editor/resonance-place';
 import { ToolTip } from './ui/tool-tip';
 import { toolHelp, allKeys, statusHint, arrowHandleHelp, shapeHandleHelp, splitTitle, withoutKeys } from './ui/tool-help';
@@ -637,6 +639,7 @@ const engineDownText = (retry?: string): string => engineDownTextOf(chem, retry)
 setSmilesMaker((molblock, asDrawn) => (chem.ready ? chem.molToSmiles(molblock, false, asDrawn).catch(() => null) : Promise.resolve(null)));
 // (the engine stopped on a structure or hung, and was restarted: say so where the user looks)
 chem.onRestart = (message) => flash(message, 8000);
+chem.onPkaReady = () => scheduleAnalysis(true);
 const checks = new StructureChecks(doc);
 renderer.checks = checks;
 // (the types of warnings off in the file it is in: a presentation's, or the document's or workbook's whose structure is being drawn)
@@ -6560,7 +6563,8 @@ const chemistryFrom = (): Doc => (pickedWithFrames().atoms.size && !loneAtomStru
 const chemistryLeft = (from: Doc, structures: Iterable<Set<number>>): Set<number>[] => structuresLeft(doc, from, structures, editor.sel.atoms);
 
 /** The selected structures as they are sent to the Assistant or a linked AI app, so that only what was sent is replaced (an atom that a bond Shift+clicked out cuts off stays). */
-const chosenLeft = (): Set<number>[] => (editor.sel.atoms.size ? chemistryLeft(chemistryFrom(), chosenStructures()) : []);
+// (without the atoms only chemistryFrom's copy has, of a label drawn out there: what is taken out is the drawing's)
+const chosenLeft = (): Set<number>[] => (editor.sel.atoms.size ? chemistryLeft(chemistryFrom(), chosenStructures()).map((f) => new Set([...f].filter((id) => doc.atoms.has(id)))) : []);
 
 /** Each text box read as chemistry, and whether it has a problem (for the marks on screen). */
 let chemMarkKey = '';
@@ -7185,8 +7189,8 @@ async function copySmiles(): Promise<void> {
   // (only an arrow, a text box or a shape selected: no structure, so nothing, not every structure of the drawing)
   if (!selectionHoldsStructure()) { flash(SELECT_STRUCTURE_TO_COPY); return; }
   if (!chem.ready) { flash(engineDownText('')); return; }
-  const { atoms, species } = chemistryInSelection();
-  const from = chemistryFrom();
+  const { atoms: picked, species } = chemistryInSelection();
+  const from = chemistryFrom(), atoms = withDrawnOut(doc, from, picked);
   // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept, numbered
   // repeat groups drawn out)
   const { molblock, repeatLeft, unknownLabels } = smilesMolfile(from, atoms, species);
@@ -7276,7 +7280,7 @@ function copyMolfile(): Promise<void> {
   // no structure: nothing copied, and it says why rather than copying an empty molfile (review F316)
   if (!atoms.length && !species.length) { flash(NOTHING_TO_COPY); return Promise.resolve(); }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
-  const ex = molfileToSave(chemistryFrom(), atoms, '', { species });
+  const from = chemistryFrom(), ex = molfileToSave(from, withDrawnOut(doc, from, atoms), '', { species });
   return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
 }
 
@@ -12593,7 +12597,7 @@ async function exportMolfile(): Promise<void> {
   const { atoms: ids, species } = chemistryInSelection();
   if (!ids.length && !species.length) { flash('There is no structure to export.'); return; }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
-  const ex = molfileToSave(chemistryFrom(), ids, '', { species });
+  const from = chemistryFrom(), ex = molfileToSave(from, withDrawnOut(doc, from, ids), '', { species });
   const { molblock } = ex;
   await saveCopy(withExtension(focusTab().name, MOL.extension), MOL, async (target) => {
     try {
@@ -14152,6 +14156,11 @@ function loadSiMode(): Promise<SiMode> {
       reloadFile: (p) => reloadSiFile(p),
       saveWithoutHistory: (p) => saveSiWithoutHistory(p),
       siFacts: (mols) => siFactsOf(mols),
+      // (read by the name reader in the program: nothing goes to the internet)
+      nameFacts: async (name) => {
+        const r = await names.read(name), mol = r.ok && r.smiles ? await chem.smilesToMol(r.smiles) : null;
+        return mol ? (await siFactsOf([mol]))[0] ?? null : null;
+      },
       sizeOf: (c) => figures.size(c, siStyleNow()),
       siStyle: () => siStyleNow(),
       openDocuments: () => ws.tabs.filter((t) => t.mode === 'document' && t.document && !t.windowOf).map((t) => ({ name: t.name, bytes: async () => { t.document!.printLayout(); return notedDocx(t.document!.t, t.name); } })),
@@ -20663,6 +20672,9 @@ async function officeExportPreferences(): Promise<void> {
       { value: 'underline', label: 'An amber dotted underline and a flag' }, { value: 'fill', label: 'An amber fill and a bar' }],
       help: 'Text typed directly in Live Preview outside any field is preserved and listed on the Warnings page.' },
     { name: 'siWhiteSpace', label: 'Show white space between SI pages', type: 'checkbox', value: String(siPreviewPrefs.whiteSpace) },
+
+    { name: 'hSiProject', label: 'SI Project', type: 'heading', value: '', sec: 'si-project' },
+    { name: 'siImportNotice', label: 'Show known limitations before Import SI', type: 'checkbox', value: String(siPreviewPrefs.importNotice) },
   ], {
     ok: 'Save',
     ...(platform === 'windows' ? {
@@ -20695,6 +20707,7 @@ async function officeExportPreferences(): Promise<void> {
   siPreviewPrefs.link = r.siLink === 'bracket' ? 'bracket' : 'tint';
   siPreviewPrefs.custom = r.siCustom === 'fill' ? 'fill' : 'underline';
   siPreviewPrefs.whiteSpace = r.siWhiteSpace === 'true';
+  siPreviewPrefs.importNotice = r.siImportNotice === 'true';
   siPreviewPrefs.changed?.();
   storeSettings();
 }
@@ -21145,7 +21158,7 @@ function currentSettings(): Settings {
     docRuler: docRulerPrefs.shown,
     docCropMarks: docPagePrefs.cropMarks,
     docWhiteSpace: docPagePrefs.whiteSpace,
-    siPreview: { dim: siPreviewPrefs.dim, link: siPreviewPrefs.link, custom: siPreviewPrefs.custom, whiteSpace: siPreviewPrefs.whiteSpace, ruler: siPreviewPrefs.ruler },
+    siPreview: { dim: siPreviewPrefs.dim, link: siPreviewPrefs.link, custom: siPreviewPrefs.custom, whiteSpace: siPreviewPrefs.whiteSpace, ruler: siPreviewPrefs.ruler, importNotice: siPreviewPrefs.importNotice },
     sheetFormulaBar: formulaBarPrefs.shown,
     slideRuler: slideLook.ruler,
     slidePanes: { ...chemPanes },
@@ -21851,7 +21864,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
 
 let analysisTimer = 0;
 /** The structures last analysed, for the panel's buttons. */
-let lastAnalysis: { results: LookedUp[]; frags: Set<number>[]; /** The text boxes counted with each: a structure's ions, or, with no structure (an empty set of atoms), the text itself. */ texts: number[][]; molblocks: string[]; /** Each structure's molfile with its dative bonds kept, which says the isomer a SMILES doesn't (casKey). */ isomers?: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number; /** And its count of restored versions (a restore can set the version back). */ restores: number } | null = null;
+let lastAnalysis: { results: LookedUp[]; frags: Set<number>[]; /** Each structure's drawing atom for each of its molfile's. */ maps: number[][]; /** The same, every atom of a label given as the one the label is on. */ owners: number[][]; /** The text boxes counted with each: a structure's ions, or, with no structure (an empty set of atoms), the text itself. */ texts: number[][]; molblocks: string[]; /** Each structure's molfile with its dative bonds kept, which says the isomer a SMILES doesn't (casKey). */ isomers?: string[]; /** The drawing it was made in. */ shown: object; /** The drawing's version it was worked out for. */ version: number; /** And its count of restored versions (a restore can set the version back). */ restores: number } | null = null;
 /** The ion for m/z, the isotope pattern and the HRMS text: picked in the m/z row of the Analysis panel. */
 const adductSel = { value: COMMON_ADDUCTS[0] };
 $('#analysis-body').addEventListener('change', (e) => {
@@ -21937,6 +21950,157 @@ $('#analysis-body').addEventListener('click', (e) => {
   const calc = t.closest<HTMLElement>('[data-analysis-calc]');
   if (calc) { void editLabCalc(calc.dataset.analysisCalc === 'new' ? null : calc.dataset.analysisCalc!); }
 });
+
+/** The structure a pKa site in the panel is of, and the drawing's atom for each of its atoms, or null once the drawing has changed (the panel is about to be written anew). */
+function pkaSiteOf(site: HTMLElement | null) {
+  if (!site?.isConnected) return null;
+  const [i, at] = (site.dataset.pkaSite ?? site.dataset.pkaKind!).split(':').map(Number);
+  const last = lastAnalysis, r = last?.results[i];
+  if (!last || !r?.props || last.shown !== doc.contentsKey || last.version !== doc.version) return null;
+  const atoms = readMolfile(last.molblocks[i])?.atoms ?? [];
+  const ids = pkaDrawingAtoms(atoms, last.owners[i], r.props.atoms);
+  const symbols = pkaDrawingAtoms(atoms, atoms.map((_, k) => k), r.props.atoms).map((k) => atoms[k].sym);
+  return { last, i, at, sites: pkaListed(r.props.pka, r.props.pkaLeftOut), ids, symbols, drawn: (k: number) => (ids[k] >= 0 ? [ids[k]] : []) };
+}
+/** The site whose marks are on the drawing, by its data-pka-site (the panel can be written anew under it). */
+let pkaMarked = '';
+const pkaSiteAt = (key: string) => $('#analysis-body').querySelector<HTMLElement>(`[data-pka-site="${key}"]`);
+/** Mark a pKa site (and number its fellows), or one of its reasons' atoms, on the drawing; or, with no site, nothing. */
+function markPka(site: HTMLElement | null, reason?: string): void {
+  const s = pkaSiteOf(site);
+  pkaMarked = s ? site!.dataset.pkaSite! : '';
+  pkaNumbered = null;
+  if (!s) { editor.markAtoms([]); return; }
+  const { atoms, numbers } = pkaMarks(s.sites, s.at, reason);
+  editor.markAtoms([...new Set(atoms.flatMap(s.drawn))], numbers.flatMap((n) => s.drawn(n.atom).map((id) => ({ id, text: n.text }))));
+}
+
+/** The conjugate base (or the like) now shown in place of the structure, and the ones already worked out for this analysis. */
+const pkaShow = { key: '', last: null as object | null, step: 0, timer: 0, /** The line of the panel it is for. */ spot: null as Element | null, go: null as ((by: number) => void) | null, made: new WeakMap<object, Map<string, Promise<SitePreview | null>>>() };
+function endPkaShow(): void {
+  window.clearTimeout(pkaShow.timer);
+  pkaShow.key = ''; pkaShow.go = null; pkaShow.spot = null; pkaShow.last = null;
+  editor.showInPlace(null);
+}
+/** Show what a site, or one of its reasons, is about in place of the structure, stepping through resonance structures. */
+async function showPka(site: HTMLElement, reason?: string, own?: number): Promise<void> {
+  const s = pkaSiteOf(site);
+  // (`own`: which of several atoms listed on one line, when it is pointed at on the drawing)
+  const line = s?.sites[s.at], n = own !== undefined && !line?.ionized?.includes(own) ? own : line?.atom ?? -1;
+  if (!s || s.ids[n] === undefined || s.ids[n] < 0) return;
+  const key = `${s.i}:${s.at}:${reason ?? ''}:${n}`;
+  if (pkaShow.key === key && pkaShow.last === s.last && editor.hasInPlace) return;
+  endPkaShow();
+  if (line!.noPreview) return;
+  pkaShow.key = key;
+  pkaShow.last = s.last;
+  const p = pkaPreview(s.sites[s.at], reason);
+  let made = pkaShow.made.get(s.last);
+  if (!made) pkaShow.made.set(s.last, made = new Map());
+  if (!made.has(key)) {
+    made.set(key, sitePreview(doc, {
+      atom: s.ids[n], z: elementNumber(s.symbols[n]) ?? 0, form: p.form, spread: p.spread,
+      dipoles: p.dipoles.flatMap(([a, b]) => s.drawn(a).flatMap((x) => s.drawn(b).map((y): Dipole => [x, y, elementNumber(s.symbols[a]), elementNumber(s.symbols[b])]))), ions: p.ions.flatMap(s.drawn),
+    }, layOutGroup, measureOf, '#0d7287').catch(() => null));
+  }
+  const v = await made.get(key)!;
+  // (the pointer has moved on, or the drawing changed, while the engine worked)
+  if (pkaShow.key !== key || !v || !pkaSiteOf(site)) return;
+  const ring = [...new Set(p.ring.flatMap(s.drawn))], of = v.views.length;
+  const show = () => {
+    const at = pkaShow.step;
+    editor.showInPlace({ doc: v.views[at].doc, atoms: v.atoms, shapes: v.shapes, glow: v.views[at].glow, ring, box: v.box, label: pkaPreviewLabel(v.form, at, of, !!line!.anion), paint: drawDrawing });
+  };
+  const step = (by: number) => {
+    // (the drawing, the selection or the analysis changed since: what was shown is of a structure that may be gone)
+    if (!editor.hasInPlace || lastAnalysis !== s.last) { endPkaShow(); return; }
+    pkaShow.step = (pkaShow.step + by + of) % of; show(); };
+  pkaShow.step = 0;
+  show();
+  if (of < 2) return;
+  // (a step taken by hand stops it going on by itself)
+  pkaShow.go = (by) => { window.clearTimeout(pkaShow.timer); step(by); };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const next = () => { pkaShow.timer = window.setTimeout(() => { if (pkaShow.key !== key || pkaShow.last !== s.last) return; step(1); if (pkaShow.go) next(); }, 1800); };
+  next();
+}
+/** What of the panel shows something on the drawing while it is pointed at: a site's line, or a reason. */
+const pkaSpot = (t: EventTarget | null) => (t instanceof Element ? t.closest<HTMLElement>('[data-pka-reason], [data-pka-site] > summary, div[data-pka-site]') : null);
+for (const [over, out] of [['pointerover', 'pointerout'], ['focusin', 'focusout']]) {
+  $('#analysis-body').addEventListener(over, (e) => {
+    const spot = pkaSpot(e.target), site = spot?.closest<HTMLElement>('[data-pka-site]');
+    if (!spot || !site || (over === 'focusin' && !spot.matches(':focus-visible'))) return;
+    if (spot.dataset.pkaReason) markPka(site, spot.dataset.pkaReason);
+    void showPka(site, spot.dataset.pkaReason);
+    pkaShow.spot = spot;
+  });
+  $('#analysis-body').addEventListener(out, (e) => {
+    const spot = pkaSpot(e.target);
+    // (a finger lifted: it stays until the next tap elsewhere, below)
+    if ((e as PointerEvent).pointerType === 'touch') return;
+    // (a click on one line takes the focus from another, which ends nothing)
+    if (!spot || pkaSpot((e as MouseEvent).relatedTarget) === spot || pkaShow.spot !== spot) return;
+    endPkaShow();
+    if (spot.dataset.pkaReason) markPka(spot.closest('[data-pka-site]'));
+  });
+}
+// the list itself, while no site of it is marked: its numbers on the drawing
+let pkaNumbered: Element | null = null;
+function numberPka(el: HTMLElement | null): void {
+  // (marks are gone once something else is selected, though a site may still be open)
+  if (el === pkaNumbered || (pkaMarked && editor.hasMarks)) return;
+  const was = pkaNumbered, s = pkaSiteOf(el);
+  pkaNumbered = el;
+  if (s) editor.markAtoms([], pkaNumbers(s.sites, el!.dataset.pkaKind!.endsWith('base') ? 'base' : 'acid').flatMap((n) => s.drawn(n.atom).map((id) => ({ id, text: n.text }))));
+  else if (was) editor.markAtoms([]);
+}
+$('#analysis-body').addEventListener('pointerover', (e) => numberPka((e.target as Element).closest<HTMLElement>('[data-pka-kind]')));
+$('#analysis-body').addEventListener('pointerleave', () => numberPka(null));
+$('#analysis-body').addEventListener('click', (e) => {
+  if ((e.target as HTMLElement).closest('[data-pka-reason]')) { pkaShow.go?.(1); return; }
+  const line = (e.target as HTMLElement).closest<HTMLElement>('div[data-pka-site]');
+  if (line) { markPka(pkaMarked === line.dataset.pkaSite ? null : line); return; }
+  const site = (e.target as HTMLElement).closest('summary')?.parentElement;
+  // (the click comes before the section opens or closes)
+  if (site instanceof HTMLDetailsElement && site.dataset.pkaSite) markPka(site.open ? null : site);
+});
+window.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch' && pkaShow.key && pkaSpot(e.target) !== pkaShow.spot) endPkaShow(); }, true);
+window.addEventListener('keydown', (e) => {
+  // (Escape closes the panel, and what it showed goes with it)
+  if (e.key === 'Escape' && pkaShow.key) endPkaShow();
+  const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key], spot = pkaShow.spot;
+  if (!by || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  // (kept from the drawing, which they would move, whether or not there is anything to step through: with the
+  // focus on a reason, or only the pointer on one and the focus still in the drawing)
+  const pointed = !!spot?.isConnected && (!!pkaShow.go || spot.matches('[data-pka-reason]')) && !isTyping(e.target);
+  if (!pointed && !(e.target instanceof Element && e.target.closest('[data-pka-reason]'))) return;
+  e.preventDefault();
+  e.stopPropagation();
+  pkaShow.go?.(by);
+}, true);
+// a section closed over the marked site takes its marks along
+$('#analysis-body').addEventListener('toggle', (e) => {
+  const d = e.target, site = pkaMarked && pkaSiteAt(pkaMarked);
+  if (site && d instanceof HTMLDetailsElement && !d.open && d.contains(site)) markPka(null);
+}, true);
+// the same from the drawing: a marked site pointed at there, once the pointer rests on it
+let pkaRest = 0, pkaOver = -1; // the timer, and RDKit's number of the atom pointed at
+renderer.overlay.addEventListener('pointermove', (e) => {
+  const s = !e.buttons && pkaMarked && editor.hasMarks && editor.tool.kind === 'select' ? pkaSiteOf(pkaSiteAt(pkaMarked)) : null;
+  const box = s && renderer.overlay.getBoundingClientRect(), h = box && editor.hitTest(renderer.toDoc(e.clientX - box.left, e.clientY - box.top));
+  const atom = h?.kind === 'atom' ? h.id : -1, kind = s?.sites[s.at].kind;
+  // (an abbreviation holds several of the counted atoms: the one that is a site is meant)
+  const meant = (x: ListedSite) => x.alike.find((k) => s!.ids[k] === atom);
+  const at = s && atom >= 0 ? s.sites.findIndex((x) => x.kind === kind && meant(x) !== undefined) : -1;
+  const own = at < 0 ? -1 : meant(s!.sites[at])!;
+  if (own === pkaOver) return;
+  window.clearTimeout(pkaRest);
+  if (pkaOver >= 0) endPkaShow();
+  pkaOver = own;
+  const site = at >= 0 && pkaSiteAt(`${s!.i}:${at}`);
+  if (site) pkaRest = window.setTimeout(() => void showPka(site, undefined, own), 150);
+});
+for (const gone of ['pointerleave', 'pointerdown']) renderer.overlay.addEventListener(gone, () => { window.clearTimeout(pkaRest); if (pkaOver >= 0) endPkaShow(); pkaOver = -1; });
 
 /** Add Lab Calculation… (or edit one): its amount and what to show, then it is a row of the panel. */
 async function editLabCalc(id: string | null): Promise<void> {
@@ -22560,7 +22724,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   // analysed, nor never when the analysis fails)
   nmrPanel.attach(panel, []);
   chargePanel.attach(panel, []);
-  const res = await chem.analyze(exports.map((e) => ({ molblock: e.molblock, map: e.map }))).catch((e) => { panel.textContent = String(e); return null; });
+  const res = await chem.analyze(exports.map((e) => ({ molblock: e.molblock, map: e.map })), true).catch((e) => { panel.textContent = String(e); return null; });
   if (!res || stale()) return;
   const roundTrip = performance.now() - t0;
   chemTimes.push(roundTrip);
@@ -22585,7 +22749,8 @@ async function runAnalysis(force: boolean): Promise<void> {
   const lookupsFailed = results.some((r) => (r as LookedUp).lookupFailed);
   if (lookupsFailed && !lookupsTriedAgain) setTimeout(() => scheduleAnalysis(true), 1500);
   lookupsTriedAgain = lookupsFailed;
-  lastAnalysis = { results, frags, texts: extras.map((l) => l.map((c) => c.id)), molblocks: exports.map((e) => e.molblock), isomers: frags.map((ids) => (ids.size ? drawnOutMolfile(doc, ids, { coordination: true }).molblock : '')), shown: shownKey, version: shownVersion, restores: shownRestores };
+  const wasOpen = openSections(panel), sameAsShown = !!lastAnalysis && lastAnalysis.results.length === results.length && results.every((r, i) => r.smiles === lastAnalysis!.results[i].smiles);
+  lastAnalysis = { results, frags, maps: exports.map((e) => e.map), owners: exports.map((e) => e.owners), texts: extras.map((l) => l.map((c) => c.id)), molblocks: exports.map((e) => e.molblock), isomers: frags.map((ids) => (ids.size ? drawnOutMolfile(doc, ids, { coordination: true }).molblock : '')), shown: shownKey, version: shownVersion, restores: shownRestores };
   // once the namer is running, every structure analysed gets its name without asking
   const prefs = analysisPrefs();
   const nameShown = prefs.autoName && prefs.rows.some((x) => x.key === 'name' && x.on);
@@ -22632,6 +22797,11 @@ async function runAnalysis(force: boolean): Promise<void> {
       cas: lookup && lookupOf(r) ? casHtml(casStateOf(lookupOf(r), lastAnalysis?.isomers?.[i]), i) : undefined,
     }), notes);
   }).join('') + (more ? `<p class="muted small">and ${more} more selected (the first ${ANALYZED_AT_ONCE} are analyzed)</p>` : '');
+  reopenSections(panel, wasOpen, sameAsShown);
+  // (the marks are of the atoms as they were; the site is marked again if it is still the open one)
+  endPkaShow();
+  numberPka(null);
+  if (pkaMarked) { const site = sameAsShown ? pkaSiteAt(pkaMarked) : null; markPka(site instanceof HTMLDetailsElement && !site.open ? null : site); }
   if (analysisCustomize) { panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR); upgradeInfoIcons(panel); }
   infoFromAttrs(panel);
   const nmrOn = prefs.rows.some((x) => x.key === 'nmr' && x.on);
@@ -23635,6 +23805,7 @@ installRibbonFlyouts();
 
 const stylePanel = new StylePanel($('#style-section'), $('#style-body'), doc, () => editor.sel, () => editor.changed());
 stylePanel.onEditChart = (id) => void editChartShape(id);
+stylePanel.say = (msg) => editor.say(msg);
 stylePanel.turnable = () => editor.textFirst;
 stylePanel.onEditMedia = (id) => void editMediaShape(id);
 stylePanel.pickShape = (anchor, pick) => shapeMenu.show(anchor, 'Click a shape: the one selected changes to it, keeping its size, colors and text.', pick);
@@ -24202,7 +24373,7 @@ const labelTips = new LabelTooltip(async (tip) => {
 }, () => JSON.stringify(editor.doc.style));
 
 function groupTipTarget(e: PointerEvent) {
-  if (e.buttons) return null;
+  if (e.buttons || pkaOver >= 0) return null;
   // what is under the pointer now (not the editor's last hover, which can lag a move behind)
   const rect = renderer.overlay.getBoundingClientRect();
   const p = renderer.toDoc(e.clientX - rect.left, e.clientY - rect.top);
@@ -25698,11 +25869,11 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 4: Documents, Export and AI
   {
     id: 'office', group: 'Documents, Export and AI', title: 'Documents, Sheets and Export',
-    words: 'export picture png tiff svg emf pdf resolution dpi 150 300 600 background transparent white embed editable word powerpoint excel docx pptx xlsx other programs chemdraw objects redraw figures citation reference style acs rsc wiley nature crop marks white space spreadsheet units smiles cells enter direction move selection csv separator comma semicolon tab delimiter si live preview dim unlinked',
+    words: 'export picture png tiff svg emf pdf resolution dpi 150 300 600 background transparent white embed editable word powerpoint excel docx pptx xlsx other programs chemdraw objects redraw figures citation reference style acs rsc wiley nature crop marks white space spreadsheet units smiles cells enter direction move selection csv separator comma semicolon tab delimiter si live preview dim unlinked import si known limitations notice',
     open: officeExportPreferences,
     reset: () => resetSettingsKeys(['exportDpi', 'exportBackground', 'pictureDrawing', 'officeStructures', 'convertChemDraw', 'offerFigures', 'citeStyle', 'citeOptions', 'docCropMarks', 'docWhiteSpace', 'sheetTemplateUnits', 'sheetSmilesStructures', 'csvSeparator', 'sheetEnter'],
       // (SI Live Preview's ruler is switched from View ▸ Ruler, not on this page)
-      { siPreview: ['dim', 'link', 'custom', 'whiteSpace'] }),
+      { siPreview: ['dim', 'link', 'custom', 'whiteSpace', 'importNotice'] }),
   },
   {
     id: 'autosave', group: 'Documents, Export and AI', title: 'AutoSave and Recovery',

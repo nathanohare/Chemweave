@@ -12,6 +12,8 @@ import { molProps, substructureMatches, structureLibrary, libraryMatches, panelP
 import { namerGraph } from '../chem/namer-graph';
 import { hammettSites } from '../chem/hammett-match';
 import { molFacts, unreadableFacts } from '../si/chem';
+import type { PkaSource } from '../chem/pka-answer';
+import { noPka } from './pka-source';
 import { graphOf, hasMacrocycle, joinV3000, tooDeep, TOO_DEEP } from '../chem/engine-guard';
 import type { ChemRequest, ChemResponse, FragmentResult, SmilesResult } from './chem-worker';
 
@@ -42,7 +44,7 @@ function smilesAsDrawn(mol: any, molblock: string, smiles: string): string | nul
   return groupsAsInMolblock(smiles, mol.get_cxsmiles(JSON.stringify({ CX_ENHANCEDSTEREO: true, CX_COORDS: true })), molblock);
 }
 
-function analyzeOne(RDKit: any, molblock: string): FragmentResult {
+function analyzeOne(RDKit: any, molblock: string, pkaOf: PkaSource): FragmentResult {
   const mol = RDKit.get_mol(molblock);
   if (!mol || !mol.is_valid()) {
     mol?.delete?.();
@@ -53,7 +55,7 @@ function analyzeOne(RDKit: any, molblock: string): FragmentResult {
     const d = JSON.parse(mol.get_descriptors());
     let props: PanelProps | undefined;
     try {
-      props = panelProps(RDKit, mol);
+      props = panelProps(RDKit, mol, pkaOf);
     } catch (e) {
       if (e instanceof WebAssembly.RuntimeError) throw e;
       props = undefined;
@@ -123,14 +125,14 @@ export function engineWorks(RDKit: any): boolean {
   }
 }
 
-/** The answer to one request (the engine is loaded). */
-export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, beat: () => void = () => {}): ChemResponse {
+/** The answer to one request (the engine is loaded). `pkaOf` gives the pKa values of an `analyze`. */
+export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, beat: () => void = () => {}, pkaOf: PkaSource = noPka): ChemResponse {
   /** `list.map(f)`, telling the client now and then that work goes on. */
   const mapBeating = <T, U>(list: T[], f: (x: T) => U): U[] => list.map((x) => { beat(); return f(x); });
   const deep = (x: string): boolean => tooDeep(x);
   if (m.type === 'analyze') {
     const t0 = performance.now();
-    const results = mapBeating(m.mols, (x) => analyzeOne(RDKit, x.molblock));
+    const results = mapBeating(m.mols, (x) => analyzeOne(RDKit, x.molblock, pkaOf));
     return { type: 'analyze', id: m.id, results, ms: performance.now() - t0 };
   } else if (m.type === 'smiles') {
     const t0 = performance.now();
