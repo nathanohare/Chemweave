@@ -22418,6 +22418,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   // (the NMR Spectrum window lets go of the last selection's spectrum now, not once this one is
   // analysed, nor never when the analysis fails)
   nmrPanel.attach(panel, []);
+  chargePanel.attach(panel, []);
   const res = await chem.analyze(exports.map((e) => ({ molblock: e.molblock, map: e.map }))).catch((e) => { panel.textContent = String(e); return null; });
   if (!res || stale()) return;
   const roundTrip = performance.now() - t0;
@@ -22500,7 +22501,7 @@ async function runAnalysis(force: boolean): Promise<void> {
     // (the Compound Library keeps it as Add to Compound Library does: its labels, stereo groups and chiral flag too)
     return { molblock: exports[i].molblock, map: exports[i].map, library: libraryForms(doc, { atoms: [...frags[i]], ions: extras[i] }, nmrOwners), drawing: shownKey, ...(cellEdit ? { owner: cellEdit.owner } : {}), ...(notes.length ? { notes } : {}) };
   }));
-  chargePanel.attach(panel, results.map((r, i) => (!prefs.rows.some((x) => x.key === 'charges' && x.on) || r.error || !r.smiles || polymers[i] || r.partial ? null : { molblock: exports[i].molblock, map: exports[i].map })));
+  chargePanel.attach(panel, results.map((r, i) => (!prefs.rows.some((x) => x.key === 'charges' && x.on) || r.error || !r.smiles || polymers[i] || r.partial ? null : { molblock: exports[i].molblock, map: exports[i].map, owners: exports[i].owners })));
   // the NMR section goes where its row is in the order
   for (const frag of panel.querySelectorAll<HTMLElement>(':scope > .frag')) {
     const slot = frag.querySelector('.an-nmr-slot'), nmr = frag.querySelector(':scope > details.nmr');
@@ -25684,7 +25685,7 @@ editor.underlay = (ctx) => {
 };
 editor.overlayTop = (ctx) => {
   const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#0e7c86';
-  chargePanel.drawMarks(ctx, renderer.view.scale, (id) => doc.atoms.get(id), (id) => doc.neighbors(id), accent);
+  chargePanel.drawMarks(ctx, renderer.view.scale, (id) => doc.atoms.get(id), (id) => doc.neighbors(id), accent, editor.dark);
   nmrPanel.drawMarks(ctx, renderer.view.scale, (id) => doc.atoms.get(id), (id) => doc.neighbors(id), accent);
 };
 // Fit on an empty drawing shows its first page

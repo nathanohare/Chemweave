@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { PartialChargeNet, type HeavyGraphInput } from '../src/chem/charge/charge-net';
 import { chargeGraph } from '../src/chem/charge/charge-graph';
 import type { NamerAtom, NamerGraph } from '../src/chem/namer-graph';
-import { chargeRows, chargeText, ERROR_WIDEN } from '../src/ui/charge-panel';
+import { chargeRows, chargeText, drawnCharges, ERROR_WIDEN } from '../src/ui/charge-panel';
 
 const buf = readFileSync('public/charges/charge-net-compact.dat');
 const net = new PartialChargeNet(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
@@ -59,13 +59,29 @@ describe('partial charge list', () => {
   it('numbers atoms within their element, follows the drawing, and widens the error', () => {
     const { graph, atomOf } = chargeGraph(acetic);
     const res = net.predictDrawing(graph);
-    const rows = chargeRows(acetic, res.atoms, atomOf, [10, 11, 12, 13, -1], 'apart');
+    const rows = chargeRows(acetic, res, atomOf, { map: [10, 11, 12, 13, -1] }, 'carbon');
     expect(rows.map((r) => r.label)).toEqual(['C1', 'C2', 'O1', 'O2']);
     expect(rows.map((r) => r.id)).toEqual([10, 11, 12, 13]);
     expect(rows[2].err).toBeCloseTo(ERROR_WIDEN * res.atoms[2].errorBar, 10);
     // Hydrogens Added: the OH oxygen's charge has its hydrogen's added in
-    const added = chargeRows(acetic, res.atoms, atomOf, [10, 11, 12, 13, -1], 'added');
+    const added = chargeRows(acetic, res, atomOf, { map: [10, 11, 12, 13, -1] }, 'added');
     expect(added[3].q).toBeCloseTo(res.atoms[3].qUnit, 10);
+    expect(Number.isNaN(added[3].err)).toBe(true);
+    // Atoms Alone: the bare atom's charge, with no ± (the range was measured for the default only)
+    const alone = chargeRows(acetic, res, atomOf, { map: [10, 11, 12, 13, -1] }, 'alone');
+    expect(alone[0].q).toBeCloseTo(res.atoms[0].qBare, 10);
+  });
+  it('puts a whole label group\'s charge on the label', () => {
+    // the COOH of acetic acid drawn as one label: its three heavy atoms share the owner 20
+    const { graph, atomOf } = chargeGraph(acetic);
+    const res = net.predictDrawing(graph);
+    const rows = chargeRows(acetic, res, atomOf, { map: [10, -1, -1, -1, -1], owners: [10, 20, 20, 20, 20] }, 'carbon');
+    const rowAtoms = rows.map((_, k) => k);
+    const on = drawnCharges(rows, res, rowAtoms);
+    expect(on.get(10)).toBeCloseTo(rows[0].q, 10);
+    expect(on.get(20)).toBeCloseTo(res.atoms[1].qUnit + res.atoms[2].qUnit + res.atoms[3].qUnit, 10);
+    // the molecule is neutral, so the methyl and the COOH label balance
+    expect(on.get(10)! + on.get(20)!).toBeCloseTo(0, 3);
   });
   it('writes a sign and a real minus', () => {
     expect(chargeText(0.123)).toBe('+0.12');
