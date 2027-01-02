@@ -168,10 +168,10 @@ describe('a ring or C=C of carbons beside the site', () => {
     expect(e.summary).toMatch(/^Slightly higher pKa \(slightly less acidic\) than phenol\. Effects at play:$/);
     expect([...e.reasons, ...e.against].map((f) => f.cls).sort()).toEqual(['induction', 'resonance']);
   });
-  it('gives benzylamine none either, and a ring nitrogen one', () => {
+  it('gives benzylamine none either, nor one with a pyridine ring there', () => {
     expect(base(ethylamine, ['benzylamine', 'NCc1ccccc1', 9.34]).reasons).toEqual([]); // Ref: H
-    // no source needed: the wording only
-    expect(says(base(ethylamine, ['', 'NCc1cccnc1', 8.7]))).toMatch(/its nitrogen is electronegative/);
+    // no source needed: whether anything is said
+    expect(says(base(ethylamine, ['', 'NCc1cccnc1', 8.7]))).toBe('');
   });
 });
 
@@ -283,12 +283,9 @@ describe('groups read for what they are', () => {
     expect(two.against.map((f) => f.cls)).toEqual(['resonance']);
     expect(four.reasons.map((f) => f.cls)).toEqual(['resonance']);
   });
-  it('a dipole to a ring runs along the bond that joins it', () => {
-    // no source needed: a 2-pyridyl group on benzoic acid, the pKa only sets the order
-    const e = acid(benzoic, ['', 'OC(=O)c1cccc(c2ccccn2)c1', 4]);
-    const m = JSON.parse(subject(['', 'OC(=O)c1cccc(c2ccccn2)c1', 4]).json).molecules[0].bonds.map((b: { atoms: number[] }) => b.atoms.slice().sort().join());
-    for (const d of all(e).flatMap((f) => f.dipoles ?? [])) expect(m).toContain([...d].sort().join());
-    expect(all(e).flatMap((f) => f.dipoles ?? []).length).toBeGreaterThan(0);
+  it('says nothing of a pyridine ring on a benzoic acid', () => {
+    // no source needed: whether anything is said
+    expect(all(acid(benzoic, ['', 'OC(=O)c1cccc(c2ccccn2)c1', 4]))).toEqual([]);
   });
   it('two groups that the other compound has take a plural verb, and one ring nitrogen is "another"', () => {
     // no source needed: the wording, not a value
@@ -383,6 +380,8 @@ describe('what the outside review found', () => {
       expect([x, v, DONORS.exec(JSON.stringify(acid(['acetone', 'CC(C)=O', 19.16], ['x', `CC(=O)${x}`, 10 + v * 3])))?.[0]]).toEqual([x, v, undefined]);
       expect([x, v, DONORS.exec(JSON.stringify(base(['x', `N=C(C)${x}`, v], ['y', 'N=C(C)C', 8])))?.[0]]).toEqual([x, v, undefined]);
     }
-    for (const x of ['OC', 'O', 'N', 'N(C)C', 'OCC', 'Oc2ccccc2']) expect([x, DONORS.test(says(base(['pyridine', 'n1ccccc1', 5.14], ['x', `n1ccc(${x})cc1`, 8])))]).toEqual([x, true]);
+    // (4-hydroxypyridine is mostly the N–H form)
+    expect(says(base(['pyridine', 'n1ccccc1', 5.14], ['x', 'n1ccc(O)cc1', 8]))).toBe('');
+    for (const x of ['OC', 'N', 'N(C)C', 'OCC', 'Oc2ccccc2']) expect([x, DONORS.test(says(base(['pyridine', 'n1ccccc1', 5.14], ['x', `n1ccc(${x})cc1`, 8])))]).toEqual([x, true]);
   });
 });
