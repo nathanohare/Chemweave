@@ -107,7 +107,7 @@ describe('Which way round an er is', () => {
       const c = newCompound('1a', 'Example');
       parseData(`White solid (45 mg, 90%, ${a}). ${hplc}, ${b}.`, c);
       expect(c.values.ee).toMatchObject({ value: '3:97 er (S/R)', column: 'Chiralpak AD-H' });
-      expect(c.unrecognised).toEqual([]);
+      expect(c.unrecognised.join(' ')).toContain('10% iPrOH/hexanes');
     }
     // (two that differ are both there for the person to see)
     expect(read(`White solid (45 mg, 90%, er (S/R = 3:97)). ${hplc}, er (R/S = 3:97).`).left.join(' ')).toContain('R/S = 3:97');
