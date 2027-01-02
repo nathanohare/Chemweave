@@ -37,6 +37,7 @@ import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '..
 import { elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetalLabel, SYMBOLS } from '../chem/elements';
 import { sayLabelEnds } from '../chem/label-ends';
 import { insideOther, insideSays, sayFileEnds, pointNodes, turnedLate, turnedRound } from './label-turn';
+import { metalLigandAtoms, saysOwnCharge } from '../chem/hapto-kekule';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
 import { signedTextValences } from '../chem/given-pairs';
@@ -2158,6 +2159,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     // (labels an earlier version opened with their ends the other way round, and those the file has other atoms inside)
     const turnedNow = new Set<string>(), unsureLabels = new Set<string>();
     const anionEnds = plainAnionEnds(doc);
+    let ligandAtoms: Set<number> | undefined;
     const stated = new Map(anionEnds.size ? pendingLabels.map((p) => [p.atom.id, p.hShown]) : []);
     // (those with a sign in their text last, a metal's PtCl3− before a ligand's: how one is read depends on the metal it is bonded to)
     const turn = (p: PendingLabel) => (!p.signed ? 0 : holdsMetal(p.signed.text) || isMetalLabel(p.signed.text) ? 1 : 2);
@@ -2197,9 +2199,11 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       const writtenBefore = hShown && anionEnds.has(atom.id) && stated.get(anionEnds.get(atom.id)!) === hShown ? 1 : 0;
       // (an element with no valence rule here, aluminum, gallium, lead or a transition metal, has no hydrogens by itself: AlH3 is a label)
       const implicitOk = auto && (!hasImplicitH(atom.z) ? !hShown : [hShown, hShown - writtenBefore].includes(implicitHydrogens(atom.z, bos, atom.charge)));
+      // (the C− a proton left on a metal's allyl, with the hydrogens the rule gives: written out, they say that the charge is not the ligand's own)
+      const ownCharge = implicitOk && !atom.showCarbon && saysOwnCharge(doc, atom, hShown!, () => (ligandAtoms ??= metalLigandAtoms(doc)));
       // a carbon written out (=CH2, CH3 at a chain end) stays shown, as ChemDraw shows it
-      if (implicitOk && atom.z === 6) atom.showCarbon = true;
-      if (!implicitOk) {
+      if (implicitOk && !ownCharge && atom.z === 6) atom.showCarbon = true;
+      if (!implicitOk || ownCharge) {
         atom.label = text;
         atom.fileLabel = true;
         // (no NumHydrogens: the hydrogens are the valence's, so a bare "N" on a carbon is an amine.

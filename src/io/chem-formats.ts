@@ -48,6 +48,7 @@ import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { FLAT_Z, is3D, type Flattened } from './molfile-3d';
 import { parseNoDoctype, xmlChars } from './xml';
 import { carboxylateEnds } from '../chem/bridge-net';
+import { metalLigandAtoms, saysOwnCharge } from '../chem/hapto-kekule';
 import { endsOfCharacter } from '../chem/label-ends';
 import { labelJoinAt, atomLabelGraph, CARBONYL_AS_DRAWN, chargedDiatomic, countedInBrackets, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, linkRead, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { labelCharge } from '../label-charge';
@@ -85,6 +86,8 @@ export interface FAtom {
    * vvv, V3000 VAL=) or CML's hydrogenCount. Undefined when the file leaves them to the valence rule.
    */
   hCount?: number;
+  /** Its hydrogens are plain CML's hydrogenCount alone, which a file gives for every atom and so says nothing of a label: see ownChargesShown. */
+  hCounted?: true;
   /** The hydrogens stated are shown (OH) though the valence rule gives as many: see haptoRings. */
   showH?: true;
   /**
@@ -372,6 +375,18 @@ function plainOnLines(doc: Doc, m: FMol, ids: readonly number[]): void {
     const spokes = doc.haptoWritten(atom.id)?.spokes;
     if (!spokes || !doc.adj.get(atom.id)?.some((bid) => spokes.has(bid))) continue;
     if (implicitHydrogens(atom.z, doc.valenceSum(atom.id), atom.charge) === a.hCount) doc.updateAtom(atom.id, { label: null });
+  }
+}
+
+/**
+ * A charge beside a metal ligand's own, as a carbon of ferrocene that lost a proton has: written out with the hydrogens that the file states for it, once
+ * the ligand is drawn. With no label the charge would be read as the one the metal counts.
+ */
+function ownChargesShown(doc: Doc, m: FMol, ids: readonly number[]): void {
+  let ligand: Set<number> | undefined;
+  for (const [i, f] of m.atoms.entries()) {
+    const a = f.charge && !f.label && f.hCount !== undefined && !f.hCounted ? doc.atoms.get(ids[i]) : undefined;
+    if (a && !a.label && saysOwnCharge(doc, a, f.hCount!, () => (ligand ??= metalLigandAtoms(doc)))) doc.updateAtom(a.id, { label: hLabel(a.z, f.hCount!) });
   }
 }
 
@@ -2181,6 +2196,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     const most = near ? (z === 8 && !a.charge && (final.get(i) ?? []).some((k) => bonds[k].dative && bonds[k].b === i) ? 0 : implicitHydrogens(z, sums.get(i) ?? 0, a.charge ?? 0, a.rad === 2 ? 1 : a.rad ? 2 : 0)) : n;
     const over = n - own - most, drawn = over > 0 && (z < 10 || z === 14 || over % 2 === 1 || over === all - own) ? all : own;
     atoms[i].hCount = Math.max(0, n - drawn);
+    if (!mrv && !vals.has(i)) atoms[i].hCounted = true;
   }
   // CML's spinMultiplicity 1 is every ordinary atom's: it is a singlet only on a neutral carbon whose bonds and stated hydrogens use exactly two valences (:CH2), or three with no hydrogen where its bonds are aromatic (an N-heterocyclic carbene)
   // (or, in a file that gives spinMultiplicity to only some atoms of an element, any neutral C, Si,
@@ -3342,6 +3358,7 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
       }
       drawMulticentres(doc, centres, ids);
       plainOnLines(doc, m, ids);
+      ownChargesShown(doc, m, ids);
       for (const id of ids) if (id !== undefined) endsOfCharacter(doc, id);
       addRepeatBrackets(doc, m, P);
       // a chiral flag of 1 (the wedges show the absolute configuration) comes in as an Abs flag on
@@ -3470,6 +3487,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   }
   drawMulticentres(doc, centres, ids);
   plainOnLines(doc, m, ids);
+  ownChargesShown(doc, m, ids);
   for (const id of ids) if (id !== undefined) endsOfCharacter(doc, id);
   const brackets = addRepeatBrackets(doc, m, (x, y) => ({ x: cx + (x - mx) * k, y: cy - (y - my) * k }));
   opts.shapes?.push(...brackets);
@@ -4231,8 +4249,9 @@ function cmlMoleculeXml(m: FMol, id: string, first: number, indent: string, mrv:
       a.rad === 1 && !mrv ? ' radical="divalent1"' : '',
       r ? ` rgroupRef="${r[1]}"` : '',
       a.map && mrv ? ` mrvMap="${a.map}"` : '',
-      // (hydrogens the drawing states, as Marvin's mrvValence: the atom's whole valence)
-      mrv && a.hCount !== undefined && z !== undefined ? ` mrvValence="${a.hCount + Math.round(sums.get(i) ?? 0)}"` : '',
+      // (hydrogens the drawing states, as Marvin's mrvValence: the atom's whole valence; in plain CML only beside a carbon's charge, where the
+      // drawing's label tells a metal ligand's own charge from one beside it: ownChargesShown)
+      (mrv || (z === 6 && a.charge)) && a.hCount !== undefined && z !== undefined ? ` mrvValence="${a.hCount + Math.round(sums.get(i) ?? 0)}"` : '',
       z === undefined && !r && a.sym !== 'R' && a.sym !== '*' && mrv ? ` mrvAlias="${attLabel(a.sym)}"` : '',
       enh ? ` mrvStereoGroup="${enh}"` : '',
       attach,

@@ -7,7 +7,7 @@ import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
 import { Doc, isOxideBond, oxideStart, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, usedStereoGroups, type Atom, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
-import { haptoKekule, lineLigands } from './hapto-kekule';
+import { haptoKekule, lineLigands, metalLigandAtoms, saysOwnCharge } from './hapto-kekule';
 import { oniumSite, GROUP_13, SYMBOLS, elementNumber, hasImplicitH, hypervalentAnionMax, implicitHydrogens, statedH, isMetal, metalAfterRing, maxValence, negativeChargeSite, negativeChargeSites, tablePosition, valenceOfBonds } from './elements';
 import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
 import { drawnCisRing } from './stereo-ring';
@@ -1317,6 +1317,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const { kekule, anions, bareEnds, spokes } = haptoKekule(doc, centres, inSet, charged, false, !!opts.onHaptic, onLines);
   for (const bid of spokes) dative.add(bid);
   const hapticValence = new Map<number, number>();
+  let ligandAtoms: Set<number> | undefined;
   for (const [anion, { valence, metal }] of anions) {
     // A file with hapto bonds shows the drawing as drawn, neutral and bonded through them (the
     // charges are the engine's only): the π-system written Kekulé, as for the engine, and the atom
@@ -1875,7 +1876,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const inHapto = hv === undefined && g.atoms.length === 1 && (a.label !== SYMBOLS[a.z] || bareEnds.has(id)) && ((doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid)) || nOnMiddle);
     const haptoH = inHapto ? labelHydrogens(unboxedHydride(labelWithoutCharge(a.label!, a.z)), a.z) : null;
     const cation = !a.group && a.label === SYMBOLS[a.z] ? cationBonds(id, a) : undefined;
-    const val = cation !== undefined ? cation : hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, unboxedHydride(labelWithoutCharge(a.label!, labelZ(g, a.z)!)), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative, hapticKekule, kekule, oxides) : undefined;
+    const plainVal = cation !== undefined ? cation : hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, unboxedHydride(labelWithoutCharge(a.label!, labelZ(g, a.z)!)), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative, hapticKekule, kekule, oxides) : undefined;
+    // (a charge beside the ligand's own, the C⁻ of a ferrocene that lost a proton: always with its valence, which with its label tells it from the ligand's)
+    const ownH = files && plainVal === undefined && a.charge && g.atoms.length === 1 ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
+    const val = ownH !== null && saysOwnCharge(doc, a, ownH, () => (ligandAtoms ??= metalLigandAtoms(doc))) ? Math.round(own) + ownH : plainVal;
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's
     // first atom when that is the atom's element: the label's text doesn't say them (M  ISO, M  RAD)
     // (not an H-first label's, HN on a hydrogen atom: the drawn hydrogen's mass isn't the N's)
