@@ -59,15 +59,15 @@ describe('an optical rotation in Import SI', () => {
       return [c.values.rotation, c.unrecognised.join(' | ')];
     };
     const value = '[α]_{D}^{20} −12.5 (c 1.0, CHCl3)', own = { ...ALL, value: '-12.5' };
-    for (const before of ['Lit. ', 'Lit.^{14} ', 'Literature values: ', 'Reported optical rotation: ', 'Literature optical rotation: ', 'White solid. Literature values (ref 3): ', 'White solid. Previously reported data: ', 'White solid, reported ']) {
+    for (const before of ['Lit. ', 'Lit.^{14} ', 'Literature values: ', 'Reported optical rotation: ', 'Literature optical rotation: ', 'White solid. Literature values (ref 3): ', 'White solid. Previously reported data: ', 'White solid, reported ', 'Lit. for (S)-1: ', 'White solid. Lit. for 95% ee: ', 'White solid. Lit.^{5} for 98% ee: ', 'Lit. (J. Example 2010, 12, 100): ', 'Lit. value for compound 3b: ', 'cf. ', 'White solid (lit. ']) {
       const [r, left] = first(before + value);
       expect(r, before).toBeUndefined();
       expect(left, before).toContain('−12.5 (c 1.0, CHCl3)');
     }
-    for (const before of ['White solid. The data agreed with the literature. ', 'White solid. The data agreed with those reported. ', 'mp 100–102 °C (lit. 101 °C), ', 'mp 100–102 °C, lit. 101 °C, ', 'Known compound; ']) expect(first(before + value)[0], before).toEqual(own);
+    for (const before of ['White solid. The data agreed with the literature. ', 'White solid. The data agreed with those reported. ', 'mp 100–102 °C (lit. 101 °C), ', 'mp 100–102 °C, lit. 101 °C, ', 'Known compound; ', 'mp 99–101 °C (lit.), ', 'mp 99–101 °C (lit.^{5}), ', 'mp 99–101 °C (lit. 100), ', 'mp 99–101 °C (ref. 5), ', 'White solid (as reported), ', 'mp 99–101 °C, as reported, ', 'NMR data identical to reference 5, ', 'Known compound (lit.^{5}): ', 'Spectral data matched the literature: ', 'Data in agreement with literature values: ', 'Not previously reported: ']) expect(first(before + value)[0], before).toEqual(own);
   });
   it('has no reference’s number after its brackets, and no part of a number', () => {
-    for (const t of ['[α]_{D}^{20} (c 1.0, CHCl3) −12^{14}', '[α]_{D} (20 °C) −12^{14} (c 1.0, CHCl3)']) expect(read(t), t).toEqual([{ ...ALL, value: '-12' }, '']);
+    for (const t of ['[α]_{D}^{20} (c 1.0, CHCl3) −12^{14}', '[α]_{D} (20 °C) −12^{14} (c 1.0, CHCl3)', ...['3b', '14a', '14, 15', '14 '].map((x) => `[α]_{D}^{20} −12^{${x}} (c 1.0, CHCl3)`)]) expect(read(t), t).toEqual([{ ...ALL, value: '-12' }, '']);
     const [r, left] = read('[α]_{D}^{20} −12.5 (c=1,250 mg/L, CHCl3)');
     expect(r).toEqual({ value: '-12.5', temperature: '20', solvent: 'CHCl3' });
     expect(left).toContain('c=1,250 mg/L');
