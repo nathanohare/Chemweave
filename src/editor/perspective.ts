@@ -54,7 +54,7 @@ export function depthCues(doc: Doc, ex: MolExport): DepthCues {
   return cues;
 }
 
-const SHOWN: Partial<Record<BondDisplay, string>> = { wedge: 'w', hollowWedge: 'w', hashWedge: 'h', bold: 'b', hash: 'x' };
+const SHOWN: Partial<Record<BondDisplay, string>> = { wedge: 'w', hollowWedge: 'w', hashWedge: 'h', bold: 'b', hash: 'x', dative: 'd', ionic: 'i', hydrogen: 'y' };
 
 /** A structure as the 3-D builder sees it: its atoms and bonds and the depth its bonds show (not where anything is). */
 export function structureKey(doc: Doc, ids: Iterable<number>): string {
@@ -62,7 +62,7 @@ export function structureKey(doc: Doc, ids: Iterable<number>): string {
   const parts: string[] = [];
   for (const id of [...set].sort((p, q) => p - q)) {
     const a = doc.atoms.get(id);
-    if (a) parts.push(`${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}${a.hDot ? `:${a.hDot}` : ''}`);
+    if (a) parts.push(`${id}:${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}${a.hDot ? `:${a.hDot}` : ''}${a.radical ? `:${a.radical}` : ''}`);
   }
   const bonds = [...doc.bonds.values()].filter((b) => set.has(b.a1) && set.has(b.a2)).sort((p, q) => p.id - q.id);
   for (const b of bonds) parts.push(`${b.a1}-${b.a2}:${b.order}${b.order === 2 ? cisTrans(doc, set, b.a1, b.a2) : ''}:${SHOWN[b.display] ?? ''}`);

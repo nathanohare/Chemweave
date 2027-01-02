@@ -2435,6 +2435,12 @@ body:not(.mode-window) .rb-tabs > .si-mode-info:hover, body:not(.mode-window) .r
 /* a narrow window: the Classic group slims so it stays inside the ribbon (it was cut off at 1024 px) */
 @media (max-width: 1150px) { .canvas-ribbon.cr-classic button.cr-analysis { width: 168px; column-gap: 6px; } .canvas-ribbon.cr-classic .cr-analysis .cr-an-row, .canvas-ribbon.cr-classic .cr-analysis .cr-an-f { font-size: 11px; } }
 .cr-chev { margin-left: auto; color: var(--muted); display: inline-flex; }
+/* the 3-D button before Analysis: open and closed */
+.canvas-ribbon .cr-body-end > .cr-view3d { flex: none; }
+.canvas-ribbon.cr-classic .cr-body-end > .cr-view3d { align-self: flex-start; margin: 0 2px; }
+.canvas-ribbon.cr-simple .cr-body-end > .cr-view3d { flex-direction: row; align-items: center; gap: 4px; min-width: 0; height: 28px; padding: 0 6px; margin-right: 4px; }
+.canvas-ribbon.cr-simple .cr-view3d .rb-icon, .canvas-ribbon.cr-simple .cr-view3d svg { width: 18px; height: 18px; line-height: 18px; }
+.canvas-ribbon .cr-view3d[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); }
 /* their drop-downs: the side panel's own section, lent */
 .cr-pop { position: fixed; z-index: 60; width: 340px; overflow: auto; padding: 2px 10px 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-control); box-shadow: 0 6px 18px rgb(0 0 0 / 0.18); font-size: var(--fs-sm); }
 .cr-pop[hidden] { display: none; }
@@ -4502,9 +4508,49 @@ body.mode-window header .tab.active { background: rgba(255, 255, 255, 0.22); bor
 body.mode-window header .tab-close, body.mode-window header .tab-ctl { color: rgba(255, 255, 255, 0.85); }
 
 /* the 3-D Model window (src/ui/viewer3d.ts) */
-.float-box.viewer3d { width: 380px; resize: both; overflow: hidden; min-width: 260px; min-height: 280px; }
+.float-box.viewer3d { width: 400px; overflow: hidden; }
+.viewer3d .v3d-follow { margin-left: auto; }
+.viewer3d :is(.v3d-follow, .v3d-compact-btn)[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); }
+.viewer3d :is(.v3d-bar > button, .v3d-style) { padding-inline: 5px; }
+.viewer3d button:disabled { opacity: 0.5; }
+.viewer3d .v3d-bar { gap: 4px; }
+.v3d-stage { position: relative; flex: 1 1 auto; min-height: 120px; display: flex; }
+.v3d-view { position: absolute; top: 6px; right: 6px; max-height: calc(100% - 12px); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); overflow: hidden; }
+.v3d-view button, .v3d-pager button { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text); }
+.v3d-view button + button { border-top: 1px solid var(--line); }
+.v3d-view button:hover, .v3d-pager button:hover, .v3d-view button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); }
+.v3d-pager { position: absolute; top: 6px; left: 6px; display: flex; align-items: center; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); font-size: var(--fs-sm); overflow: hidden; }
+.v3d-pager span { padding: 0 2px; font-variant-numeric: tabular-nums; }
+.v3d-say { position: absolute; inset: 0 40px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; color: #434956; font-size: var(--fs-sm); pointer-events: none; }
+.v3d-dark .v3d-say { color: #d5d9e0; }
+.v3d-say button { pointer-events: auto; }
+.v3d-pager[hidden], .v3d-say[hidden] { display: none; }
+.v3d-bar .v3d-fold::before { content: '▸'; display: inline-block; width: 1em; }
+.v3d-bar .v3d-fold[aria-expanded='true']::before { content: '▾'; }
+.v3d-folded :is(.v3d-more, .v3d-list) { display: none; }
+/* the compact view: the model alone, with Stop and its progress while a search runs, and a mark for a caution */
+.v3d-compact :is(.v3d-controls, .v3d-more, .v3d-note, .v3d-list, .v3d-fold, .v3d-export), .v3d-compact:not(.v3d-busy) .v3d-status { display: none; }
+.v3d-compact .v3d-stage { min-height: 0; }
+.viewer3d .v3d-warn { position: absolute; left: 6px; bottom: 6px; display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); }
+.viewer3d:not(.v3d-compact) .v3d-warn, .viewer3d .v3d-warn[hidden] { display: none; }
+.v3d-look { padding: 8px; display: grid; gap: 6px; }
+.v3d-look label { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.v3d-look label.check { justify-content: flex-start; gap: 6px; }
+.v3d-look input[type='color'] { width: 44px; height: 22px; padding: 1px; }
+.float-box.fb-docked.fb-sized { height: auto !important; }
+.fb-docked > .fb-grip:not(.fb-grip-w) { display: none; }
+.fb-grip { position: absolute; z-index: 2; touch-action: none; }
+.fb-grip-n, .fb-grip-s { left: 8px; right: 8px; height: 5px; cursor: ns-resize; }
+.fb-grip-e, .fb-grip-w { top: 8px; bottom: 8px; width: 5px; cursor: ew-resize; }
+.fb-grip-n, .fb-grip-ne, .fb-grip-nw { top: 0; }
+.fb-grip-s, .fb-grip-se, .fb-grip-sw { bottom: 0; }
+.fb-grip-e, .fb-grip-ne, .fb-grip-se { right: 0; }
+.fb-grip-w, .fb-grip-nw, .fb-grip-sw { left: 0; }
+.fb-grip-ne, .fb-grip-nw, .fb-grip-se, .fb-grip-sw { width: 10px; height: 10px; }
+.fb-grip-nw, .fb-grip-se { cursor: nwse-resize; }
+.fb-grip-ne, .fb-grip-sw { cursor: nesw-resize; }
 .viewer3d .fb-body { display: flex; flex-direction: column; gap: 4px; padding: 6px; }
-.v3d-canvas { flex: 1 1 auto; width: 100%; min-height: 220px; height: 300px; border: 1px solid var(--line); border-radius: var(--r-control); cursor: grab; touch-action: none; outline-offset: -2px; }
+.v3d-canvas { flex: 1 1 auto; width: 100%; min-height: 0; height: auto; border: 1px solid var(--line); border-radius: var(--r-control); cursor: grab; touch-action: none; outline-offset: -2px; }
 .v3d-canvas:active { cursor: grabbing; }
 .v3d-canvas:focus:not(:focus-visible) { outline: none; }
 .v3d-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

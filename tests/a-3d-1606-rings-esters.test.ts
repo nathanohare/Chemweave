@@ -42,9 +42,9 @@ describe('a ring drawn with a circle', () => {
     tl.edit('Tl', () => { const m = tl.addAtom(0, 30, 81).id; for (const a of [...tl.atoms.keys()]) if (a !== m) tl.addBond(m, a, 1); });
     expect([says(cp), built(input(cp))]).toEqual([[], { C: 5, H: 5 }]);
     expect([says(tl), built(input(tl))]).toEqual([[], { C: 5, H: 5, Tl: 1 }]);
-    const main = readFileSync('src/main.ts', 'utf8'), body = main.slice(main.indexOf('async function show3dModel()'));
+    const main = readFileSync('src/main.ts', 'utf8'), body = main.slice(main.indexOf('async function show3dModel('));
     expect(body.indexOf('partAromatic(doc,')).toBeGreaterThan(0);
-    expect(body.indexOf('partAromatic(doc,')).toBeLessThan(body.indexOf('model3d.build('));
+    expect(body.indexOf('partAromatic(doc,')).toBeLessThan(body.indexOf('shapes3d.build('));
   });
 
   it('keeps the metal bonded to the nitrogen of a pyrrole typed NLi, NNa, NK or NMgBr', () => {
