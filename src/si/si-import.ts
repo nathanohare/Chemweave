@@ -2917,7 +2917,7 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
     // The same amount in every compound's sentence is the reaction scale: {scale}, with each compound's Reaction scale field filled.
     let commonScale: [string, string] | null = null;
     if (!names.includes('scale')) {
-      const amounts = startingAmounts(out).filter((m) => m[2] && !/[\p{L}\p{N}_.{]$/u.test(out.slice(0, m.index))).map((m) => ({ index: m.index, end: m.index + m[0].length, value: m[1], unit: `${m[2]}mol` }));
+      const amounts = startingAmounts(out).filter((m) => m[2] && !/[\p{L}\p{N}_.{]$/u.test(out.slice(0, m.index!))).map((m) => ({ index: m.index!, end: m.index! + m[0].length, value: m[1], unit: `${m[2]}mol` }));
       // ("on a 0.20 mmol scale" says which one it is)
       const said = amounts.filter((m) => SCALE_WORD.test(out.slice(m.end, m.end + 8))), one = said.length === 1 ? said[0] : oneAmount && amounts.length === 1 ? amounts[0] : null;
       // (where another amount differs between the compounds, that one may be the scale: none is taken, and it is said)
