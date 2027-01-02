@@ -43,11 +43,17 @@ describe('a reagent’s strength', () => {
     }
   });
   it('is asked for wherever in the text it stands: on the next line, in words that aren’t known, as a concentration', async () => {
-    for (const t of ['H2O2\n(30% aq., 2 equiv)', 'H2O2, (30% aq., 2 equiv)', 'NaH (2 equiv), 60% (disp. in mineral oil)', 'NaOMe (2 equiv), 25% (w/w, MeOH)', 'HCl (500 mM, 2 equiv)', 'HCl (1.6 mol L⁻¹, 2 equiv)', 'HCl (37% d=1.19, 2 equiv)', 'HCl (2 equiv), 37% (aq., 12 M)', 'TBHP (70% t-BuOOH, 2 equiv)']) {
+    for (const t of ['H2O2\n(30% aq., 2 equiv)', 'H2O2, (30% aq., 2 equiv)', 'NaH (2 equiv), 60% (disp. in mineral oil)', 'NaOMe (2 equiv), 25% (w/w, MeOH)', 'HCl (500 mM, 2 equiv)', 'HCl (1.6 mol L⁻¹, 2 equiv)', 'HCl (37% d=1.19, 2 equiv)', 'HCl (2 equiv), 37% (aq., 12 M)', 'TBHP (70% t-BuOOH, 2 equiv)', 'NaH (2 equiv), THF (0.1 M), 60% (disp. in mineral oil)', 'HCl (2 molar, 2 equiv)', 'H2O2 (100 vols, 2 equiv)']) {
       const sh = table(await rows(t));
       expect(sh.value(2, 6), t).toBe('');
       expect(sh.noteAt(2, 7)?.text, t).toMatch(/\d/);
     }
+  });
+  it('is not asked for where a yield stands with a temperature, a time, an amount or a ratio', async () => {
+    for (const t of ['0 °C (92%)', 'rt, 12 h (85%)', '85% (1.2 g)', '80 °C, 12 h (78%)', '85% (d.r. 10:1)', '92% (d.r. > 20:1, 99% ee)', '85% (α:β = 3:1)', '85% (endo/exo 9:1)', '85% (10 mmol scale)', '95% conv. (1H NMR)', '92% (¹H NMR)', '85% (after recrystallization)', '45% (minor isomer)', '85% (average of two runs)']) {
+      expect((await rows(`NaH (2 equiv), MeI (3 equiv), ${t}`)).map((x) => x.percent), t).toEqual([undefined, undefined, undefined]);
+    }
+    expect((await rows('NaH (2 equiv), MeI (3 equiv)\n(0.1 M)')).map((x) => x.conc)).toEqual([undefined, undefined]);
   });
   it('is not asked for of common reagents written without one', async () => {
     for (const t of ['Et3N', 'Me3N', 'Bu4N+', 'n-Bu4NF', 'Et3N·HCl', 'iPr2NEt', 'DIPEA', 'K2CO3', 'Cs2CO3', 'NaH', 'NaBH4', 'LiAlH4', 'PhB(OH)2', 'Pd(PPh3)4', 'CuI', 'NaN3', 'N2H4', 'Me2NH', 'BF3·OEt2', 'mCPBA', 'TBAF', 'HATU', 'DMAP', 'NBS', 'H2', 'MeMgBr', 'TFA', 'SOCl2', 'PCl5', 'CO2', 'CDCl3', 'D2O', 'Mn', 'NaOMe', 'H2SO4', 'AcOH']) {
@@ -100,5 +106,6 @@ describe('a reagent’s strength', () => {
     expect(r[0].percent).toBe('50 wt%');
     expect((await rows('NaOH (1 equiv), 50 wt%', 'Starting material'))[0].percent).toBe('50 wt%');
     expect(stoichiometryBook(r, 1).sheets[0].value(1, 6)).toBe('');
+    expect((await rows('NaH (1 equiv), 60% (disp. in mineral oil)', 'Starting material'))[0].percent).toBe('60% (disp. in mineral oil)');
   });
 });

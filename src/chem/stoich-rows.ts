@@ -26,7 +26,7 @@ function strengthOf(p: ReagentPiece): Partial<StoichRow> {
 /** A starting material's strength as its text says it, beside its name or after a comma ("NaOH (1 equiv), 50 wt%"). */
 function beside(pieces: readonly ReagentPiece[]): Partial<StoichRow> {
   // (a percentage in its name may be its yield, "1 (92%)")
-  const own = strengthOf({ ...pieces[0], name: saysPercent(pieces[0].name) ? '' : pieces[0].name }), after = pieces.slice(1).find((p) => isStrengthAlone(p.name, p.equiv !== undefined, [pieces[0].name]));
+  const own = strengthOf({ ...pieces[0], name: saysPercent(pieces[0].name) ? '' : pieces[0].name }), after = pieces.slice(1).find((p) => isStrengthAlone(p.name, p.equiv !== undefined, [pieces[0].name]) || (isStepResult(p.name) && mayBeStrength(p.name)));
   return after && own.purity === undefined && pieces[0].conc === undefined ? { percent: after.name, ...own } : own;
 }
 
@@ -71,8 +71,8 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
       // (a percentage or a concentration that no row took is asked about at the reagent before it, never dropped)
       const toConditions = (piece: ReagentPiece): void => {
         conditions.push(piece.name);
-        const row = rows.filter((x) => x.role === 'Reagent').pop(), isAsked = mayBeStrength(piece.name) || !!piece.percent || (piece.conc !== undefined && saysPercent(piece.name));
-        if (row && isAsked && row.purity === undefined && row.conc === undefined) row.percent ??= [piece.name, piece.percent, piece.conc && `${piece.conc} M`].filter(Boolean).join(', ');
+        const row = rows.filter((x) => x.role === 'Reagent' && x.conc === undefined && x.purity === undefined).pop(), isAsked = mayBeStrength(piece.name) || !!piece.percent || (piece.conc !== undefined && saysPercent(piece.name));
+        if (row && isAsked) row.percent ??= [piece.name, piece.percent, piece.conc && `${piece.conc} M`].filter(Boolean).join(', ');
       };
       for (const piece of reagentPieces(name)) {
         // (what follows a phase is about that species: "H2 (g) at 1 atm" is hydrogen, not a pressure)
