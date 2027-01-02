@@ -3,7 +3,8 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { WHY_INACCURATE, WHY_RADICAL, WHY_UNPROVEN, WHY_WEAK, predictPka, usePkaModel, type PkaAnswer } from '../src/chem/pka/pka-model';
+import { PKA_VALUES } from '../src/kb/pka';
+import { WHY_HBOND, WHY_INACCURATE, WHY_RADICAL, WHY_UNPROVEN, WHY_WEAK, predictPka, usePkaModel, type PkaAnswer } from '../src/chem/pka/pka-model';
 
 let RDKit: any;
 const answer = (smiles: string, withTables = true): PkaAnswer => {
@@ -55,14 +56,14 @@ describe('pKa values of a drawn molecule', () => {
   });
 
   it('gives the strong acids the compilations add, approximate where sources disagree', () => {
-    // HCl −7.3 and triflic acid −14 in water (Reich's water table); HBr −9.8 there and −9.00 in Williams'
+    // HCl −7.3 and triflic acid −14 in water (Reich's water table); HBr below
     const hcl = answer('Cl').sites.find((x) => x.solvent === 'water')!;
     expect(hcl.value).toBe(-7.3);
     expect(hcl.from).toMatchObject({ how: 'measured', approx: true });
     expect(answer('OS(=O)(=O)C(F)(F)F').sites[0].value).toBe(-14);
+    // HBr: the Key pKa Values' −9.00 (Williams) is used over Reich's −9.8, one source per value
     const hbr = answer('Br').sites.find((x) => x.solvent === 'water')!;
-    expect(hbr.range).toEqual([-9.8, -9]);
-    expect(hbr.from.how === 'measured' && hbr.from.approx).toBe(true);
+    expect(hbr.value).toBe(-9);
     // hydrogen chloride drawn as a salt's acid: pyridinium chloride finds pyridine (5.14, Williams)
     expect(answer('c1cc[nH+]cc1.[Cl-]').sites.find((x) => x.kind === 'base')?.value).toBe(5.14);
   });
@@ -74,6 +75,35 @@ describe('pKa values of a drawn molecule', () => {
     expect(s.from.how === 'measured' && s.from.paper).toMatch(/CRC Handbook/);
     // HF pKa 3.19 (The Merck Index, 2013, p. 888, via PubChem CID 14917)
     expect(answer('F').sites.find((x) => x.solvent === 'water')?.value).toBe(3.19);
+  });
+
+  it('names the nearest measured compound for a left-out site, as a comparison', () => {
+    // propane-2-thiol's S–H is a group the model isn't checked on: the comparison is a thiol the
+    // tables have, with its measured water value, never given as propane-2-thiol's own
+    const a = answer('CC(C)S');
+    const l = a.leftOut.find((x) => x.group === 'thiol/thiophenol SH')!;
+    expect(l.nearest).toBeDefined();
+    expect(l.nearest!.similarity).toBeGreaterThan(0);
+    expect(l.nearest!.similarity).toBeLessThanOrEqual(1);
+    expect(l.nearest!.paper).not.toBe('');
+    expect(a.sites.some((x) => x.atom === l.atom && x.kind === 'acid')).toBe(false);
+  });
+
+  it('leaves out groups held by an internal hydrogen bond, thioamide N–H, and says a weak acid is weak', () => {
+    // salicylic acid's phenol and the proton sponge's amines (1,8-bis(dimethylamino)naphthalene):
+    // no prediction, the reason given
+    expect(answer('O=C(O)c1ccccc1O').leftOut.find((x) => x.group === 'phenol/enol OH')?.why).toBe(WHY_HBOND);
+    const sponge = answer('CN(C)c1cccc2cccc(N(C)C)c12');
+    expect(sponge.sites.some((x) => x.solvent === 'water')).toBe(false);
+    expect(sponge.leftOut.find((x) => x.kind === 'base')?.why).toBe(WHY_HBOND);
+    // and its DMSO value, 7.5 (Benoit et al., Can. J. Chem. 1987, 65, 996, as in the Key pKa Values)
+    expect(sponge.sites.find((x) => x.solvent === 'DMSO')?.value).toBe(7.5);
+    // thiourea: no water value for its N–H (21.0 is DMSO's; Bordwell and Ji, J. Am. Chem. Soc. 1991, 113, 8398, as in the Key pKa Values)
+    const tu = answer('NC(N)=S');
+    expect(tu.sites.filter((x) => x.kind === 'acid' && x.solvent === 'water')).toEqual([]);
+    expect(tu.sites.find((x) => x.kind === 'acid' && x.solvent === 'DMSO')?.value).toBe(21);
+    // 1-propanol: its O–H listed, as too weak an acid to predict in water
+    expect(answer('CCCO').leftOut.find((x) => x.kind === 'acid')?.why).toBe(WHY_WEAK);
   });
 
   it('says so for a radical, and still gives its values', () => {
@@ -100,8 +130,8 @@ describe('pKa values of a drawn molecule', () => {
     // DMAP-H⁺ 9.60 and acetaldehyde 16.7, which only the Key pKa Values give
     expect(answer('CN(C)c1ccncc1').sites.find((x) => x.kind === 'base')).toMatchObject({ value: 9.6, atom: 6 });
     expect(answer('CC=O').sites.find((x) => x.solvent === 'water')?.value).toBe(16.7);
-    // methanesulfonic acid: −0.6 (Key pKa Values) and −2.6 (Reich), both below 0, shown as a range
-    expect(answer('CS(=O)(=O)O').sites.find((x) => x.solvent === 'water')?.range).toEqual([-2.6, -0.6]);
+    // methanesulfonic acid: the Key pKa Values' −0.6 over Reich's −2.6
+    expect(answer('CS(=O)(=O)O').sites.find((x) => x.solvent === 'water')?.value).toBe(-0.6);
   });
 
   it('gives a drawn ion its own step, and a row\'s later values at their sites', () => {
@@ -218,6 +248,46 @@ describe('pKa values of a drawn molecule', () => {
     const a = answer('CCC(C)=O');
     expect(a.leftOut.filter((x) => x.kind === 'base')).toEqual([]);
   });
+
+  it('gives the same values for any way the SMILES is written, through the whole lookup', () => {
+    // every 25th water compound of the pKa table, plus ones whose rings map onto themselves more than
+    // one way. Each drawing's atoms shuffled five times: the same values at the same atoms. Each
+    // written five ways by RDKit's random SMILES: the same values (atoms then can't be told apart).
+    const smiles = [...new Set(PKA_VALUES.filter((v, i) => v.solvent === 'Water' && i % 25 === 0).map((v) => v.smiles))];
+    smiles.push('c1c[nH]cn1', 'c1ccc2[nH]cnc2c1', 'c1cn[nH]c1', 'O=C(O)c1ccccc1O', 'CN(C)c1cccc2cccc(N(C)C)c12', 'NC(N)=S', 'NCCCCC(N)C(=O)O');
+    let seed = 7;
+    const rand = () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
+    const lines = (a: PkaAnswer, id: (x: number) => number | string) => [
+      ...a.sites.map((s) => `${s.kind} ${s.solvent} ${s.from.how} ${s.value.toFixed(2)} ${s.alike.map(id).sort()}`),
+      ...a.leftOut.map((l) => `out ${l.kind} ${l.why} ${l.alike.map(id).sort()}`),
+    ].sort();
+    for (const smi of smiles) {
+      const m = RDKit.get_mol(smi);
+      if (!m) continue;
+      const json = m.get_json();
+      m.delete();
+      const want = lines(predictPka(json, RDKit)!, (x) => x);
+      const j = JSON.parse(json), mol = j.molecules[0];
+      for (let k = 0; k < 5; k++) {
+        // (perm[new] = old)
+        const perm = mol.atoms.map((_: unknown, i: number) => i);
+        for (let i = perm.length - 1; i > 0; i--) { const r = Math.floor(rand() * (i + 1)); [perm[i], perm[r]] = [perm[r], perm[i]]; }
+        const inv: number[] = [];
+        perm.forEach((old: number, i: number) => { inv[old] = i; });
+        const shuffled = { ...j, molecules: [{ ...mol, atoms: perm.map((old: number) => mol.atoms[old]), bonds: (mol.bonds ?? []).map((b: { atoms: number[] }) => ({ ...b, atoms: b.atoms.map((x) => inv[x]) })) }] };
+        expect(lines(predictPka(JSON.stringify(shuffled), RDKit)!, (x) => perm[x]), `${smi}, shuffle ${k}`).toEqual(want);
+      }
+      const plain = (a: PkaAnswer) => lines(a, () => '');
+      const wantPlain = plain(predictPka(json, RDKit)!);
+      for (let k = 0; k < 5; k++) {
+        const r = RDKit.get_mol(smi);
+        const other = r.get_smiles(JSON.stringify({ doRandom: true, canonical: false }));
+        r.delete();
+        const o = RDKit.get_mol(other);
+        try { expect(plain(predictPka(o.get_json(), RDKit)!), `${smi} written as ${other}`).toEqual(wantPlain); } finally { o.delete(); }
+      }
+    }
+  }, 120000);
 
   it('gives the same values for any atom order', () => {
     const one = answer('CC(=O)Nc1ccc(O)cc1', false), two = answer('Oc1ccc(NC(C)=O)cc1', false);
