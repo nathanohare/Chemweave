@@ -10,6 +10,7 @@ import { ringsThroughBond } from './aromatic';
 import { ETA_LIGAND_VALENCE, implicitHydrogens } from './elements';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
 import { labelCharge } from '../label-charge';
+import { atomLabelGraph } from './labels';
 
 /**
  * Whether these atoms, bonded to a metal through their middle, are an allene drawn as such, C=C=C, or
@@ -389,10 +390,12 @@ export function joinHapto(doc: Doc, metal: number, atoms: readonly number[]): vo
  * isocyanide.
  */
 function metalTriple(doc: Doc, a: Atom, end: number, carries: number): Atom | null {
-  if (a.z !== end || a.label || a.charge) return null;
+  // (a label holds what the atom carries: the "NMe" of M–C≡NMe is drawn with the triple bond alone)
+  const byLabel = !!a.label;
+  if (a.charge || (byLabel ? !carries || firstElement(a, 3) !== end : a.z !== end)) return null;
   const all = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
   const plain = all.filter((b) => b.display !== 'hydrogen' && b.display !== 'dative' && !outsideValence(b));
-  if (all.length !== plain.length || plain.length !== 1 + carries) return null;
+  if (all.length !== plain.length || plain.length !== (byLabel ? 1 : 1 + carries)) return null;
   const triple = plain.find((b) => b.order === 3);
   if (!triple || plain.some((b) => b !== triple && b.order !== 1)) return null;
   const far = plain.filter((b) => b !== triple).map((b) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1));
@@ -407,7 +410,10 @@ export function metalCarbonyl(doc: Doc, a: Atom): Atom | null {
   return metalTriple(doc, a, 8, 0);
 }
 
-/** The carbon of an isocyanide ligand drawn M–C≡N–R, given its nitrogen (metalTriple). */
+/** The carbon of an isocyanide ligand drawn M–C≡N–R, given its nitrogen, its R in a label or drawn (metalTriple). */
 export function metalIsocyanide(doc: Doc, a: Atom): Atom | null {
   return metalTriple(doc, a, 7, 1);
 }
+
+/** The element an atom joins its bonds (`ext` of them) by, its label's first atom where it has one: an atom read from a file is a carbon by its number whatever its label is. */
+export const firstElement = (a: Atom, ext: number): number | undefined => (a.label ? atomLabelGraph(a, ext)?.atoms[0]?.z : a.z);

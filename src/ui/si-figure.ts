@@ -4,7 +4,7 @@
 // printed size and its label; the ribbon's Figure tab changes its picture (a file, the
 // clipboard, the drawing tools or a compound), its width, or removes it.
 
-import { markField, refusalsOf, whyNot, type SaveTyped } from './si-typed';
+import { markField, refusalsOf, typedAt, whyNot, type SaveTyped } from './si-typed';
 import { EDIT_KEY, isPlain, pictureEditOf, showsCopy, shownEdit } from '../si/picture-edit';
 import { ChangedOutsideError, type Json } from '../si/project';
 import { SiPictures, pictureStep, type SiPictureHost } from './si-picture';
@@ -37,6 +37,8 @@ export interface SiFigureHost extends SiPictureHost {
   whose?(e: ChangedOutsideError, box: SiRichBox): void;
   /** What is typed in the page's boxes, as its save starts: given back to the person when it can't be saved and its box is gone. */
   saveTyped?: SaveTyped;
+  /** A save of its own ended: what another program changed, and came in with it, is shown. */
+  saved?(): void;
   /** Its caption was typed. */
   captionChanged?(id: string, caption: string): void;
   /** Its label was typed and saved. */
@@ -92,7 +94,8 @@ export class SiFigureEditor {
         changed: (v) => {
           if (host.project.readOnly) { host.flash('This SI project is open read-only.'); return; }
           let ok = false;
-          const save = (): Promise<void> => this.save({ [CAPTION_KEY]: v }).then((done) => { ok = done; });
+          const at = typedAt(this.captionBox!.el);
+          const save = (): Promise<void> => this.save({ [CAPTION_KEY]: v }, at).then((done) => { ok = done; });
           const saved = (host.captionStep ? host.captionStep(save) : save()).catch((err: unknown) => {
             host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
             this.captionBox?.unsaved();
@@ -158,7 +161,7 @@ export class SiFigureEditor {
   }
   private async saveLabel(): Promise<boolean> {
     const label = this.labelHeld = this.labelBox.value.trim();
-    const save = this.save({ label });
+    const save = this.save({ label }, typedAt(this.labelBox));
     this.typed('label', this.labelBox, label, save, () => this.entry.label, 'Label');
     const ok = await save;
     if (!ok && this.labelHeld === label && !this.labelRefused) this.labelHeld = null;
@@ -199,12 +202,13 @@ export class SiFigureEditor {
 
   /** Change the figure's entry in section.json (a value of undefined takes it out). */
   // (whether it was saved: a failed save has said so in a flash already)
-  private save(change: Json): Promise<boolean> {
+  private save(change: Json, asked?: number): Promise<boolean> {
     // (a label asked for before another program's was found is refused with the one that found it)
     let write = (): Promise<void> => Promise.resolve();
-    const guarded = refusalsOf(this.host.project).guard('label' in change ? [this.field('label')] : [], () => write());
+    const guarded = refusalsOf(this.host.project).guard('label' in change ? [this.field('label')] : [], () => write(), undefined, asked);
     const done = this.pending.then(() => this.saveNow(change, '', '', (f) => { write = f; return guarded(); }));
     this.pending = done.then(() => {}, () => {});
+    void this.pending.then(() => this.host.saved?.());
     return done.catch(() => false);
   }
 
