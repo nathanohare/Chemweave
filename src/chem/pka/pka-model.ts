@@ -15,6 +15,7 @@
 //  - a site whose 80% range is 5 units or wider: those were off by 2 on average.
 // C–H bonds with no neighbor that stabilizes the anion are not reported at all.
 
+import { ours, said } from '../../error-text';
 import { estimatePka } from '../pka';
 import { PkaNet, PKA_MODEL_FILE, type PkaRdkitPrediction, type PkaSitePrediction } from './pka-net';
 import { PKA_VALUES, acidicSite, type PkaValue } from '../../kb/pka';
@@ -74,7 +75,7 @@ export function loadPkaModel(url = `${import.meta.env.BASE_URL ?? '/'}pka/${PKA_
   if (net) return Promise.resolve();
   if (!loading) {
     loading = fetch(url)
-      .then((r) => { if (!r.ok) throw new Error(`The pKa model could not be downloaded (${r.status}).`); return r.arrayBuffer(); })
+      .then((r) => { if (!r.ok) throw said`The pKa model could not be downloaded (${ours(String(r.status))}).`; return r.arrayBuffer(); })
       .then((b) => { net = new PkaNet(b); })
       .catch((e: unknown) => { loading = null; throw e instanceof Error ? e : new Error(String(e)); });
   }
@@ -98,13 +99,13 @@ const first = (pka: string): number => Number.parseFloat(pka.replace(/^~/, '').r
 
 /**
  * Strong acids the Williams compilation lacks or gives one old value for, from Reich's water table
- * (H. J. Reich, Equilibrium pKa Table (H2O Solvent), ACS Division of Organic Chemistry, updated
+ * (H. J. Reich, Equilibrium pKa Table (H₂O Solvent), ACS Division of Organic Chemistry, updated
  * 2024; the same compiler's DMSO table is src/kb/pka-dmso.json). [name, SMILES, pKa, the atom
  * whose H comes off]. Values below 0 can't be measured directly in water, and published ones
  * differ by a unit or more, so they are shown as approximate; where Williams has the acid too,
  * both values are shown as a range.
  */
-const REICH_WATER = 'Reich, Equilibrium pKa Table (H2O Solvent), ACS Division of Organic Chemistry, 2024';
+const REICH_WATER = 'Reich, Equilibrium pKa Table (H₂O Solvent), ACS Division of Organic Chemistry, 2024';
 const STRONG: [string, string, number, number][] = [
   ['Hydrogen iodide', 'I', -10.3, 0],
   ['Hydrogen bromide', 'Br', -9.8, 0],
