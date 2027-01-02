@@ -1477,7 +1477,8 @@ function tellsEluent(line: string, value: Values): boolean {
   if (ELUENT_SAID.test(line)) return true;
   if (!value.method && !value.column && !value.flow) return false;
   const rest = line.replace(/\d\s?%\s?(?:[ed][er]|e\.\s?e|yield|isolated|recover|purity|major|minor)|(?:\be\.?[er]|excess|ratio|purity|yield)\b[^\d,;]{0,40}\d{1,3}(?:\.\d{1,3})?\s?[%:]|\d\s?:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:[ed]r|[ed]\.\s?r)\b/gi, ' ');
-  return /\d\s?%|\d\s?:\s?\d|\d\/\d|\bpH\b|\d\s?[mµμ]?M\b/.test(rest);
+  // (a percentage with nothing after it, "HPLC: 99%", is a result)
+  return /\d\s?%\s?[A-Za-z]|\d\s?:\s?\d|\d\/\d|\bpH\b|\d\s?[mµμ]?M\b/.test(rest);
 }
 /** A whole printed number, whatever its points and commas: a pattern that stops at the comma of "10,876" reads 10. `plainNumber` says what it is. */
 const NUMBER = '\\d+(?:[.,]\\d+)*';
