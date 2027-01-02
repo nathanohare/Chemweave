@@ -1,7 +1,7 @@
 // A label's text as ChemDraw has it where it is told to run left: written as drawn, MeO for OMe. The writer turns it so and the reader turns it back,
 // both by the one rule here, so that a label neither is sure of is left as typed by both.
 
-import type { Atom, Bond, Doc } from '../model';
+import { Doc, type Atom, type Bond, type Contents } from '../model';
 import { labelBridge, leftOnPage, shownTurned } from '../chem/diatomic-bridge';
 import { endOfBond, readAsTyped } from '../chem/label-ends';
 import { arrowStart } from '../chem/label-sides';
@@ -53,7 +53,13 @@ export function typeOverShown(doc: Doc, id: number, shown: MarkedLabel | null, t
   const a = doc.atoms.get(id)!;
   if (!shown || text !== shown.text) {
     type();
-    if (shown && doc.atoms.get(id)!.label === a.label) readAsTyped(doc, id);
+    if (!shown || doc.atoms.get(id)!.label !== a.label) return;
+    readAsTyped(doc, id);
+    // (at the left of a ring, where a CO2 is shown O2C however it is typed: as typed, it is an O2C, shown CO2)
+    const now = doc.atoms.get(id)!, turned = typedAsShown(doc, now);
+    if (turned?.text !== shown.text) return;
+    doc.updateAtom(id, { label: turned.text, labelMarks: turned.marks });
+    readAsTyped(doc, id);
   } else if (marks !== undefined) {
     // (each mark to its character as typed)
     const runs = layoutLabel({ ...labelSpec(a.z, a.label, 0, 0, 1, 1, false, false)!, marks: a.labelMarks ?? '.'.repeat(a.label!.length) }, labelBonds(doc, a), 10, (t, size) => t.length * size, 'left').runs;
@@ -64,9 +70,16 @@ export function typeOverShown(doc: Doc, id: number, shown: MarkedLabel | null, t
   }
 }
 
-/** A label's atoms as read from one end of it, as text: each with its mass number, by how far along it is, and the orders of the bonds to it. `gives`: those a dative bond starts from. */
+/** A label's atoms as read from one end of it, as text: each with its mass number, by how far along it is, and the orders of the bonds to it (a ring's left out: a phenyl's are 1½ here, and 1 and 2 by turns in a file). `gives`: those a dative bond starts from. */
 function readFrom(atoms: readonly { z: number; iso?: number }[], bonds: readonly { a: number; b: number; order: number }[], from: number, gives: ReadonlySet<number | undefined>): string {
   const seen = new Set([from]), out: string[] = [];
+  const inRing = (b: { a: number; b: number }): boolean => {
+    const met = new Set([b.a]);
+    // bounded: each atom is put in once
+    for (const k of met) for (const x of bonds) if (x !== b && (x.a === k || x.b === k)) met.add(x.a === k ? x.b : x.a);
+    return met.has(b.b);
+  };
+  const orders = new Map(bonds.map((b) => [b, inRing(b) ? 0 : b.order]));
   // bounded: each turn sees an atom for the first time
   for (let layer: { k: number; order: number }[] = [{ k: from, order: 0 }]; layer.length;) {
     out.push(layer.map(({ k, order }) => `${order}:${atoms[k].z}:${atoms[k].iso ?? 0}${gives.has(k) ? '>' : ''}`).sort().join());
@@ -74,7 +87,7 @@ function readFrom(atoms: readonly { z: number; iso?: number }[], bonds: readonly
       const to = b.a === k ? b.b : b.b === k ? b.a : -1;
       if (to < 0 || seen.has(to)) return [];
       seen.add(to);
-      return [{ k: to, order: b.order }];
+      return [{ k: to, order: orders.get(b)! }];
     }));
   }
   return out.join('|');
@@ -241,4 +254,34 @@ export function insideFits(doc: Doc, a: Atom, inner: Element, order: readonly nu
   if (!ends) return true;
   const points = pointNodes(inner).length === order.length ? pointsFor(doc, a, inner, order) : null;
   return !!points && [...ends].every(([bid, meets]) => isSaid(points.get(bid), meets));
+}
+
+/**
+ * A drawing for a format that keeps a label's text, but not which way it runs nor which end of it each bond is at (Chem4Word's CML): a label between two bonds
+ * that would be read there the other way round has its text as shown, O2C for a CO2 turned round, or the character its bond at the right end goes to.
+ */
+export function endsInText(c: Contents): Contents {
+  const own = new Set(c.bonds.flatMap((b) => [...(b.beginEnd ? [b.a1] : []), ...(b.endEnd ? [b.a2] : [])])), atoms = new Map<number, Partial<Atom>>(), bonds = new Map<number, Partial<Bond>>();
+  if (!own.size) return c;
+  const doc = new Doc();
+  doc.restoreContents(c);
+  doc.bulk(() => {
+    for (const id of own) {
+      const a = doc.atoms.get(id), ends = a?.label ? endsRead(doc, a) : null;
+      if (!a || !ends) continue;
+      const fits = () => { const now = endsRead(doc, doc.atoms.get(id)!); return !!now && [...ends].every(([bid, meets]) => now.get(bid) === meets); };
+      const right = [...ends.keys()].find((bid) => endOfBond(doc, a, bid)?.startsWith('R')), turned = drawnLeft(a.z, { text: a.label!, ...(a.labelMarks ? { marks: a.labelMarks } : {}) }, labelBonds(doc, a));
+      for (const bid of ends.keys()) doc.updateBond(bid, doc.bonds.get(bid)!.a1 === id ? { beginEnd: undefined } : { endEnd: undefined });
+      doc.updateAtom(id, { just: 'auto', centred: undefined, stacked: undefined });
+      if (fits()) continue;
+      if (turned) {
+        const text = { label: turned.text, labelMarks: turned.marks };
+        doc.updateAtom(id, text);
+        if (fits()) { atoms.set(id, text); continue; }
+        doc.updateAtom(id, { label: a.label, labelMarks: a.labelMarks });
+      }
+      if (right !== undefined) bonds.set(right, { ...bonds.get(right), ...(doc.bonds.get(right)!.a1 === id ? { beginAttach: a.label!.length - 1 } : { endAttach: a.label!.length - 1 }) });
+    }
+  });
+  return atoms.size || bonds.size ? { ...c, atoms: c.atoms.map((a) => ({ ...a, ...atoms.get(a.id) })), bonds: c.bonds.map((b) => ({ ...b, ...bonds.get(b.id) })) } : c;
 }

@@ -220,16 +220,19 @@ export function keepLabelEnds(doc: Doc, before: ReadonlyMap<string, unknown>, of
  * CO2 with its acyl side erased. Call inside the step, after keepLabelEnds.
  */
 export function drawOutCutLabels(doc: Doc, before: ReadonlyMap<string, unknown>): void {
-  const look = new Set<number>();
+  const look = new Set<number>(), lost = new Map<number, number[]>();
   for (const [key, was] of before) {
     if (key[0] === 'a') look.add(Number(key.slice(1)));
-    else if (key[0] === 'b') for (const b of [was as Bond | null, doc.bonds.get(Number(key.slice(1)))]) if (b) look.add(b.a1).add(b.a2);
+    if (key[0] !== 'b') continue;
+    const old = was as Bond | null, now = doc.bonds.get(Number(key.slice(1)));
+    for (const b of [old, now]) if (b) look.add(b.a1).add(b.a2);
+    // (where each bond an atom lost went)
+    if (old) for (const [id, to] of [[old.a1, old.a2], [old.a2, old.a1]]) if (now?.a1 !== id && now?.a2 !== id) lost.set(id, [...(lost.get(id) ?? []), to]);
   }
   const placeOf = (id: number) => (before.get(`a${id}`) ?? doc.atoms.get(id)) as Atom | undefined;
   for (const id of look) {
-    // (where the bond it lost went, before the step)
-    const gone = [...before].flatMap(([key, was]) => { const b = key[0] === 'b' ? was as Bond | null : null, now = b && doc.bonds.get(b.id); return b && (b.a1 === id || b.a2 === id) && !(now && (now.a1 === id || now.a2 === id)) ? [b.a1 === id ? b.a2 : b.a1] : []; });
-    const at = placeOf(id), to = gone.length === 1 ? placeOf(gone[0]) : undefined;
+    if (!cutAt(doc, id)) continue;
+    const gone = lost.get(id) ?? [], at = placeOf(id), to = gone.length === 1 ? placeOf(gone[0]) : undefined;
     drawOutIfCut(doc, id, at && to ? sub(to, at) : undefined);
   }
 }

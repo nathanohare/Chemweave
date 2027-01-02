@@ -18,7 +18,7 @@ import { arrowStart } from '../src/chem/label-sides';
 import { mergeAtom } from '../src/chem/join';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
 import { cdxmlDrawing, copiedDrawing, insertDrawing, pastedElementListNote, ownDrawing } from '../src/io/clipboard';
-import { structuresLeft, withoutLeftOut } from '../src/io/extract-drawing';
+import { structuresLeft, withDrawnOut, withoutLeftOut } from '../src/io/extract-drawing';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
@@ -35,6 +35,9 @@ import { alignLabels, labelAlignPatch } from '../src/chem/label-align';
 import { expandBetween } from '../src/chem/expand-bridge';
 import { INNER_ISOTOPE_NOTE, readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
+import { addMolfile, molfileToSave } from '../src/io/chem-formats';
+import { readCml, writeCml } from '../src/io/cml';
+import { structureDoc } from '../src/sheet/structure-doc';
 import { plainMeasure } from '../src/chem/reaction';
 import { Renderer } from '../src/render/renderer';
 
@@ -517,7 +520,7 @@ describe('a label between two bonds, saved and opened again', () => {
   };
 
   it('opens a label with brackets that an earlier version saved as typed, its neighbor moved since, and says so', async () => {
-    for (const label of ['CH(OH)CH2', 'C(O)NH']) {
+    for (const label of ['CH(OH)CH2', 'C(O)NH', 'CH(Ph)CH2', 'N(Ph)CO']) {
       const { doc, id } = await made(label);
       runLeft(doc, id);
       const was = await inchi(doc), b = doc.bonds.get(doc.adj.get(id)![0])!, n = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
@@ -633,8 +636,16 @@ describe('a label between two bonds, saved and opened again', () => {
     }
   });
 
+  it('is the same molecule in a Chem4Word structure, rotated or flipped', async () => {
+    for (const label of LABELS) {
+      const { doc } = await made(label), was = await inchi(doc);
+      editorOf(doc).flip('h');
+      expect(await inchi(structureDoc(readCml(writeCml(doc.contents(), 'example'))!, doc.style)), label).toBe(was);
+    }
+  });
+
   it('opens a label with brackets that an earlier version saved as typed, and not as drawn, as it was shown', async () => {
-    for (const label of ['CH(OH)CH2', 'C(O)NH']) {
+    for (const label of ['CH(OH)CH2', 'C(O)NH', 'CH(Ph)CH2', 'N(Ph)CO']) {
       const { doc, id } = await made(label);
       runLeft(doc, id);
       const file = writeCdxml(doc), t = /(<fragment[^>]*>(?:(?!<\/fragment>)[\s\S])*<\/fragment>\s*<t [^>]*>)([\s\S]*?)(<\/t>)/.exec(file)!;
@@ -747,6 +758,28 @@ describe('a label between two bonds, changed before and after it is turned round
     const other = await made('CONH');
     other.doc.edit('Label', () => other.doc.updateAtom(other.id, { label: 'NHCO' }));
     expect(await inchi(doc)).toBe(await inchi(other.doc));
+  });
+
+  it('is reversed by typing it the other way round at each place of a ring too', async () => {
+    for (const [label, other] of [['CO2', 'O2C'], ['CONH', 'HNOC'], ['OCH2', 'H2CO']]) for (const at of [2, 3, 5, 6]) {
+      const { doc } = await drawingOfMany([{ text: RING, kind: 'smiles' }]), ed = editorOf(doc), id = [...doc.atoms.keys()][at];
+      typeIn(ed, id, label);
+      const was = await inchi(doc), box = typeIn(ed, id, '')!;
+      doc.undo();
+      const typed = box === label ? other : label;
+      typeIn(ed, id, typed);
+      const now = await inchi(doc), name = `${label} ${at}`;
+      expect(now, name).not.toBe(was);
+      expect(typeIn(ed, id, box), `${name} shown`).toBe(typed);
+      expect(await inchi(doc), `${name} back`).toBe(was);
+    }
+  });
+
+  it('is given again by Repeat Label as it was typed, once only its style was changed in the label box', async () => {
+    const { doc, id } = await made('CONH'), ed = editorOf(doc);
+    ed.flip('h');
+    styleIn(ed, id, ['i']);
+    expect(ed.lastLabel).toMatchObject({ text: 'CONH' });
   });
 
   it('runs by the bond it has left once the other is erased', async () => {
@@ -1064,6 +1097,10 @@ describe('a label whose bonds or spelling change', () => {
       const from = withoutLeftOut(doc, { ...sel, leftOut: new Set([gone]) }), parts = structuresLeft(doc, from, [new Set(doc.atoms.keys())], sel.atoms);
       const got = await Promise.all(parts.map((p) => inchi(copiedDrawing(from, { ...allOf(from), atoms: p, bonds: new Set([...from.bonds.values()].filter((b) => p.has(b.a1) && p.has(b.a2)).map((b) => b.id)) }))));
       expect(got.sort(), label).toEqual([await only('CCC'), await only(left)].sort());
+      // (and in Copy As ▸ SMILES and Molfile)
+      const mol = molfileToSave(from, withDrawnOut(doc, from, [...doc.atoms.keys()])).molblock, all = new Doc();
+      all.edit('read', () => addMolfile(all, mol, 0, 0));
+      expect((await inchi(all)).split('\n').sort(), `${label} molfile`).toEqual([await only('CCC'), await only(left)].sort());
     }
     // (in a ring, which the bond doesn't cut in two)
     const { doc, id } = await between('CO2'), [l, r] = byX(doc, id);

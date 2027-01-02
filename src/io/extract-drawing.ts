@@ -125,6 +125,9 @@ export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<num
   return out;
 }
 
+/** Atoms of `doc` as withoutLeftOut's drawing `from` has them: with those of a label that a left-out bond has drawn out there (drawOutIfCut). */
+export const withDrawnOut = (doc: Doc, from: Doc, atoms: readonly number[]): number[] => (from === doc ? [...atoms] : [...new Set([...atoms, ...[...from.atoms.keys()].filter((id) => !doc.atoms.has(id))])]);
+
 /**
  * A species of a reaction step (its atoms in `doc`) as withoutLeftOut's drawing `from` has it: the parts a left-out bond cuts one of
  * its structures into are species of their own, after the rest of it (an ion pair stays one, and so do parts of one repeat group). A structure nothing is selected of is

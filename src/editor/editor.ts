@@ -10926,7 +10926,9 @@ export class Editor {
         doc.edit('Label', () => typeOverShown(doc, id, shown, text.trim(), kept, () => this.applyTypedLabel(id, text.trim(), kept)));
         // remembered for Repeat Label on the right-click menu (clearing a label is not a label)
         // (as typed, with the marks typed: Repeat Label styles it again, as the label box did)
-        if (text.trim()) this.lastLabel = { text: text.trim(), ...(anyMarks(kept) ? { marks: kept } : {}) };
+        // (one only styled, shown turned round, as it was typed: HNOC again would be another label)
+        const styled = shown && text.trim() === shown.text ? doc.atoms.get(id) : undefined, last = styled?.label ? { text: styled.label, marks: styled.labelMarks ?? '' } : { text: text.trim(), marks: kept };
+        if (last.text) this.lastLabel = { text: last.text, ...(anyMarks(last.marks) ? { marks: last.marks } : {}) };
         this.lastEdited = id;
         this.changed();
       }
