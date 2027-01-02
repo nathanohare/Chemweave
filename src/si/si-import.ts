@@ -2185,7 +2185,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     };
     const said = into.warnings.length, isAdductPrinted = !!value.adduct;
     const reading = (adduct: string, f: string, note: string): Reading => ({ label: chem.adductDisplay(adduct), note, set: { adduct, formula: f } });
-    const shownM = (t: string): string => { const at = t.search(/[+\-⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/); return at < 0 ? shown(t) : shown(t.slice(0, at)) + plainToSuper(t.slice(at)); };
+    const shownM = (t: string): string => { const at = t.search(/[+\-⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/); return at < 0 ? shown(t) : shown(t.slice(0, at)) + plainToSuper(t.slice(at)).replace('+', '⁺').replace('-', '⁻'); };
     const warnQuaternary = (bare: string) => {
       const either = maybeQuaternary(bare, charges, into.name);
       if (!either) return;
