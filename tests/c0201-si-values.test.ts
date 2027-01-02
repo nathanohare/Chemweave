@@ -10,7 +10,7 @@ const BODY = 'To a vial was added the aryl bromide and toluene (1 mL). The mixtu
 const DATA = 'White solid (20 mg, 50%). 1H NMR (400 MHz, CDCl3) δ 7.40 (m, 5H), 2.10 (s, 3H).';
 const NAMES = ['Toluene', 'Ethylbenzene', 'Cumene'];
 const plan = (...first: string[]): I.ImportPlan => I.analyse(['**General Procedure A**', BODY, ...first.flatMap((t, i) => [`**${NAMES[i]} (${i + 1})**`, t, DATA])].map(para));
-const UNCLEAR = /which one is the reaction scale is not clear/;
+const UNCLEAR = /none is called the scale/;
 
 describe('the reaction scale of compounds made by one general procedure', () => {
   it('is not another reagent’s amount where an amount differs between them, and that is said', () => {
@@ -28,9 +28,16 @@ describe('the reaction scale of compounds made by one general procedure', () => 
     expect(one.compounds.map((c) => c.values.scale)).toEqual([{ value: '0.20', unit: 'mmol' }, { value: '0.20', unit: 'mmol' }]);
     expect(one.warnings.filter((w) => UNCLEAR.test(w))).toEqual([]);
     for (const [a, b, scale] of [['on a 0.20 mmol scale with Pd(OAc)2 (5 mol%).', 'on a 0.20 mmol scale with Pd(OAc)2 (10 mol%).', '0.20'], ['on a 0.20 mmol scale with phenylboronic acid (1.5 mmol).', 'on a 0.20 mmol scale with phenylboronic acid (2.0 mmol).', '0.20'],
-      ['using 4-bromotoluene (34.2 mg, 0.20 mmol) and Pd(PPh3)4 (2 mol%).', 'using 4-bromoanisole (37.4 mg, 0.20 mmol) and Pd(PPh3)4 (5 mol%).', '0.20'], ['with the bromide (1.0 mmol) to afford the product (0.83 mmol, 83%).', 'with the bromide (1.0 mmol) to afford the product (0.75 mmol, 75%).', '1.0']]) {
+      ['from 4-bromotoluene (34.2 mg, 0.20 mmol).', 'from 4-bromoanisole (37.4 mg, 0.20 mmol).', '0.20']]) {
       const p = plan(...[a, b].map((x) => `General Procedure A was followed ${x}`));
       expect([p.compounds.map((c) => c.values.scale?.value), p.warnings.filter((w) => UNCLEAR.test(w))], a).toEqual([[scale, scale], []]);
+    }
+  });
+  it('is empty, and said so, where no amount is called the scale', () => {
+    for (const [a, b] of [['using 4-bromotoluene (34.2 mg, 0.20 mmol) and Pd(PPh3)4 (2 mol%).', 'using 4-bromoanisole (37.4 mg, 0.20 mmol) and Pd(PPh3)4 (5 mol%).'], ['with the bromide (1.0 mmol) to afford the product (0.83 mmol, 83%).', 'with the bromide (1.0 mmol) to afford the product (0.75 mmol, 75%).'],
+      ['from 4-bromotoluene (171 mg) and phenylboronic acid (1.5 mmol).', 'from 4-bromoanisole (187 mg) and phenylboronic acid (1.5 mmol).'], ['from 4-bromotoluene with Pd(OAc)2 (0.010 mmol).', 'from 4-bromoanisole with Pd(OAc)2 (0.010 mmol).'], ['from 4-bromotoluene (2.0 equiv, 1.0 mmol).', 'from 4-bromoanisole (2.0 equiv, 1.0 mmol).']]) {
+      const p = plan(...[a, b].map((x) => `General Procedure A was followed ${x}`));
+      expect([p.compounds.map((c) => c.values.scale), p.warnings.filter((w) => UNCLEAR.test(w)).length, p.gps[0].sentence.includes('{scale}')], a).toEqual([[undefined, undefined], 1, false]);
     }
   });
   it('is not an amount of the next sentence, after a reference’s raised number and a bold compound number', () => {
@@ -53,14 +60,14 @@ describe('an ee or er', () => {
       ['Enantiomeric excess (ee) of the starting material was 95%.', undefined], ['ee = 90% (99% after recrystallization).', undefined], ['The enantiomeric excess was 90% (99% after recrystallization).', undefined],
       ['The enantiomeric excess (ee) was determined to be 95% by HPLC.', '95% ee'], ['ee = 95% (HPLC).', '95% ee'],
       ['Prepared from (S)-1a of 99% ee. The enantiomeric excess was determined by HPLC to be 95%.', undefined], ['90% ee (99% ee after a single recrystallization).', undefined],
-      ['The enantiomeric excess was determined by HPLC on a Chiralpak AD-H column to be 95%.', '95% ee'], ['The enantiomeric excess was determined by chiral stationary phase HPLC to be 95%.', '95% ee'], ['The enantiomeric excess of the purified product was 95%.', '95% ee'],
-      ['The enantiomeric excess was 95% and the dr was 5:1.', '95% ee'], ['The enantiomeric excess, determined by chiral HPLC, was found to be 95%.', '95% ee'], ['The enantiomeric excess was determined by HPLC to be 95%, Chiralpak AD-H.', '95% ee'], ['The enantiomeric excess: 95% [Chiralpak AD-H, hexane/i-PrOH = 90:10].', '95% ee'], ['97:3 er (after 24 h).', '97:3 er'], ['The enantiomeric excess of the product was 95%.', '95% ee']] as const) expect(I.parseEe(s).value, s).toBe(v);
+      ['The enantiomeric excess was determined by HPLC on a Chiralpak AD-H column to be 95%.', undefined], ['The enantiomeric excess was determined by chiral stationary phase HPLC to be 95%.', undefined], ['The enantiomeric excess of the purified product was 95%.', undefined],
+      ['The enantiomeric excess was 95% and the dr was 5:1.', undefined], ['The enantiomeric excess, determined by chiral HPLC, was found to be 95%.', undefined], ['The enantiomeric excess was determined by HPLC to be 95%, Chiralpak AD-H.', undefined], ['The enantiomeric excess: 95% [Chiralpak AD-H, hexane/i-PrOH = 90:10].', '95% ee'], ['97:3 er (after 24 h).', '97:3 er'], ['The enantiomeric excess of the product was 95%.', '95% ee']] as const) expect(I.parseEe(s).value, s).toBe(v);
   });
   it('is the number after “to be” or right after its label, and never one of the run', () => {
     const H = 'HPLC (Chiralpak AD-H, 1.0 mL/min)';
     for (const [s, v] of [[`Enantiomeric excess was determined by ${H} with a mobile phase of 10% i-PrOH in hexane to be 95%.`, undefined], [`Enantiomeric ratio was determined by ${H}, 90:10 (hexane/iPrOH), to be 97:3.`, undefined], ['The enantiomeric ratio was measured by SFC (Hex/IPA = 80:20) to be 98:2.', '98:2 er'], ['Enantiomeric excess: 95% (HPLC).', '95% ee'],
-      ['Enantiomeric excess was determined by chiral HPLC: 95%.', '95% ee'], ['Enantiomeric excess of 95% was determined by HPLC.', '95% ee'], ['The enantiomeric ratio (S/R) was determined by HPLC to be 3:97.', '3:97 er (S/R)'], ['The enantiomeric ratio (R:S) was 97:3.', '97:3 er (R/S)'],
-      ['The enantiomeric excess was 95% (Chiralpak AD-H, n-hexane/i-PrOH = 90:10, 1.0 mL/min).', '95% ee'], ['The enantiomeric excess was 95% based on HPLC analysis.', '95% ee'], ['The enantiomeric ratio, determined by HPLC, was 97:3.', '97:3 er'], ['The enantiomeric excess of the starting material was 99%.', undefined], ['The enantiomeric excess was 90% and, after recrystallization, 99%.', undefined],
+      ['Enantiomeric excess was determined by chiral HPLC: 95%.', undefined], ['Enantiomeric excess of 95% was determined by HPLC.', undefined], ['The enantiomeric ratio (S/R) was determined by HPLC to be 3:97.', '3:97 er (S/R)'], ['The enantiomeric ratio (R:S) was 97:3.', '97:3 er (R/S)'],
+      ['The enantiomeric excess was 95% (Chiralpak AD-H, n-hexane/i-PrOH = 90:10, 1.0 mL/min).', '95% ee'], ['The enantiomeric excess was 95% based on HPLC analysis.', undefined], ['The enantiomeric ratio, determined by HPLC, was 97:3.', undefined], ['The enantiomeric excess of the starting material was 99%.', undefined], ['The enantiomeric excess was 90% and, after recrystallization, 99%.', undefined],
       ['The enantiomeric ratio was 90:10 (hexane/iPrOH).', undefined], ['Enantiomeric ratio was measured by SFC, Hex/IPA = 80:20.', undefined], ['Enantiomeric excess was determined by HPLC with a mobile phase of 10% i-PrOH in hexane.', undefined]]) expect(I.parseEe(s!).value, s).toBe(v);
   });
 });
@@ -87,7 +94,7 @@ describe('the reaction scale', () => {
       expect(p.compounds.map((c) => c.values.scale), a).toEqual([undefined, undefined]);
       expect(p.gps[0]?.sentence ?? '', a).not.toContain('{scale}');
     }
-    for (const [a, b] of [['with the bromide (1mmol).', 'with the bromide (2mmol).'], ['with the bromide (1 mmol).', 'with the bromide (2 mmol).'], ['on a 1 mmol scale with K2CO3 (3.0 mmol).', 'on a 2 mmol scale with K2CO3 (3.0 mmol).'], ['with the bromide (1 mmol) and Pd(OAc)2 (10 mol-%).', 'with the bromide (2 mmol) and Pd(OAc)2 (10 mol-%).']]) {
+    for (const [a, b] of [['on a 1 mmol scale with K2CO3 (3.0 mmol).', 'on a 2 mmol scale with K2CO3 (3.0 mmol).'], ['on a 1-mmol scale.', 'on a 2-mmol scale.']]) {
       const p = scales(a!, b!);
       expect([p.gps[0].sentence.includes('{scale}'), ...p.compounds.map((c) => c.values.scale)], a).toEqual([true, { value: '1', unit: 'mmol' }, { value: '2', unit: 'mmol' }]);
     }

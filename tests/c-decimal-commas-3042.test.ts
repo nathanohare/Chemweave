@@ -37,8 +37,7 @@ describe('Import SI reads decimal commas', () => {
       `**4-Methylanisole (1a).** Prepared according to General Procedure A from *p*-cresol (${a} mmol).`, 'Colorless oil (49,5 mg, 81,5%).',
       `**4-Ethylanisole (1b).** Prepared according to General Procedure A from *p*-cresol (${b} mmol).`, 'Colorless oil (52,5 mg, 83,5%).')
       .compounds.map((c) => c.values.scale?.value ?? Object.values(c.gp_values).find((v) => /^\d/.test(v)));
-    // (each compound's own amount is its reaction scale, with a point; "1,000" can be a thousand and stays as printed)
-    for (const [a, b] of [['0,500', '0,250'], ['1,000', '2,000'], ['1,5', '2,5'], ['1,5', '1,6'], ['0,5', '0,25'], ['1.5', '2.5'], ['1.5', '1.6']]) expect(read2(a, b), a + b).toEqual(a === '1,000' ? [a, b] : [a!.replace(',', '.'), b!.replace(',', '.')]);
+    for (const [a, b] of [['0,500', '0,250'], ['1,000', '2,000'], ['1,5', '2,5'], ['1,5', '1,6'], ['0,5', '0,25'], ['1.5', '2.5'], ['1.5', '1.6']]) expect(read2(a, b), a + b).toEqual([a, b]);
     expect(read2('0,5', '0,5')).toEqual(['0.5', '0.5']);
   });
   it('but not a number that may be read two ways, which stays as text', () => {
