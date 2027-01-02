@@ -166,7 +166,7 @@ describe('F304: Cut deletes what it copied', () => {
 describe('F306, F307: the 3-D Model\'s Place on Page', () => {
   const b = body('show3dModel', 'async function show3dModel(');
   it('works only on the drawing and the structure the model was built from', () => {
-    expect(b.indexOf("sameDrawing('The 3-D view', 'placed')")).toBeLessThan(b.indexOf('await model3d.build'));
+    expect(b.indexOf("sameDrawing('The 3-D view', 'placed')")).toBeLessThan(b.indexOf('await shapes3d.build'));
     const place = b.slice(b.indexOf("viewer3d.show(m, '3-D Model', async (v) => {"));
     expect(place.indexOf('if (here.left()) return;')).toBeLessThan(place.indexOf("doc.edit('3-D Rotation'"));
     expect(place).toMatch(/compoundKey\(doc\.fragmentOf\(root\)\) !== key\) \{ flash\('The structure has changed/);

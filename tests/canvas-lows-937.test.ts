@@ -431,7 +431,7 @@ describe('Settings that change how labels are drawn', () => {
     'storeSettings', 'straightenLinear'
   ];
   const APPLY_STAND_INS = [
-    'chairPrefs', 'chairPanel',
+    'chairPrefs', 'chairPanel', 'view3dPrefs', 'viewer3d',
     'pasteQuestions',
     'withRenamedTools', 'RENAMED_TOOLS', 'setNudge', 'showStereoLook', 'wheelPref',
     'showInk',

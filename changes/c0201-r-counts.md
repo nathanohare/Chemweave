@@ -1,0 +1,1 @@
+Fixed: Canvas: A formula in text that starts with a count of R groups has the number lowered: "R3SiCl", "R2NH", "R2C=O" and "R4N+" are set as R₃SiCl, R₂NH, R₂C=O and R₄N⁺. Before, they were set as R³SiCl and R²NH, one group with a number. "R2OH" and "R2NH2" stay R²OH and R²NH₂.

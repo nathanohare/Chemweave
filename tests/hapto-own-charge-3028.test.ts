@@ -55,6 +55,59 @@ describe('a charge on an atom of a metal\'s ligand', () => {
       expect(reads(out, fe), what).toBe(z === 35 ? 'C10H9Fe+ d6 18e 1' : 'C10H9Fe− d6 18e -1');
     }
   });
+  it('a ring, an arene or an open chain that loses a proton or a bromide from any of its atoms keeps its other hydrogens, and the metal its count', () => {
+    // (no source needed: the same complex without that H⁺ or Br⁻, counted by hand)
+    const LIGANDS: Record<string, [number, boolean, number, string, string]> = { allyl: [3, false, 46, 'C3H4Pd', 'd9 13e'], pentadienyl: [5, false, 25, 'C5H6Mn', 'd6 12e'], diene: [4, false, 26, 'C4H5Fe', 'd8 12e'], benzene: [6, true, 24, 'C6H5Cr', 'd6 12e'] };
+    for (const [name, [n, closed, metal, formula, count]] of Object.entries(LIGANDS)) for (const pi of Object.keys(PI)) for (const hold of HOLDS) for (let at = 0; at < n; at++) for (const z of [1, 35]) {
+      if (name === 'diene' && pi === '1½') continue; // (an open chain of four on 1½ bonds has no such form)
+      const doc = new Doc();
+      let m = 0, c = 0, x = 0;
+      doc.edit('Draw', () => {
+        m = doc.addAtom(100, 60, metal).id;
+        const ids = closed ? ring(doc, m, n, 100, pi, hold) : Array.from({ length: n }, (_, i) => doc.addAtom(80 + i * 12.5, 100 + (i % 2) * 7.2).id);
+        if (!closed) {
+          for (let i = 0; i < n - 1; i++) doc.addBond(ids[i], ids[i + 1], PI[pi](n)[i]);
+          if (hold === 'middle') bondHapto(doc, m, ids); else for (const y of ids) doc.addBond(y, m, hold === 'lines' ? 1 : 0.5);
+        }
+        c = ids[at];
+        const p = doc.atoms.get(c)!;
+        x = (closed ? doc.addAtom(2 * p.x - 100, 2 * p.y - 100, z) : doc.addAtom(p.x - (at === 0 ? 10 : at === n - 1 ? -10 : 0), p.y + 14, z)).id;
+        doc.addBond(c, x, 1);
+      });
+      const bond: PushEnd = { kind: 'bond', id: doc.bondBetween(c, x)!.id }, out = next(doc, [[bond, { kind: 'atom', id: z === 35 ? x : c }]]);
+      out.edit('Leave', () => out.removeAtom(x));
+      expect(reads(out, m), `${name}, ${pi}, ${hold}, atom ${at}, ${z}`).toBe(z === 35 ? `${formula}+ ${count} 1` : `${formula}− ${count} -1`);
+    }
+  });
+  it('an arene or a cyclopentadienyl that loses two protons in two steps keeps the count of its metal', () => {
+    for (const [n, metal, was] of [[6, 24, 'C6H4Cr 2− d6 12e -2'], [5, 26, 'C5H3Fe 2− d7 13e -2']] as const) for (const pi of Object.keys(PI)) for (const hold of HOLDS) {
+      let doc = new Doc(), m = 0, ids: number[] = [];
+      doc.edit('Draw', () => { m = doc.addAtom(100, 60, metal).id; ids = ring(doc, m, n, 100, pi, hold); });
+      for (const at of [0, 3]) {
+        let x = 0;
+        doc.edit('H', () => { const p = doc.atoms.get(ids[at])!; x = doc.addAtom(2 * p.x - 100, 2 * p.y - 100, 1).id; doc.addBond(ids[at], x, 1); });
+        doc = next(doc, [[{ kind: 'bond', id: doc.bondBetween(ids[at], x)!.id }, { kind: 'atom', id: ids[at] }]]);
+        doc.edit('Leave', () => { doc.removeAtom(x); for (const a of [...doc.arrows.keys()]) doc.removeArrow(a); });
+      }
+      expect(reads(doc, m), `${n}, ${pi}, ${hold}`).toBe(was);
+    }
+  });
+  it('a pyrrolyl whose own charge is drawn keeps it as drawn when a methyl on it loses a proton', () => {
+    const doc = new Doc();
+    let fe = 0, r: number[] = [], me = 0, x = 0;
+    doc.edit('Draw', () => {
+      fe = doc.addAtom(100, 60, 26, { charge: 1 } as Partial<Atom>).id;
+      r = ring(doc, fe, 5, 100, '1½', 'lines');
+      doc.updateAtom(r[0], { z: 7 }); doc.updateAtom(r[1], { charge: -1 });
+      const p = doc.atoms.get(r[2])!;
+      me = doc.addAtom(2 * p.x - 100, 2 * p.y - 100).id; x = doc.addAtom(3 * p.x - 200, 3 * p.y - 200, 1).id;
+      doc.addBond(r[2], me, 1); doc.addBond(me, x, 1);
+    });
+    const out = next(doc, [[{ kind: 'bond', id: doc.bondBetween(me, x)!.id }, { kind: 'atom', id: me }]]);
+    out.edit('Leave', () => out.removeAtom(x));
+    expect(out.atoms.get(r[1])!.label ?? null).toBe(null);
+    expect(reads(out, fe)).toBe('C5H5FeN− d7 13e -1');
+  });
   it('an anion drawn on any atom of a ring that the metal holds is still the ring\'s own', () => {
     for (const pi of Object.keys(PI)) for (const hold of HOLDS) for (const label of [undefined, 'CH']) for (const at of hold === 'middle' ? [0, 1, 2, 3, 4] : [4]) for (const charge of [0, 1, 2]) {
       const doc = new Doc();

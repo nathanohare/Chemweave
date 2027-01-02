@@ -375,10 +375,10 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
       return f;
     }
 
-    function partsRow(def: FieldDef, value: Record<string, unknown>): HTMLElement {
+    function partsRow(c: ImportedCompound, def: FieldDef, value: Record<string, unknown>): HTMLElement {
       const r = el('span', 'si-imp-parts');
       for (const part of def.parts ?? []) {
-        const box = lineBox(String(value[part.key] ?? ''), (v) => { value[part.key] = v; if (def.key === 'hrms' && part.key === 'adduct') markAdductTyped(value); }, `${def.label}: ${part.label || part.key}`, part.label || part.key);
+        const box = lineBox(String(value[part.key] ?? ''), (v) => { value[part.key] = v; if (def.key === 'hrms' && part.key === 'adduct') { markAdductTyped(value); if (c.adduct_doubt) c.adduct_doubt.isEdited = true; } }, `${def.label}: ${part.label || part.key}`, part.label || part.key);
         box.title = part.label || part.key;
         if (part.label) r.append(el('span', 'si-imp-part-name', part.label));
         r.append(box);
@@ -435,7 +435,7 @@ export function askImport(plan: ImportPlan, read: ReadResult, host: SiImportDial
           const r = row(f, def.label, lineBox(String(ref.text ?? ''), (v) => { ref.text = v; }, def.label));
           if (c.cites.length) r.append(el('span', 'muted', `cites ${c.cites.join(', ')}`));
         } else if (def.kind === 'parts' && value && typeof value === 'object') {
-          row(f, def.label, partsRow(def, value as Record<string, unknown>));
+          row(f, def.label, partsRow(c, def, value as Record<string, unknown>));
         }
       }
       const un = row(f, 'Not recognized', textBox(c.unrecognised.join('\n'), (v) => { c.unrecognised = v.split('\n').filter((t) => t.trim()); }, 6, 'Not recognized'));

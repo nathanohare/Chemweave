@@ -89,8 +89,8 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     const lines: Bond[] = [];
     d.bulk(() => {
       on = t.atoms.map(([x, y, el, charge, text, more]) => {
-        const { radical, group, fileLabel, hByRule } = moreOf(more);
-        return d.addAtom(x * L, y * L, elementNumber(el) ?? 6, { charge: charge ?? 0, label: text ?? null, radical, group, fileLabel, hByRule }).id;
+        const { radical, group, fileLabel, hByRule, just } = moreOf(more);
+        return d.addAtom(x * L, y * L, elementNumber(el) ?? 6, { charge: charge ?? 0, label: text ?? null, radical, group, fileLabel, hByRule, ...(just ? { just } : {}) }).id;
       });
       for (const [a, b, o, disp] of t.bonds) lines.push(d.addBond(on[a], on[b], o, disp));
       // (and the letter of a label each bond is attached to, as the template is drawn)

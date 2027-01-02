@@ -1,0 +1,1 @@
+Fixed: SI Project: Import SI leaves a compound's text as it is where a general procedure is cited after a step, "The ketone was reduced. The alcohol was treated according to General Procedure A", and says so. It used to print the later step first.
