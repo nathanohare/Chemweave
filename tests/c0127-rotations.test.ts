@@ -85,6 +85,20 @@ describe('an optical rotation in Import SI', () => {
     for (const t of ['[α]_{D} 25^{o}C −12.5 (c 1.0, CHCl3)', '[α]_{D}^{20} lit. −13.0 (c 1.0, CHCl3)', '[α]_{D} (c 1.0, CHCl3) 20', '[α]_{D} (c 1.0, CHCl3) 589', '[α]_{D}^{20} (c 1.0, CHCl3) ‒12.5', '[α]D 20 [c 1.0, CHCl3] −12.5', '[α]_{D}^{20} −1.2° × 10^{2} (c 1.0, CHCl3)']) expect(read(t)[0], t).toBeUndefined();
     expect(read('[α]λ=546^{20} −12.5 (c 1.0, CHCl3)')[0]).toEqual({ ...ALL, value: '-12.5', wavelength: '546' });
   });
+  it('is not read where a citation, the other enantiomer or a second value stands beside it, or the literature paragraphs before', () => {
+    const B = '(c 1.0, CHCl3)', first = (...t: string[]): I.ImportedCompound => I.analyse(['**Compound (1)**', ...t].map(para)).compounds[0];
+    for (const t of ['[α]_{D}^{20} −12.5 (lit., J. Example 2015, 80, 1234–1240)', '[α]_{D}^{20} −12.5 (lit. for ent-1, c 1.0, CHCl3)', `[α]_{D}^{20} −12.5, −13.0 ${B}`, `[α]_{D}^{20} −12.5–+13.0 ${B}`, `[α]_{D}^{20} −12.5; −13.0 ${B}`]) {
+      const c = first(`White solid. ${t}. IR (neat) 1715 cm^{−1}.`);
+      expect([c.values.rotation, c.warnings.filter((w) => /optical rotation/.test(w)).length], t).toEqual([undefined, 1]);
+      expect(c.unrecognised.join(' '), t).toContain('12.5');
+    }
+    const c = first('White solid. Literature data:', 'mp 99–101 °C.', `[α]_{D}^{20} = −12.5 ${B}.`);
+    expect([c.values.rotation, c.warnings.filter((w) => /optical rotation/.test(w)).length]).toEqual([undefined, 1]);
+    // (the literature's value after the compound's own is no doubt)
+    for (const t of [`[α]_{D}^{20} +12.5 ${B} (lit. +13.0)`, `[α]_{D}^{20} +12.5 ${B}, lit. +13.0 (c 1.0, CHCl3)`, `[α]_{D}^{20} +12.5 ${B} (lit.^{14} +13.0)`]) expect(read(t)[0], t).toEqual(ALL);
+    expect(read('[α] −12^{14} (c 1.0, CHCl3)')[0]).toEqual({ value: '-12', c: '1.0', solvent: 'CHCl3' });
+    expect(read('[α]D 20 (c 1,0, MeOH) = 12,5')[0]).toEqual({ value: '12.5', temperature: '20', c: '1.0', solvent: 'MeOH' });
+  });
   it('is read only in its plain form; any other leaves the box empty, and the import says so', () => {
     const B = '(c 1.0, CHCl3)';
     for (const t of [`[α]_{D}−12.5: −13.0 ${B}`, `[α]_{D}−12.5 −13.0 ${B}`, `[α]D 20 ${B} 12.5°`, `[α]_{D}^{20} was −12.5 ${B}`, `[α]_{D}^{298 K} −12.5 ${B}`, '[α]_{D}^{20} −12.5 (lit.)', '[α]_{D}^{20} −12.5 (lit., c 1.0, CHCl3)', '[α]_{D}^{20} −12.5 (c 1.0, CHCl3, lit.)', `[α]_{D}^{20} −12·5 ${B}`.replace('12·5', '0·5 12.5'), `[α]_{D}^{20} +1 212.5 ${B}`, '[α]_{D}^{20} +112.5 (10 min) → +52.7 (24 h) (c 1.0, H2O)']) {

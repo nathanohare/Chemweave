@@ -87,7 +87,7 @@ const COUNT_NEXT = /^\s?[•·]{0,2}\s?(?:[2-9]\s?[•·]{0,2}\s?)?[+⁺\-−–
 /** What before a "calcd" says that it is an elemental analysis's: after any other the HRMS reader takes its formula. */
 const ANALYSIS = /(?:\banal\.?|\belemental analysis)[\s:,]{0,3}$/i;
 /** An optical rotation up to the end of its value, "[α]D20 = −12.5" (not its temperature, "[α]54620"). */
-const ROTATION_BEFORE = /\[\s?[αa]\s?\]\s?(?:[^()[\]\s][^()[\]]{0,40}|[^()[\]]{0,24}\([^()]{1,84}\)[^()[\]]{0,12})[=:+\-−–\s]\s?\d{1,4}(?:[.,]\d{0,3})?\s?°?$/;
+const ROTATION_BEFORE = /\[\s?[αa]\s?\]\s?(?:[^()[\]\s][^()[\]]{0,40}|[^()[\]]{0,24}\([^()]{1,84}\)[^()[\]]{0,12})[=:+\-−–\s]\s?\d{1,4}(?:[.,]\d{0,3})?\s?°?$|\[\s?[αa]\s?\]\s?[=:]?\s?[+\-−–]\s?\d{1,4}(?:[.,]\d{0,3})?\s?°?$/;
 /**
  * The runs' text for matching. A superscript run of up to three digits set right after a letter,
  * digit or bracket and right before a capital letter (inside a formula, "C¹³CH5O2") keeps its

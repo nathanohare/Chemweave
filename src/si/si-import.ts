@@ -1357,7 +1357,7 @@ const ROTATION_UNIT = /^\s?(?:°|º|deg(?:rees?)?\.?)?[\s·∙⋅•]?(?:cm(?:\^
 /** The same with centimeters, "10^{−1} deg cm^{2} g^{−1}" in any order and spelling: the number before it is the usual one. */
 const TENTH_UNIT = /^\s?[×x·∙⋅•*]?\s?10(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?[\s·∙⋅•]{0,2}\(?(?:(?:°|º|deg(?:rees?)?|cm(?:\^\{|<sup>)?[2²](?:\}|<\/sup>)?|g(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?|\/\s?g)[\s·∙⋅•.]{0,2}){3}\)?(?=\s?[([,;.]|\s?$)/;
 /** A rotation's brackets before its value, "[α]D20 (c 1.0, CHCl3) = +12.5", and a temperature in brackets there, "[α]D (20 °C) = −7.5". */
-const BRACKETS_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\](?![^()]{0,24}(?:[+\-−–]\s?\d|\s\d+(?:\.\d+)?\s?°?\s?\([^()]{0,84}\)(?!\s?[=:])))[^[\]=:()]{0,24}?)\s?\((c\s?[=:]?\s?\d[^()]{2,80})\)\s?(?=[=:+\-−–])[=:]?\s?([+\-−–]?\s?\d{1,4}(?:\.\d{1,3})?)(?![\d.]*\d)\s?°?(?:[⁰¹²³⁴⁵⁶⁷⁸⁹][⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉᶠ,– -]{0,15})?(?=\s?(?:$|[;,.]\s?$))/, WARM_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\][^[\]=:()\d]{0,24}?)\s?\(\s?(\d{1,3}(?:\.\d)?)\s?°\s?C\s?\)\s?[=:]?(?=\s?[+\-−–\d])/;
+const BRACKETS_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\](?![^()]{0,24}(?:[+\-−–]\s?\d|\s\d+(?:\.\d+)?\s?°?\s?\([^()]{0,84}\)(?!\s?[=:])))[^[\]=:()]{0,24}?)\s?\((c\s?[=:]?\s?\d[^()]{2,80})\)\s?(?=[=:+\-−–])[=:]?\s?([+\-−–]?\s?\d{1,4}(?:[.,]\d{1,3})?)(?![\d.,]*\d)\s?°?(?:[⁰¹²³⁴⁵⁶⁷⁸⁹][⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉᶠ,– -]{0,15})?(?=\s?(?:$|[;,.]\s?$))/, WARM_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\][^[\]=:()\d]{0,24}?)\s?\(\s?(\d{1,3}(?:\.\d)?)\s?°\s?C\s?\)\s?[=:]?(?=\s?[+\-−–\d])/;
 
 /**
  * What says that a value can be the literature's. Anywhere before a rotation in its paragraph it leaves the box empty and the text under Not recognized, whatever it is said
@@ -1371,6 +1371,10 @@ const PUBLISHED_ALONE = /[([](?:[^()[\]]{0,80}[^A-Za-z()[\]])?(?:litt?|literatur
  * second number, a word) can be the value itself or a part of it, "[α]D −12.5, ±0.5", so nothing is read.
  */
 const ROTATION_LINE = /^(?:at )?(?:(?:\d{1,2}(?:\.\d)?(?: ?[°º] ?C)?|rt|RT)?[ ,;/]{0,2}(?:(?:Na)?D|Na|\d{3}(?:\.\d{1,2})?(?: ?nm)?)?|(?:(?:Na)?D|Na|\d{3}(?:\.\d{1,2})?(?: ?nm)?)[ ,;/]{0,2}(?:\d{1,2}(?:\.\d)?(?: ?[°º] ?C?)?|rt|RT))$/;
+/** Brackets after a value that speak of the literature before anything of the measurement, unless its value is next: not "(lit. −12.0)", but "(lit., J. Example 2015, 80, 1234)" and "(lit. for the enantiomer, c 1.0, CHCl3)". */
+const PUBLISHED_FIRST = /^[^()[\]]{0,40}[([]\s?(?:litt?|literature|reported|published|previously|known|refs?|references?)(?![A-Za-z])(?!(?:\.|,|:|\s|\^\{[^{}]{1,12}\}|[⁰¹²³⁴⁵⁶⁷⁸⁹]|values?|\[\s?[αa]\s?\]\s?_?\{?[D\d_^{}]{0,8}\}?|=){0,8}(?:[+\-−–]\s?\d|\d{1,4}\.\d))/i;
+/** A second value right after the first, "−12.5, −13.0" or "−12.5–+13.0": which one is the compound's is not known. */
+const SECOND_VALUE = /^\s?°?\s?(?:[,;–—-]|and|or|to)?\s?[+\-−–]\s?\d|^\s?°?\s?,\s\d{1,4}\.\d{1,3}\s?°?\s?(?:\(|$)/;
 /** The value again after brackets, "20 (c 1.0, CHCl3) 12.5°": the first number is none then. */
 const VALUE_AGAIN = /^\s?°?\s?[([][^()[\]]{0,80}[)\]]\s?[=:]?\s?(?:[+\-−–]\s?\d|\d{1,4}\.\d|\d{1,4}\s?°(?!\s?C))/;
 /** An optical rotation that wasn't read, by the kind of piece it is. */
@@ -1408,7 +1412,7 @@ function readRotation(textIn: string): { value: Values; left: string } {
   const line = oneSpace(text.slice(m.index + text.slice(m.index).indexOf(']') + 1, m.end - m.group('v')!.length).replace(/<\/?su[bp]>|[_^{}=:()]/g, ' ')).trim();
   // (nor is a number cut in two, "−12·5", "+12 .5", "+1 250", or the first of a mutarotation, "+112 (10 min) → +52.7 (24 h)")
   if (/^\s?[.·∙⋅•]\s?\d|^\s\d/.test(rest) || /^[^[\]]{0,60}(?:→|⟶|->)/.test(rest)) return none;
-  if (!ROTATION_LINE.test(line) || VALUE_AGAIN.test(rest) || PUBLISHED_ALONE.test(rest)) return none;
+  if (!ROTATION_LINE.test(line) || VALUE_AGAIN.test(rest) || SECOND_VALUE.test(rest) || PUBLISHED_ALONE.test(rest) || PUBLISHED_FIRST.test(rest)) return none;
   const value: Values = { value: m.group('v')!.replaceAll(' ', '').replaceAll('−', '-').replaceAll('–', '-').replace(',', '.') };
   // (with no D, a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", and so is one from 200 up to
   // 272, too hot to be the temperature; 589 is the D line, which the empty box means. What can't be told is kept as
@@ -2447,10 +2451,13 @@ export function parseCompound(cid: string, name: string, paras: Para[]): Importe
   let dataSeen = false;
   const procedure: string[] = [];
   // (a paragraph that ends "Literature data:" says whose the next one's are)
-  let last = '';
+  let last = '', cited = '';
   for (const p of paras) {
-    const text = paraText(p), led = /:\s*$/.test(last) ? last.slice(-120) : '';
+    const text = paraText(p);
     if (!text) continue;
+    // ("Literature data:" holds for every paragraph of the compound after it)
+    if (/:\s*$/.test(last) && PUBLISHED.test(last.slice(-120))) cited = last.slice(-120);
+    const led = /:\s*$/.test(last) ? last.slice(-120) : cited;
     last = text;
     if (!dataSeen) {
       const cut = dataStart(text);
