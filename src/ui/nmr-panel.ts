@@ -6,7 +6,7 @@ import { trimEndChars } from '../text/space-runs';
 import type { NamerGraph } from '../chem/namer-graph';
 import { MULT_OPTS, isVinylCH2, multiplet, predictCouplings, protonGroups, protonPartners, type JGraph } from '../chem/nmr/coupling';
 import { envCodes, groupKeys } from '../chem/nmr/env';
-import { signalClasses } from '../chem/symmetry-classes';
+import { averagedClasses, signalClasses } from '../chem/symmetry-classes';
 import { hasC13Signal, ShiftTable, type AtomShifts, type ShiftHit } from '../chem/nmr/lookup';
 import { MeasuredStore } from '../chem/nmr/measured';
 import { blendNet, ShiftNet, type NetBlend, type NetShift } from '../chem/nmr/net';
@@ -18,7 +18,7 @@ import { graphCouplings3d, type ProtonJ } from '../chem/nmr/karplus';
 import { ch2Splits, type Ch2SplitTrees } from '../chem/nmr/proton3d';
 import { withPopulations } from '../chem/conformer-rank';
 import type { Model3d } from '../chem/model3d-build';
-import { checkData, measuredLines, parsePeakLists, parsePeakReport, type CheckNucleus, type CheckResult, type MeasuredList, type PredictedRow } from '../chem/nmr/check';
+import { checkData, measuredLines, parsePeakLists, parsePeakReport, type CheckNucleus, type CheckResult, type KnownPeak, type MeasuredList, type PredictedRow } from '../chem/nmr/check';
 import { importedForCheck, knownPeaks } from '../chem/nmr/known-peaks';
 import { nmrAutoPredict } from './nmr-settings';
 import { autoRange, pngBlob, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, nmrSpectrumMhz, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
@@ -202,6 +202,40 @@ export function checkRows(s: { rows: NmrRow[]; graph: JGraph }, nuc: CheckNucleu
     if (nuc === '13C' && r.c13) { rowIdx.push(k); rows.push({ shift: r.c13.value, spread: r.c13.spread, n: c13Atoms(r).length, label: c13Atoms(r).map((x) => `C${r.numbers[r.atoms.indexOf(x)]}`).join(', '), signals: new Set(c13Atoms(r).map((x) => own?.classes[x])).size, ...(c13Atoms(r).some((x) => own?.onDouble.has(x)) ? { onDouble: true } : {}) }); }
   });
   return { rowIdx, rows };
+}
+
+/**
+ * The 13C rows with those that one exchange or one shared charge makes alike as one, at their mean (benzimidazole's C4 and C7, the two N–CH₃ of
+ * 1,3-dimethylimidazolium; averagedForm in chem/symmetry-classes.ts), or null where there are none.
+ */
+function averagedRows(s: { rows: NmrRow[]; graph: JGraph }, of: { rowIdx: number[]; rows: PredictedRow[] }): { rowIdx: number[]; rows: PredictedRow[] } | null {
+  const cls = averagedClasses(s.graph);
+  if (!cls) return null;
+  const atom = (k: number): number => c13Atoms(s.rows[of.rowIdx[k]])[0];
+  const rowIdx: number[] = [], rows: PredictedRow[] = [], from: number[] = [];
+  of.rows.forEach((r, k) => {
+    const a = atom(k), at = from.findIndex((f) => cls.averaged[atom(f)] === cls.averaged[a] && cls.drawn[atom(f)] !== cls.drawn[a]);
+    if (at < 0) { rowIdx.push(of.rowIdx[k]); rows.push(r); from.push(k); return; }
+    const o = rows[at], n = o.n + r.n;
+    rows[at] = { ...o, n, shift: (o.shift * o.n + r.shift * r.n) / n, spread: Math.max(o.spread, r.spread), label: `${o.label}, ${r.label}`, signals: Math.max(o.signals ?? 1, r.signals ?? 1) };
+  });
+  return rows.length < of.rows.length ? { rowIdx, rows } : null;
+}
+
+/**
+ * A measured list compared with the structure's rows (checkData). Carbons that an NH azole's moving hydrogen or an amidinium's shared charge makes alike
+ * are compared as one signal where the list fits better so, and as drawn otherwise: a slow exchange shows them apart.
+ */
+export function checkMeasured(s: { rows: NmrRow[]; graph: JGraph }, list: MeasuredList, solvent: string | undefined, known: KnownPeak[]): { res: CheckResult; pred: PredictedRow[]; rowIdx: number[] } {
+  const drawn = checkRows(s, list.nuc, solvent), res = checkData(list, drawn.rows, known);
+  const mean = list.nuc === '13C' ? averagedRows(s, drawn) : null;
+  if (!mean) return { res, pred: drawn.rows, rowIdx: drawn.rowIdx };
+  const averaged = checkData(list, mean.rows, known);
+  const count = (r: CheckResult, ...sev: string[]): number => r.findings.filter((f) => sev.includes(f.severity)).length;
+  const better = count(averaged, 'bad', 'warn') - count(res, 'bad', 'warn') || count(averaged, 'info') - count(res, 'info');
+  if (better >= 0) return { res, pred: drawn.rows, rowIdx: drawn.rowIdx };
+  averaged.findings.push({ severity: 'info', text: 'Carbons that differ only by which of two alike nitrogens has the hydrogen or charge are compared as one signal, at their mean.' });
+  return { res: averaged, pred: mean.rows, rowIdx: mean.rowIdx };
 }
 
 /** "dd, J = 15.5, 6.8 Hz" as an SI writes it (empty without a multiplicity). */
@@ -1024,12 +1058,11 @@ export class NmrPanel {
       if (made.has(list.nuc)) continue;
       const basis = s.rows;
       const solvent = list.solvent ?? s.solvent;
-      const { rowIdx, rows } = checkRows(s, list.nuc, list.water ? 'H2O/D2O' : solvent);
       const known = await knownPeaks(solvent, list.nuc, imported.json);
-      const res = checkData(list, rows, known);
+      const { res, pred, rowIdx } = checkMeasured(s, list, list.water ? 'H2O/D2O' : solvent, known);
       if (imported.note) res.findings.push({ severity: 'info', text: imported.note });
       const note = solventNote(list.solvent, s.solvent);
-      made.set(list.nuc, { list, res, pred: rows, rowIdx, basis, note });
+      made.set(list.nuc, { list, res, pred, rowIdx, basis, note });
     }
     // (what another list of the report left out, where that one had no peak to show it with)
     leftOut.forEach((note, k) => made.values().next().value?.res.findings.push({ severity: 'info', text: `${leftOutOf?.[k] === '1H' ? '¹H' : '¹³C'} list: ${note}` }));

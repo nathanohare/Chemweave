@@ -28,11 +28,11 @@ import { type DefinedName, isRelativeName, nameFinder, qualifyNames } from './na
 import { rowLimit } from './filter-value';
 import { hasWildcards, wildcardRegex, WildcardTooLong } from './fn-criteria';
 import { CellError, ChemistryEngineError, ERR, Value, readTyped, compareValues, isError, percentEntry, percentToEdit } from './values';
-import { unitEntry, formatUnit, numberWithUnit } from './units';
+import { unitEntry, typedAsShown, formatUnit, numberWithUnit } from './units';
 import { headingUnit } from './template-units';
 
 /** Typing that starts as a number (the only kind that can carry a unit). */
-const UNIT_START = /^\s*[+\-−]?\.?\d/;
+const UNIT_START = /^\s*[+\-−]?(?:\$\s?)?\.?\d/;
 import { type TextRun, raisedOnly, runsOf, sameRuns } from './rich-text';
 import { MolProps, molIdentity } from './properties';
 import { textCellKey } from './cell-match';
@@ -1322,8 +1322,9 @@ export class Sheet {
    * plain number format or General, its heading). A plain number has no unit, so no heading is looked for.
    */
   unitEntryAt(row: number, col: number, input: string, numFmt = this.styleAt(row, col)?.numFmt): { input: string; numFmt?: string } {
-    const plainNumber = /^\s*[+\-−]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*$/.test(input);
-    return unitEntry(input, numFmt, !plainNumber && (!numFmt || formatUnit(numFmt) === null) ? this.headerUnit(row, col) : null);
+    const plainNumber = /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*$/.test(input);
+    const own = numFmt ? formatUnit(numFmt) : null, heading = !plainNumber && (!numFmt || own === null) ? this.headerUnit(row, col) : null;
+    return unitEntry(typedAsShown(input, numFmt, own ?? heading), numFmt, heading);
   }
 
   /** Whether what is put in a cell is kept as text: the cell is formatted as Text (as Excel does, 00123 stays 00123 and a formula stays its own letters). */
