@@ -33,4 +33,13 @@ describe('a label between two bonds in a Molfile', () => {
       }
     }
   });
+  it('keeps its bond at the last character of its text until it is flipped, so that the bond does not cross the text', async () => {
+    const { doc } = await drawingOfMany([{ text: 'FCCCCl', kind: 'smiles' }]), at = [...doc.atoms.keys()][2];
+    doc.edit('Label', () => { [...doc.atoms.keys()].forEach((id, i) => doc.updateAtom(id, { x: 100 + i * 20, y: 100 })); doc.updateAtom(at, { label: 'CO2' }); });
+    const read = sceneToDoc({ mols: [readMolfile(writeMolFile(doc, 'Example', { v3000: false }).text)!], arrows: [], pluses: [], texts: [] }, doc.style).doc;
+    const a = [...read.atoms.values()].find((x) => x.label)!, ends = () => (read.adj.get(a.id) ?? []).map((bid) => { const b = read.bonds.get(bid)!; return b.a1 === a.id ? b.beginAttach : b.endAttach; }).filter((x) => x !== undefined);
+    expect(ends()).toEqual([2]);
+    read.edit('Flip', () => transform(read, snapshot(read, { atoms: new Set(read.atoms.keys()), captions: new Set(), bonds: new Set(read.bonds.keys()), arrows: new Set(), shapes: new Set() }, plainMeasure), mirrorX(0), true));
+    expect([ends(), shownTurned(read, read.atoms.get(a.id)!)]).toEqual([[], true]);
+  });
 });
