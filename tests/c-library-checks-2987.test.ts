@@ -44,38 +44,38 @@ describe('a PubChem heading with more than twenty sources', () => {
 });
 
 describe('Check Library on a file with a structure the chemistry engine gave no answer for', () => {
-  const compound = (id: string, label: string): LibCompound => cleanCompound({ id, label, name: label, smiles: `S${id}`, molfile: '', formula: '', mw: 0, files: [{ path: '/w/all.sdf', seen: 1 }] } as never);
+  /** An entry whose own structure is the atoms at `xs` in a row, saved with the SMILES `smiles`. */
+  const compound = (id: string, smiles: string, xs = [0, 20]): LibCompound => cleanCompound({ id, label: '', name: id, smiles, molfile: '', formula: '', mw: 0, files: [{ path: '/w/all.sdf', seen: 1 }], drawing: contents(row(xs)) } as never);
+  const row = (xs: number[]): Doc => { const doc = new Doc(); doc.bulk(() => { for (const x of xs) doc.addAtom(x, 0); }); return doc; };
+  const contents = (d: Doc) => ({ atoms: [...d.atoms.values()], bonds: [], captions: [], arrows: [], shapes: [] });
 
-  /** A file of two records, each written with its compound number; the engine says nothing of the first. */
-  const deps = (): CheckDeps => {
-    const doc = new Doc();
-    doc.bulk(() => { doc.addAtom(0, 0); });
-    const atoms = [[...doc.atoms.keys()][0]];
+  /** An SD file's two records, which have no compound number; the engine says nothing of the first. `older`: the first is one older versions read otherwise, its atoms at those places. */
+  const deps = (older?: number[], label?: string): CheckDeps => {
+    const doc = row(older ?? [0]), other = row([0]);
     return {
-      smiles: async (mbs) => mbs.map((mb) => (mb === 'one' ? undefined : `T${mb}`)),
+      smiles: async (mbs) => mbs.map((mb) => (mb === 'one' ? undefined : mb === 'two' ? 'S2' : null)),
       structure: async () => null,
       file: async () => [
-        { spot: { kind: 'drawing' as const }, atoms, label: '1', molblock: 'one' },
-        { spot: { kind: 'drawing' as const }, atoms, label: '2', molblock: 'two' },
+        { spot: { kind: 'drawing' as const }, atoms: [...doc.atoms.keys()], molblock: 'one', ...(older ? { older: doc } : {}) },
+        { spot: { kind: 'drawing' as const }, atoms: [...other.atoms.keys()], molblock: 'two', ...(label ? { label } : {}) },
       ],
     };
   };
+  const unanswered = async (entries: LibCompound[], d: CheckDeps) => (await checkCompounds(entries, d))!.unanswered ?? [];
 
-  it('doubts only the entries written with that record\'s compound number', async () => {
-    const got = (await checkCompounds([compound('c1', '1'), compound('c2', '2')], deps()))!;
-    expect(got.unanswered).toEqual(['c1']);
+  it('leaves out of doubt an entry whose own compound was read in the file, with no compound numbers there', async () => {
+    expect(await unanswered([compound('c1', 'S1'), compound('c2', 'S2')], deps())).toEqual(['c1']);
   });
 
-  it('doubts an entry whose compound number no record of the file was read under', async () => {
-    const got = (await checkCompounds([compound('c1', '1'), compound('c3', '3')], deps()))!;
-    expect(got.unanswered).toEqual(['c1', 'c3']);
+  it('still doubts one the silent structure is drawn as', async () => {
+    // (twice as far apart is the same drawing at another scale; three atoms are another one)
+    expect(await unanswered([compound('c2', 'S2')], deps([0, 40]))).toEqual(['c2']);
+    expect(await unanswered([compound('c2', 'S2')], deps([0, 10, 20]))).toEqual([]);
   });
 
-  it('doubts every entry of the file when the record has no compound number', async () => {
-    const d = deps(), file = d.file;
-    d.file = async (p) => (await file(p)).map((f) => ({ ...f, label: undefined }));
-    const got = (await checkCompounds([compound('c1', '1'), compound('c2', '2')], d))!;
-    expect(got.unanswered).toEqual(['c1', 'c2']);
+  it('doubts an entry the file was read without, whatever compound number it is saved with', async () => {
+    const c = { ...compound('c3', 'S3'), label: '2' };
+    expect(await unanswered([c], deps(undefined, '2'))).toEqual(['c3']);
   });
 });
 

@@ -145,16 +145,17 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
       const read = await smiles(forms.flat());
       if (!read) return null;
       const then = forms.map((_f, k) => read.slice(2 * k, 2 * k + 2));
-      // (a structure of the file the engine says nothing of may be the entry's own, but only one of the entries it could be:
-      //  a structure written with a compound number is only the entries written with that number, one written without it is any of them)
+      // (a structure of the file the engine says nothing of may be the entry's own. Not where the entry's own compound was read in
+      //  the file too, unless the silent one is drawn as the entry is and has what older versions left out, or the entry's own marks
+      //  make it another compound. Never told by the compound number: most files have none, and one changed since names another structure)
       const quiet = new Set(got.filter((_f, k) => silent(whole[k])).concat(older.filter((_o, k) => then[k].some(silent)).map((o) => o.of)));
       if (quiet.size) {
-        const numbers = [...quiet].map((f) => f.label?.trim() ?? ''), anyEntry = numbers.some((n) => !n);
-        // (the numbers of this file's records that were read: a number the file doesn't use, or one saved from another file, says nothing about which record is which)
-        const read = new Set(got.filter((f) => !quiet.has(f)).map((f) => f.label?.trim() ?? '').filter(Boolean));
+        const drawn = [...quiet].flatMap((f) => (f.older ? [placed(f.older, f.atoms)] : []));
         for (const c of entries) {
-          const number = (c.files.find((f) => f.path === path)?.label || c.label || '').trim();
-          if (!anyEntry && number && read.has(number) && !numbers.includes(number)) continue;
+          if (all.has(c.smiles) && !marked.has(c.id)) {
+            const own = drawn.length ? drawingOf(c) : null, at = own && placed(own, own.atoms.keys());
+            if (!drawn.length || (at && !drawn.some((d) => sameDrawing(at, d)))) continue;
+          }
           unanswered.add(c.id); partly.add(c.id); silentFile.add(c.id);
         }
       }
