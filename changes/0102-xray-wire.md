@@ -2,3 +2,5 @@ Fixed: Schemes and Diagrams: in the Lines style, the hydrogen half of a bond (an
 Fixed: Canvas: Chemistry ▸ Look Up ▸ Find CAS RN and Look Up on PubChem use the structure a selected bond belongs to, as 3-D Model already does, instead of the structure drawn last, and the Analysis panel fills in for that structure.
 Fixed: Canvas: with nothing selected, changing how many times a repeat group repeats brings that structure into the 3-D Model window, as any other change to it does.
 Fixed: Canvas: choosing another slide or tab while the 3-D Model window opens for the first time no longer shows the structure from the drawing you left.
+Fixed: Canvas: the 3-D Model window says that a polymer (a repeat group labeled n, or with a range such as 4-6) has no one 3-D shape, instead of quietly building one unit of it.
+Fixed: Canvas: a repeat count changed while the 3-D Model window is closed is no longer taken for the newest change when the window opens again, so the window shows what you drew last.
