@@ -271,11 +271,19 @@ const pkaShown = (s: ExplainedSite): string => (s.from.how === 'measured' ? fmtM
 /** A source's note, each part on its own line; how it prints the formula is of no use here. */
 const sourceNote = (note = ''): string => note.split('; ').filter((x) => x && !/^Printed/.test(x)).map((x) => `\n${x}`).join('');
 
+/** How a measured value's site was settled, where the source gives it for the compound. */
+const SITE_BASIS: Record<NonNullable<Extract<PkaFrom, { how: 'measured' }>['basis']>, string> = {
+  paper: 'A source assigns it to this site.',
+  gap: 'The compound’s acidic and basic groups are of clearly different kinds, which tells which site it belongs to.',
+  symmetry: 'The compound’s sites are equivalent.',
+  single: 'The compound has only this site.',
+};
+
 /** What the "i" beside a value says: where it comes from, and how far off it may be. */
 export function pkaTip(s: ExplainedSite): string {
   const range = s.range && s.range[1] - s.range[0] >= 0.1 ? `${fmtPka(s.range[0], s.value)} to ${fmtPka(s.range[1], s.value)}` : '';
   const f = s.from;
-  const first = f.how === 'measured' ? `Measured in ${s.solvent}: ${f.approx ? 'about ' : ''}${fmtMeasured(s.value, f.approx).replace('~', '')} (${f.name}).\n${f.paper}${sourceNote(f.note)}${range ? `\nOther measurements: ${range}` : ''}`
+  const first = f.how === 'measured' ? `Measured in ${s.solvent}: ${f.approx ? 'about ' : ''}${fmtMeasured(s.value, f.approx).replace('~', '')} (${f.name}).\n${f.paper}${f.basis ? `\n${SITE_BASIS[f.basis]}` : ''}${f.later?.length ? `\nThe first H⁺ has this value. With it gone, the next has ${f.later.map((v) => fmtMeasured(v, f.approx)).join(', then ')}.` : ''}${sourceNote(f.note)}${range ? `\nOther measurements: ${range}` : ''}`
     : `${PKA_TIPS[f.how]}${range ? `\nLikely range: ${range}${f.how === 'predicted' ? ' (about 4 in 5 values fall inside)' : ''}.` : ''}`;
   const dmso = s.dmso ? `\nMeasured in DMSO, not comparable with water: ${s.dmso.approx ? 'about ' : ''}${fmtMeasured(s.dmso.value, s.dmso.approx).replace('~', '')}.\n${s.dmso.paper}` : '';
   const k = f.how !== 'measured' && s.known && s.known.pka !== null ? `\nFor comparison, ${s.known.name} is ${s.known.approx ? `about ${Math.round(s.known.pka)}, extrapolated` : `${fmtMeasured(s.known.pka)}, measured`} in ${s.solvent}.\n${s.known.paper}` : '';
@@ -293,12 +301,15 @@ function pkaSitesHtml(sites: ExplainedSite[], i: number, out: readonly Explained
     if (!l.length) return '';
     const rows = l.map((s, n) => {
       const at = `${i}:${all.indexOf(s)}`, valued = 'value' in s;
+      const from = valued && s.from.how === 'measured' ? s.from : undefined, later = from?.later?.length ? `, then ${from.later.map((v) => fmtMeasured(v, from.approx)).join(', ')}` : '';
       const tag = valued ? [s.solvent === 'DMSO' ? 'in DMSO' : '', s.from.how === 'measured' ? 'measured' : ''].filter(Boolean).join(', ') : '';
-      const value = valued ? `<span class="pka-v">${pkaShown(s)}${tag ? ` <small>${tag}</small>` : ''}</span>${pkaInfo(pkaTip(s))}` : `<span class="muted">not estimated</span>${pkaInfo(s.why)}`;
+      const value = valued ? `<span class="pka-v">${pkaShown(s)}${later}${tag ? ` <small>${tag}</small>` : ''}</span>${pkaInfo(pkaTip(s))}` : `<span class="muted">not estimated</span>${pkaInfo(s.why)}`;
       const head = `${l.length > 1 || !valued ? `<span class="pka-n${valued ? '' : ' pka-out'}">${valued ? n + 1 : '?'}</span>` : ''}<span class="pka-g">${bondsWhole(esc(s.group))}${positions(s)}</span>${value}`;
       // (nothing to open, but it can still be pointed at to see its conjugate base)
-      if (!s.next && !s.known && !s.note) return `<div class="pka-site" tabindex="0" data-pka-site="${at}">${head}</div>`;
-      const note = s.note ? `<p class="muted">${esc(s.note)}</p>` : '';
+      // (a value that overlaps another's is said to belong to neither site alone where it is read, not only behind the "i")
+      const shared = from?.coupled?.length ? sourceNote(from.note).trim() : '', said = [s.note, shared].filter(Boolean).join(' ');
+      if (!s.next && !s.known && !said) return `<div class="pka-site" tabindex="0" data-pka-site="${at}">${head}</div>`;
+      const note = said ? `<p class="muted">${esc(said)}</p>` : '';
       const next = s.next ? `<h4>Compared with site ${s.nextAt ?? n + 2}</h4>${reasonsHtml(s.next, 'next')}` : '';
       const solvent = valued ? s.solvent : 'water';
       const known = s.known ? `<h4>Compared with ${esc(s.known.name)} ${s.known.pka === null ? '<span>(too weak an acid to measure in water)</span>' : `<span title="${esc(`${s.known.approx ? 'Extrapolated' : 'Measured'} in ${solvent}: ${s.known.paper}`)}">(${s.known.approx ? `~${Math.round(s.known.pka)}, extrapolated` : `${fmtMeasured(s.known.pka)}, measured`}${solvent === 'DMSO' ? ' in DMSO' : ''})</span>`}</h4>${reasonsHtml(s.known, 'known')}` : '';

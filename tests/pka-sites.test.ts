@@ -207,6 +207,21 @@ describe('values from a source of their own', () => {
     expect(shownIn(html).slice(0, 3)).toEqual(['2.25, 9.75', '2.1', '9.5']);
     expect(htmlFor('NCC(=O)O', answer([['acid', [4], 'x', 2.1]]))).not.toContain('pka-whole');
   });
+  it('shows the later steps of equivalent sites, how a site was settled, and what overlapping values are', () => {
+    // no source needed: made-up values
+    const from = (more: object) => ({ how: 'measured' as const, name: 'X', paper: 'A paper', approx: false, ...more });
+    const two = answer([['acid', [0, 5], 'x', 1.5]]);
+    two.sites[0].from = from({ basis: 'symmetry', later: [4.5] });
+    const html = htmlFor('OC(=O)C(=O)O', two);
+    expect(html).toContain('<span class="pka-v">1.5, then 4.5 <small>measured</small></span>');
+    expect(tipsIn(html).join('\n')).toMatch(/A paper\nThe compound’s sites are equivalent\.\nThe first H⁺ has this value\. With it gone, the next has 4\.5\./);
+    // (the note of an overlap is read on both of its sites, and only there)
+    const cys = answer([['acid', [6], 'x', 1.7], ['acid', [3], 'x', 8.3], ['base', [0], 'x', 10.8]]), note = 'These lose their protons together';
+    cys.sites[0].from = from({ basis: 'paper' });
+    cys.sites[1].from = from({ basis: 'paper', coupled: [0], note });
+    cys.sites[2].from = from({ basis: 'paper', coupled: [3], note });
+    expect(htmlFor('NC(CS)C(=O)O', cys).split(`<p class="muted">${note}</p>`).length - 1).toBe(2);
+  });
   it('gives a measured value’s own note behind the i', () => {
     // no source needed: made-up values
     const a = answer([['acid', [0], 'x', 6.35]]);
