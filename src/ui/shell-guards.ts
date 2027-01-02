@@ -1,5 +1,6 @@
 // Small checks the app shell makes around a wait: what was true before it, and whether it still is.
 
+import type { NewmanMethod } from '../design/newman-prefs';
 import { savedOverCheck } from '../keep/shared';
 import { NOT_RELAXED } from '../chem/conformer-rank';
 import type { FileStamp } from '../keep/recovery';
@@ -35,11 +36,12 @@ export function replaceTargetKey(selected: Iterable<number>, structures: Iterabl
 
 /**
  * The method a Newman projection is worked out with when its dialog opens: the one it was made with
- * (editing a projection made with GFN2-xTB doesn't switch it to the default), else the default.
+ * (editing a projection made with the 3-D engine doesn't switch it to the default), else the default.
+ * One made with GFN2-xTB, which earlier versions offered, is worked out again with the 3-D engine.
  */
-export function newmanMethodOf(made: unknown, preferred: 'mmff' | 'xtb'): 'mmff' | 'xtb' {
+export function newmanMethodOf(made: unknown, preferred: NewmanMethod): NewmanMethod {
   // (a method that is not text, from a damaged file, is no method)
-  if (made === 'GFN2-xTB') return 'xtb';
+  if (made === '3-D engine' || made === 'GFN2-xTB') return 'engine';
   // (NOT_RELAXED is what the MMFF94s+ search gives a molecule it has no parameters for)
   if (typeof made === 'string' && (made.startsWith('MMFF') || made === NOT_RELAXED)) return 'mmff';
   return preferred;

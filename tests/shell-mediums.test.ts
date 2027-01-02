@@ -133,7 +133,7 @@ describe('Structure to Name gives no name to a structure edited while it was nam
 });
 
 describe('a torsion scan is kept under the energy method it was asked with', () => {
-  it('switching from xTB to MMFF during a scan leaves the first scan asked for xTB', async () => {
+  it('switching from the 3-D engine to MMFF during a scan leaves the first scan asked for the engine', async () => {
     const page = document.createElement('div');
     document.body.append(page);
     const asked: ChartChoice[] = [];
@@ -142,7 +142,7 @@ describe('a torsion scan is kept under the energy method it was asked with', () 
       pairs: async () => [{ label: 'CH3 (front) and CH3 (back)', a: 0, d: 3 }],
       scan: (_rev, c) => { asked.push(c); return new Promise((r) => { finish = r; }); },
       paint: () => {}, copy: () => {},
-    }, { step: 10, insets: 'all', names: 'textbook', unit: 'kcal/mol', barriers: true, sawhorse: true, method: 'xtb', layout: 'rows' }, () => false, true, () => {}).open();
+    }, { step: 10, insets: 'all', names: 'textbook', unit: 'kcal/mol', barriers: true, sawhorse: true, method: 'engine', layout: 'rows' }, () => false, () => {}).open();
     await tick(); await tick();
     expect(asked).toHaveLength(1);
     const method = page.querySelector<HTMLSelectElement>('select[name=cmethod]')!;
@@ -151,7 +151,7 @@ describe('a torsion scan is kept under the energy method it was asked with', () 
     await tick(); await tick();
     finish({});
     expect(asked).toHaveLength(2);
-    expect(asked[0].method).toBe('xtb');
+    expect(asked[0].method).toBe('engine');
     expect(asked[1].method).toBe('mmff');
   });
   it('the scan itself reads the choice once, before its key and its awaits', () => {
@@ -159,14 +159,7 @@ describe('a torsion scan is kept under the energy method it was asked with', () 
     expect(s.indexOf('const c = { ...asked };')).toBeGreaterThan(-1);
     expect(s.indexOf('const c = { ...asked };')).toBeLessThan(s.indexOf('const key ='));
   });
-  it('an xTB scan is kept under the xTB settings it ran with (the solvent changes the energies)', () => {
-    // (the scan runs inside the Newman window's host in main.ts, which needs the 3-D engine and the
-    // xtb program: its text is read here, the window's own copy is tested above)
-    const s = main.slice(main.indexOf('    scan(rev: boolean,'), main.indexOf('    /** Each end named by its group'));
-    expect(s).toContain('const xtb = structuredClone(conformerPrefs.xtb);');
-    expect(s).toMatch(/const key = .*JSON\.stringify\(xtb\)/);
-    expect(s).not.toContain('conformerPrefs.xtb, run');
-  });
+
 });
 
 describe('changing the role reach works the reaction roles out again', () => {

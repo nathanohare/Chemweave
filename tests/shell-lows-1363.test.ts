@@ -309,7 +309,7 @@ describe('Newman Projection: recalculating after the look or turn was changed me
   });
   it('does not put its result over a projection whose method, source or structure changed meanwhile', async () => {
     const { newmanBasis, newmanAfterWait } = await guards();
-    for (const change of [(s: Shape) => { s.method = 'GFN2-xTB'; }, (s: Shape) => { s.source = 'drawn'; }, (s: Shape) => { s.link = { key: 'k2' }; }, (s: Shape) => { s.link = undefined; }]) {
+    for (const change of [(s: Shape) => { s.method = '3-D engine'; }, (s: Shape) => { s.source = 'drawn'; }, (s: Shape) => { s.link = { key: 'k2' }; }, (s: Shape) => { s.link = undefined; }]) {
       const shape = made();
       const r = await changeWhileAwaiting(async (pause) => {
         const basis = newmanBasis(shape);
@@ -345,9 +345,11 @@ describe('Newman Projection: recalculation waits on two slides that share shape 
 describe('Newman Projection: editing one made with another method', () => {
   it('starts with the method the projection was made with', async () => {
     const { newmanMethodOf } = await guards();
-    expect(newmanMethodOf('GFN2-xTB', 'mmff')).toBe('xtb');
-    expect(newmanMethodOf('MMFF94s+', 'xtb')).toBe('mmff');
-    expect(newmanMethodOf('as drawn', 'xtb')).toBe('xtb');
+    expect(newmanMethodOf('3-D engine', 'mmff')).toBe('engine');
+    // (one made with xTB, which the app no longer runs, is edited with the 3-D engine)
+    expect(newmanMethodOf('GFN2-xTB', 'mmff')).toBe('engine');
+    expect(newmanMethodOf('MMFF94s+', 'engine')).toBe('mmff');
+    expect(newmanMethodOf('as drawn', 'engine')).toBe('engine');
     expect(newmanMethodOf(undefined, 'mmff')).toBe('mmff');
   });
 });

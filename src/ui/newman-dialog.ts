@@ -6,6 +6,7 @@
 // closes and the picture follows the pointer until a click places it. Tab and Shift+Tab in a
 // picture step through the conformers.
 
+import type { NewmanMethod } from '../design/newman-prefs';
 import { commonName, norm180, type NewmanConformer } from '../chem/newman';
 import { chartTab, type ChartChoice, type ChartHost } from './newman-chart-tab';
 import type { NewmanText } from '../design/newman-prefs';
@@ -30,7 +31,7 @@ export interface NewmanChoice {
   index: number;
   /** Degrees the back atom is turned from that conformer. */
   turn: number;
-  method: 'mmff' | 'xtb';
+  method: NewmanMethod;
   mark: boolean;
   linked: boolean;
   /** Textbook angles (120° apart, staggered at exactly 60°) rather than the conformer's own. */
@@ -53,23 +54,21 @@ export interface NewmanPresetControls {
 export interface NewmanHost {
   /**
    * The conformers seen down the bond, lowest first (`progress` tells how a search is going).
-   * Rejects with a readable reason; an xTB search that failed in the MMFF94s+ search it starts
+   * Rejects with a readable reason; a 3-D engine search that failed in the MMFF94s+ search it starts
    * from rejects with an error whose `stage` is 'mmff'.
    */
-  list(reversed: boolean, method: 'mmff' | 'xtb', progress: (text: string) => void): Promise<NewmanConformer[]>;
+  list(reversed: boolean, method: NewmanMethod, progress: (text: string) => void): Promise<NewmanConformer[]>;
   /** The conformation the wedges and bold bonds draw, or why there is none. */
   drawn(reversed: boolean): Promise<NewmanConformer | string>;
   /** Draw the choice as a Newman projection or as a sawhorse (with the eye at the end looked from) on a preview canvas. */
   paint(choice: NewmanChoice, conf: NewmanConformer, canvas: HTMLCanvasElement, kind: NewmanChoice['kind']): void;
   /** Whether either atom of the bond is an R/S stereocenter (when false, R/S Labels is disabled). */
   hasStereo?: (reversed: boolean) => boolean;
-  /** xTB can be used (the desktop app, which runs the person's xtb). */
-  xtb: boolean;
   /** The size labels with none chosen are written at in this drawing, in points (what Auto stands for). */
   autoTextSize?: number;
   /**
    * The window is over: end its own work. `running` is whether this window has a search or scan still
-   * going; only then are the shared 3-D model worker and xTB stopped (they are shared with every other
+   * going; only then are the shared 3-D model worker and the 3-D engine stopped (they are shared with every other
    * window, whose jobs would stop too), so closing an idle window leaves another window's job alone.
    */
   stop(running: boolean): void;
@@ -132,7 +131,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       <div class="np-page" data-page="proj">
       <div class="dlg-periph-bar np-periph-bar">
         <label class="ask-row"><span>Conformation</span><select name="source"><option value="stable">Most stable (conformer search)</option><option value="drawn">As drawn (wedges)</option></select></label>
-        <label class="ask-row"><span>Energies</span><select name="method"><option value="mmff">MMFF94s+ (fast)</option><option value="xtb">GFN2-xTB (local xtb)</option></select></label>
+        <label class="ask-row"><span>Energies</span><select name="method"><option value="mmff">MMFF94s+ (fast)</option><option value="engine">3-D engine (built-in)</option></select></label>
         <label class="ask-row np-turn"><span>Rotate</span><input name="turn" type="range" min="-180" max="180" step="5" aria-label="Rotate the back atom" /><output class="muted"></output></label>
         <button type="button" data-act="swap" title="Look down the bond from the other end (swap front and back carbons)">Reverse Direction</button>
       </div>
@@ -173,15 +172,10 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
     const body = $<HTMLTableElement>('.np-list table').tBodies[0];
     const status = $<HTMLParagraphElement>('.np-status');
     const submit = $<HTMLButtonElement>('button[type=submit]');
-    if (!host.xtb) {
-      const o = methodSel.options[1];
-      o.disabled = true;
-      o.textContent = 'GFN2-xTB (desktop app with xtb installed)';
-    }
 
     const current = (): NewmanConformer | null => (choice.source === 'drawn' ? drawnConf : confs[choice.index] ?? null);
     let tab: 'proj' | 'chart' = offer?.first ? 'chart' : 'proj';
-    const chart = offer ? chartTab(form.querySelector<HTMLElement>('[data-page=chart]')!, offer.host, offer.start, () => choice.reversed, host.xtb, () => { if (tab === 'chart') paint(); }, () => reverse()) : null;
+    const chart = offer ? chartTab(form.querySelector<HTMLElement>('[data-page=chart]')!, offer.host, offer.start, () => choice.reversed, () => { if (tab === 'chart') paint(); }, () => reverse()) : null;
     const rsBox = $<HTMLInputElement>('input[name=rs]');
     const rsLabel = rsBox.closest('label')!;
     const stereoAvail = () => (host.hasStereo ? host.hasStereo(choice.reversed) : true);
@@ -258,7 +252,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
           confs = got;
           if (choice.index >= confs.length) choice.index = 0;
           status.textContent = confs.length ? note : 'No conformers were found.';
-          setInfo(listInfo, `${confs.length} conformer${confs.length === 1 ? '' : 's'} looking down this bond, ${confs[0]?.unrelaxed ? 'not relaxed and in no order of energy: MMFF94s+ has no parameters for one of the atoms' : `most stable first (${choice.method === 'xtb' ? 'GFN2-xTB' : 'MMFF94s+'})`}. Tab in a preview: next conformer. Shift+Tab: previous.`);
+          setInfo(listInfo, `${confs.length} conformer${confs.length === 1 ? '' : 's'} looking down this bond, ${confs[0]?.unrelaxed ? 'not relaxed and in no order of energy: MMFF94s+ has no parameters for one of the atoms' : `most stable first (${choice.method === 'engine' ? '3-D engine' : 'MMFF94s+'})`}. Tab in a preview: next conformer. Shift+Tab: previous.`);
         }
       } catch (e) {
         if (ask !== req || over) return;
@@ -268,8 +262,8 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
         // nothing is shown or inserted for it)
         if (choice.source === 'drawn') drawnConf = null; else confs = [];
         // (not when the MMFF94s+ search under it failed: that would fail again)
-        if (choice.source !== 'drawn' && choice.method === 'xtb' && msg !== 'stopped' && (e as { stage?: string })?.stage !== 'mmff') {
-          // xTB failed: the menu goes back to MMFF94s+, and MMFF94s+ is searched
+        if (choice.source !== 'drawn' && choice.method === 'engine' && msg !== 'stopped' && (e as { stage?: string })?.stage !== 'mmff') {
+          // the engine failed or doesn't take the structure: the menu goes back to MMFF94s+, and MMFF94s+ is searched
           choice.method = 'mmff';
           methodSel.value = 'mmff';
           fillList();
@@ -287,8 +281,8 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
 
     pickKind(choice.kind);
     sourceSel.value = choice.source;
-    methodSel.value = choice.method === 'xtb' && host.xtb ? 'xtb' : 'mmff';
-    choice.method = methodSel.value as 'mmff' | 'xtb';
+    methodSel.value = choice.method === 'engine' ? 'engine' : 'mmff';
+    choice.method = methodSel.value as NewmanMethod;
     methodSel.disabled = choice.source === 'drawn';
     turn.value = String(choice.turn);
     turnOut.textContent = `${minusText(choice.turn)}°`;
@@ -393,7 +387,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       loading = false;
       const running = searches > 0 || !!chart?.busy();
       chart?.stop();
-      // (accepted or canceled, a conformer search still running, such as xTB's, is no longer wanted;
+      // (accepted or canceled, a conformer search still running, such as the 3-D engine's, is no longer wanted;
       // with none of this window's running, the shared workers are left to other windows' jobs)
       host.stop(running);
       d.remove();

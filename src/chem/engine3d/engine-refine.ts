@@ -5,6 +5,7 @@
 // are ranked again by its energies. Energies are kcal/mol from a reference of its own, so only
 // differences between one molecule's shapes mean anything. Gas phase, one molecule at a time.
 
+import { ours, said } from '../../error-text';
 import type { Conformer, Model3d } from '../model3d-build';
 import type { ShapeRefiner } from '../shape-source';
 import { formsMoved } from '../conformer-rank';
@@ -283,4 +284,26 @@ export function engineRefiner(run: EngineRunner): ShapeRefiner {
     stop: () => { stopAt = asked; },
     skip: () => { skipAt = asked; },
   };
+}
+
+/**
+ * The engine's energies (kcal/mol, relative to the lowest) at shapes made by another method, such
+ * as a force-field torsion scan's, without moving them: for a torsional energy chart. Rejects with
+ * the reason when the engine doesn't take the molecule, and with 'stopped' when stopped.
+ */
+export async function engineEnergiesAt(m: Model3d, shapes: number[][], run: EngineRunner, stopped?: () => boolean, progress?: (done: number, total: number) => void): Promise<number[]> {
+  const why = engineProblem(m);
+  if (why) throw said`The 3-D engine can’t give energies for this structure: ${ours(why)}.`;
+  const z = m.atoms.map((a) => a.z), { charge } = chargeAndMultiplicity(m);
+  const out: number[] = [];
+  for (const x of shapes) {
+    if (stopped?.()) throw new Error('stopped');
+    const r = await run({ z, charge, shapes: [x] });
+    if (!Number.isFinite(r.energies[0])) throw new Error('The 3-D engine gave no energy for a shape.');
+    out.push(r.energies[0]);
+    progress?.(out.length, shapes.length);
+  }
+  if (stopped?.()) throw new Error('stopped');
+  const least = Math.min(...out);
+  return out.map((e) => e - least);
 }

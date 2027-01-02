@@ -1,0 +1,2 @@
+Removed: 3-D Model: xTB Refine, which ran the separately installed xtb program in the desktop app, is gone; the built-in 3-D engine now refines the conformers, in the web version too.
+Changed: Newman Projection and Torsional Energy Chart: Energies ▸ 3-D engine replaces GFN2-xTB and works without installing anything. A projection made with GFN2-xTB is worked out again with the 3-D engine when it is edited.

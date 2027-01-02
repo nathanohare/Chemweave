@@ -4,7 +4,7 @@
 // a dragged species, energies typed by hand on a unit change, imports into the pathway last worked
 // in, ‡ added after a 2-D layout, three decimals, a fresh import, live brackets with decimal commas,
 // "_in_" in file names), the Newman Projection window (a failed search, Reverse Direction on the
-// Energy Chart tab, a failed xTB search), the vapor pressure's temperature, the Compound Library
+// Energy Chart tab, a failed 3-D engine search), the vapor pressure's temperature, the Compound Library
 // (a compound the filter hides, tags through SD files, big SD files) and the Knowledge Base (a
 // drawn structure searched as one, imported tables kept by another window).
 //
@@ -227,14 +227,14 @@ describe('Energy Diagram: files picked together in the reaction\'s order', () =>
 // ---- Newman Projection ------------------------------------------------------------------------
 
 const conf = (e: number): NewmanConformer => ({ view: { dihedral: 60 * e }, energy: e } as unknown as NewmanConformer);
-const newmanStart = (method: 'mmff' | 'xtb') => ({ kind: 'newman', source: 'stable', method, reversed: false, index: 0, turn: 0, ideal: false, wedges: false, rs: false, mark: false, linked: false, text: { auto: true } }) as unknown as NewmanChoice;
+const newmanStart = (method: 'mmff' | 'engine') => ({ kind: 'newman', source: 'stable', method, reversed: false, index: 0, turn: 0, ideal: false, wedges: false, rs: false, mark: false, linked: false, text: { auto: true } }) as unknown as NewmanChoice;
 
 describe('Newman Projection: a search that fails', () => {
   it('after Reverse Direction leaves no conformer of the other direction to show or insert', async () => {
     let n = 0;
     const host = {
       list: vi.fn(async () => { if (n++ === 0) return [conf(0), conf(1)]; throw new Error('The search failed.'); }),
-      drawn: vi.fn(), stop: vi.fn(), paint: vi.fn(), xtb: false,
+      drawn: vi.fn(), stop: vi.fn(), paint: vi.fn(),
     } as unknown as NewmanHost;
     void askNewman(newmanStart('mmff'), host, false);
     await tick(5);
@@ -247,24 +247,24 @@ describe('Newman Projection: a search that fails', () => {
     expect(d.querySelector('.np-status')!.textContent).toBe('The search failed.');
   });
 
-  it('with xTB searches again with MMFF94s+, as the menu then says', async () => {
+  it('with the 3-D engine searches again with MMFF94s+, as the menu then says', async () => {
     const host = {
-      list: vi.fn(async (_r: boolean, method: string) => { if (method === 'xtb') throw new Error('xtb was not found'); return [conf(0)]; }),
-      drawn: vi.fn(), stop: vi.fn(), paint: vi.fn(), xtb: true,
+      list: vi.fn(async (_r: boolean, method: string) => { if (method === 'engine') throw new Error('The 3-D engine’s file couldn’t be downloaded'); return [conf(0)]; }),
+      drawn: vi.fn(), stop: vi.fn(), paint: vi.fn(),
     } as unknown as NewmanHost;
-    void askNewman(newmanStart('xtb'), host, false);
+    void askNewman(newmanStart('engine'), host, false);
     await tick(10);
     const d = document.querySelector('dialog.newman-dialog')!;
     expect(d.querySelector<HTMLSelectElement>('select[name=method]')!.value).toBe('mmff');
-    expect((host.list as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[1])).toEqual(['xtb', 'mmff']);
+    expect((host.list as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[1])).toEqual(['engine', 'mmff']);
     expect(d.querySelectorAll('tbody tr')).toHaveLength(1);
-    expect(d.querySelector('.np-status')!.textContent).toBe('xtb was not found. Using MMFF94s+ instead.');
+    expect(d.querySelector('.np-status')!.textContent).toBe('The 3-D engine’s file couldn’t be downloaded. Using MMFF94s+ instead.');
   });
 });
 
 describe('Newman Projection: Reverse Direction on the Energy Chart tab', () => {
   it('reverses once', async () => {
-    const host = { list: vi.fn(async () => [conf(0)]), drawn: vi.fn(), stop: vi.fn(), paint: vi.fn(), xtb: false } as unknown as NewmanHost;
+    const host = { list: vi.fn(async () => [conf(0)]), drawn: vi.fn(), stop: vi.fn(), paint: vi.fn() } as unknown as NewmanHost;
     const chartHost: ChartHost<number> = { pairs: async () => [], scan: async () => 1, paint: () => {}, copy: () => {} };
     const start = { step: 10, insets: 'all', names: 'textbook', unit: 'kcal/mol', barriers: true, sawhorse: false, method: 'mmff', layout: 'rows' } as const;
     void askNewman(newmanStart('mmff'), host, false, { host: chartHost, start });
@@ -557,17 +557,17 @@ describe('Energy Diagram: file names, further cases', () => {
   });
 });
 
-describe('Newman Projection: an xTB search whose MMFF94s+ search failed', () => {
+describe('Newman Projection: a 3-D engine search whose MMFF94s+ search failed', () => {
   it('is not searched again with MMFF94s+, and the menu stays', async () => {
     const host = {
       list: vi.fn(async () => { throw Object.assign(new Error('The 3-D model could not be built.'), { stage: 'mmff' }); }),
-      drawn: vi.fn(), stop: vi.fn(), paint: vi.fn(), xtb: true,
+      drawn: vi.fn(), stop: vi.fn(), paint: vi.fn(),
     } as unknown as NewmanHost;
-    void askNewman(newmanStart('xtb'), host, false);
+    void askNewman(newmanStart('engine'), host, false);
     await tick(10);
     const d = document.querySelector('dialog.newman-dialog')!;
     expect(host.list).toHaveBeenCalledTimes(1);
-    expect(d.querySelector<HTMLSelectElement>('select[name=method]')!.value).toBe('xtb');
+    expect(d.querySelector<HTMLSelectElement>('select[name=method]')!.value).toBe('engine');
     expect(d.querySelector('.np-status')!.textContent).toBe('The 3-D model could not be built.');
   });
 });
