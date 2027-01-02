@@ -55,6 +55,20 @@ describe('Solver (GRG Nonlinear) where the objective or a limit is a product of 
     expect([r.status, -r.f]).toEqual(['optimal', best.v]);
   });
 
+  it.each([[0, 0, 0], [1, 0, 0]])('finds the largest parcel from empty cells, %d, %d and %d', (...x0) => {
+    const r = run({ x0, upper: 42, rel: ['<='], f: (x) => -product(x), g: (x) => [x[0] + 2 * x[1] + 2 * x[2] - 72] });
+    expect([r.status, Math.round(r.f)]).toEqual(['optimal', -3456]);
+  });
+
+  it('finds the best whole numbers of a knapsack as before', () => {
+    const v = [10, 13, 7, 8, 9, 4], w = [5, 7, 4, 3, 5, 2];
+    const sum = (a: number[], x: number[]) => a.reduce((t, c, j) => t + c * x[j], 0);
+    let best = 0;
+    for (let k = 0; k < 64; k++) { const x = v.map((_, j) => (k >> j) & 1); if (sum(w, x) <= 9) best = Math.max(best, sum(v, x)); }
+    const r = run({ x0: v.map(() => 0), upper: 1, whole: true, rel: ['<='], f: (x) => -sum(v, x), g: (x) => [sum(w, x) - 9] });
+    expect([r.status, Math.round(-r.f)]).toEqual(['optimal', best]);
+  });
+
   it('still says so when no values keep the limits', () => {
     expect(run({ x0: [1, 1, 1], rel: ['<=', '>='], f: product, g: (x) => [x[0] + x[1] + x[2] - 5, x[0] + x[1] + x[2] - 9] }).status).toBe('infeasible');
   });
@@ -68,10 +82,18 @@ describe('Goal Seek on formulas that give no number below 0', () => {
     expect(Math.abs(r.x / 10 ** -4.5 - 1)).toBeLessThan(0.01);
   });
 
-  it('finds a square root\'s number, a Henderson-Hasselbalch ratio and a rate constant from a half-life', () => {
+  it('finds a square root\'s number, a Henderson–Hasselbalch ratio and a rate constant from a half-life', () => {
     expect(goalSeek((x) => Math.sqrt(x), 0.05, 1)).toMatchObject({ found: true, x: expect.closeTo(0.0025, 4) });
+    // (acetic acid: pKa 4.76, CRC Handbook of Chemistry and Physics)
     expect(goalSeek((x) => 4.76 + Math.log10(x), 5.2, 10)).toMatchObject({ found: true, x: expect.closeTo(10 ** 0.44, 1) });
     expect(goalSeek((x) => Math.log(2) / x, 30, 1)).toMatchObject({ found: true, x: expect.closeTo(Math.log(2) / 30, 4) });
+  });
+
+  it('still finds what long steps found', () => {
+    const f = (x: number) => x ** 3 - 6 * x * x + 4 * x;
+    const r = goalSeek(f, 1, 1);
+    expect(r.found).toBe(true);
+    expect(f(r.x)).toBeCloseTo(1, 2);
   });
 
   it('works from the sheet: =-LOG10(A1) to 4.5', () => {
@@ -94,7 +116,8 @@ describe('Flash Fill from one example', () => {
     expect(fill(['5551234567'], '(555) 123-4567', [['4449876543']])).toBeNull();
   });
 
-  it('takes a first letter in lowercase', () => {
-    expect(fill(['Jane', 'Doe'], 'jdoe', [['Mary', 'Smith']])).toEqual(['msmith']);
+  it('still takes the first figure of a number by itself, and keeps typed letters as typed', () => {
+    expect(fill(['Room 512'], 'Floor 5', [['Room 768']])).toEqual(['Floor 7']);
+    expect(fill(['Eve Ito'], 'eve@example.com', [['Ivan Sato']])).toEqual(['ivan@example.com']);
   });
 });

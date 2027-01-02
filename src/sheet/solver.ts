@@ -278,6 +278,8 @@ function nextStamp(k: number): number {
 class Counter {
   evaluations = 0;
   start = Date.now();
+  /** Searching again has given a better answer in this model (grg). */
+  helped = false;
   /** Shown each point tried and what it gives, while a search wants to know. */
   watch: ((x: number[], at: At) => void) | null = null;
   constructor(private p: Problem) {}
@@ -300,7 +302,8 @@ export function solve(p: Problem, engine: SolverEngine): SolveResult {
   if (engine === 'simplex') return simplexEngine(p, ctr, first);
   if (engine === 'evolutionary') return evolutionary(p, ctr);
   const anyInt = p.integer.some(Boolean);
-  return anyInt ? branchAndBound(p, ctr, (lo, hi, start) => grg({ ...p, lower: lo, upper: hi, x0: start }, ctr), true) : grg(p, ctr);
+  let root = true;
+  return anyInt ? branchAndBound(p, ctr, (lo, hi, start) => { const r = grg({ ...p, lower: lo, upper: hi, x0: start }, ctr, !root); root = false; return r; }, true) : grg(p, ctr);
 }
 
 // ---------------------------------------------------------------- Simplex LP
@@ -576,32 +579,43 @@ const NO_WHOLE = 'Solver stopped before it found a solution with whole numbers. 
 const UNCONVERGED = 'Solver stopped before it converged, with the best solution it had found. Keep it and solve again to go on from there.';
 
 /**
- * Smooth models. The search's first steps can be far too long where the objective or a limit is a product of the
- * variables (the sides of a box, the radius and height of a can): all of them land on 0, where every slope is 0, and it
- * stops there. So an answer that keeps no limits, or is worse than a point the search has passed, isn't taken: it is
- * searched for again with careful steps (bfgs), and the better of the two is the answer.
+ * Smooth models. Where the objective or a limit is a product of the variables (the sides of a box, the radius and height
+ * of a can), every slope is 0 with all of them at 0: a search that starts there stays there, and one whose first steps
+ * are far too long ends there. So an answer that keeps no limits, that is worse than a point the search has passed, or that
+ * has a variable on its bound with nothing pushing it there, is searched for again with careful steps (bfgs), from a start
+ * off the bounds. The better of the two is the answer.
+ *
+ * A `branch` of a whole-number model is searched again only where that has helped this model before: most of its
+ * branches have no answer, and each would be looked for twice.
  */
-function grg(p: Problem, ctr: Counter): SolveResult {
+function grg(p: Problem, ctr: Counter, branch = false): SolveResult {
   let low = Infinity;
   ctr.watch = (x, at) => { if (at.f < low && violation(p, x, at.g) <= p.precision) low = at.f; };
   try {
     const first = search(p, ctr);
+    const settled = (r: SolveResult) => r.status === 'optimal' || r.status === 'converged';
+    const kept = (r: SolveResult) => (settled(r) || r.status === 'limit') && !r.broken;
     const worse = (f: number, than: number) => f - than > 1e-4 * Math.max(Math.abs(f), Math.abs(than));
-    // (a variable that came to rest on its bound though nothing pushes it there)
-    const loose = () => {
-      const at = first.x.map((v, j) => p.x0[j] !== v && (v === p.lower[j] || v === p.upper[j]));
-      return at.some(Boolean) && !!slopesAt(p, first.x, first, ctr)?.df.some((d, j) => at[j] && d === 0);
+    const idle = () => {
+      const on = first.x.map((v, j) => p.upper[j] > p.lower[j] && (v === p.lower[j] || v === p.upper[j]));
+      return on.some(Boolean) && !!slopesAt(p, first.x, first, ctr)?.df.some((d, j) => on[j] && d === 0);
     };
-    const fell = first.status === 'infeasible' || (first.status === 'limit' && !first.broken) || (first.status === 'optimal' && (worse(first.f, low) || loose()));
-    if (!fell || ctr.out) return first;
-    const careful = search(p, ctr, true);
+    const suspect = first.status === 'infeasible' || (kept(first) && (!settled(first) || worse(first.f, low) || idle()));
+    if (!suspect || ctr.out || (branch && !ctr.helped)) return first;
+    const off = p.x0.map((v, j) => {
+      const room = Math.min(1, (p.upper[j] - p.lower[j]) / 2);
+      return v <= p.lower[j] ? p.lower[j] + room : v >= p.upper[j] ? p.upper[j] - room : v;
+    });
+    const careful = search({ ...p, x0: off }, ctr, true);
     if (careful.status === 'unbounded') return careful;
     // (on from there with steps of any length, which reach a bound that the careful ones only come near)
     const on = ctr.out ? careful : search({ ...p, x0: careful.x }, ctr);
-    const kept = (r: SolveResult) => (r.status === 'optimal' || r.status === 'limit') && !r.broken;
-    const better = (a: SolveResult, b: SolveResult) => (kept(b) && (!kept(a) || worse(a.f, b.f)) ? b : a);
-    const best = better(better(on, careful), first);
-    return { ...(kept(best) ? best : first), evaluations: ctr.evaluations };
+    const better = (a: SolveResult, b: SolveResult) => (kept(b) && (!kept(a) || worse(a.f, b.f) || (!settled(a) && settled(b) && !worse(b.f, a.f))) ? b : a);
+    const best = better(first, better(on, careful));
+    if (best !== first) ctr.helped = true;
+    // (stopped while it was still being looked for: not known to be the best)
+    const status = best === first && ctr.out && kept(first) ? 'limit' : best.status;
+    return { ...best, status, evaluations: ctr.evaluations };
   } finally { ctr.watch = null; }
 }
 

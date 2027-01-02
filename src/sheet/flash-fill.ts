@@ -8,7 +8,7 @@
 
 /** How a cell's text is cut into parts (`bare`: words without the brackets and other punctuation around them). */
 type Cutting = 'whole' | 'words' | 'bare' | 'alnum' | 'kinds';
-type Change = 'same' | 'lower' | 'upper' | 'proper' | 'initial' | 'initial-upper' | 'initial-lower';
+type Change = 'same' | 'lower' | 'upper' | 'proper' | 'initial' | 'initial-upper';
 
 /** A part of one of the row's cells: from one piece of it to another (counted from the start, or from the end when negative), changed. */
 interface Atom {
@@ -22,7 +22,7 @@ interface Atom {
 type Piece = { text: string } | { atoms: Atom[] };
 
 const CUTS: Cutting[] = ['whole', 'words', 'bare', 'alnum', 'kinds'];
-const CHANGES: Change[] = ['same', 'lower', 'upper', 'proper', 'initial', 'initial-upper', 'initial-lower'];
+const CHANGES: Change[] = ['same', 'lower', 'upper', 'proper', 'initial', 'initial-upper'];
 
 /** The pieces of a text, as spans [start, end). */
 function spans(text: string, cut: Cutting): [number, number][] {
@@ -35,18 +35,14 @@ function spans(text: string, cut: Cutting): [number, number][] {
 
 const proper = (t: string) => t.replace(/\p{L}+/gu, (w) => w[0].toUpperCase() + w.slice(1).toLowerCase());
 
-const LETTER_FIRST = /^\p{L}/u;
-
 function changed(t: string, ch: Change): string {
   switch (ch) {
     case 'same': return t;
     case 'lower': return t.toLowerCase();
     case 'upper': return t.toUpperCase();
     case 'proper': return proper(t);
-    // (a first letter: the first figure of a number is no part anyone means, and a phone number would be put together from them)
-    case 'initial': return LETTER_FIRST.test(t) ? t.slice(0, 1) : '';
-    case 'initial-upper': return LETTER_FIRST.test(t) ? t.slice(0, 1).toUpperCase() : '';
-    case 'initial-lower': return LETTER_FIRST.test(t) ? t.slice(0, 1).toLowerCase() : '';
+    case 'initial': return t.slice(0, 1);
+    case 'initial-upper': return t.slice(0, 1).toUpperCase();
   }
 }
 
@@ -75,7 +71,7 @@ function atomCost(a: Atom, row: string[]): number {
 /** Every atom giving some non-empty text for a row, with the text each gives. */
 function atomsFor(row: string[]): { atom: Atom; text: string }[] {
   const out: { atom: Atom; text: string }[] = [];
-  const seen = new Set<string>();
+  const seen = new Set<string>(), memo = new Map<string, [number, number][]>();
   row.forEach((text, col) => {
     if (!text) return;
     for (const cut of CUTS) {
@@ -86,9 +82,9 @@ function atomsFor(row: string[]): { atom: Atom; text: string }[] {
           // each piece counted from the start and from the end
           for (const from of [i, i - n]) for (const to of [j, j - n]) {
             for (const change of CHANGES) {
-              if (change.startsWith('initial') && i !== j) continue;
+              if ((change === 'initial' || change === 'initial-upper') && i !== j) continue;
               const atom: Atom = { col, cut, from, to, change };
-              const t = evalAtom(atom, row);
+              const t = evalAtom(atom, row, memo);
               if (!t) continue;
               const id = `${col}|${cut}|${from}|${to}|${change}`;
               if (seen.has(id)) continue;
@@ -111,11 +107,14 @@ function programs(row: string[], out: string): Piece[][] {
   const all = atomsFor(row);
   // the atoms that give the text starting at each place of the example
   const at: Map<number, Atom[]>[] = Array.from({ length: out.length }, () => new Map());
+  const figure = (i: number) => i >= 0 && i < out.length && /\p{N}/u.test(out[i]);
   const letter = (i: number) => i >= 0 && i < out.length && /\p{L}/u.test(out[i]);
   for (const { atom, text } of all) {
     for (let p = out.indexOf(text); p >= 0; p = out.indexOf(text, p + 1)) {
       // one lowercase letter inside a word is part of fixed text, not some cell's first letter
       if (text.length === 1 && /\p{Ll}/u.test(text) && letter(p - 1) && letter(p + 1)) continue;
+      // nor is one figure inside a number the first of some cell's number (a phone number would be put together from them)
+      if (text.length === 1 && atom.change.startsWith('initial') && figure(p) && (figure(p - 1) || figure(p + 1))) continue;
       const m = at[p];
       const list = m.get(text.length) ?? [];
       list.push(atom);
@@ -242,6 +241,6 @@ function describeAtom(a: Atom): string {
   const name = a.cut === 'whole' ? 'text' : a.cut === 'words' || a.cut === 'bare' ? 'word' : a.cut === 'alnum' ? 'part' : 'run';
   const nth = (x: number) => (x >= 0 ? ORD[x] ?? ordinal(x + 1) : x === -1 ? 'last' : `${ORD[-x - 1] ?? ordinal(-x)} from last`);
   const what = a.cut === 'whole' ? 'the text' : a.from === a.to ? `the ${nth(a.from)} ${name}` : `${name}s ${nth(a.from)} to ${nth(a.to)}`;
-  const ch = a.change === 'same' ? '' : a.change === 'initial' ? ', first letter' : a.change === 'initial-upper' ? ', first letter in capitals' : a.change === 'initial-lower' ? ', first letter in lowercase' : `, ${a.change === 'proper' ? 'capitalized' : `in ${a.change}case`}`;
+  const ch = a.change === 'same' ? '' : a.change === 'initial' ? ', first letter' : a.change === 'initial-upper' ? ', first letter in capitals' : `, ${a.change === 'proper' ? 'capitalized' : `in ${a.change}case`}`;
   return `${what}${ch} of column ${a.col + 1}`;
 }

@@ -118,10 +118,18 @@ const SHORTER_STEPS = 6;
 /**
  * Find x where f(x) = target, starting from x0, as Goal Seek does: steps along the slope (a
  * secant), and when a sign change brackets the answer, a safe mix of secant and bisection within
- * it. Stops when the formula is within `most` of the target (Excel's default 0.001, and less
+ * it. Where that finds nothing, it is tried once more with shorter steps (seek). Stops when the formula is within `most` of the target (Excel's default 0.001, and less
  * where the numbers themselves are small: see seekTolerance), or after `maxSteps` tries (Excel's 100).
  */
 export function goalSeek(f: (x: number) => number, target: number, x0: number, most = 0.001, maxSteps = 100): GoalSeekResult {
+  const first = seek(f, target, x0, most, maxSteps, false);
+  if (first.found) return first;
+  const again = seek(f, target, x0, most, maxSteps, true);
+  return { ...(again.found ? again : first), steps: first.steps + again.steps };
+}
+
+/** One search of Goal Seek's; `shorter`: a step that leads nowhere is made shorter, not followed. */
+function seek(f: (x: number) => number, target: number, x0: number, most: number, maxSteps: number, shorter: boolean): GoalSeekResult {
   const g = (x: number) => f(x) - target;
   let best = { x: x0, y: f(x0) };
   let steps = 1;
@@ -167,16 +175,17 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, m
     if (!Number.isFinite(next)) break;
     let gn = g(next);
     steps++;
-    // a step to where the formula gives no number (the logarithm of a concentration below 0), or further from the target on
-    // the same side of it (over the gap of 1/x at 0): half as far, and again. One that is still further off after a few is taken as it was.
-    if (lo === null && Number.isFinite(gb)) {
-      const first = { next, gn };
-      for (let k = 0; steps < maxSteps && next !== b && (!Number.isFinite(gn) || (k < SHORTER_STEPS && Math.sign(first.next) !== Math.sign(b) && Math.abs(gn) > Math.abs(gb) && Math.sign(gn) === Math.sign(gb))); k++) {
+    // a shorter step where this one leads to no number (the logarithm of a concentration below 0), or over 0 to further from the
+    // target on the same side of it (the gap of 1/x): half as far, and again. One still further off after a few is taken as it was.
+    if (shorter && lo === null && Number.isFinite(gb)) {
+      const first = { next, gn }, over = Math.sign(next) !== Math.sign(b);
+      const away = () => Math.abs(gn) > Math.abs(gb) && Math.sign(gn) === Math.sign(gb);
+      for (let k = 0; steps < maxSteps && next !== b && (!Number.isFinite(gn) || (k < SHORTER_STEPS && over && away())); k++) {
         next = (b + next) / 2;
         gn = g(next);
         steps++;
       }
-      if (Number.isFinite(first.gn) && !(Math.abs(gn) <= Math.abs(gb)) && Math.sign(gn) === Math.sign(gb)) ({ next, gn } = first);
+      if (Number.isFinite(first.gn) && away()) ({ next, gn } = first);
     }
     better(next, gn + target);
     if (lo !== null && hi !== null) {
