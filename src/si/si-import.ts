@@ -11,6 +11,8 @@
 // text outside the compounds and procedures is kept as `other`. Values are kept as printed
 // (significant figures, dashes) so that the SI prints them as before; only spacing is evened out.
 
+import type { AdductDoubt } from './hrms-evidence';
+import type { Reading } from './suggestions';
 import { withoutOuterSquares } from '../chem/nmr/shift-labels';
 import { findSolvent, isSolventName } from '../chem/nmr/solvents';
 import { parseMarkup, type Run } from './markup';
@@ -66,6 +68,8 @@ export interface ImportedCompound {
   cites: string[];        // citation numbers
   hrms_calcd: string;     // the calculated m/z as printed (checked, not stored)
   warnings: string[];
+  /** Its HRMS adduct, when none is printed: settled from what else is known, or left to ask (hrms-evidence.ts). */
+  adduct_doubt?: AdductDoubt;
   keep: boolean;
   /** Its structure (SPEC §13u.7): a MOL block, how it was found, the ChemDraw picture (EMF) when the drawing shows just this structure. */
   structure: string;
@@ -895,6 +899,8 @@ function foundBefore(text: string): string {
 /** Thousands a comma apart inside a mass are taken out before it is read: "1,167.5789" is one number, not 167.5789. */
 const plainThousands = (text: string): string => text.replace(/(^|[^A-Za-z\d.,+\-\u2212\u2013])(\d{1,3}(?:,\d{3})+)(?=\.\d)/g, (_all, before: string, num: string) => before + num.replace(/,/g, ''));
 
+/** The HRMS values whose adduct no line prints: a radical's dot on the ion's formula gave it. */
+const adductByDot = new WeakSet<object>();
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed, a charge of two or more as "²+" at its end] from an HRMS sentence. */
 export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
@@ -970,7 +976,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
     const many = /([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(f);
     // (a radical's dot by its charge says the ion is M itself, C10H8•+, where no adduct is printed; a dot before
     // another formula is a salt's or a solvate's, C19H42N+·Br−)
-    if (!a && /[•·]\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[+⁺\-−⁻]$|[+⁺\-−⁻][•·]$/.test(printed) && !(/[•·]$/.test(printed) && /^\s?\d*[[(]?[A-Z]/.test(text.slice(c.end)))) value.adduct = `[M]${many ? Number(superToPlain(many[1])) : ''}${/[+⁺]/.test(printed) ? '+' : '−'}•`;
+    if (!a && /[•·]\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[+⁺\-−⁻]$|[+⁺\-−⁻][•·]$/.test(printed) && !(/[•·]$/.test(printed) && /^\s?\d*[[(]?[A-Z]/.test(text.slice(c.end)))) { value.adduct = `[M]${many ? Number(superToPlain(many[1])) : ''}${/[+⁺]/.test(printed) ? '+' : '−'}•`; adductByDot.add(value); }
     if (many) f = f.slice(0, many.index) + f.slice(-1);
     f = f.replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
     // (a formula written with bracketed labels and no counts, "[13C]O", is a formula; labels made from
@@ -1361,15 +1367,58 @@ function solventOnly(inside: string): { solvent: string; said: string } {
 
 export const parseRotation = (text: string): Values => readRotation(text).value;
 
+/** The unit of a specific rotation written out, up to its brackets: "deg cm3 g−1 dm−1", "deg·mL/(g·dm)"; signs and digits may be raised. */
+const ROTATION_UNIT = /^\s?(?:°|º|deg(?:rees?)?\.?)?[\s·∙⋅•]?(?:cm(?:\^\{|<sup>)?[3³](?:\}|<\/sup>)?|m[lL])(?:\s?\/\s?\(\s?(?:g[\s·∙⋅•]?dm|dm[\s·∙⋅•]?g)\s?\)|(?:[\s·∙⋅•]?(?:g|dm)(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?){2})(?=\s?[([,;.]|\s?$)/;
+/** The same with centimeters, "10^{−1} deg cm^{2} g^{−1}" in any order and spelling: the number before it is the usual one. */
+const TENTH_UNIT = /^\s?[×x·∙⋅•*]?\s?10(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?[\s·∙⋅•]{0,2}\(?(?:(?:°|º|deg(?:rees?)?|cm(?:\^\{|<sup>)?[2²](?:\}|<\/sup>)?|g(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?|\/\s?g)[\s·∙⋅•.]{0,2}){3}\)?(?=\s?[([,;.]|\s?$)/;
+/** A rotation's brackets before its value, "[α]D20 (c 1.0, CHCl3) = +12.5", and a temperature in brackets there, "[α]D (20 °C) = −7.5". */
+const BRACKETS_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\](?![^()]{0,24}(?:[+\-−–]\s?\d|\s\d+(?:\.\d+)?\s?°?\s?\([^()]{0,84}\)(?!\s?[=:])))[^[\]=:()]{0,24}?)\s?\((c\s?[=:]?\s?\d[^()]{2,80})\)\s?(?=[=:+\-−–])[=:]?\s?([+\-−–]?\s?\d{1,4}(?:[.,]\d{1,3})?)(?![\d.,]*\d)\s?°?(?:[⁰¹²³⁴⁵⁶⁷⁸⁹][⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉᶠ,– -]{0,15})?(?=\s?(?:$|[;,.]\s?$))/, WARM_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\][^[\]=:()\d]{0,24}?)\s?\(\s?(\d{1,3}(?:\.\d)?)\s?°\s?C\s?\)\s?[=:]?(?=\s?[+\-−–\d])/;
+
+/** What says that a value can be the literature's. */
+const PUBLISHED = /(?:^|[^A-Za-z])(?:litt?|literature|reported|published|previously|known|refs?|references?|cf(?!\d)|natural|authentic)(?![A-Za-z])/i;
+/** Words that lead in the literature's values, "Literature data (ref 3): …", not its way of making the compound, "by the published procedure: …". */
+const PUBLISHED_DATA = /(?:^|[^A-Za-z])(?:litt?|literature|reported|published|previously|known|refs?|references?|natural|authentic)(?![A-Za-z])(?![^.;:]{0,60}(?:procedure|method|protocol|route|conditions))[^.;:]{0,60}:/i;
+/**
+ * Whether what stands before a rotation says that it can be the literature's: in the same clause, "White solid, reported [α]D …", or as a lead-in with a colon anywhere before it,
+ * "Literature data: mp 100 °C; [α]D …". Not in the brackets of another value, "mp 99–101 °C (lit. 100 °C). [α]D …", nor in an earlier sentence, "The data matched those reported."
+ */
+function isPublished(before: string): boolean {
+  // (twice, for brackets in brackets; the last ones stay where they have no number: "(lit.) [α]D …")
+  const less = (t: string): string => t.replace(/[([][^()[\]]{0,200}[)\]]/g, (b: string, at: number) => (/\d/.test(b) || t.slice(at + b.length, at + b.length + 200).trim() ? ' ' : b));
+  const own = less(less(before)).replace(/(^|[^A-Za-z])(litt?|refs?|cf)\./gi, '$1$2');
+  return PUBLISHED_DATA.test(own) || PUBLISHED.test(own.split(/[.;](?:\s|$)/).pop()!);
+}
+/** The same in brackets after a value, with no other value there: "−12.5 (lit.)", "(lit.^{14}, c 1.0, CHCl3)"; not "−12.5 (lit. −12.0)". */
+const PUBLISHED_ALONE = /[([](?:[^()[\]]{0,80}[^A-Za-z()[\]])?(?:litt?|literature|reported|published|previously|known|refs?|references?|natural(?!\sproduct:)|authentic)(?![A-Za-z])(?!\.?:?\s?(?:values?:?\s)?\d{1,4}\.\d|[^()[\]]{0,80}(?:[+\-−–]\s?\d|\d\s?°(?!\s?C)))/i;
+/**
+ * All that may stand between "[α]" and the value, with its markup, "=" and ":" taken out: a temperature (or "rt") and a line, in either order. Anything else (a sign, a
+ * second number, a word) can be the value itself or a part of it, "[α]D −12.5, ±0.5", so nothing is read.
+ */
+const ROTATION_LINE = /^(?:at )?(?:(?:\d{1,2}(?:\.\d)?(?: ?[°º] ?C)?|rt|RT)?[ ,;/]{0,2}(?:(?:Na)?D|Na|\d{3}(?:\.\d{1,2})?(?: ?nm)?)?|(?:(?:Na)?D|Na|\d{3}(?:\.\d{1,2})?(?: ?nm)?)[ ,;/]{0,2}(?:\d{1,2}(?:\.\d)?(?: ?[°º] ?C?)?|rt|RT))$/;
+/** Brackets after a value that speak of the literature before anything of the measurement, unless its value is next: not "(lit. −12.0)", but "(lit., J. Example 2015, 80, 1234)" and "(lit. for the enantiomer, c 1.0, CHCl3)". */
+const PUBLISHED_FIRST = /^[^()[\]]{0,40}[([]\s?(?:litt?|literature|reported|published|previously|known|refs?|references?)(?![A-Za-z])(?!(?:\.|,|:|\s|\^\{[^{}]{1,12}\}|[⁰¹²³⁴⁵⁶⁷⁸⁹]|values?|\[\s?[αa]\s?\]\s?_?\{?[D\d_^{}]{0,8}\}?|=){0,8}(?:[+\-−–]\s?\d|\d{1,4}\.\d))/i;
+/** A second value right after the first, "−12.5, −13.0" or "−12.5–+13.0": which one is the compound's is not known. */
+const SECOND_VALUE = /^\s?°?\s?(?:[,;–—-]|and|or|to)?\s?[+\-−–]\s?\d|^\s?°?\s?,\s\d{1,4}\.\d{1,3}\s?°?\s?(?:\(|$)/;
+/** The value again after brackets, "20 (c 1.0, CHCl3) 12.5°": the first number is none then. */
+const VALUE_AGAIN = /^\s?°?\s?[([][^()[\]]{0,80}[)\]]\s?[=:]?\s?(?:[+\-−–]\s?\d|\d{1,4}\.\d|\d{1,4}\s?°(?!\s?C))/;
+/** An optical rotation that wasn't read, by the kind of piece it is. */
+const ROTATION_UNREAD = 'An optical rotation is written in a way that is not read for certain, so its box stays empty. Its text is under Not recognized: type the value in.';
+const ROTATION_CITED = 'The text before the optical rotation speaks of the literature or a reference, so the value can be a published one: its box stays empty. If it is this compound’s own, type it in.';
+
 /** A rotation, and what stands after it that no box holds (", lit. +12.0 (c 1.0, CHCl3)"). */
 function readRotation(textIn: string): { value: Values; left: string } {
   const none = { value: {}, left: '' };
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
   // ("[α]λ=546 +10" and "[α]λ 546": the λ says what the number after it is)
-  // (subscript and superscript digits as plain ones, those of each apart: "[α]₅₄₆²⁰"; and "[α]546, 20 °C = −12.3" as "[α]546 20 = −12.3")
-  const text = oneSpace(textIn).replace(/(\[\s?[αa]\s?\])([₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹D]{1,12})/, (_, head: string, digits: string) => head + digits.replace(/[₀-₉]+|[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (run) => `_${subToDigits(run).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUP_DIGITS.indexOf(c)))}`))
+  // (subscript and superscript digits as plain ones, those of each apart: "[α]₅₄₆²⁰", "[α] ²⁰ ₅₄₆"; and "[α]546, 20 °C = −12.3" as "[α]546 20 = −12.3")
+  const text = oneSpace(textIn).replace(/(\[\s?[αa]\s?\])\s?([₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹D](?:\s?[₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹D]){0,11})/, (_, head: string, digits: string) => head + digits.replace(/\s/g, '').replace(/[₀-₉]+|[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (run) => `_${subToDigits(run).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUP_DIGITS.indexOf(c)))}`))
     .replace(/(\[\s?[αa]\s?\][^=:\s(]{0,40}?)λ\s?=?\s?(?=\d)/, '$1')
-    .replace(/(\[\s?[αa]\s?\]\s?[^=:\s(,]{0,40}),?\s(\d{1,3}(?:\.\d)?)\s?°\s?C(?=\s?[=:+\-−–]|\s\d)/, '$1 $2');
+    // ("[α]λ=546²⁰": the temperature raised after it)
+    .replace(/(\[\s?[αa]\s?\])\s?(\d{3})([⁰¹²³⁴⁵⁶⁷⁸⁹]{2})(?![⁰¹²³⁴⁵⁶⁷⁸⁹])/, (_, head: string, nm: string, warm: string) => `${head}_${nm}_${[...warm].map((c) => SUP_DIGITS.indexOf(c)).join('')}`)
+    .replace(/(\[\s?[αa]\s?\]\s?[^=:\s(,]{0,40}),?\s(\d{1,3}(?:\.\d)?)\s?°\s?C(?=\s?[=:+\-−–]|\s\d)/, '$1 $2')
+    // ("[α]D20- 12.5": the sign is the value's)
+    .replace(/^([^[\]]{0,40}\[\s?[αa]\s?\][^=:\s(]{0,30}[D\d])([+\-−–])\s(?=\d)/, '$1 $2')
+    .replace(BRACKETS_FIRST, '$1 = $3 ($2)').replace(WARM_FIRST, '$1 $2 =');
   // (the temperature and line, "D20", "20D", "^{20}_{D}" or "D 20", then "=", ":", a space or the
   // sign before the value: "[α]D20 +12.3" is +12.3, not a temperature "D20 +12." and a value "3";
   // a temperature with decimals only before "=" or ":", "[α]D 22.5 = +10.2")
@@ -1377,8 +1426,17 @@ function readRotation(textIn: string): { value: Values; left: string } {
   if (!m) return none;
   // (what is read must be all of the value: a number with a unit of temperature or length, a range, or another "=" and
   // number after it is no value read, and the text is kept; a degree sign after the value is its unit)
-  const rest = text.slice(m.end);
-  if (/^(?:\s?°\s?[CF](?![a-z])|\s?(?:K|nm)(?![A-Za-z])|[.,]\d|\s?[-–—−]\s?\d|[^(]{0,40}[=:]\s?[+\-−–]?\d)/.test(rest)) return none;
+  // (a reference's raised number after it, "−12¹⁴", is none of its digits)
+  const rest = text.slice(m.end).replace(/^(\s?°)?,{0,2}[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[ᵃᵇᶜᵈᵉᶠ]?(?:\s?[,–−-]{1,2}\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[ᵃᵇᶜᵈᵉᶠ]?){0,4}(?:,{1,2}(?=\s|$))?/, '$1').replace(TENTH_UNIT, '');
+  // ("[α]D 20 (c 1.0, CHCl3) −12.5" and "[α] 20 546 −12.5": a number with no sign, and one with a sign after it, is the temperature or the wavelength)
+  if (/^\d/.test(m.group('v')!) && /^\s?°?\s?(?:[([][^()[\]]{0,80}[)\]]\s?)?[=:]?\s?(?:[+\-−–]\s?\d|\d{1,4}\.\d{1,3}\s?°?\s?\.?$)/.test(rest)) return none;
+  if (/^(?:\s?[°ºo]\s?[CF](?![a-z])|\s?(?:K|nm)(?![A-Za-z])|[.,]\d|\s?[-–—−]\s?\d|[^(]{0,40}[=:]\s?[+\-−–]?\d)/.test(rest)) return none;
+  // (nor is the number before a power of ten, "−1.2 × 10²", before an arrow, "+112 → +52.7", or with a comma that can be the thousands', "−1,250")
+  if (/^\s?°?\s?[×x·∙⋅•*]\s?10(?!\d?[.,]\d)|^\s?°?\s?(?:→|⟶|->|(?:to|and|or|\/)\s?[+\-−–]?\s?\d)/.test(rest) || /[1-9]\d{0,2},\d{3}$/.test(m.group('v')!)) return none;
+  const line = oneSpace(text.slice(m.index + text.slice(m.index).indexOf(']') + 1, m.end - m.group('v')!.length).replace(/<\/?su[bp]>|[_^{}=:()]/g, ' ')).trim();
+  // (nor is a number cut in two, "−12·5", "+12 .5", "+1 250", or the first of a mutarotation, "+112 (10 min) → +52.7 (24 h)")
+  if (/^\s?[.·∙⋅•]\s?\d|^\s\d/.test(rest) || /^[^[\]]{0,60}(?:→|⟶|->)/.test(rest)) return none;
+  if (!ROTATION_LINE.test(line) || VALUE_AGAIN.test(rest) || SECOND_VALUE.test(rest) || PUBLISHED_ALONE.test(rest) || PUBLISHED_FIRST.test(rest)) return none;
   const value: Values = { value: m.group('v')!.replaceAll(' ', '').replaceAll('−', '-').replaceAll('–', '-').replace(',', '.') };
   // (with no D, a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", and so is one from 200 up to
   // 272, too hot to be the temperature; 589 is the D line, which the empty box means. What can't be told is kept as
@@ -1395,11 +1453,15 @@ function readRotation(textIn: string): { value: Values; left: string } {
   if (high.length && (!rotationWavelength(high[0]) || (Number(high[0]) >= 273 && Number(high[0]) < 300))) return none;
   if (high.length) value.wavelength = high[0];
   if (temps.length) value.temperature = temps[0];
-  const after = lstrip(rest.replace(/^\s?(?:°|º|deg\b\.?)/, ''), ' ,');
+  // ("−12.5 ± 0.5 (c 1.0, CHCl3)": the error has no box; "+12.5 at 20 °C (c 1.0, CHCl3)")
+  const unit = rest.replace(ROTATION_UNIT, '').replace(/^\s?(?:[°º◦˚∘]|deg(?:rees?)?\b\.?|o(?=\s?(?:[([,;.]|$)))/, ''), spread = /^\s?(?:±|\+\/[-−–])\s?\d{1,3}(?:[.,]\d{1,3})?\s?°?(?=\s?\()/.exec(unit)?.[0] ?? '';
+  const warm = temps.length ? null : /^\s?(?:,\s)?at\s(\d{1,3}(?:\.\d)?)\s?°\s?C(?=\s?\()/.exec(unit);
+  if (warm) value.temperature = warm[1];
+  const after = lstrip(unit.slice(spread.length || (warm?.[0].length ?? 0)).replace(/^(\s?)\[(c\s?[=:]?\s?\d[^()[\]]{2,80})\]/, '$1($2)'), ' ,');
   const [within, end] = paren(after, 0);
   const { left: aside, ...said } = within ? readRotationBrackets(within, { isD, temperature: value.temperature as string | undefined, wavelength: value.wavelength as string | undefined }) : { left: [] as string[] };
   Object.assign(value, said);
-  return { value, left: [...aside, strip(after.slice(end), ' ,;.')].filter(Boolean).join('; ') };
+  return { value, left: [strip(spread), ...aside, strip(after.slice(end), ' ,;.')].filter(Boolean).join('; ') };
 }
 
 export function parseEa(textIn: string): Values {
@@ -1476,10 +1538,19 @@ function columnIn(text: string): { name: string; end: number } | null {
   return null;
 }
 const COLUMN_NEXT = /^\s?(?:chiral(?:pak|cel)|lux|whelk|cyclobond)/i;
-const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*(?:\\d+(?:\\.\\d+)?\\s*%\\s*)?(?!flow\\b)[nA-Za-z][\\w-]*'
-  // ("and" only before another solvent or additive, not "5% iPrOH and 95% major")
-  + '|\\s*(?:\\band|&)\\s*\\d+(?:\\.\\d+)?\\s*%\\s*(?:aq\\.?\\s*)?(?:n-?|i-?|iso-?|[Ii]so|t-?|tert-?|2-|1-|cyclo)?(?:[Hh]exanes?|[Hh]ex|[Hh]eptanes?|[Hh]ept|[Pp]entanes?|PrOH|[Pp]ropanol|IPA|BuOH|[Bb]utanol|EtOH|[Ee]thanol|MeOH|[Mm]ethanol|EtOAc|MeCN|CH3CN|ACN|[Aa]cetonitrile|CO[2₂]|CH[2₂]Cl[2₂]|DCM|[Dd]ichloromethane|CHCl[3₃]|[Cc]hloroform|MTBE|TBME|MTB|THF|Et[2₂]O|[Dd]ioxane|[Aa]cetone|[Tt]oluene|PhMe|[Ww]ater|H[2₂]O|[Bb]uffer|DEA|TEA|TFA|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|[Dd]iethylamine|[Tt]riethylamine|[Pp]etroleum\\s+ether)(?![\\w-])'
-  + '|\\s*(?:\\band|&)\\s*(?:(?:n-|iso-?)?(?:hexanes?|heptanes?|pentane|octane)|cyclohexane|CO2|CO₂|(?:pet(?:roleum)?\\.?\\s)ether|light\\s(?:petroleum|petrol)|[in]-?PrOH|EtOH|MeOH|MeCN|CH3CN|EtOAc|DCM|CH2Cl2|CHCl3|THF|water|H2O|H₂O|ethanol|methanol|isopropanol|(?:2-)?propanol|acetonitrile)(?![\\w-]))*');
+/**
+ * A word of an eluent. The eluent of an HPLC or SFC is never saved: written in too many ways (gradients, additives, buffers, ratios, a purity's own run), a part
+ * of one passed for the whole each time it was read. The line is listed instead, for a person to type it in.
+ */
+const ELUENT_SAID = /(?:[Hh]ex(?:anes?)?|[Hh]eptanes?|[Pp]entanes?|[Oo]ctane|[Pp]r\W?OH|[Pp]ropanol|[Bb]u\W?OH|[Bb]utanol|[Ee]t\s?OH|[Ee]thanol|[Mm]e\s?OH|[Mm]ethanol|CH3OH|[Aa]lcohol|IPA|Et\s?OAc|[Aa]cetate|[Mm]e\s?CN|CH3CN|ACN|[Nn]itrile|CO2|CH2Cl2|DCM|[Mm]ethane|CHCl3|[Cc]hloroform|Et2O|\b(?:[Dd]iethyl\s?)?[Ee]ther|petrol(?:eum)?|MTBE|TBME|THF|[Dd]ioxane|[Aa]cetone|[Tt]oluene|[Ww]ater|H2O|DEA|TEA|TFA|FA|AcOH|HCO2H|HCOOH|Et2NH|Et3N|[Aa]cid|[Aa]mine|NH[34]\w*)(?![A-Za-z\d])|[Gg]radient|[Ii]socratic|[Mm]obile\s?phase|\b[Ee]lu(?:t|en|an)|[Bb]uffer|[Mm]odifier|[Aa]dditive|[Ss]olvent|\d\s?%\s?[A-D](?![\w-])|\b[A-D]\s?[/:]\s?[A-D]\b/;
+/** Whether an ee's line tells an eluent: by a solvent's name or, beside a method, a column or a flow, by any percentage, ratio, concentration or pH that is not the ee's or er's own. */
+function tellsEluent(line: string, value: Values): boolean {
+  if (ELUENT_SAID.test(line)) return true;
+  if (!value.method && !value.column && !value.flow) return false;
+  const rest = line.replace(/\d\s?%\s?(?:[ed][er]|e\.\s?e|yield|isolated|recover|purity|major|minor)|(?:\be\.?[er]|excess|ratio|purity|yield)\b[^\d,;]{0,40}\d{1,3}(?:\.\d{1,3})?\s?[%:]|\d\s?:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:[ed]r|[ed]\.\s?r)\b/gi, ' ');
+  // (a percentage with nothing after it, "HPLC: 99%", is a result)
+  return /\d\s?%\s?[A-Za-z]|\d\s?:\s?\d|\d\/\d|\bpH\b|\d\s?[mµμ]?M\b/.test(rest);
+}
 /** A whole printed number, whatever its points and commas: a pattern that stops at the comma of "10,876" reads 10. `plainNumber` says what it is. */
 const NUMBER = '\\d+(?:[.,]\\d+)*';
 /** Whether a match is not the rest of a number before it (guards such a pattern, which would try every start of a long list too). */
@@ -1607,9 +1678,6 @@ export function parseEe(textIn: string): Values {
   const short = col ? null : /\b(?:HPLC|UPLC|SFC|GC)(?:\sanalysis)?,\s?((?:A[DSYZ]|O[DJXZ]|I[A-N])(?:-(?:3R?|R?H|R))?)(?:\scolumn)?\s?[),]/.exec(text);
   if (col) value.column = rstrip(cleanSpace(col.name), ' ,;.');
   else if (short) value.column = short[1];
-  // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)")
-  const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|before|prior|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
-  if (elu) value.eluent = strip(elu[0]);
   // (a dash after a ratio is none of a range: "90/10 - 1.0 mL/min")
   const flow = plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`, '', startsNumber), text.replace(/((?:\d\s?[:/]\s?|[A-Z]-)\d{1,3})\s[–—−-]\s(?=\d)/g, '$1, '))?.group(1) || '');
   if (flow) value.flow = flow;
@@ -1988,8 +2056,8 @@ function asPrinted(raw: string, at: number, own: string): string {
   return raw.slice(a, b).trim();
 }
 
-/** Sort one data paragraph's values into the compound's fields (as printed); what is not recognized goes into `into.unrecognised`. */
-export function parseData(textIn: string, into: ImportedCompound): void {
+/** Sort one data paragraph's values into the compound's fields (as printed); what is not recognized goes into `into.unrecognised`. `before`: the procedure before it in its paragraph. */
+export function parseData(textIn: string, into: ImportedCompound, before = ''): void {
   const values = into.values;
   // (spaces a PDF puts inside parentheses: "7.47 ( d, J = 8.5 Hz, 2H )")
   const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(plainNmrHeadings(withoutOuterSquares(textIn)))));
@@ -2047,7 +2115,13 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     // (one with brackets, "Minor rotamer (25 °C):", only before an NMR report: "TLC (hexanes): Rf" keeps its eluent)
     if (lm && kind !== 'references' && (spans[k + 1]?.[0] === 'nmr' || !lm.group('label')!.includes('('))) { nextLabel = lm.group('label')!; piece = rstrip(piece.slice(0, lm.index)); }
     piece = rstrip(piece, ' ;,');
-    if (!parseItem(kind, piece, into, labelNext) && piece) into.unrecognised.push(piece);
+    // ("…; lit. [α]D20 −12.5": a rotation that can be the literature's is left for the person to put in)
+    const maybeCited = kind === 'rotation' && (isPublished(before + text.slice(0, start)) || PUBLISHED.test(/^[^\]]{0,20}\][^(+−–-]{0,40}/.exec(piece)?.[0] ?? ''));
+    if (maybeCited && !into.values.rotation && !into.warnings.includes(ROTATION_CITED)) into.warnings.push(ROTATION_CITED);
+    if ((maybeCited || !parseItem(kind, piece, into, labelNext)) && piece) {
+      into.unrecognised.push(piece);
+      if (kind === 'rotation' && !maybeCited && !into.values.rotation && /\d/.test(piece) && !into.warnings.includes(ROTATION_UNREAD)) into.warnings.push(ROTATION_UNREAD);
+    }
     else if (alone) pushAll(into.unrecognised, saidAfter(piece));
     labelNext = nextLabel;
   }
@@ -2121,6 +2195,8 @@ function eeItem(piece: string, value: Values, into: ImportedCompound): boolean {
   // (an ee or er that couldn't be read is shown with the unrecognized text, and so is one with a second ee or er, of the other diastereomer)
   const own = withoutAnother(piece);
   if (eeDiffer(own.text) || (!value.value && search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?[re]\\.|enantiomeric', 'i'), piece))) into.unrecognised.push(piece);
+  // (the eluent has no reader: the line that tells it is shown)
+  else if (tellsEluent(subToDigits(own.text), value)) into.unrecognised.push(piece);
   // (an earlier ratio with no label is listed by itself: "94% ee; 97:3 before recrystallization")
   else pushAll(into.unrecognised, [...own.text.matchAll(NO_LABEL_BEFORE)].map((m) => m[0].trim()));
   return true;
@@ -2181,12 +2257,24 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     const charges = Number(superToPlain(/([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(printed)?.[1] ?? '')) || 1;
     const shown = (f: string) => chem.hillFormula(chem.labeledFormula(f)).replace(/\d/g, (d) => String.fromCharCode(0x2080 + Number(d)));
     // (a formula alone can't tell a protonated compound from a quaternary ion, so it is said)
+    // (and is settled by the structure or the name when they are known, else asked after the import: hrms-evidence.ts)
+    const calcAt = piece.search(/calc/i), calcEnd = calcd ? piece.indexOf(calcd, Math.max(0, calcAt)) + calcd.length : 0;
+    const doubt = (why: string, readings: Reading[], more: Partial<AdductDoubt> = {}): void => {
+      const minus = '-−'.includes((formula ?? '').slice(-1) || 'x'), plus = (formula ?? '').endsWith('+');
+      into.adduct_doubt = { why, readings, ion: rstrip(rstrip(formula ?? '', '+-−'), SUP_DIGITS), sign: minus ? -1 : plus ? 1 : 0, calcd: calcd ?? '', text: piece,
+        mark: calcAt >= 0 && calcEnd > calcAt ? piece.slice(calcAt, calcEnd) : calcd || piece, warnings: into.warnings.slice(said).filter((w) => /^HRMS: (?:no adduct is printed|the formula printed)/.test(w)), ...more };
+    };
+    const said = into.warnings.length, isByDot = adductByDot.has(value), isAdductPrinted = !!value.adduct && !isByDot;
+    const reading = (adduct: string, f: string, note: string): Reading => ({ label: chem.adductDisplay(adduct), note, set: { adduct, formula: f } });
+    const shownM = (t: string): string => { const at = t.search(/[+\-⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/); return at < 0 ? shown(t) : shown(t.slice(0, at)) + plainToSuper(t.slice(at)).replace('+', '⁺').replace('-', '⁻'); };
     const warnQuaternary = (bare: string) => {
       const either = maybeQuaternary(bare, charges, into.name);
       if (!either) return;
       const q = charges > 1 ? '²⁺' : '⁺', took = charges > 1 ? '[M+2H]²⁺' : '[M+H]⁺', ion = shown(bare) + q;
       into.warnings.push(`HRMS: no adduct is printed, and the ion ${ion} can be ${took} of the ${either[0]} ${shown(value.formula!)} or ${either[1]}, [M]${q}. ${took} was taken; if the compound is a salt of such an ion, change the adduct to [M]${q} and the formula to ${ion}.`);
+      doubt('No adduct is printed', [reading(value.adduct!, value.formula!, `M is the ${either[0]} ${shown(value.formula!)}`), reading(charges > 1 ? '[M]2+' : '[M]+', plainOf(bare) + (charges > 1 ? '²⁺' : '+'), `M is ${either[1]}, ${ion}`)]);
     };
+    const plainOf = (bare: string): string => chem.hillFormula(chem.labeledFormula(bare));
     if (!value.found && !calcd) return false;
     // (isotope labels that only name a natural peak, unless the name or line says it is labeled)
     const labeled = saysLabeled(into.name, line), natural: string[] = [], kept: string[] = [];
@@ -2253,13 +2341,19 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
           if (g && (adduct.startsWith('[M]') || chem.hillFormula(chem.labeledFormula(bare)) !== g)) { value.adduct = adduct; value.formula = mFormula(bare, adduct, calcd, { labeled, natural, kept }); break; }
         }
         if (value.adduct === '[M+H]+') warnQuaternary(bare);
-        if (base && value.adduct === tries[0]) into.warnings.push(`HRMS: no adduct is printed, and the ion ${shown(bare)}⁻ was read as [M+${base.replace('3', '₃').replace('C2H5', 'C₂H₅')}]⁻ of ${shown(value.formula!)}. If the compound is a salt of this borate ion itself, change the adduct to [M]⁻ and the formula to ${shown(bare)}⁻.`);
+        if (base && value.adduct === tries[0]) {
+          into.warnings.push(`HRMS: no adduct is printed, and the ion ${shown(bare)}⁻ was read as [M+${base.replace('3', '₃').replace('C2H5', 'C₂H₅')}]⁻ of ${shown(value.formula!)}. If the compound is a salt of this borate ion itself, change the adduct to [M]⁻ and the formula to ${shown(bare)}⁻.`);
+          doubt('No adduct is printed', [reading(value.adduct, value.formula!, `M is the boron compound ${shown(value.formula!)}`), reading('[M]−', plainOf(bare) + '-', `M is the borate ion itself, ${shown(bare)}⁻`)]);
+        }
         const protonated = tries.find((a) => a.includes('+H]'))!;
         // (only a fit that takes the H off: with no calculated value the printed formula itself is
         // accepted as M, which is no [M+H]+ of anything, as for C2F3NaO2+ with no H)
         let other = metals.includes(value.adduct) ? mFormula(bare, protonated, calcd) : '';
         if (other && other === chem.hillFormula(chem.labeledFormula(bare))) other = '';
-        if (other) into.warnings.push(`HRMS: no adduct is printed, and the ion ${formula} fits both ${value.adduct} of ${value.formula} and ${protonated} of ${other}. ${value.adduct} was taken; change the adduct if the compound itself holds the metal.`);
+        if (other) {
+          into.warnings.push(`HRMS: no adduct is printed, and the ion ${formula} fits both ${value.adduct} of ${value.formula} and ${protonated} of ${other}. ${value.adduct} was taken; change the adduct if the compound itself holds the metal.`);
+          doubt('No adduct is printed', [reading(value.adduct!, value.formula!, `M is ${shown(value.formula!)}, which took on ${value.adduct!.slice(3, -2)}⁺`), reading(protonated, other, `M is ${shown(other)}, which holds the metal`)]);
+        }
       }
       f = value.formula ?? '';
     } else f = mFormula(formula, value.adduct ?? '', calcd, { labeled, natural, kept });
@@ -2281,6 +2375,8 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
       into.warnings.push(`HRMS: no adduct is printed, ${/[+\-−]$/.test(formula) ? `and no usual one gives the calculated m/z printed (${calcd}) from the formula printed (${told}), so no formula was taken` : `so the formula printed (${told}) was not taken`}. Set the formula and the adduct by hand.`);
     }
     into.hrms_calcd = calcd;
+    // (the usual reading of an ion's formula, or the one its ionization gives)
+    if (!isAdductPrinted && !into.adduct_doubt) doubt('No adduct is printed', !value.adduct ? [] : f ? [reading(value.adduct, f, `M is ${shownM(f)}`)] : [{ label: chem.adductDisplay(value.adduct), set: { adduct: value.adduct } }], isByDot ? { isRadical: true } : { quaternary: formula && charges === 1 ? maybeQuaternary(formula, 1, into.name)?.[1] : undefined });
     values.hrms = value;
     return true;
   }
@@ -2406,19 +2502,25 @@ export function parseCompound(cid: string, name: string, paras: Para[]): Importe
   c.original = paras.map(paraMarkup).join('\n');
   let dataSeen = false;
   const procedure: string[] = [];
+  // (a paragraph that ends "Literature data:" says whose the next one's are)
+  let last = '', cited = '';
   for (const p of paras) {
     const text = paraText(p);
     if (!text) continue;
+    // ("Literature data:" holds for every paragraph of the compound after it)
+    if (/:\s*$/.test(last) && PUBLISHED.test(last.slice(-120))) cited = last.slice(-120);
+    const led = /:\s*$/.test(last) ? last.slice(-120) : cited;
+    last = text;
     if (!dataSeen) {
       const cut = dataStart(text);
       if (cut) {     // the procedure, then the data, in one paragraph
         procedure.push(runsMarkup(splitRuns(p.runs, cut)[0]));
         dataSeen = true;
-        parseData(text.slice(cut), c);
+        parseData(text.slice(cut), c, `${led} ${text.slice(0, cut)}`);
         continue;
       }
     }
-    if (isData(text)) { dataSeen = true; parseData(text, c); } else if (!dataSeen) procedure.push(paraMarkup(p));
+    if (isData(text)) { dataSeen = true; parseData(text, c, led); } else if (!dataSeen) procedure.push(paraMarkup(p));
     else c.unrecognised.push(text);
   }
   c.procedure = procedure.join('\n');

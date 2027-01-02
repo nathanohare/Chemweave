@@ -35,6 +35,7 @@ import { labelIsotopeAtom } from './label-own-marks';
 import { oneBondSmiles } from './expand';
 import { labelElectrons } from './resonance';
 import { labelCharge } from '../label-charge';
+import { keepLabelEnds } from './label-ends';
 import { chargeAsUsual } from './typed-charge';
 import { typedPlusOnly } from './arrow-ends';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
@@ -161,7 +162,10 @@ const OTHER_WAY: Readonly<Record<string, string>> = { H3C: 'CH3', F3C: 'CF3', NC
 function fromItsEnd(label: string): string | null {
   const m = CHAIN.exec(label), b = m ? null : BRANCHED.exec(label), way = (x: string) => OTHER_WAY[x] ?? x;
   const back = m ? way(m[3]) + (m[2].match(/CH2|C6H4|O/g) ?? []).reverse().join('') + way(m[1]) : b ? b[3] + b[2] + b[1] : null;
-  return back && labelGraph(back, 1) && !labelOverValent(back, 1, 0).length ? back : null;
+  // (of the same elements, with a second bond on it too: iPrS the other way round is SiPr, silicon and a propyl, and stays as it is)
+  const made = (l: string, n: number) => [...new Set(labelGraph(l, n)?.atoms.map((x) => x.z))].sort((p, q) => p - q).join(), want = made(label, 1);
+  const fits = (l: string) => !!want && made(l, 1) === want && [want, ''].includes(made(l, 2)) && !labelOverValent(l, 1, 0).length;
+  return back && fits(back) ? back : null;
 }
 
 /**
@@ -555,8 +559,8 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     if (!e) {
       // (a label's own atom, the N of NMe3: more arrows than it has pairs. One whose pairs can't be counted is let be)
       const own = a.label ? labelElectrons(doc, { ...a, label: typedRadical(doc, a) ?? a.label }) : null;
-      // (nor one whose electron makes a pair with that of a − typed in the label: C2H5O−, CHCl2−)
-      if (own && own.nb > 0 && own.nb + dnA < 0 && !(own.nb === 1 && dnA === -2 && typedIon(doc, id)?.typed === -1)) say('error', own.nb === 1 ? `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.` : `More arrows start at ${who} than its ${SYMBOLS[own.z]} has lone pairs for.`, about);
+      // (nor one whose electron makes a pair with that of a −, typed in the label or the atom's: C2H5O−, CHCl2−)
+      if (own && own.nb > 0 && own.nb + dnA < 0 && !(own.nb === 1 && dnA === -2 && (typedIon(doc, id)?.typed ?? a.charge) === -1)) say('error', own.nb === 1 ? `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.` : `More arrows start at ${who} than its ${SYMBOLS[own.z]} has lone pairs for.`, about);
       continue;
     }
     if (!Number.isInteger(charge)) continue;
@@ -859,8 +863,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       if (copy.hybrid) { delete copy.hybrid; copy.dpos = 'auto'; }
       out.addBond(b.a1, b.a2, b.order, b.display, copy);
     }
-    const used = (id: number, a: Atom, bare: string): { label: string; z?: number } => {
-      const order = bondsAfter(id), before = Math.round(doc.valenceSum(id)), now = joined(a, bare, order, before);
+    const used = (id: number, a: Atom, bare: string, before = Math.round(doc.valenceSum(id)), order = bondsAfter(id)): { label: string; z?: number } => {
+      const now = joined(a, bare, order, before);
       if (joinUnclear(a, bare, now.label, order, before)) unclearLabels.push(id);
       return now;
     };
@@ -884,6 +888,11 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       else if (ion?.own && ion.bare !== a.label!.trim()) Object.assign(patch, used(id, a, ion.bare), { charge: x.charge + (a.charge ? 0 : ion.typed), fileLabel: false });
       // (the other charge on the atom beside it, the + on phosphorus as OPPh3+ leaves with a pair, or the − of CO2− as it gives its bond's pair: none is left)
       else if (ion && !a.charge && ion.typed + x.charge === 0 && besideTyped(a.label!, { ...ion, bare: dioxide(ion.bare) }, bondsAfter(id), Math.round(doc.valenceSum(id)))) Object.assign(patch, used(id, a, dioxide(ion.bare)), { charge: 0, fileLabel: false });
+      // (with its charge or dot on the atom: joined by the same atom as with it typed where the first has no room, CH3O by its O. The dot is no bond)
+      else if (!ion && was === null && (a.charge || a.radical) && a.label && !a.group && !doc.degree(id)) {
+        const text = a.label.trim(), order = Math.max(0, Math.round(bondsAfter(id) - doc.valenceSum(id)));
+        if (order && labelOverValent(text, order, 0).length) { const now = used(id, a, text, 0, order); if (now.label !== text) Object.assign(patch, now, { fileLabel: false }); }
+      }
       out.updateAtom(id, patch);
     }
     for (const [kk, d] of reading.de) {
@@ -961,6 +970,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       away.push({ moving, d });
       shift({ moving, d });
     }
+    // (a structure turned to meet another: its CO2 or CONH still has each bond at the end it was drawn at)
+    keepLabelEnds(out, new Map<string, unknown>([...[...out.atoms.keys()].map((id) => [`a${id}`, doc.atoms.get(id) ?? null] as const), ...[...atoms].flatMap((id) => doc.adj.get(id) ?? []).map((id) => [`b${id}`, doc.bonds.get(id)!] as const), ...[...out.bonds.keys()].filter((id) => !doc.bonds.has(id)).map((id) => [`b${id}`, null] as const)]));
 
     for (const s of bracketed?.shapes.values() ?? []) {
       const copy = structuredClone(s);
@@ -996,9 +1007,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       for (const [id, had] of hydrogens) {
         if (reading.issues.some((i) => i.level === 'error' && i.atoms.includes(id))) { hydrogens.delete(id); continue; }
         const a = out.atoms.get(id)!;
-        // (a charge on a ligand's carbon that has a double bond, or ends a chain on a 1½ one, may be the ligand's own or one more: its hydrogens say which)
+        // (a charge on a ligand's carbon that has a double bond, ends a chain on a 1½ one, or is put by the arrows on one between two may be the ligand's own or one more: its hydrogens say which)
         const orders = out.neighbors(id).map((n) => out.bondBetween(id, n.id)!.order);
-        const unsaid = !a.label && !!a.charge && ligand.has(id) && (orders.includes(2) || orders.filter((o) => o === 1.5).length === 1);
+        const unsaid = !a.label && !!a.charge && ligand.has(id) && (orders.includes(2) || orders.filter((o) => o === 1.5).length === 1 || (orders.includes(1.5) && a.charge !== doc.atoms.get(id)!.charge));
         if (!hasImplicitH(a.z) || (!unsaid && implicitHydrogens(a.z, out.valenceSum(id), a.charge) === had)) continue;
         out.updateAtom(id, { label: (SYMBOLS[a.z] ?? '') + (had ? 'H' + (had > 1 ? had : '') : ''), fileLabel: false });
         hydrogens.delete(id);

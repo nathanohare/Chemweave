@@ -173,12 +173,13 @@ export function hrmsSentence(p: SiProject, c: SiCompound, facts: MolFacts | null
   const label = printedIonLabel(p.settings, facts, value);
   const at = (part: string): string => compoundSrc(c.id, 'hrms', part);
   const format = hrmsLineFormat(p.settings);
-  const head = [R('HRMS', { bold: true }), ...(ion ? [R(' ('), R(ion, { src: at('ionization') }), R(')')] : []), R(' '), R('m/z', { italic: true }), R(': ')];
+  const head = [R('HRMS', { bold: true }), ...(ion ? [R(' ('), R(ion, { src: at('ionization') }), R(')')] : []), R(' '), R('m/z', { italic: true }), R(label ? ': ' : ':')];
   let runs = [...head, ...chargeRuns(label)];
   let result = null;
   try {
     const sp = hrmsSpecies(facts, value);
-    result = sp ? hrmsCalc(sp.info, adduct, foundText, hrmsTolerance(p.settings)) : null;
+    // (an adduct not decided yet is left out, with everything calculated from it)
+    result = sp && adduct ? hrmsCalc(sp.info, adduct, foundText, hrmsTolerance(p.settings)) : null;
   } catch (e) {
     if (!(e instanceof ChemError)) throw e;
   }
