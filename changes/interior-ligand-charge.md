@@ -1,0 +1,1 @@
+Fixed: Canvas: Draw Next Intermediate keeps the hydrogens and the oxidation state when a proton or bromide leaves an inner carbon of an allyl or pentadienyl drawn with 1½ bonds on a metal. The product's formula had two or more hydrogens too many.
