@@ -1,0 +1,4 @@
+Fixed: SI Project: The warnings of a compound no longer say that a ¹H peak has no integral where two shifts of rotamers share one, "1.46 and 1.41 (2 × s, 9H)".
+Fixed: SI Project: The warning of the number of ¹³C signals is not given where notes such as "(2C)" account for every carbon of the structure, or where only a carbon bonded to boron is left out, as its signal is often not seen.
+Fixed: SI Project: The warning of a yield that doesn't fit its mass allows for the last digit of a small mass: 1.4 mg from 0.01 mmol can be 91% as well as 93%. A mass typed with a thousands comma, "1,426 mg", is also tried as 1426 mg.
+Fixed: SI Project: An HRMS adduct can name the group a compound loses, [M−Boc+2H]⁺ or [M−tBu]⁺, in the SI and in the Analysis panel. Before, such a name was refused. Where a hydrogen is missing, [M−Boc+H]⁺, a warning says what to write.
