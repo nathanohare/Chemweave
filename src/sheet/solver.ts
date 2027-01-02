@@ -665,27 +665,22 @@ function grg(p: Problem, ctr: Counter): SolveResult {
 }
 
 /**
- * Whether the objective and the limits are straight: their slopes are the same at a few places all over the model. (One with a
- * bend that none of them shows is taken for straight, and keeps the answer of its first search.)
+ * Whether the objective and the limits are straight: halfway between two places each is halfway between its values there, for a
+ * few pairs of places all over the model. (One with a bend that none of them shows is taken for straight, and keeps the answer
+ * of its first search.)
  */
 function isStraight(p: Problem, ctr: Counter): boolean {
   const rnd = rng(1);
-  let first: number[][] | null = null;
+  const place = () => p.x0.map((v, j) => {
+    const reach = 10 * (1 + Math.abs(v)), lo = Math.max(p.lower[j], Math.min(v, p.upper[j]) - reach), hi = Math.min(p.upper[j], Math.max(v, p.lower[j]) + reach);
+    return lo + (hi - lo) * rnd();
+  });
   for (let k = 0; k < 6; k++) {
-    const x = p.x0.map((v, j) => {
-      const reach = 10 * (1 + Math.abs(v)), lo = Math.max(p.lower[j], Math.min(v, p.upper[j]) - reach), hi = Math.min(p.upper[j], Math.max(v, p.lower[j]) + reach);
-      return lo + (hi - lo) * rnd();
-    });
-    const s = slopesAt(p, x, ctr.eval(x), ctr);
-    if (!s || ctr.out) return false;
-    const rows = [s.df, ...s.dg];
-    if (!first) { first = rows; continue; }
-    const same = first.every((row, i) => {
-      const most = row.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
-      // (each slope by itself, down to the noise of slopes taken by differences)
-      return row.every((v, j) => Math.abs(v - rows[i][j]) <= Math.max(1e-4 * Math.abs(v), 1e-6 * most));
-    });
-    if (!same) return false;
+    if (ctr.out) return false;
+    const a = place(), b = place();
+    const [u, v, w] = [a, b, a.map((q, j) => (q + b[j]) / 2)].map((x) => { const e = ctr.eval(x); return [e.f, ...e.g]; });
+    // (1e-9 of the values themselves: rounding is far below that)
+    if (!w.every((m, i) => Math.abs(m - (u[i] + v[i]) / 2) <= 1e-9 * Math.max(Math.abs(u[i]), Math.abs(v[i])))) return false;
   }
   return true;
 }

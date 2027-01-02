@@ -306,6 +306,12 @@ export function flashFill(examples: FlashExample[], rows: string[][]): FlashResu
   const prog = ranked[0].prog.map((p) => ('text' in p ? p : { atoms: [best(p)!] }));
   // (typed figures that make up a number of the row with what is beside them are that number cut up, no fixed text: a phone
   // number made from ten plain digits)
+  // (and so are typed figures that are one side of the decimal point or a thousands comma of a number there)
+  const sides = new Set(ref.flatMap((t) => {
+    const inside = insideNumbers(t);
+    return [...t.matchAll(/\d{2,}/g)].filter((m) => inside.has(m.index!) || inside.has(m.index! + m[0].length)).map((m) => m[0]);
+  }));
+  if (prog.some((p) => 'text' in p && p.text.match(/\d+/g)?.some((t) => sides.has(t)))) return null;
   let digits = '', typed = '';
   for (const p of prog) {
     const t = ('text' in p ? p.text : evalAtom(p.atoms[0], ref) ?? '').replace(/\D/g, '');
