@@ -4,7 +4,7 @@
 
 import { lineStartsIn } from './line-starts';
 import { inflateCapped, unpackBudget, type UnpackBudget } from './inflate-capped';
-import { labelHydrogens, labelWithoutCharge, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
+import { hLabel, labelHydrogens, labelWithoutCharge, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
 import { plainAnionEnds } from '../chem/hapto';
 import { rNumberDigits } from '../chem/r-numbers';
 import { tint } from '../colours';
@@ -552,6 +552,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
   const pendingStatedH: { atom: Atom; nh: number }[] = [];
   // carbons with ShowTerminalCarbonLabels or ShowNonTerminalCarbonLabels, their own or from their
   // fragment, page or document: shown by their bonds once all are read (terminal: one bond; non-terminal: two or more)
+  /** Carbons shown by Show Carbon on the atom itself: their label says nothing of their charge, in any file. */
+  const shownByNode = new Set<number>();
   const pendingCarbonShow: { atom: Atom; terminal: boolean; nonTerminal: boolean }[] = [];
   const ownFile = isOwnFile(root);
   /** Which end of its label each bond is at, as the file says (ENDS_TAG), by the label's atom. */
@@ -769,6 +771,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       else if (z === 6) {
         const terminal = inheritedYes(n, 'ShowTerminalCarbonLabels');
         const nonTerminal = inheritedYes(n, 'ShowNonTerminalCarbonLabels');
+        if (n.getAttribute('ShowTerminalCarbonLabels') === 'yes' || n.getAttribute('ShowNonTerminalCarbonLabels') === 'yes') shownByNode.add(atom.id);
         if (terminal || nonTerminal) pendingCarbonShow.push({ atom, terminal, nonTerminal });
       }
       from('a', id, n);
@@ -2159,7 +2162,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     // (labels an earlier version opened with their ends the other way round, and those the file has other atoms inside)
     const turnedNow = new Set<string>(), unsureLabels = new Set<string>();
     const anionEnds = plainAnionEnds(doc);
-    let ligandAtoms: Set<number> | undefined;
+    // (carbons whose charge may be their own beside a metal ligand's: told once every label is on, as a metal may come after its ligand)
+    const maybeOwn: { atom: Atom; hydrogens: number }[] = [];
     const stated = new Map(anionEnds.size ? pendingLabels.map((p) => [p.atom.id, p.hShown]) : []);
     // (those with a sign in their text last, a metal's PtCl3− before a ligand's: how one is read depends on the metal it is bonded to)
     const turn = (p: PendingLabel) => (!p.signed ? 0 : holdsMetal(p.signed.text) || isMetalLabel(p.signed.text) ? 1 : 2);
@@ -2199,11 +2203,11 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       const writtenBefore = hShown && anionEnds.has(atom.id) && stated.get(anionEnds.get(atom.id)!) === hShown ? 1 : 0;
       // (an element with no valence rule here, aluminum, gallium, lead or a transition metal, has no hydrogens by itself: AlH3 is a label)
       const implicitOk = auto && (!hasImplicitH(atom.z) ? !hShown : [hShown, hShown - writtenBefore].includes(implicitHydrogens(atom.z, bos, atom.charge)));
-      // (the C− a proton left on a metal's allyl, with the hydrogens the rule gives: written out, they say that the charge is not the ligand's own)
-      const ownCharge = implicitOk && !atom.showCarbon && saysOwnCharge(doc, atom, hShown!, () => (ligandAtoms ??= metalLigandAtoms(doc)));
+      // (not one with an isotope, whose symbol is written out whatever its label)
+      if (implicitOk && atom.z === 6 && atom.charge && !atom.showCarbon && !atom.isotope && !shownByNode.has(atom.id)) maybeOwn.push({ atom, hydrogens: hShown! });
       // a carbon written out (=CH2, CH3 at a chain end) stays shown, as ChemDraw shows it
-      if (implicitOk && !ownCharge && atom.z === 6) atom.showCarbon = true;
-      if (!implicitOk || ownCharge) {
+      if (implicitOk && atom.z === 6) atom.showCarbon = true;
+      if (!implicitOk) {
         atom.label = text;
         atom.fileLabel = true;
         // (no NumHydrogens: the hydrogens are the valence's, so a bare "N" on a carbon is an amine.
@@ -2300,6 +2304,14 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       // (the bonds' sum without the radical's electrons, which the rule takes off by itself)
       const label = statedHLabel(atom.z, nh, doc.valenceSum(atom.id) - radicalElectrons(atom.radical), atom.charge, atom.radical);
       if (label) atom.label = label;
+    }
+    // (the C− a proton left on a metal's allyl, with the hydrogens the rule gives: written out, they say that the charge is not the ligand's own)
+    let ligandAtoms: Set<number> | undefined;
+    for (const { atom, hydrogens } of maybeOwn) {
+      if (!saysOwnCharge(doc, atom, hydrogens, () => (ligandAtoms ??= metalLigandAtoms(doc)))) continue;
+      delete atom.showCarbon;
+      atom.label = hLabel(atom.z, hydrogens);
+      atom.fileLabel = true;
     }
     for (const { atom, terminal, nonTerminal } of pendingCarbonShow) {
       if (atom.z !== 6 || atom.label !== null || atom.showCarbon) continue;
