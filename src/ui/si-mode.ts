@@ -54,6 +54,7 @@ import { PT_PER_CM, moveColumnBorder, setColumnWidthCm, setColumnWidthsCm, textW
 import { parseLength } from './doc-panel';
 import { cmRead, cmShown, lengthUnit, onLengthUnit, showLengthUnits } from './length-unit';
 import { siPreviewPrefs } from './mode-prefs';
+import { importNotice } from './si-import-notice';
 import { captionSrc, compoundSrc, gpSrc, parseSrc, sectionSrc, sourceAccess } from '../si/source-map';
 import { CUSTOM_TEXT_FILE, customShown, customTextJson, readCustomText, readCustomTextToChange } from '../si/custom-text';
 import { PREVIEW_FORMAT_FILE, paraLookOf, previewFormatsJson, readPreviewFormats, readPreviewFormatFileToChange, type FormatLook, type RunFormatLook } from '../si/preview-format';
@@ -8439,7 +8440,7 @@ export class SiMode {
   private async importSi(): Promise<void> {
     if (this.importing) { this.host.flash('An SI is being imported already. Wait for it to finish, then import the next one.'); return; }
     this.importing = true;
-    try { await this.importSiNow(); } finally { this.importing = false; }
+    try { if (await importNotice()) await this.importSiNow(); } finally { this.importing = false; }
   }
 
   private async importSiNow(): Promise<void> {
