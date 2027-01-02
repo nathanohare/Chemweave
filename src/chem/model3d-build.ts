@@ -155,6 +155,8 @@ export interface Model3d {
   otherHand?: true;
   /** Why the 3-D engine that refines shapes wasn't used for these (shape-source.ts), when there is one and it doesn't cover the molecule. */
   unrefined?: string;
+  /** The note is of something that may not happen again (a download that failed, a worker that stopped, a Stop): the model isn't kept to go back to, so asking again tries again. */
+  transient?: true;
   /** For a conformer search: how many starting points were relaxed. */
   starts?: number;
   /** Heavy atoms that are stereocentres, and sp3 CH2 carbons whose two hydrogens are diastereotopic (for the NMR CH2 split). */
