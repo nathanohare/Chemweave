@@ -19,6 +19,7 @@ import { needsV3000, v2000Molfile, v3000Molfile, type MAtom, type MBond } from '
 import type { Model3d } from '../chem/model3d-build';
 import { hornFit, rotation } from '../morph/rotate';
 import { ident, mul, axisTurn, skeleton, cleanerNearby, cleanestView, type M3, type P3 } from '../chem/view3d';
+import { contrastRatio } from '../accessibility';
 import { depthShadePrefs } from '../render/depth-shade';
 import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
@@ -863,6 +864,8 @@ export class Viewer3d {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const background = BACKGROUNDS[this.prefs.background], dark = this.prefs.background === 'black';
     const colourOf = (z: number) => (z === 6 ? this.prefs.carbon : CPK[z] ?? '#b0b8c8');
+    // (a bond in a color hardly seen on the background, a hydrogen's white on white, has an edge)
+    const edgeOf = (colour: string) => (contrastRatio(colour, background) < 1.2 ? (dark ? '#8a94a3' : '#7d8794') : null);
     ctx.fillStyle = background;
     ctx.fillRect(0, 0, w, h);
     const m = this.model;
@@ -915,16 +918,19 @@ export class Viewer3d {
           items.push({
             z: (S[2] + M[2]) / 2,
             draw: () => {
-              ctx.strokeStyle = colourOf(m.atoms[atom].z);
-              // a flat end at the ball, a round one where the two halves meet
-              ctx.lineCap = r > 0 ? 'butt' : 'round';
-              for (let k = 0; k < lines; k++) {
-                const o = (k - (lines - 1) / 2) * gap * 1.6;
-                ctx.lineWidth = lines > 1 ? stickW * 0.6 : stickW;
-                ctx.beginPath();
-                ctx.moveTo(from.x + nx * o, from.y + ny * o);
-                ctx.lineTo(to.x + nx * o, to.y + ny * o);
-                ctx.stroke();
+              const colour = colourOf(m.atoms[atom].z), edge = edgeOf(colour);
+              for (const pass of edge ? [edge, colour] : [colour]) {
+                ctx.strokeStyle = pass;
+                // a flat end at the ball, a round one where the two halves meet
+                ctx.lineCap = r > 0 || pass === edge ? 'butt' : 'round';
+                for (let j = 0; j < lines; j++) {
+                  const o = (j - (lines - 1) / 2) * gap * 1.6;
+                  ctx.lineWidth = (lines > 1 ? stickW * 0.6 : stickW) + (pass === edge ? 1.6 * k : 0);
+                  ctx.beginPath();
+                  ctx.moveTo(from.x + nx * o, from.y + ny * o);
+                  ctx.lineTo(to.x + nx * o, to.y + ny * o);
+                  ctx.stroke();
+                }
               }
             },
           });
