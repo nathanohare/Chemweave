@@ -46,7 +46,7 @@ export const ALIASES: Record<string, string> = {
 export const LOST_GROUPS: ReadonlySet<string> = new Set(['Boc', 'Cbz', 'Fmoc', 'tBu', 'Bu', 'iPr', 'Me', 'Et', 'Ph', 'Bn', 'TMS', 'TES', 'TBS', 'TBDMS', 'TIPS']);
 
 /** A group's name with its hyphen left out, −t-Bu as −tBu, and each run of spaces as one. */
-export const plainGroupNames = (adduct: string): string => adduct.replace(/\s+/g, ' ').replace(/([+\-−–]\s?\d?)\s?([ti])[-−–‐‑](?=(?:Bu|Pr)(?![a-z]))/g, '$1$2');
+export const plainGroupNames = (adduct: string): string => adduct.replace(/ {2,}/g, ' ').replace(/([+\-−–]\s?\d?)\s?([ti])[-−–‐‑](?=(?:Bu|Pr)(?![a-z]))/g, '$1$2');
 
 /** An alias's formula, or the text itself (an own key only: "constructor" is not an alias). */
 export const unalias = (formula: string): string => (Object.hasOwn(ALIASES, formula) ? ALIASES[formula] : formula);
