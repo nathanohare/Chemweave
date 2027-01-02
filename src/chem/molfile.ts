@@ -3,6 +3,7 @@
 // formula, mass and stereo come out right; "R"-type labels become dummy atoms.
 
 import { crosses, turnAbout } from '../geom';
+import { titleCut } from '../io/sd-text';
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
 import { Doc, isOxideBond, oxideStart, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, usedStereoGroups, type Atom, type Bond, type EnhancedStereo, type Shape } from '../model';
@@ -77,6 +78,10 @@ export interface MolExport {
   partialAsHapto?: number;
   /** Coordination (dative) bonds kept in the file as MDL's bond type 9, which some programs refuse to read (only with `files`). */
   dativeKept?: number;
+  /** Hapto and variable attachment bonds kept in the file, MDL's bond type 9 with its end atoms (ENDPTS), which some programs refuse to read (only with `files`). */
+  haptoKept?: number;
+  /** The name was longer than the file's title line holds, so the title line has the first 80 characters of it (savedMolfile). */
+  titleCut?: boolean;
   /**
    * With drawnOutMolfile: a numbered repeat group could not be drawn out (a count too large, or no
    * one way to repeat it), so the molfile has one unit of it: not the compound drawn.
@@ -775,7 +780,8 @@ export function savedMolfile(doc: Doc, ids: number[], name: string, o: Pick<Molf
   const ex = toMolfile(md, mids, name, { ...o, ...(o.species ? { species: speciesDrawnOut(o.species, x) } : {}), files: true, ...(x ? { flagOwners: o.flagOwners ?? flagOwners(doc), drawing: o.drawing ?? doc, held: x.held } : {}), ...(reps.length ? { repeats: reps } : {}) });
   const out = x ? { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)) } : ex;
   const letters = dropped.filter((g) => g.count === null).length, nested = x?.drawn.filter((d) => d.nested).length ?? 0;
-  return { ...out, ...(lost ? { repeatsDropped: lost } : {}), ...(letters ? { unitLabelsDropped: letters } : {}), ...(nested ? { repeatsDrawnOut: nested } : {}) };
+  // (the title line holds 80 characters: a longer name is written shortened, and the save says so)
+  return { ...out, ...(lost ? { repeatsDropped: lost } : {}), ...(letters ? { unitLabelsDropped: letters } : {}), ...(nested ? { repeatsDrawnOut: nested } : {}), ...(titleCut(name) ? { titleCut: true } : {}) };
 }
 
 /**
@@ -1250,7 +1256,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const unknown: string[] = [];
   // (wedges from a label with two different groups, which show no R or S: unsaidWedges)
   const noSides = new Set<number>();
-  let wedgesUnsaid = 0, dativeKept = 0;
+  let wedgesUnsaid = 0;
   // (wedges from a label with three bonds that are left to the one that says the same alone: keptMark)
   const unsaid = new Set<number>();
   // (labels whose metal, taken off, had a wedge or hash that is left out so)
@@ -2071,7 +2077,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const spoke = spokes.has(b.id), spokeLeft = spoke && !files && !opts.coordination;
       if (spokeLeft && !outsideValence(b)) continue;
       if (outside(b) && !(spoke && b.display === 'dative') && (files || !bridging.has(b.id))) {
-        if ((files && b.display === 'hydrogen') || ((files || opts.coordination) && b.display === 'dative')) { bondAt.set(b.id, [endOf(b.a1, b), endOf(b.a2, b)]); if (b.display === 'dative') dativeKept++; bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: b.display === 'dative' ? 9 : 10, stereo: 0 }); }
+        if ((files && b.display === 'hydrogen') || ((files || opts.coordination) && b.display === 'dative')) { bondAt.set(b.id, [endOf(b.a1, b), endOf(b.a2, b)]); bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: b.display === 'dative' ? 9 : 10, stereo: 0 }); }
         // (an ionic or partial bond has no molfile bond type: left out, and counted so a save can say
         // so, the engine's molfile too, which NMR ▸ Save to Library keeps)
         else if (b.display === 'ionic') ionicLeft++;
@@ -2085,7 +2091,6 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         const donor = isMetalAtom(doc.atoms.get(b.a1)) ? b.a2 : b.a1;
         // (a wedge on it, from a phosphorus: the engine reads the phosphorus by it; a file has none on such a bond)
         const mark = !files && stereoAnchor(doc, b) === donor ? stereoSense(b) : null;
-        dativeKept++;
         bonds.push({ a: endOf(donor, b), b: endOf(donor === b.a1 ? b.a2 : b.a1, b), order: 9, stereo: mark === 'up' ? 1 : mark === 'down' ? 6 : 0 });
         continue;
       }
@@ -2347,7 +2352,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const chiral = hasAbs && (v3 || !racRel) && !(v3 && mixedAbs);
   const repeats = files && opts.repeats?.length ? multipleGroups(opts.repeats, map, sgroups, atoms.length, L, first, typed, contacts) : [];
   const extra = files ? { sgroups, chiral, ...(repeats.length ? { repeats } : {}) } : {};
-  const out = { map, ...(donors.size ? { donors } : {}), owners: map.map((id, k) => (id >= 0 ? id : atoms[k].on ?? -1)), bondAt, ...(typed.length ? { typed } : {}), unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft, partials } : {}), ...(wedgesUnsaid ? { wedgesUnsaid } : {}), ...(partialAsHapto ? { partialAsHapto } : {}), ...(files && dativeKept ? { dativeKept } : {}) };
+  // (every bond the file writes as MDL's bond type 9, which some programs stop at: a coordination
+  // bond, and a hapto or variable attachment bond, which has its end atoms with it (ENDPTS))
+  const typeNine = files ? bonds.filter((b) => b.order === 9) : [], dativeKept = typeNine.filter((b) => !b.endpts).length;
+  const out = { map, ...(donors.size ? { donors } : {}), owners: map.map((id, k) => (id >= 0 ? id : atoms[k].on ?? -1)), bondAt, ...(typed.length ? { typed } : {}), unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicLeft ? { ionicLeft } : {}), ...(partialLeft ? { partialLeft, partials } : {}), ...(wedgesUnsaid ? { wedgesUnsaid } : {}), ...(partialAsHapto ? { partialAsHapto } : {}), ...(dativeKept ? { dativeKept } : {}), ...(typeNine.length - dativeKept ? { haptoKept: typeNine.length - dativeKept } : {}) };
   if (opts.v3000 || because) return { molblock: v3000Molfile(head, atoms, bonds, extra), ...out };
   return { molblock: v2000Molfile(head, atoms, bonds, extra), ...out };
 }

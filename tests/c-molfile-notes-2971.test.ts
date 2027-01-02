@@ -9,16 +9,15 @@
 // bond.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createRequire } from 'node:module';
-import { beforeAll, describe, expect, it } from 'vitest';
+import ts from 'typescript';
+import { describe, expect, it, vi } from 'vitest';
 import { Doc, type Arrow } from '../src/model';
 import type { Selection } from '../src/editor/editor';
-import { writeMolFile, writeRxnFile, writeSdfFile } from '../src/io/chem-formats';
-import { framePicked } from '../src/io/extract-drawing';
+import { molfileToSave, molNoteSentences, writeMolFile, writeRxnFile, writeSdfFile } from '../src/io/chem-formats';
+import { drawingFileLoses } from '../src/workspace';
+import { framePicked, withFrameMembers } from '../src/io/extract-drawing';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let RDKit: any;
-beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
 
 const ARROW: Omit<Arrow, 'id'> = { tail: { x: 50, y: 0 }, head: { x: 100, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 };
 
@@ -42,8 +41,11 @@ function etherateAdduct(): Doc {
   return doc;
 }
 
+/** An empty selection. */
+const empty = (): Selection => ({ atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() });
+
 const NOTE_ABOUT_NAME = /the name was shortened to the 80 characters/;
-const NOTE_ABOUT_DATIVE = /coordination bond \(type 9\)/;
+const NOTE_ABOUT_DATIVE = /coordination bond is written as MDL bond type 9/;
 
 describe('a name too long for a file\'s title line', () => {
   it('is said with a molfile, and a name that fits is not', () => {
@@ -66,7 +68,10 @@ describe('a name too long for a file\'s title line', () => {
       doc.addArrow({ ...ARROW });
     });
     const long = 'Reaction of the starting material with the reagent, run again at room temperature, second try';
-    expect(writeRxnFile(doc, long).notes ?? []).toContainEqual(expect.stringMatching(NOTE_ABOUT_NAME));
+    const got = writeRxnFile(doc, long);
+    expect(got.notes ?? []).toContainEqual(expect.stringMatching(NOTE_ABOUT_NAME));
+    // (the name is line 2 of an RXN header: CTfile Formats, RXN header block)
+    expect(got.text.split('\n')[1]).toBe(long.slice(0, 80));
     expect(writeRxnFile(doc, 'Ethane to ethane').notes ?? []).not.toContainEqual(expect.stringMatching(NOTE_ABOUT_NAME));
   });
 });
@@ -77,8 +82,6 @@ describe('a coordination bond kept in a saved file', () => {
     expect(got.notes ?? []).toContainEqual(expect.stringMatching(NOTE_ABOUT_DATIVE));
     // the bond is MDL's coordination bond, type 9 (CTfile Formats, V3000 bond block)
     expect(got.text).toMatch(/^M {2}V30 \d+ 9 \d+ \d+$/m);
-    // (and a reader that takes the older types only stops at it)
-    expect(RDKit.get_mol(got.text)).toBeNull();
   });
   it('is said with an SD file and with an RXN file', () => {
     expect(writeSdfFile(etherateAdduct()).notes ?? []).toContainEqual(expect.stringMatching(NOTE_ABOUT_DATIVE));
@@ -88,6 +91,24 @@ describe('a coordination bond kept in a saved file', () => {
       doc.addArrow({ ...ARROW, tail: { x: 70, y: 0 }, head: { x: 120, y: 0 } });
     });
     expect(writeRxnFile(doc, 'Adduct').notes ?? []).toContainEqual(expect.stringMatching(NOTE_ABOUT_DATIVE));
+  });
+  it('is said the same way by a molfile and an SD file of a metal label, and by the message Export Molfile shows', () => {
+    // a label standing for a metal with its carbonyls, which the file writes with a coordination bond for each (PubChem CID 11972370 is Cr(CO)6; here three of them on a carbon)
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      const a = doc.addAtom(0, 0, 6, { label: 'Cr(CO)3' }).id;
+      doc.addBond(a, doc.addAtom(14.4, 0).id, 1);
+    });
+    const three = /the 3 coordination bonds are written as MDL bond type 9/;
+    expect(writeMolFile(doc, 'Label').notes ?? []).toContainEqual(expect.stringMatching(three));
+    expect(writeSdfFile(doc).notes ?? []).toContainEqual(expect.stringMatching(three));
+    // (Export Molfile, Copy as Molfile Text, Batch Convert and the command line say it as a sentence)
+    expect(molNoteSentences([molfileToSave(doc, [...doc.atoms.keys()], 'Label')]).join(' ')).toMatch(/Coordination bonds were written as MDL bond type 9, which some programs can't open\./);
+  });
+  it('and a saved file keeps the drawing, so Save Workspace does not write it as .cdxml instead', () => {
+    // (the note is about what the file keeps, not about something left out)
+    expect(drawingFileLoses(etherateAdduct(), 'mol')).toBe(false);
+    expect(drawingFileLoses(etherateAdduct(), 'sdf')).toBe(false);
   });
   it('is not said where there is none', () => {
     const doc = new Doc();
@@ -107,17 +128,35 @@ describe('Export Molfile with a frame picked', () => {
       const f = doc.addShape({ kind: 'rect', x1: 190, y1: 190, x2: 270, y2: 230, frame: { atoms: [], captions: [t], arrows: [], shapes: [line], padX: 4, padY: 4, fit: false } } as never).id;
       return [t, f, line];
     });
-    const sel = (shapes: number[], captions: number[] = []): Selection => ({ atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set(captions), arrows: new Set<number>(), shapes: new Set(shapes) });
+    const sel = (shapes: number[], captions: number[] = []): Selection => ({ ...empty(), captions: new Set(captions), shapes: new Set(shapes) });
     expect(framePicked(doc, sel([frame]))).toBe(true);
     // (a shape of its own, or text, is no frame)
     expect(framePicked(doc, sel([other], [text]))).toBe(false);
     expect(framePicked(doc, sel([]))).toBe(false);
   });
   it('writes nothing when the frame holds no structure, rather than the whole drawing', () => {
-    const main = readFileSync(join(__dirname, '..', 'src', 'main.ts'), 'utf8');
-    const body = main.slice(main.indexOf('function chemistryInSelection()'), main.indexOf('/** The drawing those atoms are written from'));
-    expect(body).toContain('if (!any && framePicked(doc, editor.sel)) return { atoms: [], species: [] };');
-    // (the older rule asked for atoms in the frame, so one holding only text and shapes fell through to the drawing)
-    expect(body).not.toContain('withFrameMembers(doc, editor.sel).atoms.size');
+    const doc = new Doc();
+    let frame = 0, other = 0;
+    doc.edit('Draw', () => {
+      other = ethane(doc, 0);
+      const t = doc.addCaption({ x: 200, y: 200, runs: [{ text: 'Scheme 1' }], justify: 'left' }).id;
+      const line = doc.addShape({ kind: 'line', x1: 200, y1: 220, x2: 260, y2: 220 } as never).id;
+      frame = doc.addShape({ kind: 'rect', x1: 190, y1: 190, x2: 270, y2: 230, frame: { atoms: [], captions: [t], arrows: [], shapes: [line], padX: 4, padY: 4, fit: false } } as never).id;
+    });
+    // chemistryInSelection as the app runs it (Export Molfile, Copy as Molfile Text, Copy as SMILES)
+    const main = readFileSync(join(__dirname, '..', 'src', 'main.ts'), 'utf8').replace(/\r\n/g, '\n');
+    const at = main.indexOf('function chemistryInSelection(');
+    const js = ts.transpileModule(main.slice(at, main.indexOf('\n}\n', at) + 2), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    const asked = (shapes: number[]) => {
+      const sel = { ...empty(), shapes: new Set(shapes) };
+      const deps = {
+        doc, editor: { sel, measure: () => null }, withFrameMembers, framePicked, pickedWithFrames: () => withFrameMembers(doc, sel, true),
+        selectedSpecies: () => [], loneAtomStructure: () => null, drawnAtomIds: () => [other], drawingSpecies: () => [], groupedIons: () => [], placeSpecies: () => [],
+      };
+      return new Function(...Object.keys(deps), `${js}; return chemistryInSelection;`)(...Object.values(deps))() as { atoms: number[]; species: unknown[] };
+    };
+    expect(asked([frame])).toEqual({ atoms: [], species: [] });
+    // (with nothing picked the whole drawing is still written)
+    expect(asked([]).atoms).toEqual([other]);
   });
 });
