@@ -13,6 +13,18 @@ const plan = (...first: string[]): I.ImportPlan => I.analyse(['**General Procedu
 const UNCLEAR = /none is called the scale/;
 
 describe('the reaction scale of compounds made by one general procedure', () => {
+  it('is not that of a yield in brackets, and has a blank of its own beside another amount', () => {
+    const p = plan('General Procedure A was followed on a 0.20 mmol scale (yield on a 5 mmol scale: 78%).', 'General Procedure A was followed on a 0.20 mmol scale (yield on a 4 mmol scale: 70%).');
+    expect(p.compounds.map((c) => c.values.scale)).toEqual([{ value: '0.20', unit: 'mmol' }, { value: '0.20', unit: 'mmol' }]);
+    const after = plan('General Procedure A was followed on a 0.20 mmol scale; yield 78% on a 5 mmol scale.', 'General Procedure A was followed on a 0.20 mmol scale; yield 70% on a 4 mmol scale.');
+    expect(after.compounds.map((c) => c.values.scale?.value)).toEqual(['0.20', '0.20']);
+    const h = plan('General Procedure A was followed on a 0.20-mmol scale.', 'General Procedure A was followed on a 0.30-mmol scale.');
+    expect(h.compounds.map((c) => c.values.scale)).toEqual([{ value: '0.20', unit: 'mmol' }, { value: '0.30', unit: 'mmol' }]);
+    expect(h.gps[0].sentence).toContain('on a {amount} scale');
+    const q = plan('General Procedure A was followed with K2CO3 (2mmol) on a 1-mmol scale.', 'General Procedure A was followed with K2CO3 (4mmol) on a 2-mmol scale.');
+    expect(q.gps[0].sentence).toContain('K2CO3 ({amount}) on a {amount 2} scale');
+    expect(q.compounds.map((c) => c.values.scale)).toEqual([{ value: '1', unit: 'mmol' }, { value: '2', unit: 'mmol' }]);
+  });
   it('is not another reagent’s amount where an amount differs between them, and that is said', () => {
     const base = (n: string) => `General Procedure A was followed with the bromide (${n} mmol) and K2CO3 (2.0 mmol).`, mass = (mg: string, n: string) => `General Procedure A was followed from 4-bromotoluene (${mg} mg, ${n} mmol) and phenylboronic acid (1.5 mmol).`;
     for (const texts of [['1.0', '1.0', '1.5'].map(base), ['1.0', '1.5'].map(base), [mass('171', '1'), mass('342', '2'), mass('85.5', '0.5')]]) {
@@ -102,5 +114,24 @@ describe('the reaction scale', () => {
     const hyphen = scales('on a 1-mmol scale.', 'on a 2-mmol scale.');
     expect([hyphen.gps[0].sentence.includes('{scale}'), hyphen.compounds.map((c) => [c.values.scale?.value, Object.values(c.gp_values)])]).toEqual([false, [['1', ['1-mmol']], ['2', ['2-mmol']]]]);
     for (const x of ['from 4-bromotoluene (34 mg, 0.2 mmol) (78% on a 5.0 mmol scale).', 'with the bromide (0.2 mmol); a 5.0 mmol scale run gave a lower yield.', 'with the bromide (1.0 mmol) instead of the 5 mmol scale.', 'with the ylide prepared from methyltriphenylphosphonium bromide (429 mg, 1.2 mmol).']) expect(scales(x, x).compounds.map((c) => c.values.scale), x).toEqual([undefined, undefined]);
+  });
+});
+
+describe('an ee or er beside that of another time or material', () => {
+  const read = (data: string): I.ImportedCompound => I.analyse(['**Toluene (1)**', data].map(para)).compounds[0];
+  it('is left empty and listed, as which is the compound’s isn’t settled', () => {
+    for (const e of ['Enantiomeric ratio (starting material): 60:40; product: 97:3 er.', 'Enantiomeric ratio: 90:10 (crude), 99:1 er after recrystallization.', 'Enantiomeric excess: 90% before recrystallization, 99% after.', 'Enantiomeric excess: 90% (crude), 99% (recrystallized).', 'ee = 90% (crude), 99% (recrystallized).', '90% ee (crude), 99% ee (recrystallized).', '95/80% ee.', '95 and 80% ee.', '97% ee; found 95% ee.']) {
+      const c = read(`${DATA} ${e}`);
+      expect(c.values.ee?.value, e).toBeUndefined();
+      expect(c.unrecognised, e).toContain(e);
+    }
+    const c = read('White solid (20 mg, 80%, 90% ee (99% after recrystallization)).');
+    expect(c.values.ee).toBeUndefined();
+    expect(c.unrecognised).toEqual(['90% ee (99% after recrystallization)']);
+    expect(read('White solid (20 mg, 80%, 95/80% ee, 3:1 dr).').unrecognised).toEqual(['95/80% ee']);
+    for (const [y, v] of [['99% ee after recrystallization', '99% ee'], ['97:3 er after recrystallization', '97:3 er'], ['>99% ee after one recrystallization', '>99% ee']]) expect(read(`White solid (20 mg, 80%, ${y}).`).values.ee?.value, y).toBe(v);
+  });
+  it('is read where each says which it is, or it is the only one', () => {
+    for (const [e, v] of [['94% ee before recrystallization, 99% ee after recrystallization.', '99% ee'], ['97:3 er (HPLC, Chiralpak AD-H, hexane/i-PrOH = 90:10) after recrystallization.', '97:3 er'], ['Enantiomeric excess: 95% (HPLC, Chiralpak AD-H, 10% i-PrOH).', '95% ee']]) expect(read(`${DATA} ${e}`).values.ee?.value, e).toBe(v);
   });
 });

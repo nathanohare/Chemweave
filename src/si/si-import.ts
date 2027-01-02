@@ -1659,6 +1659,23 @@ const anotherTime = (text: string, end: number): boolean => {
   const next = text.slice(end, end + 124), inside = /^\s?\([^()]{0,120}\)/.exec(next)?.[0] ?? '';
   return /\bafter\b/i.test(inside) && /\d\s?(?:%|:\s?\d)/.test(inside);
 };
+/** Where "95/80% ee" or "95 and 80% ee" starts, given where its last number does: two values, of which neither is read. */
+const pairStart = (text: string, at: number): number => at - (/(?:^|[\s(,;])(\d{1,3}(?:\.\d{1,2})?(?:\s?%?\s?\/|\sand)\s?)$/.exec(text.slice(Math.max(0, at - 20), at))?.[1].length ?? 0);
+/** Whether a text with one ee or er read from it says another number of the kind beside words of another time or material: "90% (crude), 99% (recrystallized)". Which is the compound's isn't settled. */
+function severalEe(text: string, value: string): boolean {
+  // (two with a label are unsettled whatever the words, but for the ones of two isomers)
+  if (!ANOTHER_TIME.test(text) && !/\bcrude\b|\brecryst\b|\d(?:\s?%?\s?\/|\sand)\s?\d{1,3}\s?%\s?ee\b/i.test(text) && !(eeDiffer(text) && !/\b(?:major|minor|syn|anti|cis|trans|endo|exo|dia[a-z]{0,20}|isomer)\b/i.test(text))) return false;
+  const all = value.includes('%')
+    ? [...text.matchAll(/(\d{1,3}(?:\.\d{1,3})?)\s?(?:%|(?=(?:\/|\sand\s)\d{1,3}\s?%\s?ee\b))(?!\s?(?:[a-z]{1,12}\s)?(?:yield|purity|conversion|i-?PrOH|IPA|EtOH|MeOH|[a-z\d-]{0,12}(?:propanol|ethanol))(?![A-Za-z]))/gi)].map((m) => m[1])
+    : [...text.matchAll(/(\d{1,3}(?:\.\d{1,3})?)\s?:\s?(\d{1,3}(?:\.\d{1,3})?)(?!\s?d\.?\s?r)/gi)].filter((m) => !BEFORE_ELUENT.test(text.slice(m.index + m[0].length)) && !/(?:[A-Za-z\d][/:][A-Za-z\d-]+\s?=?|\bd\.?\s?r\.?\s?[=:]?)\s?$/.test(text.slice(Math.max(0, m.index - 40), m.index))).map((m) => `${m[1]}:${m[2]}`);
+  return new Set(all).size > 1;
+}
+/** A reading without its value where severalEe says it isn't settled. */
+const settledEe = (v: Values, text: string): Values => {
+  if (!v.value || !severalEe(methodAside(selectivityText(oneSpace(text))), String(v.value))) return v;
+  const { value: _, ...rest } = v;
+  return rest;
+};
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
@@ -1925,8 +1942,8 @@ function eeOf(piece: string): Values {
   const text = after.some((t) => t.purity.length) ? [sentencesOf(piece)[0], ...after.map((t) => t.rest)].filter(Boolean).join('. ') : piece, value = parseEe(text);
   // (an ee before recrystallization, or the starting material's, is not the compound's: "94% ee before recrystallization, 99% ee after")
   const own = value.value ? withoutAnother(text) : null;
-  if (!own?.parts.length) return value;
-  const got = parseEe(own.text);
+  if (!own?.parts.length) return settledEe(value, text);
+  const got = settledEe(parseEe(own.text), own.text);
   // (its label may stand before the earlier one only: "er = 90:10 before recrystallization, 97:3 after (HPLC, …)")
   const later = got.value ? null : laterRatio(own);
   return later ? parseEe(`${later.text}; ${later.labelled}`) : got;
@@ -2002,7 +2019,7 @@ const sentenceStart = (text: string, at: number): number => at - (/[.;]\s((?:[A-
 export function itemSpans(textIn: string): [string, number, number][] {
   const text = selectivityText(plainNmrHeadings(textIn));
   const starts: [number, string][] = [];
-  for (const [kind, pattern] of KEYS) for (const m of finditer(pattern, text)) starts.push([kind === 'ee' ? eeStart(text, m.index) : kind === 'references' ? sentenceStart(text, m.index) : m.index, kind]);
+  for (const [kind, pattern] of KEYS) for (const m of finditer(pattern, text)) starts.push([kind === 'ee' ? eeStart(text, pairStart(text, m.index)) : kind === 'references' ? sentenceStart(text, m.index) : m.index, kind]);
   for (const m of finditer(OTHER_DATA, text)) starts.push([m.index, 'other']);
   starts.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
   // How deep in parentheses each character is: a value inside parentheses belongs to what they follow.
@@ -2187,8 +2204,12 @@ function selectivity(into: ImportedCompound, textIn: string): string {
   pushAll(into.unrecognised, parts);
   const values = into.values, unclear = unclearRatios(text);
   if (unclear) into.unrecognised.push(unclear);
-  const ee = parseEe(text).value;
+  // (the yield before it is no ee)
+  const ee = settledEe(parseEe(text), text.replace(/^[^%]{0,80}\d\s?%(?!\s?(?:ee|e\.\s?e|\())/, '')).value;
   if (ee && !('ee' in values)) values.ee = { value: ee };
+  // (an ee or er beside that of another time, "90% ee (99% after recrystallization)": listed, as no box takes it)
+  const unsettled = !ee && !('ee' in values) ? /(?:[<≤>≥]\s?)?\d{1,3}(?:\.\d{1,3})?(?:\s?%)?(?:\s?[:/]\s?\d{1,3}(?:\.\d{1,3})?|\sand\s\d{1,3})?\s?(?:%\s?ee|er)\b(?:\s?\([^()]{0,120}\))?[^,()]{0,80}/.exec(text) : null;
+  if (unsettled) into.unrecognised.push(strip(unsettled[0], ' ,;.'));
   const dr = parseDr(text);
   if (dr.value && !('dr' in values)) values.dr = dr;
   return ee ?? '';
@@ -2923,12 +2944,12 @@ const GIVES = /\b(?:(?:to|which|and)\s(?:give|gave|afford|provide|yield|furnish|
 /** The amounts in mol, mmol or µmol a sentence names before its product: not "5 mol%", "0.1 mol/L" or "0.2 mmol mL−1"; an "L-alanine" after one is no liter. */
 const startingAmounts = (text: string): RegExpMatchArray[] => [...text.slice(0, GIVES.exec(text)?.index ?? text.length).matchAll(/(\d+(?:[.,]\d+)?)[\s-]?([mµμ]?)mol(?![A-Za-z%/]|[\s-]?%|\s?\/|\sper\s|[\s·∙⋅•.]{0,2}[mµμ]?(?:L|g|dm)\s?(?:\^\{|<sup>)?[-−–⁻]\s?[1¹3³](?![,\d-])|\s[mµμ]?L(?:[\s).,;]|$))/g)];
 /** The unit after an amount whose number alone differs between the compounds. */
-const AMOUNT_UNIT = /^\s?(mmol|[µμ]mol)(?![A-Za-z%/])/;
+const AMOUNT_UNIT = /^[\s-]?(mmol|[µμ]mol)(?![A-Za-z%/])/;
 const SCALE_WORD = /^[\s-](?:reaction\s)?scale\b(?!\srun)/;
 /** Whether an amount between two texts is called the scale: "on a 0.50 mmol scale", "on a scale of 0.50 mmol"; not in brackets with a yield, "(78% on a 5.0 mmol scale)", nor "instead of the 5 mmol scale". */
 const isScale = (before: string, after: string): boolean => {
   const open = before.lastIndexOf('('), inside = open > before.lastIndexOf(')') ? before.slice(open) : '';
-  return !/%/.test(inside) && (/\bscale(?:\sof|:)\s?$/.test(before) || (SCALE_WORD.test(after) && (/(?:\b(?:on|at|in)\s(?:an?\s)?|[(,:]\s?)$/.test(before) || !before.trim())));
+  return !/%|\byields?\b/.test(inside) && !/(?:[\d}]\s?%(?:\s(?:[a-z]{1,12}\s)?yield)?|\byield)\s(?:on|at|in)\s(?:an?\s)?$/.test(before) && (/\bscale(?:\sof|:)\s?$/.test(before) || (SCALE_WORD.test(after) && (/(?:\b(?:on|at|in)\s(?:an?\s)?|[(,:]\s?)$/.test(before) || !before.trim())));
 };
 /** "Prepared … from benzoic acid (61.0 mg, 0.50 mmol).": the one material a compound is made from, and nothing after it, so its amount is the scale too. */
 const FROM_ONE = /\sfrom\s(?:(?!\s(?:and|with|using|in|or|by|via|plus|from)\s|,\s)[^;:])*\((?:[^()%]*,\s)?\d+(?:[.,]\d+)?\s?[mµμ]mol\)\.?$/;
@@ -3001,8 +3022,8 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
         const vals = values.map((v) => v[blank]);
         let [name] = blankName(before, after, vals, comps, used);
         // ("a 0.2-mmol scale" is printed as it is written, and its number still goes to the box)
-        if (name === 'scale' && vals.some((v) => /\d(?:-|[mµμ])/.test(v))) { name = 'amount'; scaleAt = names.length; }
-        const unit = name === 'scale' ? AMOUNT_UNIT.exec(after) : null;
+        if (name === 'scale' && (after.startsWith('-') || vals.some((v) => /\d(?:-|[mµμ])/.test(v)))) { for (let n = 1; n === 1 || used.has(name); n++) name = n === 1 ? 'amount' : `amount ${n}`; scaleAt = names.length; } // bounded: one more than the blanks
+        const unit = name === 'scale' || scaleAt === names.length ? AMOUNT_UNIT.exec(after) : null;
         if (unit) { pieces[k + 1] = after.slice(unit[0].length); for (const v of values) v[names.length] += unit[0]; }
         if (name === 'yield' && after.startsWith('%')) pieces[k + 1] = after.slice(1);   // ({yield} gives "88%")
         used.add(name);
