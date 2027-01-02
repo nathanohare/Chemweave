@@ -966,9 +966,8 @@ const LOCANTS = /(^|[^\p{L}\d])\d{1,2}[′'″]?(?:,\d{1,2}[′'″]?){0,9}-(?=[
 
 /** A yield that is the product's though the starting material is named after it, "85% based on recovered SM". */
 const BASED_ON_IT = /^[^\p{L}\d]{0,3}\d{1,3}(?:[.,]\d{1,3})?\s?%?\s?[([]?\s?(?:(?:based\s(?:up)?on|corrected\sfor)\s(?:the\s)?(?:recovered|unreacted|consumed|converted)\s|b\.?\s?r\.?\s?s\.?\s?m\b)/iu;
-const LEFT_LABEL = String.raw`(?:SM|s\.\s?m\.|starting\smaterial|substrate|(?:\([^()]{1,8}\)-)?\d{1,3}[a-z]?)`;
 /** A cell with one number that is the starting material's. */
-const ONLY_LEFT_OVER = new RegExp(String.raw`^[^\p{L}\d]{0,3}(?:(?:ca|about|approx)\.?\s?)?\d{1,3}(?:[.,]\d{1,3})?\s?%?\s?(?:ee\s?)?[([]?(?:of\s)?(?:the\s)?(?:(?:recovered|unreacted|remaining)\s${LEFT_LABEL}|${LEFT_LABEL}\s(?:was\s)?recovered)[)\]]?\W{0,2}$`, 'iu');
+const ONLY_LEFT_OVER = /^[^\p{L}\d]{0,3}(?:(?:ca|about|approx)\.?\s?)?\d{1,3}(?:[.,]\d{1,3})?\s?%?\s?(?:ee\s?)?[([]?(?:of\s)?(?:the\s)?(?:(?:recovered|unreacted|remaining)\s(?:SM|s\.\s?m\.|starting\smaterial|substrate|(?:\([^()]{1,8}\)-)?\d{1,3}[a-z]?)|(?:SM|s\.\s?m\.|starting\smaterial|substrate|(?:\([^()]{1,8}\)-)?\d{1,3}[a-z]?)\s(?:was\s)?recovered)[)\]]?\W{0,2}$/iu;
 
 /** A table row's cells by meaning: {entry, product_id, yield, ee, …, footnotes}. */
 /**
