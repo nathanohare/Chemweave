@@ -6465,7 +6465,8 @@ const chemistryFrom = (): Doc => (pickedWithFrames().atoms.size && !loneAtomStru
 const chemistryLeft = (from: Doc, structures: Iterable<Set<number>>): Set<number>[] => structuresLeft(doc, from, structures, editor.sel.atoms);
 
 /** The selected structures as they are sent to the Assistant or a linked AI app, so that only what was sent is replaced (an atom that a bond Shift+clicked out cuts off stays). */
-const chosenLeft = (): Set<number>[] => (editor.sel.atoms.size ? chemistryLeft(chemistryFrom(), chosenStructures()) : []);
+// (without the atoms only chemistryFrom's copy has, of a label drawn out there: what is taken out is the drawing's)
+const chosenLeft = (): Set<number>[] => (editor.sel.atoms.size ? chemistryLeft(chemistryFrom(), chosenStructures()).map((f) => new Set([...f].filter((id) => doc.atoms.has(id)))) : []);
 
 /** Each text box read as chemistry, and whether it has a problem (for the marks on screen). */
 let chemMarkKey = '';
