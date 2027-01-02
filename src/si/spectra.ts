@@ -305,12 +305,11 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
   return strong.length ? order(strong) : order(hits.filter((h) => h.weak));
 }
 
-/** A file name's compound number and what parts it from the word after it: "3a_", "S12 ", "ABC-2-45_". */
-const AFTER_NUMBER = String.raw`(?:^|[\s_-])S?\d{1,4}[a-z]{0,2}['′]?[\s_-]{1,3}`;
-const SAID_LAST = new RegExp(`${AFTER_NUMBER}([A-Za-z]{1,10})-?(\\d{0,3})$`);
-const LETTER_NMR = new RegExp(`${AFTER_NUMBER}([A-Z][a-z]?)[\\s_-]NMR(?![A-Za-z])`);
+// (each of these three starts with a compound's number and what parts it from the word after it: "3a_", "S12 ", "ABC-2-45_")
+const SAID_LAST = /(?:^|[\s_-])S?\d{1,4}[a-z]{0,2}['′]?[\s_-]{1,3}([A-Za-z]{1,10})-?(\d{0,3})$/;
+const LETTER_NMR = /(?:^|[\s_-])S?\d{1,4}[a-z]{0,2}['′]?[\s_-]{1,3}([A-Z][a-z]?)[\s_-]NMR(?![A-Za-z])/;
+const MEASURED_LAST = /(?:^|[\s_-])S?\d{1,4}[a-z]{0,2}['′]?[\s_-]{1,3}(?:(?:LC|GC|ESI|EI|MALDI)[\s_-]?)?(?:MS|UV(?:[\s_-]?vis)?|DSC|TGA|P?XRD|EPR)$/i;
 const WORD_NMR = /(?:^|[\s_-])([A-Za-z]{1,10})(?:[\s_-]?(\d{1,3}))?([\s_-]?)NMR(?![A-Za-z])/i;
-const MEASURED_LAST = new RegExp(`${AFTER_NUMBER}(?:(?:LC|GC|ESI|EI|MALDI)[\\s_-]?)?(?:MS|UV(?:[\\s_-]?vis)?|DSC|TGA|P?XRD|EPR)$`, 'i');
 const MASS_SPECTRUM = /(?:^|[^A-Za-z])(?:HR|LR)[\s_-]?(?:ESI|EI|FAB)?[\s_-]?MS(?![A-Za-z])/i;
 /** A file's name without its folder and extension, no longer than one can be. */
 const stemOf = (name: string): string => name.replace(/^.*[\\/]/, '').replace(FILE_EXT, '').slice(0, 255);
