@@ -440,6 +440,12 @@ function becomes(at: number): string {
   return `${SYMBOL[doc.atoms.get(to)!.z]}(${around.sort().join(' ')})`;
 }
 
+/** Animate Reaction pairs the first atoms of the starting materials of the step mapped last as Map Atoms does, those that left with a by-product among them. */
+function alike(atoms: number): void {
+  const { doc, numbers } = last, pairs = buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas))[0].map.nmap;
+  for (const a of [...doc.atoms.keys()].slice(0, atoms)) expect([a, numbers.get(Number(pairs.get(String(a))))]).toEqual([a, numbers.get(a)]);
+}
+
 describe('Map Atoms on rearrangements that counting bonds cannot decide', () => {
   it('turns the allyl group round in a Claisen, Overman, Carroll or [2,3] Wittig rearrangement', arial(() => {
     // The carbon that leaves the heteroatom ends up in the new C=C, its far end in the new bond. Clayden, Greeves and Warren: Sigmatropic and electrocyclic
@@ -451,10 +457,16 @@ describe('Map Atoms on rearrangements that counting bonds cannot decide', () => 
       expect([start, m.unmatched, becomes(left)]).toEqual([start, 0, 'C(=C)']);
       expect([start, becomes(far)]).toEqual([start, start.startsWith('ClC') ? 'C(C N)' : 'C(C C)']);
     }
-    // (Animate Reaction pairs them alike)
     mapped(['C=CCOc1ccccc1'], ['C=CCc1ccccc1O']);
-    const { doc, numbers } = last, pairs = buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas))[0].map.nmap;
-    for (const a of [...doc.atoms.keys()].slice(0, 3)) expect(numbers.get(Number(pairs.get(String(a))))).toBe(numbers.get(a));
+    alike(3);
+  }));
+
+  it('moves the same end of an allyl group from one carbon to the next, or to an N', arial(() => {
+    // Clayden, Greeves and Warren: the chapter on rearrangements: the group that moves in the Curtius, Hofmann, Beckmann and pinacol rearrangements keeps its own carbon at the bond
+    for (const [start, products] of [['C=CCC(=O)N=[N+]=[N-]', ['C=CCN=C=O', 'N#N']], ['C=CCC(C)=NO', ['C=CCNC(C)=O']], ['C=CCC(=O)C=[N+]=[N-]', ['C=CCCC(=O)O', 'N#N']]] as const) {
+      mapped([start, ...(start.endsWith('C=[N+]=[N-]') ? ['O'] : [])], [...products]);
+      expect([start, becomes(0)]).toEqual([start, 'C(=C)']);
+    }
   }));
 
   it('moves the group beside the C=O in the Wolff rearrangement, and leaves the C=O its oxygen', arial(() => {
@@ -462,6 +474,7 @@ describe('Map Atoms on rearrangements that counting bonds cannot decide', () => 
     for (const [with_, product] of [['O', 'OC(=O)Cc1ccccc1'], ['CO', 'COC(=O)Cc1ccccc1'], ['NC', 'CNC(=O)Cc1ccccc1']] as const) {
       expect(mapped(['[N-]=[N+]=CC(=O)c1ccccc1', with_], [product, 'N#N']).unmatched).toBe(0);
       expect([product, becomes(2), becomes(4)]).toEqual([product, 'C(C C)', 'O(=C)']);
+      alike(11 + with_.length);
     }
   }));
 
@@ -473,5 +486,12 @@ describe('Map Atoms on rearrangements that counting bonds cannot decide', () => 
     }
     expect(mapped(['C1CCCCC1=NNc1ccccc1'], ['C1CCc2[nH]c3ccccc3c2C1', 'N']).unmatched).toBe(0);
     expect(/N/.test(becomes(5))).toBe(true);
+    // (2-butanone's, which has the same groups on either side: 2,3-dimethylindole)
+    mapped(['NNc1ccccc1', 'CCC(C)=O'], ['Cc1[nH]c2ccccc2c1C', 'N', 'O']);
+    expect(/N/.test(becomes(10))).toBe(true);
+    alike(13);
+    // (a carbon that loses a halogen takes the N: the Hantzsch pyrrole synthesis, the same chapter)
+    mapped(['O=CCCl', 'CC(N)=CC(=O)OCC'], ['CCOC(=O)c1cc[nH]c1C', 'O', 'Cl']);
+    expect([/N/.test(becomes(1)), /N/.test(becomes(2))]).toEqual([false, true]);
   }));
 });

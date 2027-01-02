@@ -47,6 +47,8 @@ export function pairByBonds(doc: Doc, A: MScene, B: MScene, hint: NodeMap, pairs
  * sigmatropic reactions and on organometallic chemistry). Several metatheses drawn as one step are
  * looked for with every C=C bond taken as broken at once, and one that gives an isomer of the starting material (a ring opened and
  * another closed, or an enyne) is looked for as well, unless the pairing found is a Cope rearrangement.
+ *
+ * A pairing in which a C=O's oxygen goes to another carbon gives way to one that changes no more without that (oxoHops).
  */
 function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: NodeMap, known: boolean): NodeMap {
   const own = chemMap(doc, A, B, hint, forced);
@@ -153,12 +155,12 @@ export function exchange(doc: Doc, broken: Bond[], made: Bond[]): boolean {
 /** How much `leastChanged` may try: pairings times the size of the step, for well under a second (a few at 50 atoms a side, each bond at 25). */
 const CUT_BUDGET = 1_500_000;
 
-/** Whether a C=O's oxygen leaves its carbon for another carbon, which no step does: in the Wolff rearrangement the group beside the C=O moves instead (Clayden, Greeves and Warren, the chapter on radicals and carbenes). */
-function oxoHops(doc: Doc, A: MScene, B: MScene, m: NodeMap): boolean {
+/** Whether a C=O's oxygen leaves its carbon for another carbon, not taken where another pairing changes no more: in the Wolff rearrangement the group beside the C=O moves instead (Clayden, Greeves and Warren, the chapter on radicals and carbenes). With `lost`, also one that finds no partner while its carbon has one. */
+export function oxoHops(doc: Doc, A: MScene, B: MScene, m: NodeMap, lost = false): boolean {
   const z = (k: string) => doc.atoms.get(Number(k))?.z;
   return [...A.bonds.values()].some((b) => b.order === 2 && [[b.b, b.e], [b.e, b.b]].some(([o, c]) => {
     const to = m.get(o), on = m.get(c);
-    return z(o) === 8 && z(c) === 6 && to !== undefined && on !== undefined && !(B.nbr.get(to) ?? []).includes(on) && (B.nbr.get(to) ?? []).some((k) => z(k) === 6);
+    return z(o) === 8 && z(c) === 6 && on !== undefined && (to === undefined ? lost : !(B.nbr.get(to) ?? []).includes(on) && (B.nbr.get(to) ?? []).some((k) => z(k) === 6));
   }));
 }
 
@@ -298,14 +300,14 @@ export function atTheAcyl(doc: Doc, A: MScene, B: MScene, m: NodeMap, named: Rea
   return is.acyl && is.other.every((c) => first.has(c)) && usesAll(A, m, best) ? best : m;
 }
 
-/** How many pairs of atoms change places at most where a ketone is turned round in byMechanism. */
+/** How many atoms' neighbors are followed at most where a ketone is turned round in byMechanism. */
 const MIRROR_LIMIT = 20;
 
 /**
  * `m` as the step's mechanism has it, where another pairing breaks and makes as many bonds and the two can't be told by counting:
- * - a [3,3] or [2,3] shift (Claisen, Overman, Wittig) turns an allyl group round: the atom two on from the one it leaves, or next to it, is joined by the
- *   far end of the C=C, which shows only where the two ends of the allyl group differ;
- * - a nitrogen takes the place of the C=O or C=N beside it, and the new C–C bond is made at the next carbon (the Fischer indole synthesis).
+ * - a [3,3] or [2,3] shift (Claisen, Overman, Wittig) joins the far end of an allyl group to the atom two on from the one it leaves, or next to it where it leaves
+ *   N, O or S (from one carbon to the next, as in the Curtius and pinacol rearrangements, the same end moves);
+ * - a nitrogen takes the place of the C=O or C=N beside it, and the new C–C bond is made at the next carbon (the Fischer indole synthesis), unless that one loses a halogen or oxygen of its own.
  * Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., the chapters on sigmatropic reactions and on the synthesis of aromatic heterocycles.
  * An atom of `named`, paired by hand, keeps its partner.
  */
@@ -321,12 +323,15 @@ export function byMechanism(doc: Doc, A: MScene, B: MScene, m: NodeMap, named: R
     const was = cost(p), now = cost(next);
     return now.every((n, i) => n <= was[i]) ? next : p;
   };
-  const kept = matchBonds(A, B, m), made = new Map<string, Set<string>>(), back = new Map([...m].map(([a, b]) => [b, a]));
-  for (const [, b] of B.bonds) {
-    const x = back.get(b.b), y = back.get(b.e);
-    if (x === undefined || y === undefined || near(A, x).includes(y)) continue;
-    for (const [u, v] of [[x, y], [y, x]]) made.set(u, (made.get(u) ?? new Set()).add(v));
-  }
+  /** What `m` breaks and makes: the bonds kept, and for each atom those it is joined to anew and those it is parted from. */
+  const seen = () => {
+    const kept = matchBonds(A, B, m), made = new Map<string, Set<string>>(), cut = new Map<string, Set<string>>(), back = new Map([...m].map(([a, b]) => [b, a]));
+    const add = (to: Map<string, Set<string>>, x: string, y: string) => { for (const [u, v] of [[x, y], [y, x]]) to.set(u, (to.get(u) ?? new Set()).add(v)); };
+    for (const [k, b] of A.bonds) if (!kept.has(k)) add(cut, b.b, b.e);
+    for (const b of B.bonds.values()) { const x = back.get(b.b), y = back.get(b.e); if (x !== undefined && y !== undefined && !near(A, x).includes(y)) add(made, x, y); }
+    return { kept, made, cut };
+  };
+  let { kept, made, cut } = seen();
   const unsaturated = (k: string) => near(A, k).some((v) => orderOf(A, k, v) > 1);
   for (const [key, b] of A.bonds) {
     if (kept.has(key)) continue;
@@ -334,26 +339,26 @@ export function byMechanism(doc: Doc, A: MScene, B: MScene, m: NodeMap, named: R
       if (b.order === 1 && z(c1) === 6) for (const c2 of near(A, c1)) for (const c3 of near(A, c2)) {
         if (c2 === x || c3 === c1 || z(c2) !== 6 || z(c3) !== 6 || orderOf(A, c1, c2) !== 1 || orderOf(A, c2, c3) !== 2) continue;
         // (the atom joined in place of x: next to it, or beyond one that has a multiple bond)
-        const to = [...made.get(c1) ?? []].some((y) => near(A, x).some((v) => v === y || (v !== c1 && unsaturated(v) && near(A, v).includes(y))));
+        const to = [...made.get(c1) ?? []].some((y) => near(A, x).some((v) => (v === y && (z(x) === 7 || z(x) === 8 || z(x) === 16)) || (v !== c1 && unsaturated(v) && near(A, v).includes(y))));
         if (to) m = swapPartners(m, [[c1, c3]]);
       }
     }
   }
-  const cut = new Set([...A.bonds].filter(([k]) => !kept.has(k)).flatMap(([, b]) => [b.b + '|' + b.e, b.e + '|' + b.b]));
+  ({ kept, made, cut } = seen());
   // (the nitrogen on q, and the new C–C bond at p beside it, whose C=O or C=N is broken)
   for (const [key, b] of A.bonds) {
     if (kept.has(key) || b.order !== 2) continue;
     for (const [p, x] of [[b.b, b.e], [b.e, b.b]]) {
       if (z(p) !== 6 || (z(x) !== 7 && z(x) !== 8) || ![...made.get(p) ?? []].some((v) => z(v) === 6)) continue;
       for (const q of near(A, p)) {
-        if (z(q) !== 6 || ![...made.get(q) ?? []].some((v) => z(v) === 7) || [...near(A, q)].some((v) => orderOf(A, q, v) > 1 && z(v) !== 6)) continue;
+        if (z(q) !== 6 || ![...made.get(q) ?? []].some((v) => z(v) === 7) || [...near(A, q)].some((v) => z(v) !== 6 && (orderOf(A, q, v) > 1 || cut.get(q)?.has(v)))) continue;
         // (what hangs on the two goes along, atom by atom: the rest of cyclohexanone's ring, the methyl groups of 2-butanone)
-        const pairs: [string, string][] = [[p, q]], seen = new Set([p, q]);
+        const pairs: [string, string][] = [[p, q]], taken = new Set([p, q]);
         for (let n = 0; n < pairs.length && n < MIRROR_LIMIT; n++) {
           const next = swapPartners(m, pairs);
           if (next !== m) return next;
-          const [u, v] = pairs[n].map((k) => near(A, k).filter((w) => !seen.has(w) && !cut.has(w + '|' + k)));
-          for (const w of u) { const mate = v.find((k) => !seen.has(k) && k !== w && z(k) === z(w)); if (mate && !seen.has(w)) { pairs.push([w, mate]); seen.add(w).add(mate); } }
+          const [u, v] = pairs[n].map((k) => near(A, k).filter((w) => !taken.has(w) && !cut.get(k)?.has(w)));
+          for (const w of u) { const mate = v.find((k) => !taken.has(k) && k !== w && z(k) === z(w)); if (mate && !taken.has(w)) { pairs.push([w, mate]); taken.add(w).add(mate); } }
         }
       }
     }
