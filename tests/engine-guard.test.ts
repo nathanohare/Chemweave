@@ -4,10 +4,11 @@
 // Formulas: a saturated hydrocarbon with n carbons and r rings is CnH(2n+2−2r) (the general
 // formula of alkanes, each ring taking away two H): an unbranched chain CnH2n+2, one ring CnH2n,
 // and k fused six-membered rings in a row (perhydro-polyacene, 4k+2 carbons) C(4k+2)H(6k+6).
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 import { DEEP_LIMIT, TOO_DEEP, hasMacrocycle, longestPathBound, molfileGraph, smilesGraph, tooDeep } from '../src/chem/engine-guard';
 import { respond, engineWorks } from '../src/worker/chem-respond';
+import { PanelPka } from '../src/worker/pka-source';
 import type { ChemResponse } from '../src/worker/chem-worker';
 import { molFacts } from '../src/si/chem';
 
@@ -114,6 +115,16 @@ describe('the worker on very big structures', () => {
     expect(r.results[1]!.info!.formula).toBe('C998H1500');
     stillWorks();
   }, 30000);
+  it('a 700-carbon acid: its pKa sites are listed without asking for its SMILES, or the model', () => {
+    const xy = chainXY(700), acid = v3000([...xy, [-1, 1], [-1, -1]], [...Array.from({ length: 699 }, (_, i): [number, number] => [i, i + 1]), [0, 700], [0, 701]])
+      .replace(/(M  V30 70[12]) C/g, '$1 O').replace('M  V30 700 1 1 701', 'M  V30 700 2 1 701');
+    const model = vi.fn(() => null);
+    const a = respond(RDKit, { type: 'analyze', id: 7, mols: [{ molblock: acid, map: [] }], pka: true }, undefined, new PanelPka(() => Promise.resolve(), model, () => {}).request());
+    expect(model).not.toHaveBeenCalled();
+    // Ref: a saturated fatty acid is CnH2nO2 (IUPAC, Compendium of Lipid Nomenclature 1976, Lip-1)
+    expect(a).toMatchObject({ results: [{ formula: 'C700H1400O2', props: { pka: [{ group: 'carboxylic acid' }] } }] });
+    stillWorks();
+  });
   it('says why instead of writing SMILES for a long run, and keeps working', () => {
     expect(ask({ type: 'molToSmiles', id: 4, molblock: chain(700) })).toEqual({ type: 'error', id: 4, message: TOO_DEEP });
     expect(ask({ type: 'smilesToMol', id: 5, smiles: 'C'.repeat(1000) })).toEqual({ type: 'error', id: 5, message: TOO_DEEP });

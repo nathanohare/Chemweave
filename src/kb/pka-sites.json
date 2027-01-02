@@ -1,0 +1,845 @@
+{
+ "papers": [
+  "Dawson et al., Data for Biochemical Research, Clarendon Press, 1959",
+  "Nelson and Cox, Lehninger Principles of Biochemistry, W. H. Freeman (the side-chain group's step is assigned there, as in every biochemistry text)",
+  "Benesch and Benesch, J. Am. Chem. Soc. 1955, 77, 5877",
+  "Dippy et al., J. Chem. Soc. 1959, 2492",
+  "Bjerrum et al., Stability Constants, Chemical Society, London, 1958",
+  "Brown et al., in Braude and Nachod, Determination of Organic Structures by Physical Methods, Academic Press, 1955",
+  "Kumler and Eiler, J. Am. Chem. Soc. 1943, 65, 2355",
+  "Hall, J. Am. Chem. Soc. 1957, 79, 5441",
+  "Bendich, in Chargaff and Davidson, The Nucleic Acids, Vol. I, Academic Press, 1955",
+  "Albert and Phillips, J. Chem. Soc. 1956, 1294",
+  "Bell, The Proton in Chemistry, Cornell University Press, 1959",
+  "Lehninger, Biochemistry, 2nd ed., Worth, 1975, p. 1104, as PubChem's Hazardous Substances Data Bank record for L-tyrosine cites it: 2.20, 9.11 and 10.07 for the acid, amino and phenol groups",
+  "Edsall, Martin and Hollingworth, Proc. Natl. Acad. Sci. USA 1958, 44, 505",
+  "Drauz et al., Ullmann's Encyclopedia of Industrial Chemistry, 7th ed., Wiley, 2008, Amino Acids, as PubChem's Hazardous Substances Data Bank record for L-methionine cites it"
+ ],
+ "rows": [
+  {
+   "name": "Glycine",
+   "smiles": "[NH3+:2]CC(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.34,
+     0
+    ],
+    [
+     2,
+     9.6,
+     0
+    ]
+   ],
+   "papers": [
+    0
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 2) and the ammonium (about 9 to 10) are groups of clearly different kinds, far apart",
+   "cid": 750,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Alanine",
+   "smiles": "CC([NH3+:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.35,
+     0
+    ],
+    [
+     2,
+     9.69,
+     0
+    ]
+   ],
+   "papers": [
+    0
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 2) and the ammonium (about 9 to 10) are groups of clearly different kinds, far apart",
+   "cid": 602,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Valine",
+   "smiles": "CC(C)C([NH3+:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.32,
+     0
+    ],
+    [
+     2,
+     9.62,
+     0
+    ]
+   ],
+   "papers": [
+    0
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 2) and the ammonium (about 9 to 10) are groups of clearly different kinds, far apart",
+   "cid": 1182,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Leucine",
+   "smiles": "CC(C)CC([NH3+:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.36,
+     0
+    ],
+    [
+     2,
+     9.6,
+     0
+    ]
+   ],
+   "papers": [
+    0
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 2) and the ammonium (about 9 to 10) are groups of clearly different kinds, far apart",
+   "cid": 857,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Isoleucine",
+   "smiles": "CCC(C)C([NH3+:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.36,
+     0
+    ],
+    [
+     2,
+     9.68,
+     0
+    ]
+   ],
+   "papers": [
+    0
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 2) and the ammonium (about 9 to 10) are groups of clearly different kinds, far apart",
+   "cid": 791,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Proline",
+   "smiles": "[OH:1]C(=O)C1CCC[NH2+:2]1",
+   "steps": [
+    [
+     1,
+     1.99,
+     0
+    ],
+    [
+     2,
+     10.6,
+     0
+    ]
+   ],
+   "papers": [
+    0
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 2) and the ammonium (about 9 to 10) are groups of clearly different kinds, far apart",
+   "cid": 614,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Phenylalanine",
+   "smiles": "[NH3+:2]C(Cc1ccccc1)C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     1.83,
+     0
+    ],
+    [
+     2,
+     9.13,
+     0
+    ]
+   ],
+   "papers": [
+    0
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 2) and the ammonium (about 9 to 10) are groups of clearly different kinds, far apart",
+   "cid": 994,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Tryptophan",
+   "smiles": "[NH3+:2]C(Cc1c[nH]c2ccccc12)C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.38,
+     0
+    ],
+    [
+     2,
+     9.39,
+     0
+    ]
+   ],
+   "papers": [
+    0
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 2) and the ammonium (about 9 to 10) are groups of clearly different kinds, far apart",
+   "cid": 1148,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Serine",
+   "smiles": "[NH3+:2]C(CO)C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.21,
+     0
+    ],
+    [
+     2,
+     9.15,
+     0
+    ]
+   ],
+   "papers": [
+    0
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 2) and the ammonium (about 9 to 10) are groups of clearly different kinds, far apart",
+   "cid": 617,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Asparagine",
+   "smiles": "NC(=O)CC([NH3+:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.02,
+     0
+    ],
+    [
+     2,
+     8.8,
+     0
+    ]
+   ],
+   "papers": [
+    0
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 2) and the ammonium (about 9 to 10) are groups of clearly different kinds, far apart",
+   "cid": 236,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Glutamine",
+   "smiles": "NC(=O)CCC([NH3+:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.17,
+     0
+    ],
+    [
+     2,
+     9.13,
+     0
+    ]
+   ],
+   "papers": [
+    0
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 2) and the ammonium (about 9 to 10) are groups of clearly different kinds, far apart",
+   "cid": 738,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Aspartic acid",
+   "smiles": "[NH3+:3]C(CC(=O)[OH:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.09,
+     0
+    ],
+    [
+     2,
+     3.86,
+     0
+    ],
+    [
+     3,
+     9.82,
+     0
+    ]
+   ],
+   "papers": [
+    0,
+    1
+   ],
+   "basis": "paper",
+   "why": "the α-carboxylic acid is the first step and the side chain's the second, as the standard assignment gives",
+   "cid": 424,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Glutamic acid",
+   "smiles": "[NH3+:3]C(CCC(=O)[OH:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.19,
+     0
+    ],
+    [
+     2,
+     4.25,
+     0
+    ],
+    [
+     3,
+     9.67,
+     0
+    ]
+   ],
+   "papers": [
+    0,
+    1
+   ],
+   "basis": "paper",
+   "why": "the α-carboxylic acid is the first step and the side chain's the second, as the standard assignment gives",
+   "cid": 611,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Lysine",
+   "smiles": "[NH3+:3]CCCCC([NH3+:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.18,
+     0
+    ],
+    [
+     2,
+     8.95,
+     0
+    ],
+    [
+     3,
+     10.53,
+     0
+    ]
+   ],
+   "papers": [
+    0,
+    1
+   ],
+   "basis": "paper",
+   "why": "the α-ammonium is the 8.95 step and the side chain's ε-ammonium the 10.53, as the standard assignment gives",
+   "cid": 866,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Cysteine",
+   "smiles": "[NH3+:3]C(C[SH:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     1.71,
+     0
+    ],
+    [
+     2,
+     8.33,
+     0
+    ],
+    [
+     3,
+     10.78,
+     0
+    ]
+   ],
+   "papers": [
+    0,
+    2
+   ],
+   "basis": "paper",
+   "why": "the S–H and NH₃⁺ steps overlap (their microscopic constants are nearly equal, Benesch and Benesch 1955); the S–H is given the lower macroscopic step and the NH₃⁺ the higher, as tables print them",
+   "note": "The S–H and NH₃⁺ lose their protons together: 8.33 and 10.78 are steps of the molecule, not of one group each (their microscopic pKa values are nearly equal).",
+   "coupled": [
+    [
+     1,
+     2
+    ]
+   ],
+   "cid": 594,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Lactic acid",
+   "smiles": "CC(O)C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     3.86,
+     0
+    ]
+   ],
+   "papers": [
+    0
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 3 to 4) and the alcohol O–H (about 15 or above) are groups of clearly different kinds, far apart",
+   "cid": 612
+  },
+  {
+   "name": "Glycolic acid",
+   "smiles": "[OH:1]C(=O)CO",
+   "steps": [
+    [
+     1,
+     3.83,
+     3
+    ]
+   ],
+   "papers": [
+    3
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 3 to 4) and the alcohol O–H (about 15 or above) are groups of clearly different kinds, far apart",
+   "cid": 757
+  },
+  {
+   "name": "Mandelic acid",
+   "smiles": "[OH:1]C(=O)C(O)c1ccccc1",
+   "steps": [
+    [
+     1,
+     3.41,
+     4
+    ]
+   ],
+   "papers": [
+    4
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 3 to 4) and the alcohol O–H (about 15 or above) are groups of clearly different kinds, far apart",
+   "cid": 1292
+  },
+  {
+   "name": "Salicylic acid",
+   "smiles": "[OH:1]C(=O)c1ccccc1O",
+   "steps": [
+    [
+     1,
+     2.98,
+     5
+    ]
+   ],
+   "papers": [
+    5
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid is far stronger than the phenol, whose O–H its hydrogen bond to the carboxylate holds",
+   "cid": 338
+  },
+  {
+   "name": "Oxalic acid",
+   "smiles": "[OH:1]C(=O)C(=O)[OH:2]",
+   "steps": [
+    [
+     1,
+     1.23,
+     5
+    ],
+    [
+     2,
+     4.19,
+     5
+    ]
+   ],
+   "papers": [
+    5
+   ],
+   "basis": "symmetry",
+   "why": "its sites are equivalent, so which one loses the first proton doesn't matter; each later step is another's",
+   "cid": 971
+  },
+  {
+   "name": "Malonic acid",
+   "smiles": "[OH:1]C(=O)CC(=O)[OH:2]",
+   "steps": [
+    [
+     1,
+     2.83,
+     5
+    ],
+    [
+     2,
+     5.69,
+     5
+    ]
+   ],
+   "papers": [
+    5
+   ],
+   "basis": "symmetry",
+   "why": "its sites are equivalent, so which one loses the first proton doesn't matter; each later step is another's",
+   "cid": 867
+  },
+  {
+   "name": "Succinic acid",
+   "smiles": "[OH:1]C(=O)CCC(=O)[OH:2]",
+   "steps": [
+    [
+     1,
+     4.19,
+     5
+    ],
+    [
+     2,
+     5.48,
+     5
+    ]
+   ],
+   "papers": [
+    5
+   ],
+   "basis": "symmetry",
+   "why": "its sites are equivalent, so which one loses the first proton doesn't matter; each later step is another's",
+   "cid": 1110
+  },
+  {
+   "name": "Phosphoric acid",
+   "smiles": "O=P([OH:1])([OH:2])[OH:3]",
+   "steps": [
+    [
+     1,
+     2.12,
+     4
+    ],
+    [
+     2,
+     7.21,
+     4
+    ],
+    [
+     3,
+     12.32,
+     4
+    ]
+   ],
+   "papers": [
+    4
+   ],
+   "basis": "symmetry",
+   "why": "its three O–H are equivalent, so which one loses each proton doesn't matter; the thermodynamic values of the acid and its two ions",
+   "cid": 1004
+  },
+  {
+   "name": "Ethylenediamine",
+   "smiles": "[NH3+:1]CC[NH3+:2]",
+   "steps": [
+    [
+     1,
+     7.52,
+     7
+    ],
+    [
+     2,
+     9.98,
+     7
+    ]
+   ],
+   "papers": [
+    7,
+    4
+   ],
+   "basis": "symmetry",
+   "why": "its sites are equivalent, so which one loses the first proton doesn't matter; each later step is another's",
+   "cid": 3301
+  },
+  {
+   "name": "Piperazine",
+   "smiles": "C1C[NH2+:1]CC[NH2+:2]1",
+   "steps": [
+    [
+     1,
+     5.68,
+     4
+    ],
+    [
+     2,
+     9.82,
+     4
+    ]
+   ],
+   "papers": [
+    4
+   ],
+   "basis": "symmetry",
+   "why": "its sites are equivalent, so which one loses the first proton doesn't matter; each later step is another's",
+   "cid": 4837
+  },
+  {
+   "name": "Taurine",
+   "smiles": "[NH3+:2]CCS(=O)(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     1.5,
+     0
+    ],
+    [
+     2,
+     9.08,
+     4
+    ]
+   ],
+   "papers": [
+    0,
+    4
+   ],
+   "basis": "gap",
+   "why": "the sulfonic acid (below 2) and the ammonium (about 9) are groups of clearly different kinds, far apart",
+   "cid": 1123,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Barbituric acid",
+   "smiles": "O=C1[CH2:1]C(=O)[NH:2]C(=O)N1",
+   "steps": [
+    [
+     1,
+     3.9,
+     8
+    ],
+    [
+     2,
+     12.5,
+     8
+    ]
+   ],
+   "papers": [
+    8,
+    9
+   ],
+   "basis": "paper",
+   "why": "the first step is the C5–H between the carbonyls: barbital, with no C5–H, first loses an N–H at 7.85 (Williams' compilation, with its source), far weaker; the second is an N–H of the anion",
+   "cid": 6211,
+   "near": false
+  },
+  {
+   "name": "Nitromethane",
+   "smiles": "[CH3:1][N+](=O)[O-]",
+   "steps": [
+    [
+     1,
+     10.29,
+     10
+    ]
+   ],
+   "papers": [
+    10
+   ],
+   "basis": "single",
+   "why": "its C–H is its only acidic hydrogen",
+   "note": "Its C–H comes off slowly.",
+   "cid": 6375
+  },
+  {
+   "name": "Histidine",
+   "smiles": "[NH3+:3]C(Cc1c[nH+:2]c[nH]1)C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     1.82,
+     0
+    ],
+    [
+     2,
+     6.0,
+     0
+    ],
+    [
+     3,
+     9.17,
+     0
+    ]
+   ],
+   "papers": [
+    0,
+    1
+   ],
+   "basis": "paper",
+   "why": "the imidazolium is the 6.0 step and the α-ammonium the 9.17, as the standard assignment gives; either ring N can lose the imidazolium's proton, so each tautomer is an entry",
+   "cid": 773,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Histidine",
+   "smiles": "[NH3+:3]C(Cc1c[nH]c[nH+:2]1)C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     1.82,
+     0
+    ],
+    [
+     2,
+     6.0,
+     0
+    ],
+    [
+     3,
+     9.17,
+     0
+    ]
+   ],
+   "papers": [
+    0,
+    1
+   ],
+   "basis": "paper",
+   "why": "the imidazolium is the 6.0 step and the α-ammonium the 9.17, as the standard assignment gives; either ring N can lose the imidazolium's proton, so each tautomer is an entry",
+   "cid": 773,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Arginine",
+   "smiles": "[NH2+:3]=C(N)NCCCC([NH3+:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.17,
+     0
+    ],
+    [
+     2,
+     9.04,
+     0
+    ],
+    [
+     3,
+     12.48,
+     0
+    ]
+   ],
+   "papers": [
+    0,
+    1
+   ],
+   "basis": "paper",
+   "why": "the α-ammonium is the 9.04 step and the guanidinium the 12.48, as the standard assignment gives; the guanidine can be drawn with its C=N to either kind of N, so each is an entry",
+   "cid": 232,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Arginine",
+   "smiles": "NC(N)=[NH+:3]CCCC([NH3+:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.17,
+     0
+    ],
+    [
+     2,
+     9.04,
+     0
+    ],
+    [
+     3,
+     12.48,
+     0
+    ]
+   ],
+   "papers": [
+    0,
+    1
+   ],
+   "basis": "paper",
+   "why": "the α-ammonium is the 9.04 step and the guanidinium the 12.48, as the standard assignment gives; the guanidine can be drawn with its C=N to either kind of N, so each is an entry",
+   "cid": 232,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Tyrosine",
+   "smiles": "[NH3+:2]C(Cc1ccc([OH:3])cc1)C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.2,
+     11
+    ],
+    [
+     2,
+     9.11,
+     11
+    ],
+    [
+     3,
+     10.07,
+     11
+    ]
+   ],
+   "papers": [
+    11,
+    12
+   ],
+   "basis": "paper",
+   "why": "the source assigns 9.11 to the amino group and 10.07 to the phenol; the two steps overlap",
+   "note": "The NH₃⁺ and the phenol O–H lose their protons together: 9.11 and 10.07 are steps of the molecule, not of one group each.",
+   "coupled": [
+    [
+     1,
+     2
+    ]
+   ],
+   "cited": true,
+   "cid": 6057,
+   "drawnNeutral": true
+  },
+  {
+   "name": "Methionine",
+   "smiles": "CSCCC([NH3+:2])C(=O)[OH:1]",
+   "steps": [
+    [
+     1,
+     2.28,
+     13
+    ],
+    [
+     2,
+     9.21,
+     13
+    ]
+   ],
+   "papers": [
+    13
+   ],
+   "basis": "gap",
+   "why": "the carboxylic acid (about 2) and the ammonium (about 9 to 10) are groups of clearly different kinds, far apart",
+   "cited": true,
+   "cid": 6137,
+   "drawnNeutral": true
+  }
+ ]
+}

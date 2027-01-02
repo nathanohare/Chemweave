@@ -46,12 +46,13 @@ describe('picture sizes need the format\'s own signature', () => {
 });
 
 describe('the Energy Chart\'s scan note', () => {
-  it('says a rigid scan was rigid, and which xTB energies were taken at which shapes', () => {
+  it('says a rigid scan was rigid, and which engine\'s energies were taken at which shapes', () => {
     expect(scanNote(10, { relaxed: true })).toBe('A relaxed scan in 10° steps: the torsion held at each angle and everything else relaxed (MMFF94s+), fitted with a cosine series.');
+    expect(scanNote(10, { relaxed: true, energies: '3-D engine', caution: 'The engine is less accurate for phosphorus compounds.' })).toMatch(/cosine series\. The engine is less accurate for phosphorus compounds\.$/);
     const rigid = scanNote(30, { relaxed: false });
     expect(rigid).toMatch(/^A rigid scan in 30° steps/);
     expect(rigid).not.toMatch(/relaxed/);
-    expect(scanNote(10, { relaxed: false, energies: 'GFN2-xTB (ALPB water)' })).toContain('(GFN2-xTB (ALPB water) energies at MMFF94s+ rigid shapes)');
+    expect(scanNote(10, { relaxed: false, energies: '3-D engine' })).toContain('(3-D engine energies at MMFF94s+ rigid shapes)');
   });
 
   const settle = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -64,7 +65,7 @@ describe('the Energy Chart\'s scan note', () => {
       ran: (r) => r,
       paint: () => {},
       copy: () => {},
-    }, { step: 10, insets: 'all', names: 'textbook', unit: 'kcal/mol', barriers: true, sawhorse: true, method: 'mmff' }, () => false, false, () => {});
+    }, { step: 10, insets: 'all', names: 'textbook', unit: 'kcal/mol', barriers: true, sawhorse: true, method: 'mmff' }, () => false, () => {});
     const tip = () => page.querySelector<HTMLElement>('.info-icon')!.dataset.tip!;
     const before = tip();
     tab.open();
@@ -128,7 +129,7 @@ describe('a torsion scan of a molecule MMFF94s+ has no parameters for', () => {
     }
     expect(conformerTip(NOT_RELAXED, null, null)).toMatch(/not relaxed, with no energies/);
     // (a projection made so opens again with the force field's search, not the other method)
-    expect(newmanMethodOf(NOT_RELAXED, 'xtb')).toBe('mmff');
+    expect(newmanMethodOf(NOT_RELAXED, 'engine')).toBe('mmff');
     // a molecule it has parameters for keeps its name
     expect(searchModel(Molecule.fromSmiles('CCC').toMolfile(), { starts: 3, window: 6, rmsd: 0.3 })!.method).toBe('MMFF94s+');
   });
