@@ -1,0 +1,2 @@
+Fixed: Spreadsheet: A ratio such as "2:1" typed in a cell of numbers with a unit, a concentration in the Kinetics time course template among them, stays text. Before, it was read as a time of day, and the rate constant and half-life were calculated from it.
+Fixed: Spreadsheet: The Stock solution calculator template shows small volumes and masses with the places they need, 0.0016 mL. Before, it showed 0.002 mL.

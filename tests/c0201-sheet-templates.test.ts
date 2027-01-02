@@ -21,16 +21,34 @@ describe('spreadsheet templates', () => {
   });
   it('show an error, and give no rate constant, where a concentration is no number', () => {
     // (left out without a word, it would change k and R²)
-    for (const t of ['0.320 mol/L', '3.20E−1', 'n.d.']) {
+    for (const t of ['0.320 mol/L', '3.20E−1', 'n.d.', '2:1']) {
       const sh = fill('kinetics', [[1, 1, t]]);
       expect(sh.value(1, 1), t).toBe(t);
-      for (const [r, c] of [[1, 2], [17, 1], [18, 1], [19, 1]]) expect(String(sh.display?.(r, c) ?? JSON.stringify(sh.value(r, c))), `${t} ${r}`).toMatch(/#/);
+      for (const [r, c] of [[1, 2], [17, 1], [18, 1], [19, 1]]) expect(String(sh.shownText(r, c)), `${t} ${r}`).toMatch(/#/);
     }
   });
   it('say that a stock is too dilute, in place of a negative volume of solvent', () => {
     expect(fill('stock-solution', [[14, 1, '0.1'], [15, 1, '2.5'], [16, 1, '10']]).value(18, 1)).toBe('The stock is too dilute');
     // 0.1 M × 10 mL ÷ 2.5 M = 0.4 mL of stock, 9.6 mL of solvent
     expect(Number(fill('stock-solution', [[14, 1, '2.5'], [15, 1, '0.1'], [16, 1, '10']]).value(18, 1))).toBeCloseTo(9.6, 9);
+  });
+  it('take no concentration typed as a ratio for a time of day', () => {
+    for (const units of ['both', 'header', 'cell'] as const) {
+      const wb = SHEET_TEMPLATES.find((t) => t.id === 'kinetics')!.make(units), sh = wb.sheets[0];
+      for (const [r, x] of [[1, '2:1'], [2, '1:1'], [3, '1:2']] as const) wb.edit('Typing', () => sh.typeInput(r, 1, x));
+      expect([sh.value(1, 1), sh.shownText(1, 2), sh.shownText(17, 1), sh.shownText(18, 1)], units).toEqual(['2:1', '#N/A', '#N/A', '#N/A']);
+    }
+    // (a cell with no unit, and a plain one under a heading with one, still take a time)
+    const plain = made('kinetics').sheets[0];
+    plain.typeInput(1, 8, '2:30');
+    expect(plain.value(1, 8)).toBeCloseTo(2.5 / 24, 9);
+  });
+  it('show a small amount of a stock with the places it needs', () => {
+    // 16 µM × 1 mL ÷ 10 mM = 0.0016 mL of stock, 0.9984 mL of solvent
+    const sh = fill('stock-solution', [[14, 1, '10 mM'], [15, 1, '16 µM'], [16, 1, '1']]);
+    expect([sh.shownText(17, 1), sh.shownText(18, 1)]).toEqual(['0.0016 mL', '0.9984 mL']);
+    // 300 g/mol × 10 µM × 1 mL = 0.003 mg
+    expect(fill('stock-solution', [[2, 1, '300'], [4, 1, '10 µM'], [5, 1, '1']]).shownText(6, 1)).toBe('0.003 mg');
   });
   it('read a number with a true minus sign in a column of temperatures', () => {
     for (const t of ['−78', '-78', '−78 °C']) expect(fill('reaction-table', [[1, 8, t]]).value(1, 8), t).toBe(-78);
