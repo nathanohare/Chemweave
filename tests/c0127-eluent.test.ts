@@ -58,8 +58,19 @@ describe('the eluent of an HPLC line in Import SI', () => {
     const c = parseCompound('1', 'x', [para('White solid. Purified by flash chromatography (gradient of 10 to 50% EtOAc in hexanes). IR (neat) 1715 cm−1. ' + at)] as never);
     expect(c.values.ee?.eluent).toBe('10% iPrOH in hexanes');
   });
+  it('stays empty where another line, a starting material’s bracket or the paragraph before tells more of the elution', () => {
+    const at = '95% ee (HPLC, Chiralpak IA, 10% iPrOH in hexanes, 1.0 mL/min, 254 nm)', para = (text: string) => ({ runs: [{ text }], page: 1 });
+    for (const paras of [[`${at}. Water had 10 mmol/L ammonium formate.`], [`${at}. HPLC with formic acid.`], [`${at}. HPLC (Chiralpak IB, 20% EtOH in hexanes).`], [`${at}. Formic acid was added.`], [`${at}. 99% ee (HPLC, Chiralpak IA, 10% iPrOH in hexanes, 0.1% TFA, 1.0 mL/min).`], [`${at} (from starting material of 90% ee) (using 20 mM NH4OAc)`],
+      ['HPLC gradient: 10% to 50% iPrOH over 20 min. IR (neat) 1715 cm−1.', `${at}.`], ['IR (neat) 1715 cm−1. The mobile phase was ramped.', `${at}.`]]) {
+      const c = parseCompound('1', 'x', paras.map((t, i) => para((i ? '' : 'White solid. ') + t)) as never);
+      expect(c.values.ee, paras.join(' | ')).toMatchObject({ value: '95% ee' });
+      expect(c.values.ee?.eluent, paras.join(' | ')).toBeUndefined();
+      expect(c.unrecognised.join(' '), paras.join(' | ')).toContain('10% iPrOH in hexanes');
+    }
+    expect(parseEe(line('10% dichloromethane')).eluent).toBe('10% dichloromethane');
+  });
   it('is listed where it is written another way', () => {
-    for (const e of ['5% MeCN, 95% MeCN', '10% iPrOH-hexanes', '10% i‑PrOH in hexanes', '10% isopropyl alcohol in hexanes', '10% (v/v) iPrOH in hexanes', '10 vol% iPrOH in hexanes', '10% co-solvent MeOH', '90/10 hexanes/iPrOH', '10 v/v% iPrOH in hexanes']) {
+    for (const e of ['.5% MeCN', '10% aq. MeCN', '10% Et2O in hexanes', 'hexanes/iPrOH 90:10', '5% MeCN, 95% MeCN', '10% iPrOH-hexanes', '10% i‑PrOH in hexanes', '10% isopropyl alcohol in hexanes', '10% (v/v) iPrOH in hexanes', '10 vol% iPrOH in hexanes', '10% co-solvent MeOH', '90/10 hexanes/iPrOH', '10 v/v% iPrOH in hexanes']) {
       const c = newCompound('1', 'x');
       parseData(`White solid. ${line(e)}.`, c);
       expect([c.values.ee.eluent, c.unrecognised.length > 0], e).toEqual([undefined, true]);

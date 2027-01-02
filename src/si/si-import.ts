@@ -1473,7 +1473,7 @@ const AMOUNT = '\\d{1,3}(?:\\.\\d{1,2})?\\s?%\\s?';
 /** The eluents that are read: "10% iPrOH in hexanes", "10% iPrOH/hexanes", "90% hexanes, 10% iPrOH", "10% MeOH", each with "0.1% DEA" after it. */
 const WHOLE_ELUENT = rx(`^${AMOUNT}${SOLVENT}(?:\\s?(?:\\bin\\b|\\band\\b|&|/)\\s?${SOLVENT}|\\s?(?:,|/|\\band\\b|&)\\s?${AMOUNT}${SOLVENT})?(?:(?:,|\\sand)\\s?${AMOUNT}(?:DEA|TEA|TFA|Et2NH|Et3N|diethylamine|triethylamine))?(?![\\w%/+-]|\\s?[/+:]|\\s?\\d+\\s?[:/]\\s?\\d)`);
 /** What looks like an eluent, or a part of one: where the eluent isn't read, the text with one is listed. */
-const SOLVENT_LIKE = '(?:[Hh]ex(?:anes?)?|[Hh]eptanes?|[Pp]entanes?|[Pp]r\\W?OH|[Pp]ropanol|[Bb]u\\W?OH|[Bb]utanol|[Ee]t\\s?OH|[Ee]thanol|[Mm]e\\s?OH|[Mm]ethanol|CH3OH|alcohol|IPA|Et\\s?OAc|acetate|[Mm]e\\s?CN|CH3CN|ACN|[Aa]cetonitrile|CO2|CH2Cl2|DCM|CHCl3|MTBE|TBME|THF|[Ww]ater|H2O|DEA|TEA|TFA|FA|AcOH|HCO2H|HCOOH|Et2NH|Et3N|acid|amine)(?![A-Za-z\\d])';
+const SOLVENT_LIKE = '(?:[Hh]ex(?:anes?)?|[Hh]eptanes?|[Pp]entanes?|[Pp]r\\W?OH|[Pp]ropanol|[Bb]u\\W?OH|[Bb]utanol|[Ee]t\\s?OH|[Ee]thanol|[Mm]e\\s?OH|[Mm]ethanol|CH3OH|alcohol|IPA|Et\\s?OAc|acetate|[Mm]e\\s?CN|CH3CN|ACN|[Aa]cetonitrile|CO2|CH2Cl2|DCM|[Dd]ichloromethane|CHCl3|[Cc]hloroform|Et2O|[Ee]ther|MTBE|TBME|THF|[Ww]ater|H2O|DEA|TEA|TFA|FA|AcOH|HCO2H|HCOOH|Et2NH|Et3N|acid|amine)(?![A-Za-z\\d])';
 const SOME_ELUENT = rx(`\\d\\s?(?:vol|v\\/v)?\\s?%[^%.;]{0,30}?${SOLVENT_LIKE}|\\d\\s?[:/]\\s?\\d{1,3}\\s${SOLVENT_LIKE}|\\d\\s?%\\s?[A-D](?![\\w-])|${SOLVENT_LIKE}[^%.;\\d]{0,12}\\d{1,3}(?:\\.\\d{1,2})?\\s?%(?!\\s?(?:ee|de|yield))`);
 const PEAK_TIME = '\\d{1,3}(?:\\.\\d{1,3})?(?![\\d.]|\\s?(?:%|m[Ll]|nm|mm|cm|[µμu]|°|º|bar|[:/x×]))(?:\\s?min)?(?:\\s?\\(?(?:major|minor)\\)?)?';
 /** The retention times, always with their label: a time alone may be a gradient's. */
@@ -1492,15 +1492,15 @@ const CONDITION_FORMS = [
   /^(?:ee|er|dr)(?=\s?\()/, /^(?:for\sthe\s)?(?:major|minor)(?:\sand\sminor)?(?:\s(?:enantiomer|isomer)s?)?(?![\w-])/, /^(?:A[DSYZ]|O[DJXZ]|I[A-N])(?:-(?:3R?|R?H|R))?(?![\w-])/,
   /^(?:[Cc]hiral|[Ss]tationary\sphase|HPLC|UHPLC|UPLC|SFC|[Aa]nalysis|[Cc]olumn|Daicel|[Ff]low\srate|(?:UV\s)?[Dd]etect(?:ion|ed|or)|UV|[Ee]luent|[Mm]obile\sphase|[Ii]socratic|[Ww]avelength|[Cc]onditions|[Tt]emperature|[Ee]nantiomeric\s(?:[Ee]xcess|[Rr]atio|purity)|[Dd]etermined|[Mm]easured|[Uu]sing|used|showed|respectively|the|The|a|was|were|as|by|on|at|of|with|and|is)(?![\w-])/,
 ];
-/** What another sentence may not say for the eluent to be read: a percentage, a ratio, a time, a concentration, a solvent or a word about the elution. */
-const ELUTION_SAID = rx(`[%‰]|\\d\\s?:\\s?\\d|\\d\\s?(?:min|h|m?M)(?![A-Za-z])|[Gg]radient|[Ee]lu[eat]|[Rr]amp|[Mm]obile|[Mm]odifier|[Bb]uffer|[Ss]olvent|[Aa]dditive|\\b[Aa]cid\\b|(?:^|[^\\w-])(?:${SOLVENT}|DEA|TEA|TFA|FA|AcOH|NH[34]\\w*)(?![\\w-])`);
+/** What another sentence may not say for the eluent to be read: any number, a solvent or a word about the elution. */
+const ELUTION_SAID = rx(`\\d|[Gg]radient|[Ee]lu[eat]|[Rr]amp|[Mm]obile|[Mm]odifier|[Bb]uffer|[Ss]olvent|[Aa]dditive|\\b[Aa]cid\\b|(?:^|[^\\w-])(?:${SOLVENT}|DEA|TEA|TFA|FA|AcOH|NH[34]\\w*)(?![\\w-])`);
 /** How far a text from `from` is made of CONDITION_FORMS, the column's name and whole eluents, and those eluents. */
 function knownEnd(line: string, text: string, col: { name: string; end: number } | null, from: number, end: number): { at: number; eluents: string[] } {
   const eluents: string[] = [];
   let at = from;
   // bounded: each round takes at least a character
   while (at < end) {
-    const rest = text.slice(at, Math.min(end, at + 400)), gap = /^[\s,;:.()[\]]+/.exec(rest);
+    const rest = text.slice(at, Math.min(end, at + 400)), gap = /^(?:[\s,;:()[\]]|\.(?!\d))+/.exec(rest);
     if (gap) { at += gap[0].length; continue; }
     if (col && at === col.end - col.name.length) { at = col.end; continue; }
     const whole = search(WHOLE_ELUENT, rest);
@@ -1535,26 +1535,31 @@ function eluentIn(line: string): { eluent: string; left: string } {
 }
 /** Whether a sentence is all made of what the text of an HPLC or SFC may say. */
 const isKnownMeasurement = (sentence: string): boolean => knownEnd(sentence, subToDigits(sentence), columnIn(sentence), 0, sentence.length).at >= sentence.length;
+/** What only the text of an HPLC or SFC run has: its column, its flow or its wavelength. */
+const ABOUT_ELUTION = /chiral(?:pak|cel)|\bm[Ll]\s?(?:\/\s?min|min\s?[-−–⁻])|\d\s?nm(?![A-Za-z])|\d\s?%[^%]{0,40}\b(?:HPLC|SFC)\b/i;
+const isAllKnown = (text: string): boolean => text.split(/\.\s+(?=[A-Z])/).every(isKnownMeasurement);
 /** Words of a sentence about the elution wherever it stands among a compound's data: "The mobile phase was ramped to 80% MeCN." */
 const ELUTION_TOLD = /gradient|\bramp|mobile[\s-]phase|\belut\w+|eluent|eluant|co-?solvent|both\ssolvents|modifier|additive|buffer|timetable|isocratic|solvents?\s[A-D](?![\w-])|%\s?[A-D](?![\w-])|(?:raised|increas\w+|chang\w+|switched)\s(?:\w+\s)?to\s\d+\s?[%:]/i;
 const MAY_BE_ELUTION = rx(`%|\\d\\s?min(?![a-z])|\\d\\s?:\\s?\\d|(?:^|[^A-Za-z\\d])${SOLVENT_LIKE}`);
 /** Whether a sentence of a compound's data could say more of the elution than the eluent read; `isUnread`: no box took it. */
-function tellsOfElution(sentence: string, eluent: string, isUnread: boolean): boolean {
+function tellsOfElution(sentence: string, isUnread: boolean): boolean {
   if (isKnownMeasurement(sentence)) return false;
-  // (the sentence it was read from, with the ee, was all known)
-  if (sentence.includes(eluent)) return ELUTION_TOLD.test(sentence) || !/\b[ed][er]\b|enantiomeric/i.test(sentence);
   const isMeasured = /\b(?:U?HPLC|UPLC|SFC)\b/.test(sentence);
   if (!isMeasured && /purif|flash|silica|column\schromatography/i.test(sentence) && !/mobile[\s-]phase/i.test(sentence)) return false;
-  if (ELUTION_TOLD.test(sentence)) return true;
+  // (any other sentence about an HPLC, but for a purity's with nothing of a solvent)
+  if (isMeasured) return !/purity/i.test(sentence) || !!search(ELUTION_ADDED, sentence);
   // (a purity, an ee or a yield is no percentage of a solvent)
-  if (/purity|yield|\b[ed][er]\b/i.test(sentence) && !/\d\s?min/.test(sentence) && !search(SOME_ELUENT, sentence)) return false;
-  return isMeasured ? /%|\d\s?min/.test(sentence) : isUnread && !!search(MAY_BE_ELUTION, sentence);
+  return ELUTION_TOLD.test(sentence) || (isUnread && !!search(/purity|yield|\b[ed][er]\b/i.test(sentence) ? ELUTION_ADDED : MAY_BE_ELUTION, sentence));
 }
+/** What can be added to an eluent: a solvent or an additive, or a concentration. */
+const ELUTION_ADDED = rx(`\\d\\s?(?:[mµμ]?M|[mµμ]?mol)(?![A-Za-z])|(?:^|[^A-Za-z\\d])(?:${SOLVENT_LIKE}|NH[34]|[Aa]mmonium|[Bb]uffer)`);
 /** Takes the eluent out again, listed, where other text of the compound's data could say more of the elution: a flash chromatography's doesn't. */
 function wholeEluent(into: ImportedCompound, data: string): void {
   const eluent = into.values.ee?.eluent, sentences = (text: string): string[] => text.split(/\.\s+(?=[A-Z\d([≥>])/);
   if (typeof eluent !== 'string' || !eluent) return;
-  if (!sentences(data).some((t) => tellsOfElution(t, eluent, false)) && !into.unrecognised.some((u) => sentences(u).some((t) => tellsOfElution(t, eluent, true)))) return;
+  // (the sentence it was read from was all known, but what is said of a starting material there was left out first)
+  const all = sentences(data), own = all.findIndex((t) => t.includes(eluent)), rest = own < 0 ? '' : all[own].replace(eluent, '').replace(columnIn(all[own])?.name ?? '', '');
+  if (!search(ELUTION_ADDED, rest) && !ELUTION_TOLD.test(rest.replace(/mobile\sphase|isocratic|eluent/gi, '')) && !all.some((t, i) => i !== own && tellsOfElution(t, false)) && !into.unrecognised.some((u) => sentences(u).some((t) => tellsOfElution(t, true)))) return;
   delete into.values.ee.eluent;
   into.unrecognised.push(`Eluent: ${eluent}`);
 }
@@ -2200,7 +2205,7 @@ function eeItem(piece: string, value: Values, into: ImportedCompound): boolean {
   const own = withoutAnother(piece);
   if (eeDiffer(own.text) || (!value.value && search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?[re]\\.|enantiomeric', 'i'), piece))) into.unrecognised.push(piece);
   // (an eluent that wasn't all read has no box: the line is shown; a purity's is listed by itself)
-  else if (!value.eluent && eluentIn(own.text).left) into.unrecognised.push(piece);
+  else if (!value.eluent && (eluentIn(own.text).left || (ABOUT_ELUTION.test(own.text) && !isAllKnown(own.text)))) into.unrecognised.push(piece);
   // (an earlier ratio with no label is listed by itself: "94% ee; 97:3 before recrystallization")
   else pushAll(into.unrecognised, [...own.text.matchAll(NO_LABEL_BEFORE)].map((m) => m[0].trim()));
   return true;
@@ -2500,7 +2505,7 @@ export function parseCompound(cid: string, name: string, paras: Para[]): Importe
         continue;
       }
     }
-    if (isData(text)) { dataSeen = true; parseData(text, c); } else if (!dataSeen) procedure.push(paraMarkup(p));
+    if (isData(text)) { if (!dataSeen) data.push(text); dataSeen = true; parseData(text, c); } else if (!dataSeen) procedure.push(paraMarkup(p));
     else c.unrecognised.push(text);
   }
   wholeEluent(c, data.join('. '));
