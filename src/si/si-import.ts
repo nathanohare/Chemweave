@@ -1363,7 +1363,18 @@ const BRACKETS_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\](?![^()]{0,24}(?:[+\-−–
  * What says that a value can be the literature's. Anywhere before a rotation in its paragraph it leaves the box empty and the text under Not recognized, whatever it is said
  * of: telling "(lit. 100 °C), [α]D …" from "Lit.: mp 100 °C, [α]D …" by the words went wrong each time, and an empty box is seen where another's value is not.
  */
-const PUBLISHED = /(?:^|[^A-Za-z])(?:litt?|literature|reported|published|previously|known|refs?|references?|cf|natural|authentic)(?![A-Za-z])/i;
+const PUBLISHED = /(?:^|[^A-Za-z])(?:litt?|literature|reported|published|previously|known|refs?|references?|cf(?!\d)|natural|authentic)(?![A-Za-z])/i;
+/** The same in brackets after a value, with no other value there: "−12.5 (lit.)", "(lit.^{14}, c 1.0, CHCl3)"; not "−12.5 (lit. −12.0)". */
+const PUBLISHED_ALONE = /[([](?:[^()[\]]{0,80}[^A-Za-z()[\]])?(?:litt?|literature|reported|published|previously|known|refs?|references?|natural|authentic)(?![A-Za-z])(?!\.?:?\s?(?:values?:?\s)?\d{1,4}\.\d|[^()[\]]{0,80}(?:[+\-−–]\s?\d|\d\s?°(?!\s?C)))/i;
+/**
+ * All that may stand between "[α]" and the value, with its markup, "=" and ":" taken out: a temperature (or "rt") and a line, in either order. Anything else (a sign, a
+ * second number, a word) can be the value itself or a part of it, "[α]D −12.5, ±0.5", so nothing is read.
+ */
+const ROTATION_LINE = /^(?:at )?(?:(?:\d{1,2}(?:\.\d)?(?: ?[°º] ?C)?|rt|RT)?[ ,;/]{0,2}(?:(?:Na)?D|Na|\d{3}(?:\.\d{1,2})?(?: ?nm)?)?|(?:(?:Na)?D|Na|\d{3}(?:\.\d{1,2})?(?: ?nm)?)[ ,;/]{0,2}(?:\d{1,2}(?:\.\d)?(?: ?[°º] ?C?)?|rt|RT))$/;
+/** The value again after brackets, "20 (c 1.0, CHCl3) 12.5°": the first number is none then. */
+const VALUE_AGAIN = /^\s?°?\s?[([][^()[\]]{0,80}[)\]]\s?[=:]?\s?(?:[+\-−–]\s?\d|\d{1,4}\.\d|\d{1,4}\s?°(?!\s?C))/;
+/** An optical rotation that wasn't read, by the kind of piece it is. */
+const ROTATION_UNREAD = 'An optical rotation is written in a way that is not read for certain, so its box stays empty. Its text is under Not recognized: type the value in.';
 const ROTATION_CITED = 'The text before the optical rotation speaks of the literature or a reference, so the value can be a published one: its box stays empty. If it is this compound’s own, type it in.';
 
 /** A rotation, and what stands after it that no box holds (", lit. +12.0 (c 1.0, CHCl3)"). */
@@ -1394,6 +1405,8 @@ function readRotation(textIn: string): { value: Values; left: string } {
   if (/^(?:\s?[°ºo]\s?[CF](?![a-z])|\s?(?:K|nm)(?![A-Za-z])|[.,]\d|\s?[-–—−]\s?\d|[^(]{0,40}[=:]\s?[+\-−–]?\d)/.test(rest)) return none;
   // (nor is the number before a power of ten, "−1.2 × 10²", before an arrow, "+112 → +52.7", or with a comma that can be the thousands', "−1,250")
   if (/^\s?°?\s?[×x·∙⋅•*]\s?10(?!\d?[.,]\d)|^\s?°?\s?(?:→|⟶|->|(?:to|and|or|\/)\s?[+\-−–]?\s?\d)/.test(rest) || /[1-9]\d{0,2},\d{3}$/.test(m.group('v')!)) return none;
+  const line = oneSpace(text.slice(m.index + text.slice(m.index).indexOf(']') + 1, m.end - m.group('v')!.length).replace(/<\/?su[bp]>|[_^{}=:()]/g, ' ')).trim();
+  if (!ROTATION_LINE.test(line) || VALUE_AGAIN.test(rest) || PUBLISHED_ALONE.test(rest)) return none;
   const value: Values = { value: m.group('v')!.replaceAll(' ', '').replaceAll('−', '-').replaceAll('–', '-').replace(',', '.') };
   // (with no D, a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", and so is one from 200 up to
   // 272, too hot to be the temperature; 589 is the D line, which the empty box means. What can't be told is kept as
@@ -2069,7 +2082,10 @@ export function parseData(textIn: string, into: ImportedCompound, before = ''): 
     // ("…; lit. [α]D20 −12.5": a rotation that can be the literature's is left for the person to put in)
     const maybeCited = kind === 'rotation' && PUBLISHED.test(before + text.slice(0, start) + (/^[^\]]{0,20}\][^(+−–-]{0,40}/.exec(piece)?.[0] ?? ''));
     if (maybeCited && !into.values.rotation && !into.warnings.includes(ROTATION_CITED)) into.warnings.push(ROTATION_CITED);
-    if ((maybeCited || !parseItem(kind, piece, into, labelNext)) && piece) into.unrecognised.push(piece);
+    if ((maybeCited || !parseItem(kind, piece, into, labelNext)) && piece) {
+      into.unrecognised.push(piece);
+      if (kind === 'rotation' && !maybeCited && !into.values.rotation && /\d/.test(piece) && !into.warnings.includes(ROTATION_UNREAD)) into.warnings.push(ROTATION_UNREAD);
+    }
     else if (alone) pushAll(into.unrecognised, saidAfter(piece));
     labelNext = nextLabel;
   }

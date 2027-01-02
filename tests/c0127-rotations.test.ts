@@ -85,4 +85,17 @@ describe('an optical rotation in Import SI', () => {
     for (const t of ['[α]_{D} 25^{o}C −12.5 (c 1.0, CHCl3)', '[α]_{D}^{20} lit. −13.0 (c 1.0, CHCl3)', '[α]_{D} (c 1.0, CHCl3) 20', '[α]_{D} (c 1.0, CHCl3) 589', '[α]_{D}^{20} (c 1.0, CHCl3) ‒12.5', '[α]D 20 [c 1.0, CHCl3] −12.5', '[α]_{D}^{20} −1.2° × 10^{2} (c 1.0, CHCl3)']) expect(read(t)[0], t).toBeUndefined();
     expect(read('[α]λ=546^{20} −12.5 (c 1.0, CHCl3)')[0]).toEqual({ ...ALL, value: '-12.5', wavelength: '546' });
   });
+  it('is read only in its plain form; any other leaves the box empty, and the import says so', () => {
+    const B = '(c 1.0, CHCl3)';
+    for (const t of [`[α]_{D}−12.5: −13.0 ${B}`, `[α]_{D}−12.5 −13.0 ${B}`, `[α]D 20 ${B} 12.5°`, `[α]_{D}^{20} was −12.5 ${B}`, `[α]_{D}^{298 K} −12.5 ${B}`, '[α]_{D}^{20} −12.5 (lit.)', '[α]_{D}^{20} −12.5 (lit., c 1.0, CHCl3)', '[α]_{D}^{20} −12.5 (c 1.0, CHCl3, lit.)']) {
+      const c = I.analyse(['**Compound (1)**', `White solid. ${t}. IR (neat) 1715 cm^{−1}.`].map(para)).compounds[0];
+      expect([c.values.rotation, c.warnings.filter((w) => w.startsWith('An optical rotation is written')).length], t).toEqual([undefined, 1]);
+      expect(c.unrecognised.join(' '), t).toContain('12.5');
+    }
+    const own = { ...ALL, value: '-12.5' };
+    for (const t of [`[α] _{D}^{20}− 12.5 ${B}`, `[α] D 20 − 12.5 ${B}`, `[α] 20 D − 12.5 ${B}`, `[α]_{D}^{22 °C} −12.5 ${B}`.replace('22', '20'), '[α]_{D}^{20} −12.5 (c 1.0, CHCl3; lit. −13.0)', `Prepared with CF3COOH. [α]_{D}^{20} −12.5 ${B}`]) expect(read(t)[0], t).toEqual(own);
+    expect(read(`[α]_{D}^{rt} −12.5 ${B}`)[0]).toEqual({ value: '-12.5', c: '1.0', solvent: 'CHCl3' });
+    expect(read('[α]_{D}^{20} −12.^{14}')[0]).toEqual({ value: '-12', temperature: '20' });
+    expect(read('[α]_{D}^{20} −12.5 (c1,250 MeOH)')).toEqual([{ value: '-12.5', temperature: '20' }, 'c1,250 MeOH']);
+  });
 });
