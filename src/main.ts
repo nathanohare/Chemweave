@@ -4915,7 +4915,7 @@ let aiPrefs: AiPrefs = { ...DEFAULT_AI };
 aiLinked = () => aiPrefs.provider !== 'none';
 
 /** Why a name couldn't be turned into a structure: a plain message, the part that couldn't be read, and the name reader's own words. */
-interface NameError { error: string; bad?: string; details?: string }
+interface NameError { error: string; bad?: string; details?: string; /** The name wasn't looked up: `error` says so, whatever the spelling. */ lookupFailed?: boolean }
 
 /** A short message for a name that couldn't be read, with the part the name reader stopped at. */
 function unreadableName(name: string, parser: string): NameError {
@@ -4945,7 +4945,8 @@ async function nameToMolfile(name: string): Promise<{ mb: string; attach: number
     try {
       found = await pubchemName(name);
     } catch (e) {
-      return failed(`Looking it up on PubChem didn't work: ${(e as Error).message}`);
+      // (the spelling may be right: what failed is the lookup)
+      return { ...failed(`Looking it up on PubChem didn't work: ${(e as Error).message}`), lookupFailed: true, error: `Chemweave can't read "${name.trim()}" itself, and looking it up on PubChem didn't work. Try again later, or type a systematic name or SMILES.` };
     }
     if (!found) return failed('PubChem doesn\'t know this name either.');
     const mb = await chem.smilesToMol(found.smiles).catch(() => null);
@@ -13305,7 +13306,7 @@ async function textToStructure(text: string, style: DocStyle, smilesOnly = false
   else if (smilesOnly) return { error: `"${t}" isn't SMILES.` };
   else {
     const named = await nameToMolfile(t);
-    if ('error' in named) return { error: named.bad !== undefined || named.details ? `"${t}" isn't SMILES or a name that could be read. Check the spelling, or try a CAS number or a simpler name.` : named.error };
+    if ('error' in named) return { error: !named.lookupFailed && (named.bad !== undefined || named.details) ? `"${t}" isn't SMILES or a name that could be read. Check the spelling, or try a CAS number or a simpler name.` : named.error };
     got = named;
   }
   const d = new Doc();
@@ -18662,6 +18663,8 @@ function setMenusInFile(on: boolean): void {
   if (on) addFileTabs(() => openBackstage());
   else backstage?.close(false);
   $('[data-cmd="menu-bar"]')?.setAttribute('aria-checked', String(!on));
+  // (the welcome card names the menu where it is: in the File tab, or on the menu bar)
+  $('#welcome-keys').textContent = `${on ? 'File ▸ ' : ''}Edit ▸ Keyboard Shortcuts`;
   placeOneRow();
   fitRibbons();
 }
