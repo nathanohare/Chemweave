@@ -358,6 +358,7 @@ function fewerChanged(doc: Doc, A: MScene, B: MScene, own: NodeMap, other: NodeM
     const changed = changes(m);
     return [changed.length, [...m].filter(([a, b]) => carbon(A, a) && bonded(A, a) !== bonded(B, b)).length, changed.filter(([sc, b]) => carbon(sc, b.b) && carbon(sc, b.e)).length, offTheAcyl(doc, A, changed.filter(([sc]) => sc === A).map(([, b]) => b))];
   };
+  // (for a metathesis whose products aren't all told by byMetathesis, a group drawn out on one side only, say)
   const whole = changes(other), broken = whole.filter(([sc]) => sc === A).length;
   if (broken > 1 && whole.length > broken && whole.every(([sc, b]) => b.order === 2 && b.kekule === undefined && carbon(sc, b.b) && carbon(sc, b.e))
     && [...other].every(([a, b]) => bonded(A, a) === bonded(B, b))) return other;

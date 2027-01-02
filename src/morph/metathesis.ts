@@ -86,7 +86,7 @@ function copes(net: Net, isCarbon: (k: string) => boolean): [string, string, num
   return out;
 }
 
-/** What an acyl transfer does: the C=O (or P=O, S=O) of an ester or amide goes from its O, N or S to that of another molecule, which has a hydrogen. */
+/** What an acyl transfer does: the C=O (or P=O, S=O) of an ester or amide goes from its O, N or S to another one that has a hydrogen. */
 function transfers(net: Net, z: (k: string) => number | undefined): [string, string, number][][] {
   const has = (k: string) => [7, 8, 16].includes(z(k)!), free = [...net.keys()].filter((k) => has(k) && net.get(k)!.size > 0 && [...net.get(k)!.values()].every((o) => o === 1) && sum(net, k) < (z(k) === 7 ? 3 : 2));
   const out: [string, string, number][][] = [];
