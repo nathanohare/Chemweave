@@ -17,6 +17,7 @@ import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
 import { chargedBridge, labelBridge } from './diatomic-bridge';
+import { cutMisread } from './label-ends';
 import { NICKNAMES, isMetalIonBeside, acylHead, atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, givesFromCarbon, labelDoubt, type LabelDoubt, labelOverValent, linkRetyped, noPairWithBond, saltAnionAt, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
@@ -330,7 +331,8 @@ export function atomFindings(doc: Doc, given: Atom, /** How many lone pairs are 
   if (a.label) {
     // (more ligands than the metal has places for, which its text can't place: saved bonded to it. With a hydrate's water, too)
     const spheres = !a.group && !a.charge && onContactsOnly(doc, a.id) ? a.label.split(/[·•]/).map(outerSphere) : [];
-    if (!a.group && bracketsUnbalanced(a.label)) add('structure.label-brackets', `The brackets in “${a.label}” don't pair up.`);
+    if (cutMisread(doc, a)) add('structure.label-unsure', `“${given.label}” lost the bond at one of its ends, and the one it has left is not at the first atom of its text, so it is read as another molecule. Draw its atoms instead.`);
+    else if (!a.group && bracketsUnbalanced(a.label)) add('structure.label-brackets', `The brackets in “${a.label}” don't pair up.`);
     else if (spheres.includes('ambiguous') && !/[·•]0/.test(a.label)) add('structure.label-unsure', `“${given.label}” has more ligands than the metal usually has room for. Put square brackets around the complex, as in [Co(NH₃)₆]Cl₃, so that the ions beside it are told apart.`);
     // (an ion on its own, SO4 with a 2−, HSO4 with a − or typed so, is written as that ion, molfile.ts)
     else if (!a.group && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && loneIon(a.label, a.charge)) { /* nothing to say */ }

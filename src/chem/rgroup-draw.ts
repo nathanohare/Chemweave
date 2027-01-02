@@ -9,6 +9,7 @@ import { structureDoc } from '../sheet/structure-doc';
 import { atomLabelGraph, isGenericLabel, linkRead, type MiniGraph } from './labels';
 import { addChiralFlag, flagOwners, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
 import { labelBridge } from './diatomic-bridge';
+import { keepLabelEnds } from './label-ends';
 import { hasImplicitH, implicitHydrogens } from './elements';
 import { configurationShown } from './shown-configuration';
 import { bracketRegions, PLACE_FIELDS } from './polymer';
@@ -264,6 +265,14 @@ export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: 
       doc.addBond(a1 === point.id ? far : id, a1 === point.id ? id : far, order, display, { ...more, id: joint.id });
     } else if (order > joint.order) doc.updateBond(joint.id, { order, display: 'solid' });
   }
+  // (turned with the group, its CO2 or CONH still has each bond at the end it was drawn at)
+  const before = new Map<string, Atom | Bond>();
+  for (const [from, to] of [...ids, ...(joint ? [[point.id, other(joint, id)]] : [])]) { const p = g.atoms.get(from)!, now = doc.atoms.get(to); if (now && !p.multi) before.set(`a${to}`, { ...now, x: p.x, y: p.y }); }
+  const now = joint && doc.bonds.get(joint.id);
+  if (now) before.set(`b${now.id}`, { ...now, beginAttach: undefined, endAttach: undefined, [now.a1 === id ? 'beginAttach' : 'endAttach']: bond.a1 === first.id ? bond.beginAttach : bond.endAttach });
+  const ownAtoms = new Set(ids.values());
+  if (!joint && core.length) ownAtoms.delete(id);
+  keepLabelEnds(doc, before, (x) => ownAtoms.has(x));
   // (the flag drawn beside the group says what its wedges mean: settled once every group is on, so that it is the same
   // whichever was put on first)
   const put: PutGroup = { atoms: new Set([id, ...[...ids.values()].filter((x) => doc.atoms.has(x))]), flag: groupFlag(group) };
