@@ -1,0 +1,1 @@
+Added: Analysis: Partial Charges predicts each atom's partial charge, with its expected error, in a section under the structure's formula and masses. Show on Drawing puts the charges on the structure as red and blue dots sized by the charge, or as values, and Hydrogens Added gives each atom's charge with its hydrogens' charges included.

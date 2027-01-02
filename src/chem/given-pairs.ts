@@ -204,9 +204,9 @@ export function pairsWanted(doc: Doc, m: Atom, took?: ReadonlyMap<number, number
  * in a file as well, as no reader takes them with two bonds. A line drawn with a wedge keeps its bond (a dative one has no
  * stereo) while there is a plain one to give along. An aluminum or the like with a fourth bond is given its pair first
  * (pairsWanted); with fewer bonds, or once it has its pair, it keeps an ordinary bond. `took` counts the pairs each metal has been
- * given, to spread them.
+ * given, to spread them. `own`: the line settled as the ordinary bond, with the carboxylates that bridge the same metals (ordinaryBridge).
  */
-export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (b: Bond) => Bond = (b) => b, took?: ReadonlyMap<number, number>, engine = false): Bond[] {
+export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (b: Bond) => Bond = (b) => b, took?: ReadonlyMap<number, number>, engine = false, own?: Bond): Bond[] {
   // (an atom drawn without a label too, the S of a CH3–S line bridging two Pd, or a bare S on three)
   if ((!a.label && (!HIGHER_VALENCE.has(a.z) || a.radical || a.multi)) || a.charge || lines.length < 2 || lines.some((b) => b.order !== 1)) return [];
   // (a group with a bond at each end, SCH2CH2S or NHCH2: each metal has its own end)
@@ -223,9 +223,9 @@ export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (
   // (and the first O of a hydroxy acid's anion, OCH2CO2−, which the engine leaves with three bonds)
   const filled = HIGHER_VALENCE.has(head.z) || ((head.z === 7 || head.z === 8) && !!head.hCount) || (!a.group && acidAtFarEnd(a.label ?? ''));
   const beside = engine && (head.z === 7 || head.z === 8 || HALOGENS.has(head.z)) && lines.some((b) => wanted.get(b) !== null);
-  if (!filled && head.z !== 9 && head.z !== 1 && !beside) return [];
+  if (!filled && head.z !== 9 && head.z !== 1 && !beside && !own) return [];
   // (N, O, Cl and Br, whose pair the engine gives itself to an aluminum with a − drawn, AlMe2−; an I it would fill with hydrogens)
-  const engineGives = beside && !filled && head.z !== 53;
+  const engineGives = beside && !filled && head.z !== 53 && !own;
   const used = g.bonds.reduce((s, b) => s + (b.a === 0 || b.b === 0 ? b.order : 0), drawn + (head.hCount ?? 0));
   const room = (lowestValence(head.z) ?? 0) - used;
   // (a drawn Me2S or PMe3 bridging two gives a pair to each, as the engine has it)
@@ -237,7 +237,7 @@ export function bridgingPairs(doc: Doc, a: Atom, lines: readonly Bond[], look: (
   };
   const given = (b: Bond) => took?.get(metal(b).id) ?? 0;
   // (then the lighter metal keeps the bond, whichever line was drawn first)
-  return [...lines].sort((x, y) => ordinary(y) - ordinary(x) || given(y) - given(x) || metalZ(metal(x)) - metalZ(metal(y))).slice(room)
+  return [...lines].sort((x, y) => Number(y === own) - Number(x === own) || ordinary(y) - ordinary(x) || given(y) - given(x) || metalZ(metal(x)) - metalZ(metal(y))).slice(room)
     .filter((b) => !engineGives || wanted.get(b) !== 0);
 }
 

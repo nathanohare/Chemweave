@@ -4,7 +4,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { formulaFromJson } from '../chem/formula';
-import { smilesMolblock } from '../chem/smiles-molfile';
+import { placeless, smilesMolblock } from '../chem/smiles-molfile';
 import { cxForEngine, groupsAsInMolblock } from '../chem/reaction-io';
 import { readCtab, stereoTags } from '../chem/stereo';
 import { withAxes } from '../chem/axis-3d';
@@ -12,6 +12,8 @@ import { molProps, substructureMatches, structureLibrary, libraryMatches, panelP
 import { namerGraph } from '../chem/namer-graph';
 import { hammettSites } from '../chem/hammett-match';
 import { molFacts, unreadableFacts } from '../si/chem';
+import type { PkaSource } from '../chem/pka-answer';
+import { noPka } from './pka-source';
 import { graphOf, hasMacrocycle, joinV3000, tooDeep, TOO_DEEP } from '../chem/engine-guard';
 import type { ChemRequest, ChemResponse, FragmentResult, SmilesResult } from './chem-worker';
 
@@ -42,7 +44,7 @@ function smilesAsDrawn(mol: any, molblock: string, smiles: string): string | nul
   return groupsAsInMolblock(smiles, mol.get_cxsmiles(JSON.stringify({ CX_ENHANCEDSTEREO: true, CX_COORDS: true })), molblock);
 }
 
-function analyzeOne(RDKit: any, molblock: string): FragmentResult {
+function analyzeOne(RDKit: any, molblock: string, pkaOf: PkaSource): FragmentResult {
   const mol = RDKit.get_mol(molblock);
   if (!mol || !mol.is_valid()) {
     mol?.delete?.();
@@ -53,7 +55,7 @@ function analyzeOne(RDKit: any, molblock: string): FragmentResult {
     const d = JSON.parse(mol.get_descriptors());
     let props: PanelProps | undefined;
     try {
-      props = panelProps(RDKit, mol);
+      props = panelProps(RDKit, mol, pkaOf);
     } catch (e) {
       if (e instanceof WebAssembly.RuntimeError) throw e;
       props = undefined;
@@ -123,14 +125,14 @@ export function engineWorks(RDKit: any): boolean {
   }
 }
 
-/** The answer to one request (the engine is loaded). */
-export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, beat: () => void = () => {}): ChemResponse {
+/** The answer to one request (the engine is loaded). `pkaOf` gives the pKa values of an `analyze`. */
+export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, beat: () => void = () => {}, pkaOf: PkaSource = noPka): ChemResponse {
   /** `list.map(f)`, telling the client now and then that work goes on. */
   const mapBeating = <T, U>(list: T[], f: (x: T) => U): U[] => list.map((x) => { beat(); return f(x); });
   const deep = (x: string): boolean => tooDeep(x);
   if (m.type === 'analyze') {
     const t0 = performance.now();
-    const results = mapBeating(m.mols, (x) => analyzeOne(RDKit, x.molblock));
+    const results = mapBeating(m.mols, (x) => analyzeOne(RDKit, x.molblock, pkaOf));
     return { type: 'analyze', id: m.id, results, ms: performance.now() - t0 };
   } else if (m.type === 'smiles') {
     const t0 = performance.now();
@@ -162,7 +164,8 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
           // (a layout the engine says failed left the file's own coordinates: not a layout)
           if (mol.set_new_coords(coordGen) === false) continue;
           // (V2000 or, past 999 atoms, the V3000 the engine writes then)
-          const table = readCtab(mol.get_molblock());
+          const written = mol.get_molblock() as string;
+          const table = placeless(written) ? null : readCtab(written);
           if (table) coords.push(table.atoms.map((a) => [a.x, -a.y] as [number, number]));
         } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; /* that layout failed: use the other */ }
       }
@@ -262,6 +265,7 @@ export function flatMolblock(RDKit: any, molblock: string, keepHs = false): stri
       try { laid = mol.set_new_coords(coordGen) !== false; } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; }
       if (!laid) continue;
       const out = mol.get_molblock() as string;
+      if (placeless(out)) continue;
       const back = keepHs ? RDKit.get_mol(out, keep) : RDKit.get_mol(out);
       let same = false;
       try { same = !!back && back.is_valid() && back.get_smiles() === want; } finally { back?.delete(); }

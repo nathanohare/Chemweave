@@ -1,0 +1,1 @@
+Fixed: Canvas: Draw Next Intermediate keeps every hydrogen of a ring or an allyl that a metal holds by its middle when the arrows leave a charge on it. A cyclopentadienyl that lost a proton had gained a hydrogen on a carbon that no arrow touched.

@@ -212,22 +212,19 @@ describe('saving to a drive that stops answering', () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(flashes.filter((f) => f.includes('is still to be saved'))).toEqual([]);
   });
-  it('an SI project’s save as its tab closes keeps the tab open', async () => {
-    let stuck = false;
-    const save = () => new Promise<boolean>((r) => { setTimeout(() => r(true), 90_000); });
-    const { ws, flashes } = workspace({ si: { dirty: () => true, stuck: () => stuck, save, saveAs: save, open: async () => {}, flush: async () => {}, discarded: () => {} } });
+  it('an SI project’s save as its tab closes keeps the tab open when it isn’t saved', async () => {
+    // (the save itself says why, and gives up on a drive that doesn’t answer: tests/saves-si-web.test.ts closes one)
+    const save = () => new Promise<boolean>((r) => { setTimeout(() => r(false), 30_000); });
+    const { ws } = workspace({ si: { dirty: () => true, save, saveAs: save, open: async () => {}, flush: async () => {}, discarded: () => {} } });
     const t = { ...ws.active, id: 77, mode: 'si', name: 'Example SI', dirty: true } as unknown as Tab;
     ws.tabs.push(t);
     vi.useFakeTimers();
     answer = 'Save';
     vi.spyOn(ws, 'activate').mockImplementation(() => {});
-    // (the time a person takes in the Save As window doesn't count)
     const closing = ws.close(t);
-    expect(await after(closing, 80_000)).toBe('waiting');
-    stuck = true;
-    expect(await after(closing, 2000)).toBe(false);
+    expect(await after(closing, 20_000)).toBe('waiting');
+    expect(await after(closing, 11_000)).toBe(false);
     expect(ws.tabs).toContain(t);
-    expect(flashes.at(-1)).toMatch(/Example SI is still being saved\./);
   });
   it('everything an SI project’s save asks of a drive is timed', () => {
     const main = readFileSync('src/main.ts', 'utf8');

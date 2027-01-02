@@ -69,7 +69,7 @@ import { nameProblem } from '../sheet/names';
 import { cellMarks, type SparkLimitsKept } from '../sheet/print-marks';
 import { blockHasStructure, fillsOnSpill, spillText, structureOnSpill, type SpillHit } from '../sheet/spill-guard';
 import { blockExtras, pasteExtras } from '../sheet/paste-extras';
-import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, SORT_MERGED, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
+import { blockHolds, coveredMerges, pasteSpecial, goToSpecial, aboveTable, SORT_ABOVE, SORT_MERGED, underMergeText, type PasteSpecialOptions, type SpecialKind } from '../sheet/data-tools';
 import { SheetFormulas } from './sheet-formulas-ui';
 import { SheetAnalysis } from './sheet-analysis-ui';
 import { SheetPivots } from './sheet-pivot-ui';
@@ -1782,7 +1782,7 @@ export class SheetMode {
   private hide(kind: 'row' | 'col', hide: boolean): void {
     const v = this.view;
     this.edit(hide ? (kind === 'row' ? 'Hide Rows' : 'Hide Columns') : (kind === 'row' ? 'Show Hidden Rows' : 'Show Hidden Columns'), (sh) => {
-      for (const R of v.areas()) if (kind === 'row') {
+      for (const R of lineAreas(v.areas(), kind)) if (kind === 'row') {
         if (hide) for (let r = R.r1, end = this.reachOf(R, 'row'); r <= end; r++) sh.setRowHidden(r, true);
         else {
           for (const r of [...sh.hiddenRows.keys()]) if (r >= R.r1 && r <= R.r2) sh.setRowHidden(r, false);
@@ -1925,6 +1925,18 @@ export class SheetMode {
       const t = s.tables.find((t) => rangesOverlap(t.range, block) && (t.range.c1 < block.c1) !== (t.range.c2 > block.c2));
       return t ? wholeTables({ ...block, c1: Math.min(block.c1, t.range.c1), c2: Math.max(block.c2, t.range.c2) }) : block;
     };
+    // the records of a formatted table in the rows asked about: under its header row, above its
+    // Total Row (which is not sorted into them), and only as far as its last record with something
+    // in it (a table formatted far past its records, even to the foot of the sheet, has only blank
+    // rows below them, which stay where they are). A table with no records yet gives no rows of
+    // data, but still its header row (for Freeze Header Row)
+    const records = (t: TableDef, rows: { r1: number; r2: number }) => {
+      const r1 = Math.max(rows.r1, t.header ? t.range.r1 + 1 : t.range.r1);
+      const r2 = Math.min(rows.r2, t.totals ? t.range.r2 - 1 : t.range.r2);
+      const data = { r1, c1: t.range.c1, r2, c2: t.range.c2 };
+      const used = r2 >= r1 ? s.clipToValues(data) : null;
+      return { data: { ...data, r2: used ? used.r2 : r1 - 1 }, header: t.header && rows.r1 <= t.range.r1 ? t.range.r1 : null };
+    };
     const inFilter = !!s.filter && !!rows && inRange({ ...s.filter.range, r2: rows.r2 }, r, c);
     // a selection that reaches past the filtered columns, or a cell beside them: the filter's records, with
     // every filtered column and the columns beside them, so each row keeps its cells
@@ -1944,23 +1956,15 @@ export class SheetMode {
       }
     }
     if (s.filter && rows && inFilter) {
+      // (a table under a title, both filtered: its header row is no record; a cell of the table means the table's own, where the
+      // filter has no column beside it, whose cells would stay behind)
+      const H = { ...s.filter.range, r2: rows.r2 }, under = s.tables.some((t) => t.header && t.range.r1 > H.r1 && rangesOverlap(t.range, H));
+      if (under) return own && one && own.range.c1 <= H.c1 && own.range.c2 >= H.c2 ? records(own, own.range) : null;
       // (as far as its last record with something in it, as for a table below)
       const data = { r1: rows.r1, c1: s.filter.range.c1, r2: rows.r2, c2: s.filter.range.c2 };
       const used = rows.r2 >= rows.r1 ? s.clipToValues(data) : null;
       return { data: { ...data, r2: used ? used.r2 : rows.r1 - 1 }, header: s.filter.range.r1 };
     }
-    // the records of a formatted table in the rows asked about: under its header row, above its
-    // Total Row (which is not sorted into them), and only as far as its last record with something
-    // in it (a table formatted far past its records, even to the foot of the sheet, has only blank
-    // rows below them, which stay where they are). A table with no records yet gives no rows of
-    // data, but still its header row (for Freeze Header Row)
-    const records = (t: TableDef, rows: { r1: number; r2: number }) => {
-      const r1 = Math.max(rows.r1, t.header ? t.range.r1 + 1 : t.range.r1);
-      const r2 = Math.min(rows.r2, t.totals ? t.range.r2 - 1 : t.range.r2);
-      const data = { r1, c1: t.range.c1, r2, c2: t.range.c2 };
-      const used = r2 >= r1 ? s.clipToValues(data) : null;
-      return { data: { ...data, r2: used ? used.r2 : r1 - 1 }, header: t.header && rows.r1 <= t.range.r1 ? t.range.r1 : null };
-    };
     if (own && one) return records(own, own.range);
     // (a selection running past the cells in use as far as its last filled cell; nothing to sort on a blank sheet)
     let region = one ? s.currentRegion(r, c) : s.chartableIn(R);
@@ -1978,6 +1982,8 @@ export class SheetMode {
       if (region.r2 > t.range.r2 || region.r1 === t.range.r2) return null;
       region = { ...region, r2: t.range.r2 - 1 };
     }
+    // (a block wider than a table that starts above its header row: that row would be sorted into the records)
+    if (aboveTable(s, region)) return null;
     // (a block that starts at a table's top row has the table's header row, or none, as the table
     // says, not as the cells look: a header of years, or not bold, is still a header)
     const head = t && region.r1 === t.range.r1 ? !!t.header : this.hasHeader(s, region);
@@ -1991,6 +1997,7 @@ export class SheetMode {
     if (!this.finishTyping()) return;
     const t = this.tableAt();
     if (t && t.data.r2 < t.data.r1) { this.host.flash('There are no rows of data to sort.'); return; }
+    if (!t && (aboveTable(s, v.sel.range) || (s.filter && s.tables.some((x) => x.header && x.range.r1 > s.filter!.range.r1 && rangesOverlap(x.range, s.filter!.range))))) { this.host.flash(SORT_ABOVE, 8000); return; }
     if (!t || t.data.r2 <= t.data.r1) { this.host.flash('Click in a table (or select the rows) to sort it.'); return; }
     if (s.sortStopped(t.data)) { this.host.flash(SORT_MERGED, 6000); return; }
     const col = Math.min(Math.max(v.sel.active.c, t.data.c1), t.data.c2);
@@ -2051,7 +2058,7 @@ export class SheetMode {
     const { r, c } = v.sel.active;
     const R = v.sel.range;
     // (a selection running past the cells in use as far as its last filled cell; nothing to filter on a blank sheet)
-    let region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
+    let region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.listRegion(r, c);
     if (!region || (region.r1 === region.r2 && !s.values.has(keyOf(r, c)))) { this.host.flash('Click in a table to filter it.'); return; }
     // a table without a header row gets its filter buttons on the first row anyway (as in Excel)
     region = { ...region };
@@ -2063,7 +2070,7 @@ export class SheetMode {
   private filterRegion(col: number): Range | null {
     const v = this.view;
     const s = v.sheet!;
-    const region = s.currentRegion(v.sel.active.r, col);
+    const region = s.listRegion(v.sel.active.r, col);
     if (region.r1 === region.r2 && !s.values.has(keyOf(v.sel.active.r, col))) { this.host.flash('Click in a table to filter it.'); return null; }
     return region;
   }
@@ -2375,12 +2382,14 @@ export class SheetMode {
       const was = s.cell(r, c)?.structure;
       // (nor does an empty drawing where there is no structure to take away: what was typed there meanwhile stays)
       if (!was && isBlankDrawing(contents)) { v.selectCell(r, c); v.focus(); return; }
-      if (!(was && was === cell?.structure && structurePrint(contents) === structurePrint(was.contents))) {
+      if (!(was && was === cell?.structure && structurePrint(contents, true) === structurePrint(was.contents, true))) {
         // (an array can have spilled into the cell while the drawing window was open: the drawing is kept, and what it stops is said)
         // (or something typed into the cell from another window or by an answer that came in: said, as Undo brings it back)
         const typed = isBlankDrawing(contents) || cell?.input === s.cell(r, c)?.input ? '' : s.cell(r, c)?.input ?? '';
         const spill = isBlankDrawing(contents) ? null : s.spillAt(r, c), stops = !!spill && !spill.blocked && (spill.row !== r || spill.col !== c);
-        wb.edit(cell?.structure ? 'Change Structure' : 'Draw Structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
+        // (only a warning ignored: the record it was read from still goes back into an SD file as it was)
+        const source = was?.source && structurePrint(contents) === was.source.print ? was.source : undefined;
+        wb.edit(cell?.structure ? 'Change Structure' : 'Draw Structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents, source), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
         if (gone) this.host.flash(`The cell for this structure was deleted while the drawing window was open, so the structure is in ${cellName(r, c)}.`, 9000);
         else if (stops) this.host.flash(`The structure in ${cellName(r, c)} is in the way of the array from ${cellName(spill.row, spill.col)}, which now shows #SPILL!. Undo, or move the structure to another cell.`, 9000);
         else if (typed) this.host.flash(`The structure replaced what was typed in ${cellName(r, c)} while the drawing window was open. Undo brings it back.`, 9000);
@@ -3836,9 +3845,9 @@ export class SheetMode {
 
   private async askSize(kind: 'row' | 'col'): Promise<void> {
     const v = this.view, s = v.sheet!;
-    const on = v.place(), R = v.sel.range, areas = v.areas();
+    const on = v.place(), areas = lineAreas(v.areas(), kind);
     const size = (i: number) => (kind === 'row' ? v.rowHeight(i) : v.colWidth(i));
-    const cur = size(kind === 'row' ? R.r1 : R.c1);
+    const cur = size(kind === 'row' ? areas[0].r1 : areas[0].c1);
     // (empty where they differ, as Excel shows it: OK with nothing typed changes none)
     const differ = areas.some((a) => {
       const end = lastLine(a, kind, kind === 'row' ? s.lastRow : s.lastCol);

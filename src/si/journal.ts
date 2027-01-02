@@ -16,6 +16,7 @@
 // Assistant, or by hand), Undo says so and changes nothing, rather than lose that change.
 
 import { UNDO_HOLDING, isAppFile, isTrashPath, type FolderEntry, type SiFolder } from './folder';
+import { said } from '../error-text';
 
 type Change =
   | { kind: 'write'; path: string; before: Uint8Array | null; after: string; /** The first file of a new Trash entry: the whole entry is the step's own. */ alone?: boolean }
@@ -573,7 +574,7 @@ export class JournalFolder implements SiFolder {
     this.changes++;
     const path = norm(rel);
     if (UNRECORDED.test(path)) { await this.inner.removeTrash(rel); return; }
-    if (!isTrashPath(path)) throw new Error(`Only the project's Trash can be emptied this way (not ${rel}).`);
+    if (!isTrashPath(path)) throw said`Only the project's Trash can be emptied this way (not ${rel}).`;
     while (this.busy) await this.busy;
     await this.tracked(async () => { if (await this.inner.exists(path)) await this.moved(path, this.holding(path)); });
   }

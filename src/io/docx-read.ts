@@ -57,7 +57,7 @@ import { asLinked, linkedHf, linkedInFile, samePaper, withKeptFirst } from '../d
 import { OneSize, sizeKind, withoutNumberOnce } from '../document/hf-bodies';
 import { markedInside, parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
-import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, CellRoom, TableFit, WORD_MAX_COLS } from '../table';
+import { NOTE_SCALE, coveringCell, layoutTable, tableColumnLimit, wideTableNote, CellRoom, TableFit, MAX_TABLE_CELLS, WORD_MAX_COLS } from '../table';
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
 import { RepeatRoom, xmlCost } from './repeat-room';
 import { ObjectNotes } from './chemdraw-object';
@@ -3973,6 +3973,37 @@ class DocxReader {
     this.fieldEnded(f);
   }
 
+  /** The separators of each part's fields that pastText says yes for, found in one pass over the part: a file can have thousands of fields. */
+  private past = new WeakMap<Document, Set<Element>>();
+  /** Whether a field's result, from its separator on, goes over a table, or never ends though the part's text does. */
+  private pastText(sep: Element): boolean {
+    const part = sep.ownerDocument;
+    let found = this.past.get(part);
+    if (!found) {
+      this.past.set(part, found = new Set());
+      let open: { sep?: Element; tables: number; rows: number; cols: number }[] = [], tables = 0, rows = 0, cols = 0;
+      // (a table cut to the rows there is room for: the text past them is kept as the field's)
+      const whole = (f: { rows: number; cols: number }): boolean => (rows - f.rows) * Math.min(cols - f.cols, WORD_MAX_COLS) <= MAX_TABLE_CELLS;
+      const unended = (): void => { for (const f of open) if (f.sep) found!.add(f.sep); open = []; };
+      for (const el of descendants(part.documentElement)) {
+        if (el.namespaceURI !== this.W) continue;
+        if (el.localName === 'tbl') tables++;
+        else if (el.localName === 'tr') rows++;
+        else if (el.localName === 'gridCol') cols++;
+        // (each note's text is its own)
+        else if (/^(?:footnote|endnote|comment)$/.test(el.localName)) unended();
+        else if (el.localName === 'fldChar') {
+          const type = this.a(el, 'fldCharType'), top = open[open.length - 1];
+          if (type === 'begin') open.push({ tables, rows, cols });
+          else if (type === 'separate' && top) Object.assign(top, { sep: el, tables, rows, cols });
+          else if (type === 'end') { open.pop(); if (top?.sep && tables > top.tables && whole(top)) found.add(top.sep); }
+        }
+      }
+      unended();
+    }
+    return found.has(sep);
+  }
+
   /** A field's instruction is known: caption numbers and references become ours; other fields keep the text Word showed. */
   /** A field's look, raised or lowered as its shown result is. */
   private raisedAs(f: Field): RProps { return f.shown ? { ...f.props, pos: f.shown.pos, raise: f.shown.raise } : f.props; }
@@ -3984,6 +4015,8 @@ class DocxReader {
     // (with nothing left of it but what is deleted, its characters outside the deletion: the field it was)
     if (!f.instr.trim() && f.lost) f.instr = f.lost;
     const ins = f.instr.trim();
+    // (one over a table, or with no end at all, would take the cells' text and all after it: it is left as the text it shows)
+    if (f.sep && !simple && !/^HYPERLINK\b/i.test(ins) && this.pastText(f.sep)) { this.warn('fields'); return; }
     const seq = /^SEQ\s+(?:"([^"]+)"|(\S+))([^]*)/i.exec(ins);
     // (one starting again (\r, \s), repeating the last number (\c), not in arabic numbers or with a numeric picture is kept
     // as Word had it, showing that text and still counting, as rtf.ts does; one hidden (\h, or whose result is hidden text) is
@@ -4984,7 +5017,9 @@ class DocxReader {
   private wordPicture(pic: Element, name: string, alt: { alt?: string; wordPr?: WordPane }, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look: FigureLook | null, float: Float | null, outer?: Turn): void {
     const blip = kid(pic, 'blipFill', 'blip');
     const svg = blip ? Array.from(blip.getElementsByTagNameNS('*', 'svgBlip'))[0] : undefined;
-    let target = this.relTarget(rAttr(svg, 'embed')) ?? this.relTarget(rAttr(blip, 'embed'));
+    // (an SVG that isn't in the file leaves the picture beside it)
+    const drawn = this.relTarget(rAttr(svg, 'embed')), beside = this.relTarget(rAttr(blip, 'embed'));
+    let target = drawn && (!beside || this.pkg.bytes(drawn)) ? drawn : beside;
     // Picture Format: Word's effects, and the original when sharpening or Remove Background is worked into the blip
     const got = readPictureFx(blip, kid(pic, 'spPr'), (c) => this.colourOf(c));
     if (got.dropped) this.warn('pictureFx');
@@ -5096,16 +5131,16 @@ class DocxReader {
     const blip = kid(pic, 'blipFill', 'blip');
     const path = this.relTarget(rAttr(blip, 'embed'));
     const bytes = path ? this.pkg.bytes(path) : null;
-    if (m.png !== undefined && bytes && this.pkg.hash(path!) === m.png) return true;
+    // (Word shows the SVG where it has both: one changed there is the picture, whatever the PNG kept for other programs)
+    const svgOf = () => { const at = this.relTarget(rAttr(Array.from(blip?.getElementsByTagNameNS('*', 'svgBlip') ?? [])[0], 'embed')); return at && this.pkg.bytes(at) ? this.pkg.hash(at) : null; };
+    if (m.png !== undefined && bytes && this.pkg.hash(path!) === m.png) { const svg = m.svg !== undefined ? svgOf() : null; return !svg || svg === m.svg; }
     // the SVG, which Word keeps as written: the picture is ours exactly while it is the same (the
     // alt text is the person's to change, and stays with a picture changed by Change Picture).
     // With no SVG (a file saved again by a program that leaves it out), the PNG's look tells, when
     // the file kept it (#757); without it, the alt text Change Picture keeps can't
     if (m.svg !== undefined && pic) {
-      const svg = Array.from(blip?.getElementsByTagNameNS('*', 'svgBlip') ?? [])[0];
-      const svgPath = this.relTarget(rAttr(svg, 'embed'));
-      const svgBytes = svgPath ? this.pkg.bytes(svgPath) : null;
-      if (svgBytes || !m.ahash) return !!svgBytes && this.pkg.hash(svgPath!) === m.svg;
+      const svg = svgOf();
+      if (svg || !m.ahash) return svg === m.svg;
     }
     // a PNG alone, with other bytes: Word compressed it, or another picture was put in its place
     // (Change Picture keeps the name and alt text). Its look tells them apart: compressed, nearly
@@ -5642,6 +5677,8 @@ class DocxReader {
           if (final.notes) final.notes = pin(final.notes, NOTE_SCALE);
         }
         final.rows = final.rows.map((row, ri) => row.map((c, ci) => {
+          // (cells merged or split in Word are here too: empty ones leave the text as it was)
+          if (printed) for (const k of ['span', 'rowSpan'] as const) { const n = table.rows[ri][ci][k]; if (n) c[k] = n; else delete c[k]; }
           if (changed && changed[ri]?.[ci] === false && !ccIn(table.rows[ri][ci])) {
             if (table.size !== wasSize) c.runs = c.runs.map((r) => (r.size === undefined ? { ...r, size: wasSize } : r));
             return c;

@@ -476,7 +476,8 @@ export class Keeper {
     return this.own(t).autoSave ?? this.prefs.autoSave;
   }
 
-  private autoOn(t: Tab): boolean {
+  /** Whether AutoSave saves a tab as things are now: switched on, for a file it can write, and not paused. */
+  autoOn(t: Tab): boolean {
     return this.autoSaveWanted(t) && this.ws.canAutoSave(t) && !this.paused.has(t.id);
   }
 

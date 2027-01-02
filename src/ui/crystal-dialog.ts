@@ -7,7 +7,7 @@
 import { pushAll } from '../io/min-max';
 import { MAX_SIDE_PT } from './size-units';
 import { readCif, type CifBlock } from '../chem/cif';
-import { COVALENT, CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, siteMain, structureFromCif, type M3 } from '../chem/crystal';
+import { covalent, CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, siteMain, structureFromCif, type M3 } from '../chem/crystal';
 import { atomPoints, axisRotation, bestRotation, crystalPartialNote, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type XAtom, type LabelPlace, type XShape, type XView } from '../design/xray';
 import { newPlate, type PlateData } from '../design/plates';
 import { infoIcon } from './info-tip';
@@ -556,7 +556,7 @@ const MOST_BONDS: Record<string, number> = { H: 1, D: 1, F: 1, Cl: 1, Br: 1, I: 
  */
 function overBonded(atoms: { el: string; xyz?: readonly number[] }[]): boolean {
   const at = atoms.filter((a) => a.xyz && a.xyz.length >= 3 && a.xyz.slice(0, 3).every(Number.isFinite)).sort((a, b) => a.xyz![0] - b.xyz![0]);
-  const r = (el: string) => (Object.hasOwn(COVALENT, el) ? COVALENT[el] : el === 'D' ? COVALENT.H : 1.5);
+  const r = covalent;
   const reach = 2 * Math.max(...at.map((a) => r(a.el)), 0) + 0.45;
   const n = at.map(() => 0);
   for (let i = 0; i < at.length; i++) {

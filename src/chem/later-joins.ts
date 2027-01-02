@@ -3,6 +3,7 @@ import { isDiazoAnion } from './typed-charge';
 import { isMetalAtom, isOxideBond, isWedge, joinValence, otherIsMetal, outsideValence, type Bond, type Doc } from '../model';
 import { NICKNAMES, groupBeyondText, isAcylFirst, isCarbonylLabel, labelDonates, labelGraph, labelJoinAt, laterAtom, saltAnionAt, wholeLabel, type MiniGraph } from './labels';
 import { isMetal, lowestValence, maxValence, valenceOfBonds } from './elements';
+import { carboxylateEnds, ordinaryBridge } from './bridge-net';
 
 /** Does this bond, one of label `id`'s, join a later atom of the label? `own`: the label's valence from its bonds. A metal's line is left as it was. */
 export function joinsLater(doc: Doc, id: number, label: string, own: number, b: Bond): boolean {
@@ -150,13 +151,15 @@ export function pairAfterFirst(g: MiniGraph, taken: ReadonlyMap<number, number>,
  * Where a label's plain lines to metals join it when its lines, taken one at a time (labelJoinAt),
  * can't be right: by bond id, the label's atom (`k`) and whether the line gives the metal that atom's
  * lone pair. The molfile writer, the electron count, the tooltip, the valence check and Expand Label all
- * ask this. Only for a label with no other bond; empty where one line at a time is right. Three cases:
+ * ask this. Only for a label with no other bond; empty where one line at a time is right. Four cases:
  * - two lines drawn at the one atom that gives its pair, both at the N of H2NCH2CH2, leaving the
  *   label's own carbon a bond short: the last line is that carbon's (2-aminoethyl, a C,N-chelate);
  * - lines from two metals to a carbon group ending in C≡N (CN, NC, NCCH2): one is the bond of the carbon
  *   the label joins by, the other the N's lone pair, as in a bridging cyanide M–C≡N→M′
  *   (μ-cyanido-κC:κN, IUPAC Red Book 2005, IR-9.2.5). Not a group joined by its N, O or S (N(CN)2, OCN,
  *   SCN), whose own atom may bridge the two;
+ * - lines from two metals to a carboxylate (OAc, O2CMe): one is the bond of its O, the other the C=O's lone pair (ordinaryBridge says
+ *   which);
  * - one line, or a dative bond, to a label that is a whole molecule (H2NCH2Ph, PhCH2OH, CH3COCH3), wherever on it the line
  *   is drawn: its N, O, P or S gives the lone pair, never a carbon with no pair to give. A group with a
  *   bond of its own to make (CH3CO2, PhCO, HOCH2C#C) keeps it.
@@ -164,7 +167,9 @@ export function pairAfterFirst(g: MiniGraph, taken: ReadonlyMap<number, number>,
 export function metalEnds(doc: Doc, id: number, /** Told when several different atoms could give the pair: none is chosen, or the first of those that differ only farther away. */ say?: { several?: boolean }): Map<number, { k: number; gives: boolean }> {
   const out = new Map<number, { k: number; gives: boolean }>();
   const a = doc.atoms.get(id);
-  if (!a?.label || groupBeyondText(a) || a.charge || isMetalAtom(a) || isCarbonylLabel(a.label)) return out;
+  // (a contracted OAc, or one with a charge, only as a bridge between two metals)
+  const kept = !!a?.label && !!(a.charge || groupBeyondText(a));
+  if (!a?.label || (kept && !carboxylateEnds(a)) || isMetalAtom(a) || isCarbonylLabel(a.label)) return out;
   // (a diazo compound's anion, EtO2CCN2−, holds a metal by its carbon: diazoOnMetal in given-pairs.ts)
   if (isDiazoAnion(a.label)) return out;
   const label = a.label;
@@ -178,12 +183,22 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
   const charAt = (b: Bond) => (b.a1 === id ? b.beginAttach : b.endAttach);
   const metal = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
   // (CH3O, CH3NMe or CH3CHCH3, one bond to make and that not its first atom's: the first line is that bond, and a second metal has the O's or N's pair)
-  const own = !given && !NICKNAMES[label] && !lines.some(charAt) ? fullFirst(label) : null;
+  const own = !given && !kept && !NICKNAMES[label] && !lines.some(charAt) ? fullFirst(label) : null;
   if (own) {
     if (lines.length > 1 && !own.donor) return out;
     lines.forEach((b, i) => out.set(b.id, { k: own.k, gives: i > 0 }));
     return out;
   }
+  // (a carboxylate between two metals, O2CMe or OAc: one on each oxygen, the C=O's by its pair, as the acetates of [Pd(OAc)2]3 are:
+  // Crabtree, The Organometallic Chemistry of the Transition Metals, 6th ed., section 2.1; with a − both give a pair)
+  if (!given && lines.length === 2 && !lines.some(charAt) && metal(lines[0]) !== metal(lines[1])) {
+    const ends = carboxylateEnds(a), x = ends && ordinaryBridge(doc, a);
+    if (ends && x) {
+      for (const b of lines) out.set(b.id, b === x ? { k: ends.one, gives: !!a.charge } : { k: ends.two, gives: true });
+      return out;
+    }
+  }
+  if (kept) return out;
   if (lines.length === 1 || given) {
     // (never a group, CH3CO2, PhCO or HOCH2C#C, whose own bond the line is)
     // (an acid, ester, amide or aldehyde written from its O, HO2CMe, is a whole molecule too; not HO2CCH2, whose CH2 has a bond to make)
@@ -280,7 +295,9 @@ export function metalEnds(doc: Doc, id: number, /** Told when several different 
   const cn = c.a === n ? c.b : c.a;
   // (the C of a nitrile written first, NCCH2, has no room for a bond, so labelJoinAt gives none there)
   const on = lines.map((b) => { const at = charAt(b); return !at ? 0 : NICKNAMES[label] ? (label[at] === 'N' ? n : 0) : labelJoinAt(label, 1, at, 0, true).k ?? (at === 1 && label.startsWith('NC') ? cn : 0); });
-  const pick = [n, cn].map((k) => (k ? on.filter((x) => x === k).length === 1 ? on.indexOf(k) : -1 : -1)).find((i) => i >= 0) ?? (metal(lines[0]) > metal(lines[1]) ? 0 : 1);
+  // (beside a carboxylate, as settled with it)
+  const settled = on.some((k) => k) ? undefined : ordinaryBridge(doc, a);
+  const pick = [n, cn].map((k) => (k ? on.filter((x) => x === k).length === 1 ? on.indexOf(k) : -1 : -1)).find((i) => i >= 0) ?? (settled ? 1 - lines.indexOf(settled) : metal(lines[0]) > metal(lines[1]) ? 0 : 1);
   out.set(lines[pick].id, { k: n, gives: true });
   out.set(lines[1 - pick].id, { k: 0, gives: false });
   return out;

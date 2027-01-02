@@ -13,6 +13,7 @@
 
 import { UNITS } from './chemtext';
 import { trimChars } from './space-runs';
+import { said } from '../error-text';
 
 const MAX_ABBREVIATION = 6;
 const MAX_SUGGESTIONS = 6;
@@ -230,11 +231,15 @@ export class Speller {
   }
 
   setPersonal(words: Iterable<string>): void {
-    this.personal = new Set([...words].map(lookupKey));
+    const next = new Set([...words].map(lookupKey));
+    // (the same words again, from another editor: what each has checked stays good)
+    if (next.size === this.personal.size && [...next].every((w) => this.personal.has(w))) return;
+    this.personal = next;
     this.cache.clear();
   }
 
   ignore(word: string): void {
+    if (this.ignored.has(lookupKey(word))) return;
     this.ignored.add(lookupKey(word));
     this.cache.clear();
   }
@@ -333,7 +338,7 @@ export function loadSpeller(base = './dict/'): Promise<Speller | null> {
     try {
       const get = async (f: string) => {
         const r = await fetch(base + f);
-        if (!r.ok) throw new Error(`${f}: ${r.status}`);
+        if (!r.ok) throw said`${f}: ${r.status}`;
         return r.text();
       };
       const [english, chemistry, lab, names] = await Promise.all([get('english.txt'), get('chemistry.txt'), get('lab-words.txt'), get('name-reactions.txt')]);

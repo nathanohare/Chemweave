@@ -19,5 +19,5 @@ export const fitEnergyUnit = (own?: unknown): EnergyUnit =>
 /** The unit conformers' energies are shown in. */
 export const conformerEnergyUnit = (): EnergyUnit => (energyUnitPrefs.unit === 'auto' ? 'kcal/mol' : energyUnitPrefs.unit);
 
-/** An energy in kcal/mol (as the force field and xTB give it) as a number in `unit`. */
+/** An energy in kcal/mol (as the force field and the 3-D engine give it) as a number in `unit`. */
 export const fromKcal = (kcal: number, unit: EnergyUnit): number => (unit === 'kJ/mol' ? kcal * J_PER_CAL : kcal);

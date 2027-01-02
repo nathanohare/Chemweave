@@ -1,10 +1,12 @@
 // Join (Ctrl+J): two selected atoms, or two selected bonds, are put on top of each other and
 // become one. The smaller structure moves onto the larger, as in ChemDraw.
 
+import { nudgeOver } from './atom-place';
 import { joinValence, outsideValence, radicalElectrons, type Bond, type Doc, type MorphStep, type Pin, type Shape } from '../model';
 import { takesBonds } from './aromatic';
 import { lowestValence, valenceOfBonds } from './elements';
 import { Vec, add, sub, mul, dot, perp, angleOf, len } from '../geom';
+import { sayLabelEnds } from './label-ends';
 import { keepChairs } from './ring-views';
 import { CHARGE_SIGNS, RADICAL_IONS, makePin, pinPoint, shapeAxis } from './pins';
 
@@ -17,12 +19,15 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
   for (const bid of [...(doc.adj.get(drop) ?? [])]) {
     const b = doc.bonds.get(bid)!;
     const other = b.a1 === drop ? b.a2 : b.a1;
+    // (a label there keeps which end of it the bond is at)
+    sayLabelEnds(doc, other);
+    const ends = doc.bonds.get(bid)!;
     doc.removeBond(bid);
     if (other === keep || doc.bondBetween(keep, other)) continue;
     // keep the bond's direction, so a wedge still starts where it did
-    const { id: _id, a1: _a1, a2: _a2, ...rest } = structuredClone(b);
+    const { id: _id, a1: _a1, a2: _a2, ...rest } = structuredClone(ends);
     // (the character of `drop`'s label the bond met is gone with that label; the far end's stays)
-    if (b.a1 === drop) delete rest.beginAttach; else delete rest.endAttach;
+    if (b.a1 === drop) { delete rest.beginAttach; delete rest.beginEnd; } else { delete rest.endAttach; delete rest.endEnd; }
     if (b.a1 === drop) doc.addBond(keep, other, b.order, b.display, rest);
     else doc.addBond(other, keep, b.order, b.display, rest);
   }
@@ -213,7 +218,7 @@ export function moveRigid(doc: Doc, ids: Iterable<number>, pivot: Vec, turn: num
     const to = (p: Vec): Vec => { const d = sub(p, pivot); return { x: pivot.x + d.x * c - d.y * s + shift.x, y: pivot.y + d.x * s + d.y * c + shift.y }; };
     // (a 3-D place kept with it goes with it, its depth kept)
     const q = a.xyz && to({ x: a.xyz[0], y: a.xyz[1] });
-    doc.updateAtom(id, { ...to(a), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2]] as [number, number, number] } : {}) });
+    doc.updateAtom(id, { ...to(a), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2]] as [number, number, number] } : {}), ...nudgeOver(a, to) });
   }
 }
 

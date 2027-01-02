@@ -117,7 +117,7 @@ export function centreRank(doc: Doc, id: number): 0 | 1 | 2 {
 /** Elements whose three bonds and lone pair hold still: P, S, As, Se, Sb and Te. */
 export const PYRAMIDAL: ReadonlySet<number> = new Set([15, 16, 33, 34, 51, 52]);
 /** Whether an atom's double bond goes on to another at its far end, as an allene's. */
-const endsAllene = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).some((bid) => {
+export const endsAllene = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).some((bid) => {
   const b = doc.bonds.get(bid)!, o = b.a1 === id ? b.a2 : b.a1;
   return b.order === 2 && (doc.adj.get(o) ?? []).some((x) => x !== bid && doc.bonds.get(x)!.order === 2);
 });
@@ -234,10 +234,12 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>, axial =
   ids.forEach((id, i) => {
     if (!read[i].label) return;
     const a = doc.atoms.get(id)!;
-    const g = labelReadAsGroup(doc, id, (n) => index.has(n));
+    const open = openedLabel(doc, id, (n) => index.has(n)), plain = !a.charge && !a.isotope && !a.radical && !labelCharge(a.label!);
+    // (one whose bond meets a later atom is read from that atom: CH3O joined by its O is OMe. Not with a mark of its own, which goes by the first)
+    const g = open && (!open.k ? open.g : plain ? startingAt(open.g, open.k) : null);
     if (!g) {
       // (one label joined by its N and by its C, –NHCH3 and –CH2NH2 both typed NH2CH2, is two groups)
-      const k = laterJoin(doc, a);
+      const k = open ? open.k : laterJoin(doc, a);
       if (k) nodes[i] = { ...read[i], label: `${read[i].label}\n${k}` };
       return;
     }
@@ -467,6 +469,19 @@ export const MOST_GROUP_ATOMS = 200;
  * than MOST_GROUP_ATOMS atoms, a bond that meets a later atom of it, or more than one bond.
  */
 export function labelReadAsGroup(doc: Doc, id: number, inside: (atom: number) => boolean): MiniGraph | null {
+  const open = openedLabel(doc, id, inside);
+  return open && !open.k ? open.g : null;
+}
+
+/** A label's atoms with atom `k`, the one its bond meets, as the first. */
+function startingAt(g: MiniGraph, k: number): MiniGraph {
+  const to = (x: number) => (x === 0 ? k : x === k ? 0 : x), atoms = g.atoms.slice();
+  [atoms[0], atoms[k]] = [atoms[k], atoms[0]];
+  return { atoms, bonds: g.bonds.map((b) => ({ ...b, a: to(b.a), b: to(b.b) })) };
+}
+
+/** labelReadAsGroup's atoms of a label, whichever of them (`k`) its one bond meets. */
+function openedLabel(doc: Doc, id: number, inside: (atom: number) => boolean): { g: MiniGraph; k: number } | null {
   const a = doc.atoms.get(id);
   if (!a?.label) return null;
   // (a bond to an atom that isn't `inside` counts too: a label between two atoms is no group hanging off by one bond)
@@ -477,7 +492,7 @@ export function labelReadAsGroup(doc: Doc, id: number, inside: (atom: number) =>
   const ext = joinValence(join);
   const g = atomLabelGraph(a, ext);
   if (!g || g.atoms.length > MOST_GROUP_ATOMS || g.atoms.some((m) => m.dummy || m.chiral || m.dbl) || g.bonds.some((b) => b.order === 9)) return null;
-  return laterJoin(doc, a, join, g) ? null : g;
+  return { g, k: laterJoin(doc, a, join, g) };
 }
 
 /** Which later atom of its label a label's one bond joins (0: the first, or it has more bonds or none). */
@@ -1094,6 +1109,9 @@ const inParens = (t: string): boolean => /^\(.*\)$/.test(t.trim());
 
 /** A label's text without parentheses round a plain descriptor: (R) and R are one label. */
 export const bareLabel = (t: string): string => plainDescriptor(t) ?? t;
+
+/** A label's text the same however Settings shows it: without parentheses, and helicity as Ra or Sa. */
+export const stereoKey = (t: string): string => { const d = bareLabel(t); return d === 'M' ? 'Ra' : d === 'P' ? 'Sa' : d; };
 
 /** The text a label came with from its file, as drawn: a plain descriptor with or without parentheses, as Settings says. */
 export function fileStereoText(l: StereoLabel): string {

@@ -77,6 +77,7 @@ export const COMMAND_ICONS: Record<string, string> = {
   'lab-calculator': svg('<rect x="5" y="2.5" width="14" height="19" rx="1.5"/><rect x="7.5" y="5" width="9" height="4" stroke-width="1.2"/><path d="M8.5 12.5h.01M12 12.5h.01M15.5 12.5h.01M8.5 15.5h.01M12 15.5h.01M15.5 15.5h.01M8.5 18.5h.01M12 18.5h.01M15.5 18.5h.01" stroke-width="2.2"/>'),
   'compound-library': svg('<rect x="3" y="4" width="4" height="16"/><rect x="8.5" y="4" width="4" height="16"/><path d="M14.5 5.5l3.8-1 3.2 14.6-3.8 1z"/>'),
   'torsion-chart': svg('<path d="M3 20h18M3 4v16" stroke-width="1.2"/><path d="M4 9c2 9 4 9 6 0s4-9 6 0 3 6 5 4"/>'),
+  'chair-conformations': svg('<path d="M3 17l5-5 6 3 7-5-5 7-6-3z"/><path d="M8 12V4M21 10l1.5 3"/>'),
   'newman-projection': svg('<circle cx="12" cy="12" r="6"/><path d="M12 12V3M12 12l-7.8 4.5M12 12l7.8 4.5"/><path d="M12 6l0 0M6.8 9l-4.3-2.5M17.2 9l4.3-2.5M12 18v3.5" />'),
   'crystal-structure': svg('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12L4 7.5M12 12v9" stroke-dasharray="1.6 1.6"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>'),
   'ligand-library': svg('<rect x="3" y="4" width="4" height="16"/><rect x="8.5" y="4" width="4" height="16"/><circle cx="18" cy="9" r="2.4"/><path d="M18 11.4v3M15.5 17.5l2.5-3 2.5 3"/>'),
@@ -146,6 +147,8 @@ export const COMMAND_ICONS: Record<string, string> = {
   'hapto-bond': svg('<polygon points="5,6 12,3.5 19,6 16.5,9 7.5,9"/><path d="M12 6.5V17"/>' + txt(12, 22.5, 'M', 7, 700)),
   'name-to-structure': svg(txt(6.5, 9, 'abc', 7) + '<path d="M6 11v4M4.5 13.5L6 15l1.5-1.5"/>' + hex(15.5, 15, 5)),
   'check-structure': svg(hex(11, 12.5, 8) + '<path d="M14.5 17.5l2.5 2.5 5-6"/>'),
+  'review-suggestions': svg('<circle cx="10.5" cy="10.5" r="7.5"/><path d="M8.3 8.6a2.3 2.3 0 1 1 3.3 2.1c-.8.4-1.1.8-1.1 1.6M10.5 14.4v.2"/><path d="M17 21.5h5M19.7 19l2.5 2.5-2.5 2.5"/>'),
+  'review-warnings': svg('<path d="M10.5 4L19 18.5H2z"/><path d="M10.5 9.5v4M10.5 15.7v.3"/><path d="M17 21.5h5M19.7 19l2.5 2.5-2.5 2.5"/>'),
   'periodic-table': ICONS.element ?? svg(txt(12, 15, 'Pt', 9)),
   // ---- text tied under a structure
   'add-id-label': svg(hex(12, 7, 5) + txt(12, 22, '1', 10.5, 800)),

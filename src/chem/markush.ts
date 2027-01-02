@@ -8,6 +8,7 @@ import { maxOf, minOf } from '../io/min-max';
 import { fillLabels, rGroupsOf } from './rgroup';
 import { graftGroup, isDrawnGroup, OWN_FIELDS, settleGroupFlags, type DrawnGroup, type GroupValue, type PutGroup } from './rgroup-draw';
 import { toMolfile, type MolExport } from './molfile';
+import { keepLabelEnds } from './label-ends';
 import { anyGroupNames, isElementList } from './labels';
 import { wholeByText } from './label-respell';
 import { readSpecies } from './species';
@@ -210,9 +211,24 @@ export function placeGroups(sites: readonly GenericSite[]): GenericPick | null {
   return go() ? pick : null;
 }
 
-/** A comma-separated list of choices as typed (Me, Et, Ph): trimmed, empty ones left out. */
+/** A comma-separated list of choices as typed (Me, Et, Ph): trimmed, empty ones left out. A comma in brackets, or between two locants (3,5-Me2C6H3, N,N-Me2NC6H4), parts none. */
 export function splitChoices(text: string): string[] {
-  return text.split(',').map((s) => s.trim()).filter((s) => s);
+  const out: string[] = [];
+  let from = 0, depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(' || ch === '[') depth++;
+    else if ((ch === ')' || ch === ']') && depth) depth--;
+    else if (ch === ',' && !locants(text.slice(Math.max(from, i - 8), i), text.slice(i + 1, i + 40)) && !(depth && /[)\]]/.test(text.slice(i)))) { out.push(text.slice(from, i)); from = i + 1; depth = 0; }
+  }
+  out.push(text.slice(from));
+  return out.map((s) => s.trim()).filter((s) => s);
+}
+/** Whether a comma with this before and after it is between two locants of one name: numbers with a hyphen after the last of them, or one letter twice. */
+function locants(before: string, after: string): boolean {
+  if (/(?:^|[\s,-])\d{1,2}[′']?$/.test(before) && /^\d{1,2}[′']?(?:,\d{1,2}[′']?){0,9}-/.test(after)) return true;
+  const letter = /(?:^|[\s,-])([NOS])[′']?$/.exec(before)?.[1];
+  return letter !== undefined && after[0] === letter && /^.[′']?-/.test(after);
 }
 
 /**
@@ -452,6 +468,7 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
       const t = Math.atan2(uy, ux) - Math.atan2(S.y - P.y, S.x - P.x);
       const nx = R.x + ux * L, ny = R.y + uy * L;
       const old = new Map([...side].map((id) => [id, { x: tmp.atoms.get(id)!.x, y: tmp.atoms.get(id)!.y }]));
+      const before = new Map([...side].map((id) => [`a${id}`, tmp.atoms.get(id)!])).set(`a${ring}`, { ...R, x: P.x, y: P.y });
       for (const id of side) {
         const p = old.get(id)!;
         const r = rot(p.x - S.x, p.y - S.y, t);
@@ -468,6 +485,8 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
         if (a1 === s.sub) tmp.addBond(s.sub, ring, o, display, { ...rest, ...(beginAttach !== undefined ? { beginAttach } : {}) });
         else tmp.addBond(ring, s.sub, o, display, { ...rest, ...(endAttach !== undefined ? { endAttach } : {}) });
       } else if (!tmp.bondBetween(ring, s.sub)) tmp.addBond(ring, s.sub);
+      // (turned with the group, its CO2 or CONH still has each bond at the end it was drawn at)
+      keepLabelEnds(tmp, before, (id) => side.has(id));
     });
     // the points are gone once all their groups are placed (one still holding a group left as drawn,
     // its choice empty, stays with it)

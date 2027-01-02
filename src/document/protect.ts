@@ -11,8 +11,9 @@
 // (comments taken off, tracked changes rejected, form fields' entries left out).
 
 import type { DocText } from './document';
-import { decideEverywhere, parseFmt, parseRev, reviewAuthor } from './revisions';
+import { allTexts, decideEverywhere, innerMapped, parseFmt, parseRev, reviewAuthor } from './revisions';
 import { allHf } from './hf-bodies';
+import { fieldOrder } from './references';
 import { sha } from '../sha';
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
@@ -51,8 +52,11 @@ export const ALG_SIDS: Record<string, number> = { 'SHA-1': 4, 'SHA-256': 12, 'SH
 
 // ---------------------------------------------------------------- the rule
 
-/** Is the change from `before` to `after` one the document's protection allows? Always, when it isn't protected. */
-export function allowedEdit(before: DocText, after: DocText): boolean {
+/**
+ * Is the change from `before` to `after` one the document's protection allows? Always, when it isn't protected.
+ * `zotero`: it is Zotero's (or takes one of Zotero's back), which may also set what Zotero keeps in the document.
+ */
+export function allowedEdit(before: DocText, after: DocText, zotero = false): boolean {
   const p = before.protect;
   if (!p) return true;
   if (!sameProtection(p, after.protect)) return false;
@@ -62,9 +66,30 @@ export function allowedEdit(before: DocText, after: DocText): boolean {
   switch (p.edit) {
     case 'readOnly': return canon(before, {}) === canon(after, {});
     case 'comments': return canon(before, { comments: true }) === canon(after, { comments: true });
-    case 'trackedChanges': return !!after.track && canon(before, { comments: true, rejected: true }) === canon(after, { comments: true, rejected: true }) && othersKept(before, after);
+    case 'trackedChanges': return !!after.track && canon(zotero ? withZoteroOf(before, after) : before, { comments: true, rejected: true }) === canon(after, { comments: true, rejected: true }) && othersKept(before, after);
     case 'forms': return canon(before, { forms: true }) === canon(after, { forms: true });
   }
+}
+
+/**
+ * `t` with what Zotero keeps in the document as `after` has it, which no change is tracked for (as a page number that changes isn't):
+ * its settings and style, the papers' details, and what the citations and bibliographies show, also whether raised.
+ * Which papers a citation cites is the text's own: that change must be tracked.
+ */
+function withZoteroOf(t: DocText, after: DocText): DocText {
+  const objects = { ...t.objects };
+  for (const k in after.objects) {
+    const a = after.objects[k], b = t.objects[k];
+    if (a === b) continue;
+    if ((a.kind === 'bib' && b?.kind === 'bib') || (a.kind === 'cite' && b?.kind === 'cite' && a.refs.join(' ') === b.refs.join(' '))) objects[k] = a;
+  }
+  const look = new Map<number, TextRun>();
+  for (const x of allTexts(after)) for (const r of x.runs) if (r.obj !== undefined && after.objects[r.obj]?.kind === 'cite') look.set(r.obj, r);
+  const raised = <X extends { runs: TextRun[] }>(x: X): X => ({ ...x, runs: x.runs.map((r) => {
+    const a = r.obj === undefined ? undefined : look.get(r.obj);
+    return a && !!a.sup !== !!r.sup ? rt.raisedRun(r, a.sup || undefined) : r;
+  }) });
+  return raised(innerMapped({ ...t, objects, zoteroPrefs: after.zoteroPrefs, citeManager: after.citeManager, citeStyle: after.citeStyle, references: after.references }, raised));
 }
 
 /**
@@ -89,7 +114,12 @@ function othersKept(before: DocText, after: DocText): boolean {
     const add = (scope: string, runs: TextRun[] | undefined) => {
       for (const r of runs ?? []) {
         const chunk = r.obj !== undefined ? `${r.obj}:${r.text}` : r.text;
-        if (r.rev) { const v = parseRev(r.rev); if (v && v.author !== me) put(`${scope}|r${r.rev}`, chunk); }
+        if (r.rev) {
+          const v = parseRev(r.rev);
+          if (v && v.author !== me) put(`${scope}|r${r.rev}`, chunk);
+          // (a citation is theirs with the papers it cites, also in a note, box or table they put in, except one's own)
+          if (v && v.author !== me && r.obj !== undefined) for (const id of fieldOrder({ runs: [r], objects: t.objects }, (x) => { const v = parseRev(x.rev); return v?.kind === 'ins' && v.author === me; })) { const o = t.objects[id]; if (o?.kind === 'cite') put(`${scope}|c${id}|${o.refs.join(' ')}`, '1'); }
+        }
         if (r.fmt) { const f = parseFmt(r.fmt); if (f && f.author !== me) put(`${scope}|f${r.fmt}`, chunk); }
       }
     };
@@ -176,7 +206,7 @@ function canonOf(t: DocText, how: { comments?: boolean; rejected?: boolean; form
     else if (o.kind === 'form' && how.forms) objects[id] = { kind: 'form', type: o.type, name: o.name, items: o.items };
     else objects[id] = o;
   }
-  const { comments, track: _track, protect: _p, objects: _o, ...rest } = x;
+  const { comments, track: _track, protect: _p, objects: _o, zoteroUnlisted: _z, ...rest } = x;
   return JSON.stringify({ ...rest, objects, ...(how.comments ? {} : { comments }), ...(how.rejected ? {} : { track: !!x.track }) });
 }
 

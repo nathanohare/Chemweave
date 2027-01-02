@@ -52,7 +52,7 @@ Chemweave older than 0.1.257 (**Help ▸ About Chemweave**) keeps projects as fo
 | Run code and exchange files, but not reach the chemist's disk | Have the chemist upload the sources and the `.chemsi` file (it is a zip). Build the project, run the [checks](#check-your-work), and return a new `.chemsi` file. The chemist opens it and sends you the Warnings page's text |
 | Only write text | See [Text-only assistants](#text-only-assistants) |
 
-**Insert ▸ Import SI…** in Chemweave reads a Word or PDF SI automatically: general procedures, compounds, text, figures, tables, references, and structures and spectra where it can. For a finished, regularly laid-out SI, suggest that the chemist runs it first, reviews what it found, and closes the project; you then check the result against the source and fill in what it missed (it keeps text it couldn't place in each compound's Notes). Build the files yourself when the data are spread over many files, the SI is a rough draft, or the import gets much of it wrong.
+**Insert ▸ Import SI…** in Chemweave reads a Word or PDF SI automatically: general procedures, compounds, text, figures, tables, references, and structures and spectra where it can. It is a work in progress: every compound must be compared with the original. For a finished, regularly laid-out SI, suggest that the chemist runs it first, reviews what it found, and closes the project; you then check the result against the source and fill in what it missed (it keeps text it couldn't place in each compound's Notes). Build the files yourself when the data are spread over many files, the SI is a rough draft, or the import gets much of it wrong.
 
 ## Working in the open project
 
@@ -561,7 +561,7 @@ This project opens with no reading problems and three warnings that it should ha
 | `yield` | `{"percent", "mass", "mass_unit", "note"}`: mg, g, µg |
 | `physical_state` | `{"text"}` |
 | `nmr` | list of `{"id", "nucleus", "label", "text"}`; nucleus 1H, 13C, 19F, 31P, 11B, 15N, 29Si, 2H, 77Se, 119Sn, 195Pt |
-| `hrms` | `{"ionization", "adduct", "found", "species", "formula", "reports"}`; `"adduct_typed": true` is kept beside an adduct that was typed or chosen in Chemweave, so nothing fills over it (leave it as it is) |
+| `hrms` | `{"ionization", "adduct", "found", "species", "formula", "reports"}`; `"adduct_typed": true` is kept beside an adduct that was typed or chosen in Chemweave, so nothing fills over it (leave it as it is). `"undecided"` holds what Import SI read but wasn’t sure of, and counts only while its box is empty: leave it as it is too, and fill in the box only when you know the value |
 | `spectra` | list of `{"file", "type", "title", "struct_caption"}` in `spectra/` |
 | `files` | list of `{"file", "caption", "placement", "label"}` in `files/`; placement `inline`, `appendix` or `exclude` |
 | `mp` | `{"value": "113–115", "solvent": ""}` |
@@ -582,7 +582,7 @@ This project opens with no reading problems and three warnings that it should ha
 
 A custom field is `{"key": "custom_purity", "custom": {"label": "Purity", "type": "short_text"}}`. Types and values: `short_text` → `{"text"}`; `number_unit` → `{"value", "unit"}`; `long_text` → `<key>.txt`; `file` → as `files`.
 
-Units and fixed words are added in print ("mg", "%", "°C", "mL/min", "nm", "min", "d.r. =", "calcd for"): don't type them in the boxes. `ee`'s value is typed "94%" or "97:3" ("ee" and "er" are added) or with them. An `hrms` field with a structure and no found value still prints the calculated m/z (when no adduct is given, for [M+H]+, or [M−H]− for negative-mode ESI and [M]+• for EI): flag it. Don't put data that has a field (NMR, HRMS, yield) in `procedure.txt` too. Use `si_text` only if the chemist wants the original wording kept exactly.
+Units and fixed words are added in print ("mg", "%", "°C", "mL/min", "nm", "min", "d.r. =", "calcd for"): don't type them in the boxes. `ee`'s value is typed "94%" or "97:3" ("ee" and "er" are added) or with them. An `hrms` field with a structure and no found value still prints the calculated m/z (when no adduct is given, for [M+H]+, or [M−H]− for negative-mode ESI and [M]+• for EI; not while the adduct waits under `"undecided"`): flag it. Don't put data that has a field (NMR, HRMS, yield) in `procedure.txt` too. Use `si_text` only if the chemist wants the original wording kept exactly.
 
 ## Importing each kind of data
 
@@ -628,7 +628,7 @@ Processing raw NMR data is not part of this guide; chemists do that themselves.
 
 - Enter `adduct` and `found` only; Chemweave calculates the expected m/z. Compare its value with the draft's "calcd": a mismatch usually means a wrong structure or adduct.
 - Leave `species` and `formula` empty. For a salt measured as its cation use `[M]+`; it prints as [M−Br]+ unless the project says otherwise. A draft that reports `[M−Br]+` (or `[M−OTf]+`…) may keep it when the counter-ion is drawn in the structure: M is then the whole salt as drawn.
-- Adducts: `[M+H]+`, `[M+Na]+`, `[M+K]+`, `[M+NH4]+`, `[M]+`, `[M]+•`, `[M−H]+`, `[M−Cl]+`, `[M−Br]+`, `[M−I]+`, `[M−BF4]+`, `[M−PF6]+`, `[M−OTf]+`, `[M−OTs]+`, `[M−NTf2]+`, `[M−H]−`, `[M+Cl]−`, `[M+HCOO]−` (− is U+2212).
+- Adducts: `[M+H]+`, `[M+Na]+`, `[M+K]+`, `[M+NH4]+`, `[M]+`, `[M]+•`, `[M−H]+`, `[M−Boc+2H]+`, `[M−tBu+2H]+`, `[M−Cl]+`, `[M−Br]+`, `[M−I]+`, `[M−BF4]+`, `[M−PF6]+`, `[M−OTf]+`, `[M−OTs]+`, `[M−NTf2]+`, `[M−H]−`, `[M+Cl]−`, `[M+HCOO]−` (− is U+2212).
 - Always write the charge of the adduct, with U+2212 for a minus: `[M−H]−` (anion) and `[M−H]+` (cation, from losing a hydride) are different ions.
 - **Report files:** copy to `hrms/`, listed as `"reports": [{"file": "2a.pdf", "kind": "file"}]`.
 - Take *found* from the measured peak, not from a "target" or "calculated" column.
@@ -700,7 +700,7 @@ LISTS = "nmr spectra files private_files".split()
 KNOWN = set(PARTS + LISTS + ["structure", "procedure", "notes", "si_text"])
 NUCLEI = "1H 13C 19F 31P 11B 15N 29Si 2H 77Se 119Sn 195Pt".split()
 TYPES = NUCLEI[:5] + ["Other NMR", "2D NMR", "HPLC/SFC", "IR", "Other"]
-ADDUCTS = ["[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M]+", "[M]+•", "[M\u2212H]+", "[M\u2212Cl]+", "[M\u2212Br]+", "[M\u2212I]+", "[M\u2212BF4]+", "[M\u2212PF6]+", "[M\u2212OTf]+", "[M\u2212OTs]+", "[M\u2212NTf2]+", "[M\u2212H]\u2212", "[M+Cl]\u2212", "[M+HCOO]\u2212"]
+ADDUCTS = ["[M+H]+", "[M+Na]+", "[M+K]+", "[M+NH4]+", "[M]+", "[M]+•", "[M\u2212H]+", "[M\u2212Boc+2H]+", "[M\u2212tBu+2H]+", "[M\u2212Cl]+", "[M\u2212Br]+", "[M\u2212I]+", "[M\u2212BF4]+", "[M\u2212PF6]+", "[M\u2212OTf]+", "[M\u2212OTs]+", "[M\u2212NTf2]+", "[M\u2212H]\u2212", "[M+Cl]\u2212", "[M+HCOO]\u2212"]
 gps, secs, comps, pages = {}, {}, {}, {}
 nmr_seen = {}                               # NMR report id -> the compound that has it
 needs_nmr = set()                           # compounds in a section that requires nmr
@@ -898,7 +898,7 @@ Then:
 5. **In the app** (the chemist, or you if you can see the screen): open the project, read the opening messages and the **Warnings** page, look at every page type in the Live Preview, and compile once. "Could not be read" messages mean a file is malformed.
 6. If the chemist changed the project in the app, unzip the file they saved before your next change.
 
-Warnings to expect are real gaps: spectra not attached, 19F data missing, integrations that don't add up to the structure. Report them. Never change data to silence one, and leave dismissing them to the chemist.
+Warnings to expect are real gaps: spectra not attached, 19F data missing, integrations that don't add up to the structure. Report them. Never change data to silence one, and leave ignoring them to the chemist.
 
 Final report to the chemist: what was imported and from where, counts, every open marker, judgment calls, files not used, what you verified and what you did not.
 

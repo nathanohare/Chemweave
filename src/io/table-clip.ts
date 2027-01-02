@@ -9,6 +9,7 @@ import { fitParas, lineGroups, listMarkers, splitParagraphs } from '../text/para
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
 import { safeColor } from '../render/css-string';
+import { pageOf } from '../text/html-classes';
 
 /**
  * A pasted cell: its text (with bold, italic, subscripts and so on), how many columns it spans and
@@ -200,7 +201,7 @@ const readable = (runs: TextRun[]): TextRun[] => runs.map((t) => {
 /** The cells of the first table in some HTML, or null when there is none. */
 export function parseHtmlTable(html: string): PastedRows | null {
   if (!/<table[\s>]/i.test(html)) return null;
-  const dom = new DOMParser().parseFromString(html, 'text/html');
+  const dom = pageOf(html);
   const table = dom.querySelector('table');
   if (!table) return null;
   const rows: PastedRows = [];

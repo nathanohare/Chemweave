@@ -3,16 +3,21 @@
 // Matte lobes, lobes that face the viewer or are true to the angle they are seen at, and which lobes are
 // drawn over the structure.
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ORBITAL_LOBE } from '../src/design/geo';
 import { putOrbital, readOrbital, redrawOrbital, type OrbitalLook, type OrbitalSpec } from '../src/chem/orbitals';
+import { chargePrefs, labelBonds, labelSpec, layoutLabel } from '../src/chem/labels';
 import { clearTurn, readPi, redrawPi, shows, type PiLook } from '../src/chem/pi-orbitals';
 import { shapeAxis } from '../src/chem/pins';
+import { restack, stackItems } from '../src/editor/stacking';
 import { fillShade, shadedPieces, shadeStops } from '../src/render/fills';
 import { pictureSvg, recordPicture } from '../src/render/picture';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
-import type { Doc, Shape } from '../src/model';
+import { arialWidth } from '../src/text-metrics';
+import { inPolygon } from '../src/geom';
+import { carbonCharge } from '../src/render/carbon-charge';
+import type { Atom, Doc, Shape } from '../src/model';
 import { addPi, build, drawnOrder, editorOn, pick, piParts, polyene, shapesOf, sixRing, snapshot, turn } from './orbital-kit';
 
 const seen = (doc: Doc) => piParts(doc).filter(shows);
@@ -245,3 +250,148 @@ describe('Tilt Molecule', () => {
     expect(clearTurn([], 7.2)).toBe(0);
   });
 });
+
+/** The lobes to see, from the back to the front, with how near the reader each one's atom is and whether it is on the near side. */
+const stacked = (doc: Doc) => { const at = new Map(stackItems(doc).flatMap((i) => (i.kind === 'structure' ? [] : i.ids)).map((id, k) => [id, k])); return piParts(doc).filter((s) => shows(s)).sort((p, q) => at.get(p.id)! - at.get(q.id)!).map((s) => ({ z: doc.atoms.get(s.pin!.ref[0])!.depth ?? 0, near: s.orb!.up![2] * (s.orb!.part % 2 ? -1 : 1) > 0 })); };
+
+it('stacks the lobes by depth, also after a tilted molecule is rotated in its own plane', () => {
+  for (const patch of [{}, { equal: undefined }, { side: undefined }, { style: 'matte' }] as Partial<PiLook>[]) {
+    const { doc, atoms } = sixRing();
+    addPi(doc, atoms, { side: true, equal: true, ...patch });
+    turn(doc, [1, 0, 0], 65);
+    const up = piParts(doc)[0].orb!.up as [number, number, number];
+    for (let k = 0; k < 4; k++) {
+      const l = stacked(doc);
+      expect(l).toHaveLength(12);
+      // (the far side of the ring's plane behind the near one, and on each side the farther atoms first)
+      expect(l.map((x) => x.near)).toEqual([...Array(6).fill(false), ...Array(6).fill(true)]);
+      for (const side of [l.slice(0, 6), l.slice(6)]) for (let i = 1; i < 6; i++) expect(side[i].z).toBeGreaterThan(side[i - 1].z - 0.06);
+      turn(doc, up, 75);
+    }
+  }
+});
+
+describe('a tilted orbital whose drawing has places in the stack (Format ▸ Order, or a file)', () => {
+  const all = (doc: Doc) => ({ atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()), shapes: new Set(doc.shapes.keys()), arrows: new Set<number>(), captions: new Set<number>() });
+  const near = (s: Shape) => s.orb!.up![2] * (s.orb!.part % 2 ? -1 : 1) > 0;
+  const reopened = (doc: Doc) => readCdxml(writeCdxml(doc)).doc;
+
+  it.each(['Order', 'file'])('keeps its near lobes over the bonds and its far ones behind them after a turn in its plane or another level (%s)', (how) => {
+    for (const patch of [{}, { side: undefined }, { equal: undefined }] as Partial<PiLook>[]) {
+      const made = sixRing();
+      addPi(made.doc, made.atoms, { side: true, equal: true, ...patch });
+      turn(made.doc, [1, 0, 0], 65);
+      if (how === 'Order') made.doc.edit('Order', () => restack(made.doc, all(made.doc), 'front'));
+      const doc = how === 'Order' ? made.doc : reopened(made.doc);
+      expect(piParts(doc).some((s) => s.stack !== undefined)).toBe(true);
+      const right = (when: string) => { for (const s of seen(doc)) expect(over(doc, s), `${when}: part ${s.orb!.part}`).toBe(near(s)); };
+      right('at first');
+      const up = piParts(doc)[0].orb!.up as [number, number, number];
+      for (let k = 0; k < 4; k++) { turn(doc, up, 75); right(`turn ${k}`); }
+      for (const level of [0, 3, 1, 5, 2]) { redraw(doc, { level }); right(`level ${level}`); }
+      turn(doc, [0, 0, 1], 90);
+      right('on the page');
+    }
+  });
+
+  it('keeps a far lobe that was brought to the front by hand there, and the others in their places', () => {
+    const { doc, atoms } = sixRing();
+    addPi(doc, atoms, { side: true, equal: true, level: 0 });
+    turn(doc, [1, 0, 0], 65);
+    const far = seen(doc).find((s) => !near(s))!, part = far.orb!.part;
+    // (as the Layers panel does)
+    doc.edit('Order', () => { restack(doc, all(doc), 'front'); doc.updateShape(far.id, { stack: 100, z: 100 }); });
+    const right = () => { for (const s of seen(doc)) expect(over(doc, s), `part ${s.orb!.part}`).toBe(near(s) || s.orb!.part === part); };
+    right();
+    const up = piParts(doc)[0].orb!.up as [number, number, number];
+    for (let k = 0; k < 4; k++) { turn(doc, up, 75); right(); }
+    // (also once another lobe is deleted, or numbers are written)
+    doc.edit('Delete', () => doc.removeShape(seen(doc).find(near)!.id));
+    expect(seen(doc)).toHaveLength(11);
+    for (let k = 0; k < 2; k++) { turn(doc, up, 75); right(); }
+    redraw(doc, { coef: 'all' });
+    right();
+  });
+
+  it('keeps a lobe of a d orbital that was brought to the front by hand there', () => {
+    const { doc, atoms } = sixRing();
+    turn(doc, [1, 0, 0], 65);
+    const a = doc.atoms.get(atoms[0])!, ids = doc.edit('d', () => putOrbital(doc, spec({ kind: 'd', up: [0, -0.8, 0.6], right: [1, 0, 0], fixed: true }), a, a.id)), d = () => shapesOf(doc, ids);
+    doc.edit('Order', () => restack(doc, all(doc), 'front'));
+    const behind = d().filter((s) => !over(doc, s)).map((s) => s.orb!.part);
+    expect(behind).toHaveLength(2);
+    doc.edit('Order', () => doc.updateShape(d().find((s) => s.orb!.part === behind[0])!.id, { stack: 100, z: 100 }));
+    for (let k = 0; k < 4; k++) { turn(doc, [0, 0, 1], 75); expect(d().filter((s) => !over(doc, s)).map((s) => s.orb!.part)).toEqual([behind[1]]); }
+  });
+});
+
+it('has the near lobes of a tilted phenoxide over its bonds, also where they lie over the O', () => {
+  const { doc, atoms } = build([{}, {}, {}, {}, {}, {}, { z: 8, charge: -1 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [0, 6, 1]], 6);
+  addPi(doc, atoms, { side: true, equal: true, level: -1 });
+  for (const deg of [65, 15]) {
+    turn(doc, [1, 0, 0], deg);
+    for (const s of seen(doc)) expect(over(doc, s)).toBe(s.orb!.up![2] * (s.orb!.part % 2 ? -1 : 1) > 0);
+  }
+});
+
+it('has the near lobe of a single orbital on a tilted molecule over its bonds, see-through where it lies over a label', () => {
+  for (const kind of ['p', 'sp3'] as const) {
+    const { doc, atoms } = build([{}, {}, {}, {}, {}, {}, { z: 8, charge: -1 }], [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1], [0, 6, 1]], 6);
+    turn(doc, [1, 0, 0], 65);
+    const ids = doc.edit('Orbital', () => putOrbital(doc, spec({ kind, ...(kind === 'sp3' ? { angle: 0, fixed: true, up: [0, -0.8, 0.6] } : {}), size: 16 }), doc.atoms.get(atoms[0])!, atoms[0]));
+    const lobes = () => shapesOf(doc, ids), near = () => lobes().filter((s) => over(doc, s));
+    expect(near()).toHaveLength(1);
+    expect(near()[0].transparency).toBeCloseTo(0.4);
+    // (drawn again with another look, it is no more see-through than that, nor is its other lobe)
+    const again = doc.edit('Look', () => redrawOrbital(doc, lobes(), { ...readOrbital(lobes())!.spec, look: 'colour' }));
+    expect(shapesOf(doc, again).map((s) => s.transparency ?? 0).sort()).toEqual([0, 0.4]);
+    doc.edit('Carbon', () => doc.updateAtom(atoms[6], { z: 6, charge: 0 }));
+    expect(shapesOf(doc, again).some((s) => s.transparency)).toBe(false);
+    expect(shapesOf(doc, again).filter((s) => over(doc, s))).toHaveLength(1);
+    // (how see-through it was made by hand stays)
+    const top = shapesOf(doc, again).find((s) => over(doc, s))!;
+    doc.edit('Transparency', () => doc.updateShape(top.id, { transparency: 0.7 }));
+    doc.edit('Oxygen', () => doc.updateAtom(atoms[6], { z: 8, charge: -1 }));
+    expect(doc.shapes.get(top.id)!.transparency).toBe(0.7);
+    turn(doc, [1, 0, 0], -65);
+    expect(shapesOf(doc, again).some((s) => s.orb!.veil)).toBe(false);
+  }
+});
+
+describe('a charge that moves off the lobes stays outside its rings where charges are kept outside rings', () => {
+  beforeEach(() => { chargePrefs.outside = true; });
+  afterEach(() => { chargePrefs.outside = false; });
+  const C = {}, ring = (n: number): [number, number, 1 | 2 | 3][] => Array.from({ length: n }, (_, i) => [i, (i + 1) % n, i % 2 ? 1 : 2]);
+  /** Two rings that share the bond from atom 0 to atom 5, atom 0 as given. */
+  const fused = (z: number) => {
+    const got = build([{ z, charge: 1 }, C, C, C, C, C, C, C, C, C], [...ring(6), [0, 6, 1], [6, 7, 2], [7, 8, 1], [8, 9, 2], [9, 5, 1]], 6), { doc, atoms } = got, at = (i: number) => doc.atoms.get(atoms[i])!;
+    // (the second ring is the first one's mirror image across the bond they share)
+    const p = at(0), q = at(5), dx = q.x - p.x, dy = q.y - p.y, n = dx * dx + dy * dy;
+    doc.edit('Place', () => [1, 2, 3, 4].forEach((i, k) => { const o = at(i), t = ((o.x - p.x) * dx + (o.y - p.y) * dy) / n; doc.updateAtom(atoms[6 + k], { x: 2 * (p.x + t * dx) - o.x, y: 2 * (p.y + t * dy) - o.y }); }));
+    return { ...got, rings: [[0, 1, 2, 3, 4, 5], [0, 6, 7, 8, 9, 5]] };
+  };
+  it.each([
+    ['N⁺ in one ring', () => ({ ...sixRing([{ z: 7, charge: 1 }, C, C, C, C, C]), rings: [[0, 1, 2, 3, 4, 5]] })],
+    ['N⁺ in two rings', () => fused(7)],
+    ['C⁺ in one ring', () => ({ ...sixRing([{ charge: 1 }, C, C, C, C, C]), rings: [[0, 1, 2, 3, 4, 5]] })],
+  ] as const)('%s', (_, make) => {
+    for (const deg of [0, 20, 35, 50, 65, 80]) for (const way of [1, -1]) for (let page = 0; page < 360; page += 30) {
+      const { doc, atoms, rings } = make();
+      // (there the atom's own lobe fills the only place outside both rings)
+      if (rings.length > 1 && deg && page === 210) continue;
+      addPi(doc, atoms, { side: true, equal: true, level: -1 });
+      if (page) turn(doc, [0, 0, 1], page);
+      if (deg) turn(doc, [1, 0, 0], way * deg);
+      const a = doc.atoms.get(atoms[0])!, m = middleOfCharge(doc, a);
+      for (const r of rings) expect(inPolygon(m, r.map((i) => doc.atoms.get(atoms[i])!)), `${way * deg} ${page}`).toBe(false);
+    }
+  });
+});
+
+/** The middle of an atom's charge on the page. */
+function middleOfCharge(doc: Doc, a: Atom) {
+  const measure = (t: string, s: number) => arialWidth(t, s), spec = labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id));
+  if (!spec) return carbonCharge(doc, a).at;
+  const lay = layoutLabel(spec, labelBonds(doc, a), doc.style.labelSize, measure), r = lay.runs[lay.charge!];
+  return { x: a.x + r.dx + measure(r.text, r.size) / 2, y: a.y + r.dy - 0.35 * r.size };
+}

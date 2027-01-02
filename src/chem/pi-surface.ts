@@ -70,6 +70,22 @@ export function piSurface(atoms: SurfaceAtom[], size: number, ends: readonly (0 
   return out;
 }
 
+/** Whether the surface is over each atom, on either side, in the phase of its own coefficient: looked for along the way its p orbital points. */
+export function surfaceCovers(atoms: SurfaceAtom[], size: number): boolean[] {
+  const top = Math.max(...atoms.map((a) => Math.abs(a.c))), a = 2 / size ** 2, iso = LEVEL * top * (size / 2) * Math.exp(-0.5);
+  return atoms.map((p) => {
+    if (Math.abs(p.c) < 1e-6) return false;
+    for (const s of [1, -1]) for (let i = 1; i <= 30; i++) {
+      const u = (s * i * size) / 20, at = p.at.map((v, k) => v + p.up[k] * u);
+      let f = 0;
+      for (const q of atoms) { const d = [0, 1, 2].map((k) => at[k] - q.at[k]), h = d[0] * q.up[0] + d[1] * q.up[1] + d[2] * q.up[2]; if (s * h > 0) f += q.c * h * Math.exp(-a * (d[0] ** 2 + d[1] ** 2 + d[2] ** 2)); }
+      // (as piSurface adds them up: of each atom's lobes, the one on this side)
+      if (s * f * Math.sign(p.c) >= iso) return true;
+    }
+    return false;
+  });
+}
+
 function sheetEdges(f: Float32Array, nx: number, ny: number, nz: number, h: number, hz: number, iso: number, sign: number): Vec[][][] {
   const n = nx * ny, most = new Float32Array(n), lit = new Float32Array(n), layer = n;
   const val = (i: number) => sign * f[i];

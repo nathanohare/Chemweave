@@ -22,8 +22,9 @@
 import { putChar } from './si-insert';
 import { cssLook, lookAround } from './si-look';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
-import { leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
+import { leaveAsWritten, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, typingFormats, type CharLook, type FixEdit, type Issue } from '../text/chemtext';
+import { formatRules, slipTypeShown, SPELLING } from '../warnings/text';
 import { dismissPopupMenu, popupMenu } from './popup-menu';
 import { raisedBy } from './si-formula';
 
@@ -46,7 +47,7 @@ function loadWords(): void {
   asked = true;
   loadingSpeller = loadSpeller().then((got) => {
     speller = got;
-    if (!got) { spellerFailed = true; setTimeout(() => { asked = false; }, SPELLER_RETRY_MS); for (const b of document.querySelectorAll<HTMLElement>('.si-rich')) b.spellcheck = typingPrefs.spelling; return; }
+    if (!got) { spellerFailed = true; setTimeout(() => { asked = false; }, SPELLER_RETRY_MS); for (const b of document.querySelectorAll<HTMLElement>('.si-rich')) b.spellcheck = spellingHere(); return; }
     spellerFailed = false;
     recheckAll();
   });
@@ -81,6 +82,16 @@ export function setSiDictionary(d: SiDictionary | null): void {
   personalSeen = null;
   recheckAll();
 }
+
+/** The types of warnings turned off for the open project: their words are not underlined. */
+let typesOffHere: readonly string[] | undefined;
+export function setSiTypesOff(off: readonly string[] | undefined): void {
+  if (off?.join() === typesOffHere?.join()) return;
+  typesOffHere = off;
+  recheckAll();
+}
+const spellingHere = (): boolean => typingPrefs.spelling && slipTypeShown(SPELLING, 'list', { warningsOff: typesOffHere as string[] | undefined });
+const rulesHere = () => (typingPrefs.chemCheck === false ? null : formatRules('list', { warningsOff: typesOffHere as string[] | undefined }));
 
 /** Words the formatting check leaves alone: the project's dictionary and those ignored. */
 const leave = (): ReadonlySet<string> => new Set([...projectWords, ...ignored]);
@@ -200,9 +211,9 @@ function paint(): void {
  * already stays so.
  */
 export function checkSpelling(box: HTMLElement, clicked?: { x: number; y: number }): void {
-  if (!supported()) { box.spellcheck = typingPrefs.spelling; return; }
+  if (!supported()) { box.spellcheck = spellingHere(); return; }
   // (Chemweave's own check draws the lines: the browser's is off, unless the speller could not be loaded)
-  box.spellcheck = spellerFailed && typingPrefs.spelling;
+  box.spellcheck = spellerFailed && spellingHere();
   // (the word being typed is not underlined until the caret leaves it, or the box: its menu, open, has the keys)
   const sel = getSelection();
   const caret = sel && sel.rangeCount && sel.isCollapsed && box.contains(sel.anchorNode) && box.contains(document.activeElement) ? sel.getRangeAt(0) : null;
@@ -212,17 +223,17 @@ export function checkSpelling(box: HTMLElement, clicked?: { x: number; y: number
     && !(clicked && (hit(r, clicked.x, clicked.y) || drawn.some((d) => sameEnd(d, r))));
   const words = leave();
   const issues: Found[] = [];
-  if (typingPrefs.chemCheck !== false) {
+  if (rulesHere()) {
     for (const block of blocksOf(box)) {
       const { text, at } = textOf(block);
-      for (const issue of findIssues(text, lookOf(at, block), words, typingPrefs.chemCheckRules)) {
+      for (const issue of findIssues(text, lookOf(at, block), words, rulesHere() ?? undefined)) {
         const r = rangeOf(at, issue.start, issue.end);
         if (r && !atCaret(r)) issues.push({ r, issue });
       }
     }
   }
   formatting.set(box, issues);
-  if (!typingPrefs.spelling) { misspelled.delete(box); paintSoon(); return; }
+  if (!spellingHere()) { misspelled.delete(box); paintSoon(); return; }
   if (!speller) {
     paintSoon();
     loadWords();
@@ -615,7 +626,7 @@ function fix(box: HTMLElement, found: Found): void {
   const block = blocksOf(box).find((b) => b.nodes().some((n) => n.contains(endContainer)));
   if (!block) return;
   const { text, at } = textOf(block);
-  const issue = findIssues(text, lookOf(at, block), leave(), typingPrefs.chemCheckRules)
+  const issue = findIssues(text, lookOf(at, block), leave(), rulesHere() ?? undefined)
     .find((i) => i.kind === found.issue.kind && i.fixed === found.issue.fixed && at[i.end - 1][0] === endContainer && at[i.end - 1][1] + 1 === endOffset);
   if (!issue) return;
   applyEdits(box, block, issue.edits, was);
@@ -664,7 +675,7 @@ function caretAt(block: Block, index: number): void {
 function fixAll(box: HTMLElement): number {
   const words = leave(), found = blocksOf(box).flatMap((block) => {
     const { text, at } = textOf(block);
-    const issues = findIssues(text, lookOf(at, block), words, typingPrefs.chemCheckRules);
+    const issues = findIssues(text, lookOf(at, block), words, rulesHere() ?? undefined);
     return issues.length ? [{ block, issues }] : [];
   });
   let n = 0;
@@ -727,7 +738,7 @@ export function spellingMenu(box: HTMLElement, e: MouseEvent, at?: { x: number; 
     if (all > 1) items.push([`Fix All ${all} Formatting Problems in This Text`, () => void fixAll(box)]);
     items.push(null);
     if (f.issue.kind === 'formula' || f.issue.kind === 'solvent') items.push([`Leave “${word}” as Written in This Project`, () => void addToProject(word), !!project && !project.readOnly]);
-    items.push([`Ignore “${word}” Until Chemweave Closes`, () => { ignored.add(word.toLowerCase()); recheckAll(); }]);
+    items.push([`Ignore “${word}” Until Chemweave Closes`, () => { leaveAsWritten(word); recheckAll(); }]);
   } else {
     if (!speller) return false;
     const r = (misspelled.get(box) ?? []).find((m) => hit(m, x, y));
@@ -739,14 +750,14 @@ export function spellingMenu(box: HTMLElement, e: MouseEvent, at?: { x: number; 
     items.push(null);
     items.push([`Add “${word}” to This Project’s Dictionary`, () => void addToProject(word), !!project && !project.readOnly]);
     items.push([`Add “${word}” to My Dictionary (All Projects)`, () => { setTypingPrefs({ dictionary: [...typingPrefs.dictionary, word] }); personalSeen = null; recheckAll(); }]);
-    items.push([`Ignore “${word}” Until Chemweave Closes`, () => { ignored.add(word.toLowerCase()); speller?.ignore(word); recheckAll(); }]);
+    items.push([`Ignore “${word}” Until Chemweave Closes`, () => { leaveAsWritten(word); speller?.ignore(word); recheckAll(); }]);
   }
   e.preventDefault();
   keptOf(box).menu = popupMenu(at?.x ?? x, at?.y ?? y, items);
   return true;
 }
 
-function recheckAll(): void { for (const b of document.querySelectorAll<HTMLElement>('.si-rich')) checkSpelling(b); }
+export function recheckAll(): void { for (const b of document.querySelectorAll<HTMLElement>('.si-rich')) checkSpelling(b); }
 
 /**
  * A word was just finished in a box (the key typed is before the caret): its chemistry is

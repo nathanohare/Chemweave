@@ -1,7 +1,9 @@
 // Small checks the app shell makes around a wait: what was true before it, and whether it still is.
 
+import type { NewmanMethod } from '../design/newman-prefs';
 import { savedOverCheck } from '../keep/shared';
 import { NOT_RELAXED } from '../chem/conformer-rank';
+import { ENGINE_NAME } from '../chem/engine3d/engine-refine';
 import type { FileStamp } from '../keep/recovery';
 
 /**
@@ -35,11 +37,12 @@ export function replaceTargetKey(selected: Iterable<number>, structures: Iterabl
 
 /**
  * The method a Newman projection is worked out with when its dialog opens: the one it was made with
- * (editing a projection made with GFN2-xTB doesn't switch it to the default), else the default.
+ * (editing a projection made with the 3-D engine doesn't switch it to the default), else the default.
+ * One made with GFN2-xTB, which earlier versions offered, is worked out again with the 3-D engine.
  */
-export function newmanMethodOf(made: unknown, preferred: 'mmff' | 'xtb'): 'mmff' | 'xtb' {
+export function newmanMethodOf(made: unknown, preferred: NewmanMethod): NewmanMethod {
   // (a method that is not text, from a damaged file, is no method)
-  if (made === 'GFN2-xTB') return 'xtb';
+  if (made === ENGINE_NAME || made === 'GFN2-xTB') return 'engine';
   // (NOT_RELAXED is what the MMFF94s+ search gives a molecule it has no parameters for)
   if (typeof made === 'string' && (made.startsWith('MMFF') || made === NOT_RELAXED)) return 'mmff';
   return preferred;
@@ -175,15 +178,3 @@ export class PerBookWalk<T> {
   }
 }
 
-interface WebFile { getFile(): Promise<{ lastModified: number; size: number; arrayBuffer(): Promise<ArrayBuffer> }> }
-/** The stamp of a file in the browser that holds just `data`, whenever its drive says so; null when it holds something else by then. */
-export async function stillWritten(handle: WebFile, data: Uint8Array): Promise<FileStamp | null> {
-  const sum = async (x: BufferSource): Promise<string> => String(new Uint8Array(await crypto.subtle.digest('SHA-256', x)));
-  // (its size and sum are kept, not a project's bytes for as long as the drive is silent)
-  const { length } = data, wrote = await sum(data as Uint8Array<ArrayBuffer>);
-  return sameFileAs(handle, length, wrote, sum);
-}
-async function sameFileAs(handle: WebFile, length: number, wrote: string, sum: (x: BufferSource) => Promise<string>): Promise<FileStamp | null> {
-  const f = await handle.getFile();
-  return f.size === length && await sum(await f.arrayBuffer()) === wrote ? { modified: f.lastModified, size: f.size } : null;
-}

@@ -45,7 +45,7 @@ describe('Analysis panel estimates stay sane', () => {
       const nums: [string, number | null | undefined][] = [
         ['clogp', p.clogp], ['logS', p.logS], ['vp', p.vp], ['henry', p.henry], ['density', p.density],
         ['tb', j.tb], ['tm', j.tm], ['tc', j.tc], ['pc', j.pc], ['vc', j.vc], ['hf', j.hf], ['gf', j.gf], ['cp', j.cp], ['hvap', j.hvap], ['hfus', j.hfus],
-        ...p.pka.map((s): [string, number] => [`pKa ${s.group}`, s.pka]),
+        ...p.pka.map((s): [string, number] => [`pKa ${s.group}`, s.value]),
       ];
       for (const [k, v] of nums) {
         if (v === null || v === undefined) continue;
@@ -58,7 +58,7 @@ describe('Analysis panel estimates stay sane', () => {
       if (p.logS !== null) expect(p.logS).toBeLessThanOrEqual(Math.log10(1000 / 18.015));
       if (j.tb === null) expect(j.missing).toBeTruthy();
       if (p.density !== null) { expect(p.density).toBeGreaterThan(0.3); expect(p.density).toBeLessThan(4); }
-      for (const s of p.pka) { expect(s.pka).toBeGreaterThan(-15); expect(s.pka).toBeLessThan(60); }
+      for (const s of p.pka) { expect(s.value).toBeGreaterThan(-15); expect(s.value).toBeLessThan(60); }
     });
   }
 });

@@ -670,8 +670,8 @@
     <button role="menuitem" data-cmd="smart-clean" title="Clean up whatever is selected: a scheme, a catalytic cycle, mechanism arrows or structures">Smart Clean</button>
     <button role="menuitem" data-cmd="clean-up">Clean Up Structure</button>
     <button role="menuitem" data-cmd="clean-up-reaction">Clean Up Reaction</button>
-    <button role="menuitem" data-cmd="orient-like" title="Rotate each selected structure so its shared substructure matches the first (top-left) one; flipped structures get swapped wedges, keeping configuration">Match Orientation of First</button>
     <button role="menuitem" data-cmd="check-structure" title="Go to the next structure warning (valence, charge, stereo)">Check Structure</button>
+    <button data-modes="slides design document sheet" role="menuitem" data-cmd="review-warnings" title="Go through the warnings one at a time: fix it, ignore it, or turn that type off">Review Warnings</button>
     <button role="menuitem" data-cmd="join">Join</button>
     <hr />
     <div class="submenu">
@@ -751,7 +751,8 @@
     <button role="menuitem" data-cmd="find-cas" title="Show the selected structure's CAS RN in the Analysis panel, from your Compound Library, earlier lookups or PubChem (sends the SMILES)">Find CAS RN</button>
     <button role="menuitem" data-cmd="model-3d" title="Build a 3-D model of the selected structure (MMFF94 conformers): rotate it, browse conformers, and match the drawing to a view">3-D Model…</button>
     <button role="menuitem" data-cmd="newman-projection" title="Draw the selected single bond as a Newman or sawhorse projection of its most stable conformers, colored by group size and linked to the structure">Newman Projection…</button>
-    <button role="menuitem" data-cmd="torsion-chart" title="Scan rotation about the selected single bond (MMFF94s or xTB) and chart the torsional energy, with Newman projections at each minimum and maximum">Torsional Energy Chart…</button>
+    <button role="menuitem" data-cmd="chair-conformations" title="Show both chairs of the selected cyclohexane ring in the Side Panel, with what each one costs and which is more stable">Chair Conformations</button>
+    <button role="menuitem" data-cmd="torsion-chart" title="Scan rotation about the selected single bond (MMFF94s or the 3-D engine) and chart the torsional energy, with Newman projections at each minimum and maximum">Torsional Energy Chart…</button>
     <button role="menuitem" data-cmd="pubchem-lookup" title="Look up the selected structure on PubChem (sends the SMILES) and show its name, CAS RN, hazards and measured properties in the Analysis panel">Look Up on PubChem</button>
     <button role="menuitem" data-cmd="periodic-table">Periodic Table…</button>
     </div>
@@ -784,6 +785,7 @@
     <button role="menuitem" class="has-sub" aria-haspopup="menu" aria-expanded="false">Reactions and Schemes</button>
     <div class="menu sub" role="menu" hidden>
     <button role="menuitem" data-cmd="clean-up-reaction-orient" title="Align every structure to the orientation of the starting material's shared substructure (preserving stereochemistry), then clean up the scheme">Clean Up and Orient Reaction</button>
+    <button role="menuitem" data-cmd="orient-like" title="Rotate each selected structure so its shared substructure matches the first (top-left) one; flipped structures get swapped wedges, keeping configuration">Match Orientation of First</button>
     <button role="menuitem" data-cmd="arrange-scheme">Arrange Scheme…</button>
     <button role="menuitem" data-cmd="stoichiometry-table" title="Create a stoichiometry table for the selected reaction step: enter equivalents, the first starting material's mmol and any densities; masses and volumes are calculated">Stoichiometry Table…</button>
     <button role="menuitem" data-cmd="check-balance" title="Check that elements and charge balance in the selected reaction step and show what's missing (e.g. H₂O or HCl)">Check Balance…</button>
@@ -2814,6 +2816,9 @@
             <button class="rb-labelled" data-cmd="check-arrows" title="Check that curved arrows start at electrons, end where electrons can go, and leave no five-bond carbon or one-electron bond. Choose it again for the next problem"><span class="rb-lead"></span>Check Arrows</button>
             <button class="rb-labelled" data-cmd="check-balance" title="Check Balance: count every element and the charge on each side of the selected reaction step and say what is missing, such as water or HCl"><span class="rb-lead"></span>Check Balance</button>
           </div>
+          <div class="rb-col">
+            <button class="rb-labelled" data-cmd="review-warnings" title="Review Warnings: go through the warnings one at a time: fix it, ignore it, or turn that type off"><span class="rb-lead"></span>Review Warnings</button>
+          </div>
         </div>
         <div class="rb-label">Chemistry</div>
       </div>
@@ -3293,6 +3298,7 @@
     <div id="side-content">
     <section id="anim-section" hidden></section>
     <section id="cmt-section" hidden></section>
+    <section id="chair-section" hidden></section>
     <section id="style-section" hidden>
       <h2>Style</h2>
       <div id="style-body"></div>
@@ -3304,6 +3310,7 @@
     <section id="layers-section" hidden></section>
     <section id="warnings-section">
       <h2>Warnings <span id="warnings-count" class="count"></span>
+        <button type="button" id="warnings-filter" title="Warnings to List: choose which types are listed and which a review includes (Settings ▸ Warnings)" aria-label="Warnings to List"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M2 3h12l-4.7 5.6v4.2l-2.6 1.3V8.6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></button>
         <label class="check small" title="Red boxes around problems on the drawing (never printed, saved or copied)"><input id="show-warnings" type="checkbox" checked /> Show on Drawing</label></h2>
       <div id="warnings-body"><p class="muted">No problems found.</p></div>
     </section>

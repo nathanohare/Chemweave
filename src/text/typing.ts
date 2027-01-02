@@ -6,10 +6,12 @@
 import type { TextEditing } from './editing';
 import {
   DEFAULT_AUTO_CHEM_RULES, DEFAULT_CHEM_CHECK_RULES, DEFAULT_REPLACEMENTS, WORD_ENDS,
-  formulaPart, nameFormats, replacementAt, typingFormats, type AutoChemRules, type ChemCheckRules, type FixEdit,
+  ISSUE_KINDS, formulaPart, nameFormats, replacementAt, typingFormats, type AutoChemRules, type ChemCheckRules, type FixEdit, type IssueKind,
 } from './chemtext';
 import { linkOfChar, typedLink, typedLinkLength } from '../links';
 import { alkylWants, alkylPrefixes, dashFree, type AlkylLook } from '../chem/labels';
+import { onWarningSwitches, setWarningSwitches, switchOn, warningPrefs, withSwitch } from '../warnings/control';
+import type { WarningId } from '../warnings/types';
 import { rNumberDigits, rNumberPrefs } from '../chem/r-numbers';
 
 /** The text since the last space, tab or line break before `end`. */
@@ -197,6 +199,14 @@ export function alkylEdits(text: string, italicAt: (i: number) => boolean, look?
 
 /** Words left as written (Leave as Written, Ignore) while the program is open, in lower case: one set for Document, captions and SI Project text, so typing and every check agree. */
 export const leftAsWritten = new Set<string>();
+const leftListeners = new Set<() => void>();
+/** Be told when a word is left as written (an open Warnings list, which has it no longer). */
+export function onLeftAsWritten(f: () => void): void { leftListeners.add(f); }
+/** Leave a word as written from now on, while the program is open. */
+export function leaveAsWritten(word: string): void {
+  leftAsWritten.add(word.toLowerCase());
+  for (const f of leftListeners) f();
+}
 
 /** How far back the chemistry rules look for the word just finished: they need it and the word before. */
 const LOOK_BACK = 300;
@@ -292,5 +302,33 @@ export function onTypingPrefs(f: () => void): () => void {
 /** Change the preferences. */
 export function setTypingPrefs(p: Partial<TypingPrefs>): void {
   Object.assign(typingPrefs, p);
+  if ('spelling' in p || 'chemCheck' in p || 'chemCheckRules' in p) toSwitches();
   for (const f of listeners) f();
 }
+
+// ---------------------------------------------------------------- the same choices in Settings ▸ Warnings
+
+// What is underlined as it is typed and what the Warnings list has are one choice: Check Spelling and the chemistry
+// formatting rules here are the List boxes of the same types in Settings ▸ Warnings. Whichever is changed, the other follows.
+
+/** Which type of warning each chemistry formatting check gives. */
+export const FORMAT_TYPE: Record<IssueKind, WarningId> = { formula: 'text.formula', solvent: 'text.solvent', nucleus: 'text.nucleus', unit: 'text.unit-space', range: 'text.number-range' };
+const ruleOn = (k: IssueKind): boolean => typingPrefs.chemCheck !== false && typingPrefs.chemCheckRules?.[k] !== false;
+
+function toSwitches(): void {
+  let next = warningPrefs.switches;
+  // (one turned off or on here goes out of a review, or back in it, too, as Spelling & Grammar always followed it)
+  const put = (id: WarningId, on: boolean) => { if (switchOn(id, 'list') !== on) next = withSwitch(next, id, { list: on, review: on }); };
+  put('text.misspelled', typingPrefs.spelling);
+  for (const k of ISSUE_KINDS) put(FORMAT_TYPE[k], ruleOn(k));
+  if (JSON.stringify(next) !== JSON.stringify(warningPrefs.switches)) setWarningSwitches(next);
+}
+
+onWarningSwitches(() => {
+  const spelling = switchOn('text.misspelled', 'list'), on = (k: IssueKind) => switchOn(FORMAT_TYPE[k], 'list');
+  if (spelling === typingPrefs.spelling && ISSUE_KINDS.every((k) => on(k) === ruleOn(k))) return;
+  const some = ISSUE_KINDS.some(on);
+  // (all of them off: which were on is kept for when the check is turned on again)
+  Object.assign(typingPrefs, { spelling, chemCheck: some, ...(some ? { chemCheckRules: Object.fromEntries(ISSUE_KINDS.map((k) => [k, on(k)])) } : {}) });
+  for (const f of listeners) f();
+});

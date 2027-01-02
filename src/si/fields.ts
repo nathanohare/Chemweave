@@ -12,6 +12,7 @@
 //
 // Numbers are kept as the text typed ("0.20", not 0.2), so they print as entered.
 
+import { isUndecided } from './suggestions';
 import { plainDigits } from '../chem/nmr/peak-details';
 
 export type FieldKind = 'parts' | 'richtext' | 'nmr' | 'attachments' | 'structure' | 'notes' | 'private' | 'citations';
@@ -70,7 +71,7 @@ export const IONIZATION_METHODS = ['ESI', 'APCI', 'EI', 'CI', 'APPI', 'DART', 'F
 // ([M−H]+: a hydride lost; [M−Br]+ and the like: a salt drawn with its counter-ion that has lost it,
 // M being the whole salt as drawn)
 export const ADDUCTS = ['[M+H]+', '[M+Na]+', '[M+K]+', '[M+NH4]+', '[M]+', '[M]+•', '[M−H]+',
-  '[M−Cl]+', '[M−Br]+', '[M−I]+', '[M−BF4]+', '[M−PF6]+', '[M−OTf]+', '[M−OTs]+', '[M−NTf2]+',
+  '[M−Boc+2H]+', '[M−tBu+2H]+', '[M−Cl]+', '[M−Br]+', '[M−I]+', '[M−BF4]+', '[M−PF6]+', '[M−OTf]+', '[M−OTs]+', '[M−NTf2]+',
   '[M−H]−', '[M+Cl]−', '[M+HCOO]−'] as const;
 /** How the HRMS "calcd for" formula prints (Project Settings ▸ Output ▸ HRMS formula): key → what the choice shows. */
 export const HRMS_FORMULA_KEY = 'hrms_formula_style';
@@ -102,6 +103,15 @@ export function reportNucleus(nucleus: string): string {
   return m && !/^\d+D$/.test(m[1]) ? m[1] : nucleus;
 }
 export const NUCLEI = ['1H', '13C', '19F', '31P', '11B', '15N', '29Si', '2H', '77Se', '119Sn', '195Pt'] as const;
+/** The elements by name, as a report may start with them ("proton NMR", "carbon-13 NMR") or a spectrum's file be named. */
+const ELEMENT_NUCLEI = new Map<string, string>([['proton', '1H'], ['hydrogen', '1H'], ['deuterium', '2H'], ['boron', '11B'], ['carbon', '13C'], ['nitrogen', '15N'],
+  ['fluorine', '19F'], ['silicon', '29Si'], ['phosphorus', '31P'], ['selenium', '77Se'], ['tin', '119Sn'], ['platinum', '195Pt'], ['d', '2H']]);
+/** The listed nucleus of an element, by its name or symbol in any case, and of this mass number where there is one; '' for none. */
+export function elementNucleus(element: string, mass = ''): string {
+  const el = element.toLowerCase();
+  const known = [ELEMENT_NUCLEI.get(el), ...NUCLEI.filter((n) => n.replace(/^\d+/, '').toLowerCase() === el)];
+  return known.find((n) => n && (!mass || /^\d+/.exec(n)![0] === mass)) ?? '';
+}
 export const SPECTRUM_TYPES = ['1H', '13C', '19F', '31P', '11B', 'Other NMR', '2D NMR', 'HPLC/SFC', 'IR', 'Other'] as const;
 export const SPECTRUM_TYPE_LABELS: Record<string, string> = { '1H': '¹H NMR', '13C': '¹³C NMR', '19F': '¹⁹F NMR', '31P': '³¹P NMR', '11B': '¹¹B NMR' };
 /** Where an additional file goes ("appendix" is kept for older projects: it is the Spectra section). */
@@ -132,6 +142,29 @@ export function eeWithUnit(value: string): string {
 
 /** A yield's percent as it prints: "94" → "94%"; words ("quant.", as Import SI keeps it) and a value with its own % sign as they are. */
 export const percentText = (value: string): string => (/\d/.test(value) && !value.includes('%') ? `${value}%` : value);
+
+/** The units a value may have been typed or pasted with, by the unit that the program writes after it. */
+const UNITS_SAID: Record<string, RegExp> = {
+  '°C': /(?:[°º˚o]\s?C|℃|\d\s?C|deg\.?\s?C)(?![A-Za-z])/,
+  'cm−1': /cm\s?(?:\^?\{?\s?[-‐‑−–⁻]\s?[1¹])/,
+  'mL/min': /(?:^|[^A-Za-z])(?:m|[µμu])[Ll]\s?(?:\/|[\s·]?min)/,
+  nm: /(?:\d|\s)nm\b/,
+  min: /\d\s?min(?:s|utes?)?\b/,
+  mg: /\d\s?(?:mg|g|[µμ]g|kg)\b/,
+};
+/** Where a note starts in a value: "(dec.)", " dec.", ", lit. 188 °C". */
+const NOTE_START = /\s?\(|[,;]?\s(?:lit|dec|subl)/i;
+/**
+ * A typed value with its unit once: [the value, the unit to write after it, the rest]. A value pasted with its unit, "102–104 °C", gets none;
+ * a melting point's goes before its note, ">300 °C (dec.)". A unit in a note, "187–189 (lit. 188 °C)", is the note's, not the value's.
+ */
+export function withUnit(value: string, unit: string): [string, string, string] {
+  const said = UNITS_SAID[unit], at = value.search(NOTE_START), head = at > 0 ? value.slice(0, at) : value, tail = value.slice(head.length);
+  // (what is in brackets or after "lit." or "dec." is a note: "2925 (w), 1715 cm⁻¹ (C=O)" and "250 (dec.) °C" have their unit)
+  const bare = value.replace(/\([^()]*\)/g, ' ').replace(/\s+/g, ' ').replace(/[,;]?\s(?:lit|dec|subl).*$/i, '');
+  if (!said || said.test(bare)) return [value, said ? '' : unit, ''];
+  return tail && unit === '°C' ? [head, unit, /^[\s,;]/.test(tail) ? tail : ` ${tail}`] : [value, unit, ''];
+}
 
 const num = (key: string, label = '', more: Partial<Part> = {}): Part => ({ key, label, kind: 'number', ...more });
 const text = (key: string, label = '', more: Partial<Part> = {}): Part => ({ key, label, kind: 'text', ...more });
@@ -316,6 +349,8 @@ const MINUS_BEFORE = /(?:^|[([])\s?[-‐‑−–⁻]\s?(?:hr|nano|n)?-?(?:esi?|
 // (after a comma, "ESI, −", "ESI, 3 kV, −")
 const MINUS_AFTER_COMMA = /[,;]\s?[-‐‑−–⁻]\s?(?:$|[,;)\]])/;
 const POSITIVE = /[+⁺±]|(?:^|[^a-z])pos(?:itive)?(?![a-z])/i;
+/** Whether an ionization says positive mode, and not both: "ESI+", "positive". */
+export const saysPositive = (ion: string): boolean => { const t = ion.slice(0, 200); return POSITIVE.test(t) && !/[-−–⁻±]\s?(?:$|[)\],;])|neg/i.test(t); };
 /**
  * Whether an ionization says negative-mode electrospray: "ESI−", "ESI (−)", "(−)-ESI", "ESI, negative", "HRESIMS neg.",
  * "ESI NI"; or "negative" with no method named. Not one that names another method, or positive mode too ("ESI+/−").
@@ -342,6 +377,8 @@ export function defaultAdduct(ionization: string): string {
  * stored [M+H]+ in every new item: a typed one is never taken for that default, so nothing fills over it.
  */
 export const ADDUCT_TYPED_KEY = 'adduct_typed';
+/** Whether two adducts are one, however their charges and minus signs are typed: "[M-H]-", "[M−H]⁻". */
+export const sameAdduct = (a: string, b: string): boolean => { const [x, y] = [a, b].map((t) => t.normalize('NFKC').replace(/[−–‐‑]/g, '-').replace(/[\s•·]/g, '')); return x === y; };
 /** Mark (or, emptied, unmark) the adduct just set in an HRMS value as typed. */
 export function markAdductTyped(value: Record<string, unknown>): void {
   if (partText(value.adduct).trim()) value[ADDUCT_TYPED_KEY] = true; else delete value[ADDUCT_TYPED_KEY];
@@ -353,8 +390,9 @@ export function typedPart(def: FieldDef, part: Part | undefined, value: Record<s
   return t !== partText(part?.default).trim() ? t : '';
 }
 
-/** An HRMS item's adduct: the one typed, else the default for its ionization (defaultAdduct). */
+/** An HRMS item's adduct: the one typed, else the default for its ionization (defaultAdduct); '' while it isn't decided (suggestions.ts): nothing is calculated or printed for it then. */
 export function hrmsAdduct(value: Record<string, unknown>): string {
+  if (isUndecided(value, 'adduct')) return '';
   return partText(value.adduct).trim() || defaultAdduct(partText(value.ionization).trim());
 }
 

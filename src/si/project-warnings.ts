@@ -13,6 +13,7 @@ import { storedCaption } from './object-captions';
 import { textBlockName } from './front-layout';
 import { printsAsPicture } from './compile-doc';
 import { parseMarkup, mentionsIn, citationsIn, misplacedObjects } from './markup';
+import { fp } from './pyrepr';
 import { goneText, mentionKind, undrawnPagesMessage } from './checks';
 import { computeLabels, textObjects, type SiLabels } from './labels';
 import { ownValue, tableFile } from './tables';
@@ -33,13 +34,17 @@ export interface ProjectWarning {
   place: [string, string];
   /** For a compound: the field to scroll to. */
   field: string;
+  /** Which warning of the project it is (an ignored one is kept under it: warning-types.ts), and the code of what it was about: it comes back when that changes. */
+  key: string;
+  fingerprint: string;
 }
 
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 const dict = (v: unknown): Json => (isObj(v) ? v : {});
 const text = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
 const join = (...parts: string[]): string => parts.filter(Boolean).join('/');
-const pw = (check: string, message: string, place: [string, string], field = ''): ProjectWarning => ({ check, message, place, field });
+/** `key`: made from the ids of what it is on, after its check; `about`: what it says of it. */
+const pw = (check: string, message: string, place: [string, string], key: string, about: unknown, field = ''): ProjectWarning => ({ check, message, place, field, key: `${check}:${key}`, fingerprint: fp(JSON.stringify(about)) });
 
 /** One stored text that is not a compound's: what kind, whose, where (for messages) and its markup. */
 export interface TextPlace { kind: 'front' | 'section' | 'table' | 'gp' | 'gp_sentence' | 'scheme'; owner: string; where: string; text: string }
@@ -205,7 +210,7 @@ async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
     // (a line meant to place one, whose marker isn't read where it stands: said, as it prints as typed)
     for (const m of misplacedObjects(body)) {
       const marker = `!${m.kind}{${short(m.id)}}`;
-      out.push(pw('object', `${o.name}: “${short(m.line)}” prints as text, not as a ${m.kind === 'table' ? 'table' : 'figure'}. Start the line with ${marker}, or with !align{left}, !align{center} or !align{right} and then ${marker}.`, place));
+      out.push(pw('object', `${o.name}: “${short(m.line)}” prints as text, not as a ${m.kind === 'table' ? 'table' : 'figure'}. Start the line with ${marker}, or with !align{left}, !align{center} or !align{right} and then ${marker}.`, place, `${o.key}:line:${m.kind}:${m.id}:${fp(m.line)}`, m.line));
     }
     for (const obj of textObjects(body)) {
       if (obj.kind !== 'table') {
@@ -213,12 +218,12 @@ async function missingObjects(p: SiProject): Promise<ProjectWarning[]> {
         if (obj.kind === 'figure') figures ??= await p.ownerFigures(o.section ?? 'general');
         const file = obj.kind === 'image' ? obj.id : text(dict(ownValue(figures ?? {}, obj.id)).file);
         if (!file || !(await p.folder.exists(join(o.folder, file)))) {
-          out.push(pw('object', `${o.name}: a figure's picture is missing, so the SI prints “Picture missing” over its caption. Restore it from the Trash if it was removed, or replace the picture (right-click it).`, place));
+          out.push(pw('object', `${o.name}: a figure's picture is missing, so the SI prints “Picture missing” over its caption. Restore it from the Trash if it was removed, or replace the picture (right-click it).`, place, `${o.key}:${obj.kind}:${obj.id}`, 'missing'));
         } else if (NOT_PRINTED.test(file) && !(await prints(join(o.folder, file)))) {
-          out.push(pw('object', `${o.name}: ${short(file.slice(file.lastIndexOf('/') + 1))} is a kind of picture that can't be printed, so the SI prints “Picture missing” over its caption. Replace it with a PNG, JPEG, SVG or PDF (right-click it).`, place));
+          out.push(pw('object', `${o.name}: ${short(file.slice(file.lastIndexOf('/') + 1))} is a kind of picture that can't be printed, so the SI prints “Picture missing” over its caption. Replace it with a PNG, JPEG, SVG or PDF (right-click it).`, place, `${o.key}:${obj.kind}:${obj.id}`, ['kind', file]));
         }
       } else if (!(await p.folder.exists(await tableFile(p.folder, o.folder, obj.id)))) {
-        out.push(pw('object', `${o.name}: a table's file is missing, so the table is omitted from the SI. Restore it from the Trash if it was removed.`, place));
+        out.push(pw('object', `${o.name}: a table's file is missing, so the table is omitted from the SI. Restore it from the Trash if it was removed.`, place, `${o.key}:${obj.kind}:${obj.id}`, 'missing'));
       }
     }
   }
@@ -261,7 +266,7 @@ async function undrawnPdfs(p: SiProject): Promise<ProjectWarning[]> {
       // (no longer placed there: forgotten, so a PDF of the same name placed again starts afresh)
       // (General Information's figures unread: what they place is not known, so nothing is forgotten)
       if (!file || (!placed.get(field)?.has(file) && (field !== 'figure' || section || (figuresRead ??= await p.frontFiguresReadable())))) { p.forgetUndrawnPages(id, { field, file }); continue; }
-      out.push(pw('pdf_pages', `${name}: ${undrawnPagesMessage(file.slice(file.lastIndexOf('/') + 1), pages)}`, place));
+      out.push(pw('pdf_pages', `${name}: ${undrawnPagesMessage(file.slice(file.lastIndexOf('/') + 1), pages)}`, place, `${id}:${field}:${file}`, pages));
     }
   }
   return out;
@@ -284,7 +289,7 @@ function duplicateGpNames(p: SiProject): ProjectWarning[] {
     if (group.length < 2) continue;
     for (const [s, gp] of group) {
       const others = group.filter(([, o]) => o !== gp).map(([os, o]) => `“${text(o.name)}” in “${os.name}”`).join('; ');
-      out.push(pw('gp_name', `General procedure “${text(gp.name)}” (in “${s.name}”) has the same name as ${others}. Rename one of them (Data section ▸ General procedures).`, ['section', s.id]));
+      out.push(pw('gp_name', `General procedure “${text(gp.name)}” (in “${s.name}”) has the same name as ${others}. Rename one of them (Data section ▸ General procedures).`, ['section', s.id], text(gp.id), group.map(([, o]) => [text(o.id), gpNameKey(text(o.name))])));
     }
   }
   return out;
@@ -343,9 +348,9 @@ async function xrayProblems(p: SiProject): Promise<ProjectWarning[]> {
   for (const s of [...p.sections.filter((x) => x.type === 'xray'), ...[...p.anchored.values()].flat()]) {
     const { error, note } = await xrayCheck(p, s);
     // (one full stop after the error, whether or not its own message ended with one)
-    if (error) out.push(pw('xray', `X-ray structure “${s.name}”: ${trimEndChars(error.trim(), '.')}. It is omitted from the SI until it can be drawn.`, ['section', s.id]));
+    if (error) out.push(pw('xray', `X-ray structure “${s.name}”: ${trimEndChars(error.trim(), '.')}. It is omitted from the SI until it can be drawn.`, ['section', s.id], s.id, error));
     // (drawn, but without the molecules its symmetry would add)
-    else if (note) out.push(pw('xray', `X-ray structure “${s.name}”: ${note}`, ['section', s.id]));
+    else if (note) out.push(pw('xray', `X-ray structure “${s.name}”: ${note}`, ['section', s.id], s.id, note));
   }
   return out;
 }
@@ -384,7 +389,7 @@ export async function projectWarnings(p: SiProject, labels?: SiLabels): Promise<
   for (const items of labels.duplicates.values()) {
     for (const item of items) {
       const others = items.filter((o) => o !== item).map((o) => o.where).join('; ');
-      out.push(pw('label', `“${item.label}” (${item.where}) has the same label as ${others}. Give one of them its own label, or let both be numbered automatically.`, item.place, item.place[0] === 'compound' ? 'files' : ''));
+      out.push(pw('label', `“${item.label}” (${item.where}) has the same label as ${others}. Give one of them its own label, or let both be numbered automatically.`, item.place, `${item.owner}:${item.kind}:${item.id || item.index}`, [item.label, ...items.map((o) => [o.owner, o.kind, o.id || o.index])], item.place[0] === 'compound' ? 'files' : ''));
     }
   }
   let exists: Set<string> | null = null;
@@ -394,15 +399,22 @@ export async function projectWarnings(p: SiProject, labels?: SiLabels): Promise<
     const missing = [...new Set(citationsIn(ps))].filter((r) => !p.reference(r));
     if (!gone.length && !missing.length) continue;
     const target = textPlace(p, t);
-    for (const id of gone) out.push(pw('mention', `${t.where}: ` + goneText(p, id), target));
-    for (let i = 0; i < missing.length; i++) out.push(pw('citation', `${t.where}: cites a reference that is no longer in the References list; it will be omitted from the SI.`, target));
+    for (const id of gone) out.push(pw('mention', `${t.where}: ` + goneText(p, id), target, `${t.kind}:${t.owner}:${id}`, id));
+    for (const id of missing) out.push(pw('citation', `${t.where}: cites a reference that is no longer in the References list; it will be omitted from the SI.`, target, `${t.kind}:${t.owner}:${id}`, id));
   }
   pushAll(out, await missingObjects(p));
   pushAll(out, await undrawnPdfs(p));
   pushAll(out, duplicateGpNames(p));
   pushAll(out, await xrayProblems(p));
   for (const r of p.references) {
-    for (const problem of referenceProblems(r)) out.push(pw('reference', `Reference “${shortLabel(r)}”: ${problem}. Edit it on the References page.`, ['references', 'references']));
+    for (const problem of referenceProblems(r)) out.push(pw('reference', `Reference “${shortLabel(r)}”: ${problem}. Edit it on the References page.`, ['references', 'references'], `${text(r.id)}:${fp(problem)}`, problem));
+  }
+  // (the same thing said of two texts, tables or author lines of one page: each is ignored on its own)
+  const times = new Map<string, number>();
+  for (const x of out) {
+    const n = (times.get(x.key) ?? 0) + 1;
+    times.set(x.key, n);
+    if (n > 1) x.key += `#${n}`;
   }
   return out;
 }

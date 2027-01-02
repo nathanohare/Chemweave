@@ -70,7 +70,8 @@ function configurations(doc: Doc, atoms: readonly number[]): Map<string, Shown> 
     near[b.b].push({ to: b.a, order: b.order, up: 0 });
     longest = Math.max(longest, Math.hypot(p.x - q.x, p.y - q.y));
   }
-  for (const l of near) l.sort((p, q) => p.to - q.to);
+  // (by the drawing's own atoms, so that the order they are listed in says nothing)
+  for (const l of near) l.sort((p, q) => map[p.to] - map[q.to] || p.to - q.to);
   const from = (i: number, j: number) => { const p = mol.atoms[i], q = mol.atoms[j], x = q.x - p.x, y = q.y - p.y, l = Math.hypot(x, y); return { x: x / (l || 1), y: y / (l || 1), length: l / (longest || 1), short: l < SHORT * longest, at: `${x.toFixed(3)},${y.toFixed(3)}` }; };
   let like: number[] | null = null;
   // (possibleStereocentres has no boron, tin or metal, which the engine reads a configuration for when all their groups differ)
@@ -84,9 +85,12 @@ function configurations(doc: Doc, atoms: readonly number[]): Map<string, Shown> 
     if (!(centers.has(map[i]) || other(i)) || l.length < 3 || l.length > 4 || !l.some((n) => n.up)) return;
     const to = l.map((n) => from(i, n.to)), v = to.map((d, k): V3 => [d.x, d.y, l[k].up]);
     // (four are not surely read with one seen nearly end on, or two nearly on each other)
-    const less = (p: V3): V3 => [p[0] - v[0][0], p[1] - v[0][1], p[2] - v[0][2]];
     const plain = v.length === 3 || !to.some((d, k) => d.length < SHORT_OF_FOUR || to.some((e, m) => m < k && d.x * e.x + d.y * e.y > APART));
-    const volume = v.length === 3 ? det3(v[0], v[1], v[2]) : det3(less(v[1]), less(v[2]), less(v[3])), size = Math.abs(volume);
+    const spans = (w: V3[]) => { const off = (p: V3): V3 => [p[0] - w[0][0], p[1] - w[0][1], p[2] - w[0][2]]; return w.length === 3 ? det3(w[0], w[1], w[2]) : det3(off(w[1]), off(w[2]), off(w[3])); };
+    const volume = spans(v), size = Math.abs(volume);
+    // (two wedges that each say another thing alone say nothing: which of them the engine goes by isn't known)
+    const lifted = l.flatMap((n, k) => (n.up ? [k] : []));
+    if (l.length === 4 && lifted.length > 1 && lifted.some((k) => spans(v.map((p, m): V3 => [p[0], p[1], m === k ? p[2] : 0])) * volume <= 0)) return;
     // (four bonds span twice the volume of three)
     if (size >= CLEAR) out.set(`${map[i]}`, { way: Math.sign(volume), sure: plain && size >= SURE * (v.length - 2) && !to.some((d) => d.short), picture: to.map((d, k) => `${d.at},${l[k].up}`).join(' ') });
   });
@@ -123,19 +127,32 @@ function inMacrocycle(doc: Doc, bond: number): boolean {
     && (doc.adj.get(id) ?? []).some((bid) => { const b = doc.bonds.get(bid)!; return b.order > 1 && within.has(b.a1) && within.has(b.a2); }));
 }
 
+/** Whether every configuration that was shown still reads the same way, and surely so (one written just as it was reads as it did, however unclear). */
+const stillShown = (was: Map<string, Shown>, now: Map<string, Shown>): boolean => [...was].every(([key, a]) => { const b = now.get(key); return b?.way === a.way && (b.sure || b.picture === a.picture); });
+
+/**
+ * How well a changed copy of the drawing (its ids kept) shows what these atoms show in it now: 2 every configuration, surely, 1 every one, though one
+ * is not clear any more, 0 one reads the other way round or not at all. Read with the atoms in the order `listed`.
+ */
+export function configurationsKept(doc: Doc, atoms: readonly number[]): (copy: Doc, listed?: readonly number[]) => 0 | 1 | 2 {
+  const was = configurations(doc, atoms);
+  return (copy, listed = atoms) => { const now = configurations(copy, listed); return stillShown(was, now) ? 2 : [...was].every(([key, a]) => now.get(key)?.way === a.way) ? 1 : 0; };
+}
+
+/** Whether these atoms, changed in a copy of the drawing (their ids kept), show every configuration they show in the drawing. */
+export const sameConfigurations = (doc: Doc, copy: Doc, atoms: readonly number[]): boolean => stillShown(configurations(doc, atoms), configurations(copy, atoms));
+
 /**
  * Take a structure's depths away (`flat`), unless a stereocenter or a double bond would read the other way round, or
  * perhaps as none, without them: a chair rotated by more than about a quarter turn looks as its mirror image does
  * (coordinators #1815), and a drawing seen edge-on shows nothing (#2098). False: it keeps them. Call inside an edit.
  */
 export function flatUnlessChanged(doc: Doc, atoms: readonly number[], flat: () => void): boolean {
-  const depths = atoms.map((id) => { const a = doc.atoms.get(id); return { id, depth: a?.depth, xyz: a?.xyz }; });
+  const depths = atoms.map((id) => { const a = doc.atoms.get(id); return { id, depth: a?.depth, xyz: a?.xyz, nudge: a?.nudge }; });
   if (depths.every((d) => d.depth === undefined && !d.xyz)) { flat(); return true; }
   const was = configurations(doc, atoms);
   flat();
-  const now = configurations(doc, atoms);
-  // (one written just as it was reads as it did, however unclear)
-  if ([...was].every(([key, a]) => { const b = now.get(key); return b?.way === a.way && (b.sure || b.picture === a.picture); })) return true;
-  for (const { id, depth, xyz } of depths) if (doc.atoms.has(id)) doc.updateAtom(id, { depth, xyz });
+  if (stillShown(was, configurations(doc, atoms))) return true;
+  for (const { id, depth, xyz, nudge } of depths) if (doc.atoms.has(id)) doc.updateAtom(id, { depth, xyz, nudge });
   return false;
 }

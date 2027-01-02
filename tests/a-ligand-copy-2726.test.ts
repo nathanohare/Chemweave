@@ -323,7 +323,9 @@ describe('the SMILES of an ordinary Copy', () => {
           });
           const ways = await allWays(doc, own.slice(0, n)), what = `${label} ${n} ${joined} ${at} ${rev}`;
           expect(new Set(ways), `${what}: ${ways}`).toHaveProperty('size', 1);
-          expect(flat(ways[0]), what).toBe(want);
+          // (a plain bond to one end of a chain, M–CH2PMe–CH2Cl, M–SO2NH–CH2Cl: a hydrogen has the metal's place, not the label's other end)
+          const inPlace = async () => { const metal = [...doc.atoms.keys()].at(-1)!; doc.edit('Hydrogen', () => doc.updateAtom(metal, { z: 1 })); return flat(await engine(smilesMolfile(doc, doc.atoms.keys()).molblock)); };
+          expect(flat(ways[0]), what).toBe(joined === 'solid' && n === 3 ? await inPlace() : want);
         }
       }
     }

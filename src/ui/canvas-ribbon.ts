@@ -136,17 +136,18 @@ export const CANVAS_TABS: RibbonTab[] = [
         ] },
       ] },
       { name: 'Diagrams', items: [
-        { fly: 'diagrams', label: 'Diagrams', icon: 'energy-diagram', pane: 'templates', tip: 'Diagrams: energy diagrams, MO and d-orbital diagrams, Newman projections and torsional charts', items: [
+        { fly: 'diagrams', label: 'Diagrams', icon: 'energy-diagram', pane: 'templates', tip: 'Diagrams: energy diagrams, MO and d-orbital diagrams, Newman projections, chair conformations and torsional charts', items: [
           { head: 'Energy and Electronic Structure' },
           t('energy-diagram', 'Energy Diagram', 'energy', 'Energy Diagram: a reaction energy diagram; drag its levels into place or type their energies', 'Pathways and barriers'),
           t('mo-diagram', 'MO Diagram', 'mo', 'MO Diagram: atomic and molecular orbitals with electron filling', 'Diatomic and polyatomic'),
           t('d-orbital-splitting', 'd-Orbital Splitting', 'dsplit', 'd-Orbital Splitting: metal d-orbital splitting across coordination geometries', 'Crystal and ligand fields', undefined, '<i>d</i>-Orbital Splitting'),
           { head: 'Conformations' },
           t('newman-projection', 'Newman Projection', 'newman', 'Newman Projection: the selected single bond viewed down the bond axis or as a sawhorse', 'Newman and sawhorse'),
+          t('chair-conformations', 'Chair Conformations', 'chairs', 'Chair Conformations: both chairs of the selected cyclohexane ring, what each one costs and which is more stable', 'Axial and equatorial'),
           t('torsion-chart', 'Torsional Energy Chart', 'torsion', 'Torsional Energy Chart: the energy of rotation about the selected single bond', 'Dihedral rotation scan'),
         ] },
       ] },
-      { name: 'Mechanism', items: [c('animate-reaction', 'Animate', true), c('check-arrows', 'Check Arrows'), c('draw-from-arrows', 'Draw Next Intermediate'), c('homolysis-arrows', 'Homolysis Arrows'), c('resonance-structures', 'Resonance Structures…'), c('ts-brackets', 'Transition State Brackets'), c('orbital', 'Orbital…'), c('pi-orbitals', 'π Molecular Orbitals'), c('model-3d', '3-D Model…')] },
+      { name: 'Mechanism', items: [c('animate-reaction', 'Animate', true), c('check-arrows', 'Check Arrows'), c('draw-from-arrows', 'Draw Next Intermediate'), c('homolysis-arrows', 'Homolysis Arrows'), c('resonance-structures', 'Resonance Structures…'), c('ts-brackets', 'Transition State Brackets'), c('orbital', 'Orbital…'), c('pi-orbitals', 'π Molecular Orbitals')] },
       { name: 'Lab', items: [c('tlc-plate', 'TLC Plate', true), c('insert-table', 'Table'), c('rgroup-table', 'R-Group Table…'), c('expand-generic', 'Expand Generic Structure')] },
     ],
   },
@@ -166,7 +167,7 @@ export const CANVAS_TABS: RibbonTab[] = [
   },
   {
     id: 'chemistry', title: 'Chemistry', groups: [
-      { name: 'Structure', items: [c('smart-clean', 'Smart Clean', true), c('clean-up', 'Clean Up Structure'), c('check-structure', 'Check Structure'), c('expand-label', 'Expand Label'), c('contract-label', 'Contract Label'), c('stereo-labels', 'Stereo Labels')] },
+      { name: 'Structure', items: [c('smart-clean', 'Smart Clean', true), c('clean-up', 'Clean Up Structure'), c('check-structure', 'Check Structure'), c('review-warnings', 'Review Warnings'), c('expand-label', 'Expand Label'), c('contract-label', 'Contract Label'), c('stereo-labels', 'Stereo Labels')] },
       { name: 'Reaction', items: [c('number-compounds', 'Number Compounds', true), c('clean-up-reaction', 'Clean Up Reaction'), c('show-roles', 'Show Reaction Roles'), c('link-steps', 'Link Steps in Order'), c('add-frame', 'Add Frame'), c('attach-descriptors', 'Attach Descriptors')] },
       // (left out where NMR isn't offered; Solvent, Check Data and NMR Settings are in Chemistry ▸ NMR and the spectrum window)
       { name: 'NMR', items: [

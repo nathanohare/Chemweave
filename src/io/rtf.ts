@@ -943,16 +943,37 @@ class RtfReader {
     return out;
   }
 
+  /** How many more characters are looked at for the end of ANSI text that is there in Unicode too (a file of nothing but such groups inside one another stays quick). */
+  private ansiLook = 2_000_000;
+  /** Where the Unicode group found last starts, past its brace (pastAnsi). */
+  private unicodeAt = -1;
+  /** Where the Unicode of a \\upr group starts, past the same words in ANSI (RTF 1.9.1, Unicode RTF: {\\upr{ANSI}{\\*\\ud{Unicode}}}); null with none. `i`: where the group's own text starts. */
+  private pastAnsi(i: number): number | null {
+    const from = /^\\upr[\r\n ]{0,9}\{/.exec(this.src.slice(i, i + 20));
+    if (!from) return null;
+    let at = i + from[0].length;
+    for (let depth = 1; at < this.src.length && depth > 0; at++) {
+      if (--this.ansiLook < 0) return null;
+      const c = this.src[at];
+      if (c === '\\') at++; else if (c === '{') depth++; else if (c === '}') depth--;
+    }
+    return /^[\r\n ]{0,9}\{[\r\n]{0,9}\\\*[\r\n]{0,9}\\ud(?![a-zA-Z0-9])/.test(this.src.slice(at, at + 40)) ? at : null;
+  }
+
   private groupOpened(): void {
     // (nothing in what isn't read is a destination of its own: a bookmark in a contents' line is not the text's)
     if (this.st.dest === 'skip') return;
     // (line breaks in the file are no text, RTF 1.9.1, Conventions of an RTF Reader: one can stand before the \* and after it)
     const pastBreaks = (at: number): number => { while (this.src[at] === '\n' || this.src[at] === '\r') at++; return at; };
     this.i = pastBreaks(this.i);
+    const unicode = this.pastAnsi(this.i);
+    if (unicode !== null) { this.i = unicode; this.unicodeAt = pastBreaks(this.src.indexOf('{', unicode) + 1); return; }
     // \*\dest: an optional destination we don't read
     if (this.src.startsWith('\\*', this.i)) {
       const at = pastBreaks(this.i + 2), m = /^\\([a-zA-Z]+)/.exec(this.src.slice(at, at + 40));
       const word = m?.[1] ?? '';
+      // (the Unicode of a \\upr group: pastAnsi)
+      if (word === 'ud' && this.i === this.unicodeAt) return;
       if (word === 'fldinst' || (word === 'result' && this.st.dest === 'object')) return;
       // a nested table's row (RTF 1.9.1, Nested Tables): only its end is read
       if (word === 'nesttableprops' && this.st.dest === 'text') { this.st.dest = 'nestprops'; return; }
@@ -1569,7 +1590,7 @@ class RtfReader {
     this.maybe = null;
     // (the sections of these cells begin below, each where its break was: until then it is the section before them)
     if (m.was) { this.sec = m.was.sec; this.laterSect = m.was.later; }
-    if (m.cells > 0 && this.rowEver) { this.rowDefined = true; return false; }
+    if (m.cells > 0 && this.rowEver) { this.rowDefined = true; this.cellsCounted(m); return false; }
     // (the cells' text, in the order it was read, as the paragraphs it is)
     // (a last cell with text and no \\cell ends its paragraph too where a \\row or the end of the input follows it, or it would run into the paragraph after it; where other text goes on in it, it is the same paragraph)
     const raw: NonNullable<RtfReader['maybe']>['raw'] = [...m.raw, closing && this.cell.runs.length ? { ...this.cell, tail: this.cellParaStyle() } : this.cell];
@@ -1628,6 +1649,22 @@ class RtfReader {
     const at = this.listOf.get(ps);
     this.numbered(ps, at?.lv ?? null, at?.ls, this.body);
     return ps;
+  }
+
+  /** Paragraphs read as cells' that are a row's after all: their list numbers counted from cell to cell, as those of a row set out first are. */
+  private cellsCounted(m: NonNullable<RtfReader['maybe']>): void {
+    const words = (this.note ? this.countIn(this.note) : this.body).words, from = this.row.length - m.raw.length;
+    if (from < 0) return;
+    const count = (c: RtfReader['cell'], tail?: ParaStyle) => {
+      const shown = (c.shown ??= new ListCounter());
+      for (const p of tail ? [...c.paras, tail] : c.paras) { const at = this.listOf.get(p); this.numbered(p, at?.lv ?? null, at?.ls, { shown, words }); }
+    };
+    m.raw.forEach((c, i) => {
+      const end = c.runs[c.runs.length - 1], over = !!end && endsPara(c.runs, end.text);
+      count(c, over ? undefined : c.tail);
+      this.row[from + i] = finishCell(c, c.tail ?? {});
+    });
+    count(this.cell);
   }
 
   /** A stray \\intbl with no cell ended yet is settled; cells already ended may still be a row's, so they are left (its \\trowd can follow). */
@@ -2103,6 +2140,7 @@ class RtfReader {
         }
         // (cells that are this row's: a \\sect in them began no section)
         if (this.maybe?.was) { this.sec = this.maybe.was.sec; this.laterSect = this.maybe.was.later; }
+        if (this.maybe) this.cellsCounted(this.maybe);
         this.maybe = null;
         this.rowDefined = true;
         if (!this.note) this.rowEver = true;
@@ -2645,7 +2683,9 @@ class RtfReader {
     // (a later section whose even pages have the same header and footer as its others has no even ones of its own: how a section
     // without Different Odd & Even Pages is written in a document where another has it, as docx-read reads Word's)
     const same = (a?: HfBody, b?: HfBody) => (!a || bodyEmpty(a) ? !b || bodyEmpty(b) : !!b && this.hfPrint(a) === this.hfPrint(b));
-    const evens = this.facing && !(sec !== this.first && same(got.get('header'), got.get('evenHeader')) && same(got.get('footer'), got.get('evenFooter')));
+    // (the first section too, where a later one does have even ones: alone, or with sections all alike, it is the setting itself, on)
+    const evenAs = (of: SectState['hfs']) => same(of.get('header'), of.get('evenHeader')) && same(of.get('footer'), of.get('evenFooter'));
+    const evens = this.facing && !(evenAs(got) && (sec !== this.first || this.later.some((s) => !evenAs(s.hfs))));
     const size1 = new OneSize();
     const places = ['left', 'center', 'right'] as const;
     for (const kind of ['header', 'footer'] as const) {
@@ -4398,7 +4438,7 @@ class RtfWriter {
     const put = async (word: string, b: HfBody | null, always = false) => { if (b || always) groups.push(`{\\${word} ${await this.hfBody(b ?? { runs: [{ text: '' }] })}}`); };
     // (a section without Different Odd & Even Pages in a document where another has it: its own on even pages too, or the
     // even ones of the section before would show there, as docx-write has it)
-    const sameEven = own && !firstOnly && !hf.oddEven && this.facing;
+    const sameEven = !firstOnly && !hf.oddEven && this.facing;
     if (!firstOnly) for (const kind of ['header', 'footer'] as const) await put(hf.oddEven || sameEven ? `${kind}r` : kind, bodyOf(kind), own);
     let titlepg = false;
     if (hf.firstPage) {

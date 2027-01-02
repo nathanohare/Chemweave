@@ -182,13 +182,18 @@ export function noMmffCheck(m: Molecule): void {
  */
 export function bondRotamers(molblock: string, starts: number[][], t: [number, number, number, number]): { xyz: number[]; energy: number }[] {
   const out: { xyz: number[]; energy: number }[] = [];
+  const mol = drawnMolecule(molblock), { ions } = withoutLoneIons(mol);
   for (const xyz of starts) {
     for (const turn of [120, 240]) {
-      const m = moleculeAt(molblock, xyz);
-      if (!m) return out;
-      const moving = sideOf(describe(m), t[2], t[1]);
+      const whole = moleculeAt(molblock, xyz);
+      if (!whole) return out;
+      const moving = sideOf(describe(whole), t[2], t[1]);
       if (!moving) return out;
-      setTorsion(m, t, moving, torsion(xyz, ...t) + turn);
+      setTorsion(whole, t, moving, torsion(xyz, ...t) + turn);
+      // (relaxed without the lone ions, as the search's conformers are: their energies are compared)
+      const m = whole.getCompactCopy();
+      if (ions.length) m.deleteAtoms(ions);
+      m.ensureHelperArrays(Molecule.cHelperNeighbours);
       try {
         const ff = new ForceFieldMMFF94(m, ForceFieldMMFF94.MMFF94SPLUS);
         const key = positionsKey(ff, m);
@@ -198,7 +203,7 @@ export function bondRotamers(molblock: string, starts: number[][], t: [number, n
           const pos = key ? (ff as unknown as { a: Record<string, number[]> }).a[key] : null;
           if (pos) for (let i = 0; i < m.getAllAtoms(); i++) { m.setAtomX(i, pos[3 * i]); m.setAtomY(i, pos[3 * i + 1]); m.setAtomZ(i, pos[3 * i + 2]); }
         }
-        out.push({ xyz: coords(m), energy });
+        out.push({ xyz: coords(putBackIons(m, mol, ions)), energy });
       } catch {
         return out;
       }

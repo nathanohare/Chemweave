@@ -46,7 +46,7 @@ export function installers(version) {
       bundle: 'src-tauri/target/release/bundle',
       files: [
         { dir: 'nsis', end: '-setup.exe', as: `Chemweave_${version}_x64-setup.exe`, signed: true },
-        { dir: 'msi', end: '.msi', as: `Chemweave_${version}_x64.msi` },
+        { dir: 'msi', end: '.msi', as: `Chemweave_${version}_x64.msi`, signed: true },
       ],
       // the app on its own, for portable copies: the zip to download (the app and its
       // "Chemweave Data" folder), and the bare app that portable copies update from
@@ -69,8 +69,8 @@ export function installers(version) {
       bundle: 'src-tauri/target/release/bundle',
       files: [
         { dir: 'appimage', end: '.AppImage', as: `Chemweave_${version}_amd64.AppImage`, signed: true },
-        { dir: 'deb', end: '.deb', as: `Chemweave_${version}_amd64.deb` },
-        { dir: 'rpm', end: '.rpm', as: `Chemweave-${version}.x86_64.rpm` },
+        { dir: 'deb', end: '.deb', as: `Chemweave_${version}_amd64.deb`, signed: true },
+        { dir: 'rpm', end: '.rpm', as: `Chemweave-${version}.x86_64.rpm`, signed: true },
       ],
     },
   };
@@ -115,9 +115,16 @@ export function manifest(version, notes, signatures, date = new Date()) {
     if (sig) for (const k of keys) platforms[k] = { signature: sig, url: url(file) };
   };
   add(['windows-x86_64', 'windows-x86_64-nsis'], all.windows.files[0].as);
+  // (a copy installed from the .msi needs the .msi: the setup .exe, which it would find under
+  // windows-x86_64, asks to uninstall that copy and installs one in the person's own folder)
+  add(['windows-x86_64-msi'], all.windows.files[1].as);
   add(['windows-x86_64-portable'], all.windows.portable.update);
   add(['darwin-aarch64', 'darwin-x86_64', 'darwin-aarch64-app', 'darwin-x86_64-app'], all.macos.files[1].as);
   add(['linux-x86_64', 'linux-x86_64-appimage'], all.linux.files[0].as);
+  // (each kind of package needs its own line: the updater asks for that one first, and refuses the
+  // AppImage it would find under linux-x86_64)
+  add(['linux-x86_64-deb'], all.linux.files[1].as);
+  add(['linux-x86_64-rpm'], all.linux.files[2].as);
   return { version, notes: notes.trim(), pub_date: date.toISOString(), platforms };
 }
 
@@ -220,6 +227,12 @@ if (!run) {
   const [notesFile, dir, beforeFile, bodyFile, planned = Object.keys(SYSTEMS).join(' ')] = rest;
   const signatures = {};
   for (const n of readdirSync(dir)) if (n.endsWith('.sig')) signatures[n.slice(0, -4)] = readFileSync(join(dir, n), 'utf8').trim();
+  // an installer the updater downloads that came without its signature would get no line in
+  // latest.json, and the copies installed from it would never update
+  const unsigned = Object.values(installers(version))
+    .flatMap((p) => [...p.files.filter((f) => f.signed).map((f) => f.as), ...(p.portable ? [p.portable.update] : [])])
+    .filter((name) => existsSync(join(dir, name)) && !signatures[name]);
+  if (unsigned.length) throw new Error(`No signed installers to list: ${unsigned.join(', ')} came without a signature`);
   const notes = readFileSync(notesFile, 'utf8');
   const own = manifest(version, notes, signatures);
   // (those of another version are passed over)

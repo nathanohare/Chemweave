@@ -32,9 +32,12 @@ import { fragRef } from './kept-refs';
 import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, keptKey, keptElementId, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
+import { cleanIgnoredText, cleanTypesOff, readIgnored } from '../warnings/control';
 import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetalLabel, SYMBOLS } from '../chem/elements';
-import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, layoutLabel, loneHydrogenFirst } from '../chem/labels';
+import { sayLabelEnds } from '../chem/label-ends';
+import { insideOther, insideSays, sayFileEnds, pointNodes, turnedLate, turnedRound } from './label-turn';
+import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
 import { signedTextValences } from '../chem/given-pairs';
 import { writeMark, type MarkPos } from '../chem/label-marks';
@@ -439,6 +442,20 @@ export function readCdxml(text: string, opts: { damaged?: 'open'; pictures?: fal
       if (own) doc.style.pasteAnswers = own;
     } catch { /* not ours to read */ }
   }
+  const off = pg && ownTagOf(pg, WARNINGS_OFF_TAG)?.getAttribute('Value');
+  if (off) {
+    try {
+      const types = cleanTypesOff(JSON.parse(off));
+      if (types) doc.style.warningsOff = types;
+    } catch { /* not ours to read */ }
+  }
+  const slips = pg && ownTagOf(pg, TEXT_IGNORED_TAG)?.getAttribute('Value');
+  if (slips) {
+    try {
+      const list = cleanIgnoredText(JSON.parse(slips));
+      if (list) doc.style.textIgnored = list;
+    } catch { /* not ours to read */ }
+  }
   const pb = pts(pg?.getAttribute('BoundingBox') ?? null);
   const poster = pg?.getAttribute('DrawingSpace') === 'poster';
   // (only a poster's: another page's isn't used, so one extremely large moves nothing)
@@ -528,7 +545,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
   return all.filter((k) => k.nodeName === 'n').map((k) => [num(k, 'Element', 6), num(k, 'Charge', 0), joins.has(k.getAttribute('id'))]);
 }
 
-  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number, boolean][] } }
+  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean; inner?: { el: Element; own: boolean; tagged: boolean; order: string[] }; /** The text with its charge, and the charges of the inner atoms, where the file gives the charge only there. */ signed?: { text: string; look: { supDigits?: boolean; marks?: string }; inner: [number, number, boolean][] } }
   const pendingLabels: PendingLabel[] = [];
   // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
   const pendingStatedH: { atom: Atom; nh: number }[] = [];
@@ -536,6 +553,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
   // fragment, page or document: shown by their bonds once all are read (terminal: one bond; non-terminal: two or more)
   const pendingCarbonShow: { atom: Atom; terminal: boolean; nonTerminal: boolean }[] = [];
   const ownFile = isOwnFile(root);
+  /** Which end of its label each bond is at, as the file says (ENDS_TAG), by the label's atom. */
+  const fileEnds = new Map<number, [bid: number, way: number, end: string][]>();
   /** Is this dashed line drawn with this program's own dashes: in its own file, or marked so (DASH_TAG) in another program's, and given no HashSpacing? */
   const ownDashes = (el: Element): boolean => el.getAttribute('HashSpacing') === null
     && (ownFile || kids(el).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === DASH_TAG));
@@ -648,7 +667,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       const charge = n.hasAttribute('Charge') || !inner ? num(n, 'Charge', 0)
         : kids(inner).reduce((q, k) => q + (k.nodeName === 'n' ? num(k, 'Charge', 0) : 0), 0);
       const extra: Partial<Atom> = { id, charge, isotope: num(n, 'Isotope', 0) };
-      if (n.getAttribute('IgnoreWarnings') === 'yes') extra.ignoreWarnings = true;
+      Object.assign(extra, ignoredOf(n));
       const xyz = pts(n.getAttribute('xyz'));
       if (xyz.length === 3 && xyz.every(Number.isFinite)) extra.xyz = xyz as [number, number, number];
       const rad = n.getAttribute('Radical');
@@ -721,7 +740,12 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       const altTag = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ALT_TAG)?.getAttribute('Value');
       if (altTag) extra.alt = altTag;
       const mapTag = Number(kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === MAP_TAG)?.getAttribute('Value'));
-      if (Number.isInteger(mapTag) && mapTag > 0) extra.mapNo = mapTag;
+      if (Number.isInteger(mapTag) && mapTag > 0) {
+        extra.mapNo = mapTag;
+        const own = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === OWN_NUMBER_TAG)?.getAttribute('Value') ?? '';
+        if (own === 'shown') extra.ownNumber = true;
+        else if (own.startsWith('hidden ') && own.length > 7) extra.ownNumber = own.slice(7);
+      }
       if (kids(n).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === FOCAL_TAG)) extra.focal = true;
       const ecount = readEcount(kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ECOUNT_TAG)?.getAttribute('Value'));
       if (ecount) extra.ecount = ecount;
@@ -806,6 +830,10 @@ function innerCharges(frag: Element): [number, number, boolean][] {
           // (in an abbreviation, the S of OTs, there is no symbol to write it before: it stays in formulas and files, and is said)
           else if (at > 0 && !labelSpec(atom.z, txt, 0, atom.isotope, 1, 1)?.isotope && !(stats.otherNotes ?? []).includes(HIDDEN_ISOTOPE_NOTE)) other(HIDDEN_ISOTOPE_NOTE);
           if (elsewhere) atom.isotope = 0;
+        } else if (inner && !atom.isotope && !atom.group && !(stats.otherNotes ?? []).includes(INNER_ISOTOPE_NOTE)) {
+          // (or only inside, where the label's text says none)
+          const g = labelGraph(txt), heavy = kids(inner).filter((k) => k.nodeName === 'n' && num(k, 'Isotope', 0) && num(k, 'Element', 6) !== 1);
+          if (g && heavy.some((k) => !g.atoms.some((x) => x.z === num(k, 'Element', 6) && x.iso))) other(INNER_ISOTOPE_NOTE);
         }
         // the label's inner fragment as ChemDraw has it (written back while the label is unchanged)
         const innerEl = kids(n).find((k) => k.nodeName === 'fragment');
@@ -841,11 +869,14 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         else if (lj === 'Right' || lj === 'Left') atom.just = lj === 'Right' ? 'left' : 'right';
         else if (la === 'Right') atom.just = 'left';
         else if (la === 'Left') atom.just = 'right';
+        const tagged = /^(left|right) ([\s\S]*)$/.exec(ownTagOf(n, TURNED_TAG)?.getAttribute('Value') ?? '');
+        const way = tagged && tagged[2] === t.textContent ? tagged[1] as 'left' | 'right' : undefined;
+        if (way && atom.centred) { atom.just = way; atom.fixedDir = true; }
         const nh = n.getAttribute('NumHydrogens');
         const isPlain = !type || type === 'Element';
         const signed = innerEl && !lead && txt !== shown && !atom.group && !n.hasAttribute('Charge')
           ? { text: shown, look: labelLookOf(runs, shown), inner: innerCharges(innerEl) } : undefined;
-        pendingLabels.push({ atom, text: txt, ...(signed ? { signed } : {}), hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
+        pendingLabels.push({ atom, text: txt, ...(signed ? { signed } : {}), hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl ? { inner: { el: innerEl, own: ownFile, tagged: !!way, order: (n.getAttribute('BondOrdering') ?? '').split(/\s+/) } } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
       } else if ((!type || type === 'Element') && n.hasAttribute('NumHydrogens')) {
         // CDX SDK, Atom_NumHydrogens: the number of implicit hydrogens on the atom; it is read on
         // every node, with or without a text (a carbene carbon is a bare node with NumHydrogens="2")
@@ -929,7 +960,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       // dashed aromatic bond (as ChemDraw saves one, though it reads Order 2 with Display2 Dash the same way)
       if (ord === '1.5' && d2 !== 'Dash') extra.plain = true;
       if (line2) extra.line2 = line2;
-      if (b.getAttribute('IgnoreWarnings') === 'yes') extra.ignoreWarnings = true;
+      Object.assign(extra, ignoredOf(b));
       if (b.getAttribute('ShowBondStereo') === 'yes') extra.showStereo = true;
       // the label characters the bond meets (counted from 0; 0 is the default), with their atoms
       const ba = num(b, 'BeginAttach', 0), ea = num(b, 'EndAttach', 0);
@@ -976,6 +1007,10 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       if (hybrid) { order = hybrid.order; extra.hybrid = hybrid.hybrid; delete extra.line2; delete extra.plain; }
       const bond = doc.addBond(a1, a2, order, hybrid && hybrid.either ? 'wavy' : display, extra);
       if (chairWedge) chairWedges.set(bond.id, chairWedge);
+      for (const line of (kids(b).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ENDS_TAG)?.getAttribute('Value') ?? '').split('\n')) {
+        const said = /^([BE]) (-?\d{1,3}) ([LR]:.+)$/.exec(line), id = said && nodeIds.get(b.getAttribute(said[1]) ?? '');
+        if (said && typeof id === 'number') fileEnds.set(id, [...(fileEnds.get(id) ?? []), [bond.id, Number(said[2]), said[3]]]);
+      }
       from('b', bond.id, b);
       bondIds.set(b.getAttribute('id') ?? '', bond.id);
       allBondIds.set(b.getAttribute('id') ?? '', bond.id);
@@ -1122,7 +1157,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     else if (lineHeight === undefined && (lh === null || lh === 'variable')) extra.inkLines = true;
     const attach = attachFromTag(kids(t).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ATTACH_TAG)?.getAttribute('Value') ?? null);
     if (attach) extra.attach = attach;
-    if (kids(t).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === IGNORE_TAG)) extra.ignoreWarnings = true;
+    Object.assign(extra, readIgnored(ownTagOf(t, IGNORED_TAG)?.getAttribute('Value'), !!ownTagOf(t, IGNORE_TAG)));
     if (kids(t).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === RESULTS_TAG)) extra.results = true;
     // read as chemistry or as text: as set here by hand, else ChemDraw's Interpret Chemically
     // (text it interprets that this program wouldn't read by itself is kept as Chemical)
@@ -1233,8 +1268,9 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     const cellBorders = grid.rows.map((row) => row.map((c) => c.borders));
     table = applyTableTag(table, tag, linesFromBorders(cellBorders), cellBorders);
     // with the tag, cells line up as their columns do unless they were set on their own
+    const setApart = new Set(tag?.cellAlign?.map(([r, c]) => `${r} ${c}`));
     if (tag) table.rows = table.rows.map((row, r) => row.map((cell, c) => {
-      const own = tag.cellAlign?.some(([rr, cc]) => rr === r && cc === c);
+      const own = setApart.has(`${r} ${c}`);
       if (own || !cell.align) return cell;
       const { align: _, ...rest } = cell;
       return rest;
@@ -1780,7 +1816,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
           const sh = ref && ref[0] === 's' ? doc.shapes.get(Number(ref.slice(1))) : undefined;
           if (e && sh?.kind === 'bracket') brackets.push({ e, sh });
         }
-        if (!brackets.length) continue;
+        // (one whose brackets aren't in the file, or can't be read, has nothing to show it by here: kept as it is, for the saved file)
+        if (!brackets.length) { keepXml(g); continue; }
         // the label goes where ChemDraw shows it: on the bracket holding the label text, else the closing one
         const withText = brackets.find((b) => usageTag(b.e));
         const labelled = (withText ?? brackets.find((b) => lipDirection(b.sh).x < -0.5) ?? brackets[brackets.length - 1]).sh;
@@ -2118,11 +2155,27 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     const keptNicknames = new Set<string>();
     const stereoNicknames = new Set<string>();
     const lostStereoNicknames = new Set<string>();
+    // (labels an earlier version opened with their ends the other way round, and those the file has other atoms inside)
+    const turnedNow = new Set<string>(), unsureLabels = new Set<string>();
     const anionEnds = plainAnionEnds(doc);
     const stated = new Map(anionEnds.size ? pendingLabels.map((p) => [p.atom.id, p.hShown]) : []);
     // (those with a sign in their text last, a metal's PtCl3− before a ligand's: how one is read depends on the metal it is bonded to)
     const turn = (p: PendingLabel) => (!p.signed ? 0 : holdsMetal(p.signed.text) || isMetalLabel(p.signed.text) ? 1 : 2);
-    for (const { atom, text: bare, hShown, groupName, innerStereo, signed } of [0, 1, 2].flatMap((k) => pendingLabels.filter((p) => turn(p) === k))) {
+    // (the file's nodes by what they became, gathered the first time they are asked for)
+    let places: Map<number, string> | undefined;
+    const placeOf = (id: number): string => (places ??= new Map(all.flatMap((e) => { const x = e.nodeName === 'n' ? byFileId.get(e.getAttribute('id') ?? '') : undefined; return x?.kind === 'a' ? [[x.id, e.getAttribute('p') ?? ''] as const] : []; }))).get(id) ?? '';
+    /** A label's bonds in the order of its connection points: as the node's own list has them, else as the file does. */
+    const pointOrder = (atom: Atom, { el, own: ownFile, order }: NonNullable<PendingLabel['inner']>): number[] => {
+      const own = doc.adj.get(atom.id) ?? [];
+      // (this program writes each point where its neighbor is, which earlier versions didn't always have in the order of the bonds: a wedge reversed there)
+      if (ownFile && own.length === 2) {
+        const points = pointNodes(el).map((n) => n.getAttribute('p') ?? ''), at = own.map((bid) => { const b = doc.bonds.get(bid)!; return placeOf(b.a1 === atom.id ? b.a2 : b.a1); });
+        if (points.length === 2 && points[0] !== points[1] && points.every((p) => at.includes(p))) return points.map((p) => own[at.indexOf(p)]);
+      }
+      const at = new Map(order.map((x, k) => [byFileId.get(x)?.kind === 'b' ? byFileId.get(x)!.id : -1, k]));
+      return own.every((bid) => at.has(bid)) ? [...own].sort((p, q) => at.get(p)! - at.get(q)!) : own;
+    };
+    for (const { atom, text: bare, hShown, groupName, innerStereo, inner, signed } of [0, 1, 2].flatMap((k) => pendingLabels.filter((p) => turn(p) === k))) {
       let text = bare;
       // (a sign that belongs to a later atom of the label, the N of CH2NH3+, stays in its text, as typed: beside the label it
       // would go on the CH2)
@@ -2161,11 +2214,16 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         if (hShown === null && labelHydrogens(labelWithoutCharge(text, atom.z), atom.z) !== null) atom.hByRule = true;
         // told to run left, ChemDraw draws the text as written (MeO, the O on the atom); this program
         // keeps a label from the atom out (OMe) and turns it to draw it
-        if (atom.fixedDir && atom.just === 'left' && !atom.labelMarks) {
-          // (an empty or charge-only text has no label to lay out: kept as it is, not a failed file)
-          const drawn = (label: string) => { const spec = label.trim() ? labelSpec(atom.z, label, 0, 0, 1, 1, false, false) : null; return spec ? layoutLabel(spec, labelBonds(doc, atom), 10, (t, z) => t.length * z, 'left').runs.map((r) => r.text).join('') : label; };
-          const turned = drawn(text);
-          if (turned !== text && drawn(turned) === text) atom.label = turned;
+        const turned = atom.fixedDir && atom.just === 'left' ? turnedRound(atom.z, { text, ...(atom.labelMarks ? { marks: atom.labelMarks } : {}) }, labelBonds(doc, atom)) : null;
+        if (turned) {
+          // (an earlier version turned every label without styled characters, and no other)
+          const before = atom.labelMarks ? 'written' : 'turned', late = !!inner && !inner.tagged && turnedLate({ text, marks: atom.labelMarks });
+          const said = late ? insideSays(doc, atom, inner!.el, turned, pointOrder(atom, inner!)) : undefined;
+          // (another program's file has the label as drawn, unless an earlier version saved it since with its styled characters as typed, as the atoms inside say)
+          const way = !late ? 'turned' : said!.way ?? (inner!.own ? before : 'turned');
+          if (said?.differ && way !== (inner!.own ? before : 'turned')) turnedNow.add(way === 'turned' ? turned.text : text);
+          if (said?.differ && said.neither && inner?.own) unsureLabels.add(way === 'turned' ? turned.text : text);
+          if (way === 'turned') { atom.label = turned.text; if (turned.marks) atom.labelMarks = turned.marks; }
         }
         // a contracted label brings its group with it, as a nickname for this session, under the name
         // it was typed as (OMe, not MeO as written running left, which could be another group): the
@@ -2208,6 +2266,10 @@ function innerCharges(frag: Element): [number, number, boolean][] {
         }
       }
     }
+    for (const [id, ends] of fileEnds) sayFileEnds(doc, id, ends);
+    // (and every other label between two bonds as it is read here, so that no copy, erase or move reads it again)
+    for (const a of doc.atoms.values()) if (a.label) sayLabelEnds(doc, a.id);
+    for (const { atom, inner } of pendingLabels) if (inner && atom.label && doc.atoms.has(atom.id) && insideOther(doc, atom, inner.el, pointOrder(atom, inner))) unsureLabels.add(atom.label);
     // (an object from a CDX file of a kind not known here, wherever it is: once, with what it holds of its own kind)
     // (one walk over the file with what each element is in, not a climb from each of them: a crafted file nests thousands)
     if (root.getElementsByTagName(CDX_OBJECT).length) {
@@ -2222,7 +2284,7 @@ function innerCharges(frag: Element): [number, number, boolean][] {
     }
     const told: ReadFacts = {
       movedVariable, farPlaces: farPlacesRead() - farBefore, overPictures: pictureBudget.over, highOrders, elementLists, unlabelledLists, otherJoins,
-      stereoNicknames: [...stereoNicknames], lostStereoNicknames: [...lostStereoNicknames], keptNicknames: [...keptNicknames],
+      stereoNicknames: [...stereoNicknames], lostStereoNicknames: [...lostStereoNicknames], keptNicknames: [...keptNicknames], turnedNow: [...turnedNow], unsureLabels: [...unsureLabels],
     };
     const factTexts = factNotes(told);
     if (factTexts.length) { stats.told = told; pushAll(stats.notes ??= [], factTexts); }
@@ -2633,7 +2695,11 @@ function readSteps(all: Element[], refs: () => Map<Element, string>, doc: Doc): 
     const atoms = g.map((id) => doc.atoms.get(id)!);
     const n = (atoms.find((a) => a.mapNo && !asProduct.has(a.id)) ?? atoms.find((a) => a.mapNo))?.mapNo
       ?? (() => { while (taken.has(next)) next++; taken.add(next); return next; })();
-    for (const a of atoms) a.mapNo = n;
+    for (const a of atoms) {
+      // (a number the file gives the atom is its own, also when it equals the one its map gets here)
+      if (!a.mapNo && a.atomNumber === String(n)) a.ownNumber = true;
+      a.mapNo = n;
+    }
   }
 }
 
@@ -2911,6 +2977,13 @@ export const SHAPE_WAVY_TAG = 'Chem Illustrator shape wavy';
 export const HIGHLIGHT_LOOK_TAG = 'Chem Illustrator highlight look';
 /** The tag that keeps a contracted label's group (SMILES), so its chemistry comes back with the file. */
 export const GROUP_TAG = 'Chem Illustrator group';
+/**
+ * The way a label runs and its text as written here, "left H2C(HO)HC" for CH(OH)CH2: on one with brackets or styled characters, which an earlier version
+ * wrote as typed (insideSays), and on a centered one, whose justification doesn't say. No longer true of one whose text is another.
+ */
+export const TURNED_TAG = 'Chem Illustrator label direction';
+/** On a bond: the end of its label's text it is at (Bond.beginEnd), "B 90 L:CONH" for the one at its B that goes 90 degrees from it, a line for each, where the page doesn't tell for sure (endForFile). */
+export const ENDS_TAG = 'Chem Illustrator label ends';
 /** On the page: its page grid's fixed edges, and whether it grows (page-grid.ts). */
 export const PAGE_TAG = 'Chem Illustrator page grid';
 /** The drawing's guides (crosshairs, lines, grid, ticks), as JSON on the page: only this program reads it. */
@@ -2923,6 +2996,12 @@ export const ARROW_TEXT_TAG = 'Chem Illustrator arrows';
 export const MAP_LOOK_TAG = 'Chem Illustrator map numbers';
 /** The file's own answers when a structure is pasted (PasteAnswers), as JSON on the page: only this program reads it. */
 export const ANSWERS_TAG = 'Chem Illustrator paste answers';
+/** The types of warnings turned off for the file (DocStyle.warningsOff), as JSON on the page: only this program reads it. */
+export const WARNINGS_OFF_TAG = 'Chem Illustrator warnings off';
+/** The slips in the file's text that are ignored (DocStyle.textIgnored), as JSON on the page: only this program reads it. */
+export const TEXT_IGNORED_TAG = 'Chem Illustrator ignored text';
+/** On an atom, bond or text box: which of its warnings are ignored (warnings/control.ts, ignoredTag). */
+export const IGNORED_TAG = 'ci-ignored';
 /** On a MultiAttachment node: its π-system drawn in Kekulé form rather than delocalized (only this program reads it). */
 export const KEKULE_TAG = 'Chem Illustrator Kekule';
 /** A variable attachment's ring, whose middle it sits at: {ring: node ids, seen: {attachments: the Attachments written beside it}}. */
@@ -3012,6 +3091,8 @@ export function readEcount(text: string | null | undefined): import('../model').
 }
 /** An atom's atom-atom map number across a reaction (Atom.mapNo). */
 export const MAP_TAG = 'Chem Illustrator map';
+/** The atom's own number beside its map number (Atom.ownNumber): `shown`, or `hidden ` and the number the map's was written over. */
+export const OWN_NUMBER_TAG = 'Chem Illustrator own number';
 /** Auto-Animate Steps: the piece a thing moves with in the slide show (Atom.piece, Caption.piece and so on). */
 export const PIECE_TAG = 'Chem Illustrator piece';
 /** Brackets drawn as a pair with the bracket tool: the number both halves share (Shape.bracketPair). */
@@ -3122,10 +3203,13 @@ export function encodeTags(root: Element): void {
 }
 
 /** This program's tags for the whole page (ChemDraw drops tags kept on the page itself). */
-const PAGE_LEVEL_TAGS = (): string[] => [PAGE_TAG, GUIDES_TAG, STACK_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG];
+const PAGE_LEVEL_TAGS = (): string[] => [PAGE_TAG, GUIDES_TAG, STACK_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, ANSWERS_TAG, WARNINGS_OFF_TAG, TEXT_IGNORED_TAG];
 
 /** An element's own tag of a name. */
 const ownTagOf = (e: Element, name: string) => kids(e).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === name) ?? null;
+
+/** Which of an atom's or bond's warnings are ignored: this program's tag, with ChemDraw's IgnoreWarnings. */
+const ignoredOf = (e: Element) => readIgnored(ownTagOf(e, IGNORED_TAG)?.getAttribute('Value'), e.getAttribute('IgnoreWarnings') === 'yes');
 
 /** A step's arrow elements: the ones it names, and the arrows that took their place. */
 function stepArrows(st: Element, byId: Map<string, Element>): Element[] {

@@ -7,6 +7,8 @@
 // the usual electron bookkeeping (formal charge = valence electrons − non-bonding electrons −
 // bonds), so they don't depend on how the arrows look.
 
+import { pushAll } from '../io/min-max';
+import { nudgeOver } from './atom-place';
 import type { Arrow, Atom, Bond, Doc, Shape } from '../model';
 import { PARTIAL, Doc as Drawing, isMetalAtom, isWedge, outsideValence, turnedOverWedge } from '../model';
 import { doubleBondGap } from '../style';
@@ -27,10 +29,13 @@ import { isHidden } from '../live/visible';
 import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
 import { aromaticBondInRing } from './aromatic';
-import { atomLabelGraph, labelGraph, labelOverValent } from './labels';
+import { formulaCounts } from './analysis';
+import { atomLabelGraph, labelGraph, labelOverValent, tokenize } from './labels';
+import { labelIsotopeAtom } from './label-own-marks';
 import { oneBondSmiles } from './expand';
 import { labelElectrons } from './resonance';
 import { labelCharge } from '../label-charge';
+import { keepLabelEnds } from './label-ends';
 import { chargeAsUsual } from './typed-charge';
 import { typedPlusOnly } from './arrow-ends';
 import { labelHydrogens, labelWithoutCharge } from './hydrogen-count';
@@ -131,8 +136,92 @@ function typedIon(doc: Doc, id: number): { typed: number; bare: string; own: boo
   // (where the charge is on the atom the label starts with: NMe3+, CN−, or on both ends of an ion of one element, S2−−; one kept
   // on the atom too is counted once)
   const own = !(POLYHALIDE.test(bare) && /\d|[A-Z].*[A-Z]/.test(bare)) && ((Math.abs(typed) === 2 && /^(?:O2|C2|Hg2|Se?\d)$/.test(bare)) || labelHydrogens(bare, a.z) !== null
-    || Math.sign(labelGraph(spaced ? `${bare}${typed > 0 ? '+' : '-'}` : t, Math.round(doc.valenceSum(id)))?.atoms[0]?.charge ?? 0) === Math.sign(typed));
+    // (one on its own, RO−, is read as it is once bonded too: the group comes first otherwise)
+    || [Math.round(doc.valenceSum(id)), 1].some((n) => [t, turned(t)].some((l) => Math.sign(labelGraph(spaced ? `${bare}${typed > 0 ? '+' : '-'}` : l, n)?.atoms[0]?.charge ?? 0) === Math.sign(typed)))
+    // (C2H5O−, whose carbon has no room for a bond: its last atom has the charge)
+    || (!doc.degree(id) && labelOverValent(bare, 1, 0).length > 0 && fromItsEnd(bare) !== null));
   return { typed, bare, own, spaced: !!spaced };
+}
+
+/** Carbon dioxide's label, also where the carboxylate was written from its oxygens, O2C−. */
+const dioxide = (bare: string): string => bare.replace(/^O([2₂])C$/, 'CO$1');
+
+/** A label that starts with CH3 written to be joined by its other end: H3CO for CH3O. */
+const turned = (label: string): string => label.replace(/^CH([3₃])(?=[A-Z])/, 'H$1C');
+
+/** A small group at the start of a label, a chain and the atom at its end, CH3CH2O, NCCH2 and PhCO2; or groups alike on one atom, Me2N and (CH3)3CO. */
+const CHAIN = /^(CH3|H3C|C[2-9]H\d{1,2}|CF3|CCl3|F3C|NC|O2N|HO|Me|Et|[in]?-?Pr|[nt]?-?Bu|Ph|Bn|Ac|Ts|R|Ar)((?:O?CH2){0,9}|C6H4)(O|S|Se|NH|CH2|CO2|)$/;
+const BRANCHED = /^(\(CH3\)[23]|(?:Me|Et|[in]?-?Pr|[nt]?-?Bu|Ph|Bn|R)[23])(N|P|Si|C|CH)(O|S|)$/;
+/** How a group is written from its other end. */
+const OTHER_WAY: Readonly<Record<string, string>> = { H3C: 'CH3', F3C: 'CF3', NC: 'CN', O2N: 'NO2', HO: 'OH', CO2: 'O2C' };
+
+/**
+ * A label written from its last atom, as it is drawn on either side of a bond to that atom: MeO as OMe, CH3CH2O as OCH2CH3, O2NCH2 as
+ * CH2NO2, NC as CN. Null for any but the plain shapes of CHAIN and BRANCHED, which can be read one way only.
+ */
+function fromItsEnd(label: string): string | null {
+  const m = CHAIN.exec(label), b = m ? null : BRANCHED.exec(label), way = (x: string) => OTHER_WAY[x] ?? x;
+  const back = m ? way(m[3]) + (m[2].match(/CH2|C6H4|O/g) ?? []).reverse().join('') + way(m[1]) : b ? b[3] + b[2] + b[1] : null;
+  // (of the same elements, with a second bond on it too: iPrS the other way round is SiPr, silicon and a propyl, and stays as it is)
+  const made = (l: string, n: number) => [...new Set(labelGraph(l, n)?.atoms.map((x) => x.z))].sort((p, q) => p - q).join(), want = made(label, 1);
+  const fits = (l: string) => !!want && made(l, 1) === want && [want, ''].includes(made(l, 2)) && !labelOverValent(l, 1, 0).length;
+  return back && fits(back) ? back : null;
+}
+
+/**
+ * Whether the atom a label joins by can't be told once an arrow used its dot or charge, so that no product can be drawn: a name read letter by
+ * letter (TEMPO), a second bond that only an atom further on has room for (the O of a bonded CH2O•), or a mass number that the
+ * label written the other way would put on another atom (¹³C on CH3CH2O−).
+ */
+function joinUnclear(a: Atom, was: string, now: string, order: number, before: number): boolean {
+  if (order < 1 || a.group) return false;
+  if (/^[A-Z]{3,}$/.test(was) && tokenize(was).some((t) => t.kind === 'other' || t.text === 'D' || t.text === 'T')) return true;
+  const g = labelGraph(now, Math.max(1, order));
+  if (before && order > before && (g?.atoms.length ?? 0) > 1 && labelOverValent(now, order, 0).some((x) => x.atom === 0)) return true;
+  return !!a.isotope && !before && !!g && g.atoms.filter((x) => x.z > 1).length > 1 && (now !== was || a.z !== g.atoms[0].z) && labelIsotopeAtom(now, a.z, g.atoms.map((x) => x.z), a.isotope) < 0;
+}
+
+/**
+ * A label whose dot or charge an arrow used, as it is written with `order` bonds, and its element. One with no bond `before` is written
+ * from the atom that has the new one: OCH3 for CH3O− and CH3O•, where the C would have five, and CN for NC−.
+ */
+function joined(a: Atom, label: string, order: number, before: number): { label: string; z?: number } {
+  const head = labelGraph(label, Math.max(1, order))?.atoms[0], [first, next] = tokenize(label);
+  const wrong = !before && order > 0 && (labelOverValent(label, order, 0).length > 0 || (!!head && (first?.text !== SYMBOLS[head.z] || (first.count > 1 && next?.text === 'N'))));
+  // (a mass number is the atom's element's, and is drawn on the C of H3CO, not of OCH3)
+  const heavy = !!a.isotope && !!fromItsEnd(label) && labelGraph(fromItsEnd(label)!, 1)?.atoms[0].z !== a.z, other = turned(label);
+  const l = (wrong && ((!heavy && fromItsEnd(label)) || (labelOverValent(other, order, 0).length ? null : other))) || label, z = labelGraph(l, Math.max(1, order))?.atoms[0];
+  return { label: l, ...(z && !z.dummy && z.z && !a.isotope ? { z: z.z } : {}) };
+}
+
+/**
+ * Whether the charge typed in a label is on an atom next to the one it joins by, and goes as the two share a pair: the label without it, with the
+ * `order` bonds left, has one double bond more between them. So in OPPh3+ and CO2− that leave, and not in the ylide CH2PPh3+ gives, which has both charges.
+ */
+function besideTyped(label: string, ion: { typed: number; bare: string }, order: number, before: number): boolean {
+  const g = labelGraph(chargeAsUsual(label.trim()), 1), after = labelGraph(ion.bare, order), at = g?.atoms.findIndex((x) => Math.sign(x.charge) === Math.sign(ion.typed)) ?? -1;
+  if (at < 1 || !after) return false;
+  // (a new bond by the atom that had the −, where the label without it is joined: NC−, HC≡C−, O2NC6H4O−)
+  if (ion.typed < 0 && order > before && g!.atoms.some((x) => x.charge < 0 && x.z === after.atoms[0].z) && !labelOverValent(ion.bare, order, 0).length) return true;
+  if (!g!.bonds.some((b) => (b.a === 0 && b.b === at) || (b.b === 0 && b.a === at))) return false;
+  const first = g!.atoms[0].z, other = g!.atoms[at].z;
+  /** The double bonds from the first atom to one of this element. */
+  const doubles = (x: NonNullable<typeof g>, z: number) => x.bonds.filter((b) => b.order === 2 && (b.a === 0 || b.b === 0) && x.atoms[b.a || b.b].z === z).length;
+  return after.atoms[0].z === first && doubles(after, other) === doubles(g!, other) + 1;
+}
+
+/**
+ * The label of a radical whose dot is not the atom's, without the dot typed in it: Br•, R• and CH2•, and, on their own, Br, HO and CF3,
+ * formulas with an odd number of electrons. Null for any other, as H2O, Cl2 and CO.
+ */
+function typedRadical(doc: Doc, a: Atom): string | null {
+  if (!a.label || a.charge || a.radical) return null;
+  const t = a.label.trim(), bare = t.replace(/^[•·∙]|[•·∙]$/, '').trim();
+  if (!bare || /[•·∙]/.test(bare) || labelCharge(bare)) return null;
+  if (bare !== t) return bare;
+  if (doc.degree(a.id)) return null;
+  const counts = isMetal(a.z) ? null : formulaCounts(t), zs = [...(counts ?? [])].map(([symbol, n]) => [SYMBOLS.indexOf(symbol), n]);
+  return zs.every(([z]) => z > 0) && zs.reduce((sum, [z, n]) => sum + z * n, 0) % 2 ? t : null;
 }
 
 /** Whether Expand Label can draw an atom's label out. */
@@ -456,7 +545,7 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     // an odd change makes or pairs an unpaired electron; a carbene (singlet or triplet) that gains
     // or loses a bond or a pair is no longer one (:CCl2 + Cl⁻ gives the carbanion CCl3⁻)
     const carbene = a.radical === 'singlet' || a.radical === 'triplet';
-    const radical: Atom['radical'] = dnA % 2 !== 0 ? (a.radical === 'doublet' ? undefined : 'doublet') : carbene && (dnA || share) ? undefined : a.radical;
+    const radical: Atom['radical'] = dnA % 2 !== 0 ? (a.radical === 'doublet' || typedRadical(doc, a) !== null ? undefined : 'doublet') : carbene && (dnA || share) ? undefined : a.radical;
     const e = electronsOf(doc, id, true);
     after.set(id, { charge: Number.isInteger(charge) ? charge : a.charge, radical, h: e ? e.h : null });
     const about = { arrows: arrowsAt([id]), atoms: [id] };
@@ -469,8 +558,9 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     if (five > 4) crowded.push({ level: 'error', arrows: about.arrows, atoms: about.atoms, bonds: [], text: `${Who} would end up with ${five} bonds${itsH ? ` (counting its ${itsH} H)` : ''}: more than an octet. Another arrow should take a pair away from it, such as from its bond to the metal.` });
     if (!e) {
       // (a label's own atom, the N of NMe3: more arrows than it has pairs. One whose pairs can't be counted is let be)
-      const own = a.label ? labelElectrons(doc, a) : null;
-      if (own && own.nb > 0 && own.nb + dnA < 0) say('error', own.nb === 1 ? `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.` : `More arrows start at ${who} than its ${SYMBOLS[own.z]} has lone pairs for.`, about);
+      const own = a.label ? labelElectrons(doc, { ...a, label: typedRadical(doc, a) ?? a.label }) : null;
+      // (nor one whose electron makes a pair with that of a −, typed in the label or the atom's: C2H5O−, CHCl2−)
+      if (own && own.nb > 0 && own.nb + dnA < 0 && !(own.nb === 1 && dnA === -2 && (typedIon(doc, id)?.typed ?? a.charge) === -1)) say('error', own.nb === 1 ? `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.` : `More arrows start at ${who} than its ${SYMBOLS[own.z]} has lone pairs for.`, about);
       continue;
     }
     if (!Number.isInteger(charge)) continue;
@@ -504,19 +594,25 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
 
 /**
  * The bonds a plain carbon on a metal has after these arrows: those by their order (a line of a η ligand is
- * none of them) and its hydrogens; and its hydrogens. Zeros where they can't
- * be counted (a label, a partial, dative or other bond outside its valence).
+ * none of them, but for its carbanion's) and its hydrogens; and its hydrogens. Zeros where they can't
+ * be counted (a label, or a partial, dative or other bond outside its valence that is no line of a η ligand).
  */
 function bondsOnMetalCarbon(doc: Doc, id: number, de: ReadonlyMap<string, number>, slipped: ReadonlySet<string>): [number, number] {
   const a = doc.atoms.get(id)!;
   if (a.z !== 6 || a.label || a.multi || a.attach) return [0, 0];
-  const lines = doc.haptoWritten(id)?.spokes;
+  const hapto = doc.haptoWritten(id), lines = hapto?.spokes;
   const order = new Map<number, number>();
+  let held = false;
   for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid)!;
-    if (outsideValence(b)) return [0, 0];
-    if (lines?.has(bid)) continue;
-    order.set(b.a1 === id ? b.a2 : b.a1, b.order);
+    if (outsideValence(b) && !lines?.has(bid)) return [0, 0];
+    if (lines?.has(bid)) {
+      // (the end of an allyl with no double bond has a pair in the ligand, which counts as one bond to the metal)
+      if (hapto!.anions.has(id) && !held) { order.set(b.a1 === id ? b.a2 : b.a1, 1); held = true; }
+      continue;
+    }
+    // (a ligand's bonds as its Kekulé form has them, as its hydrogens are counted)
+    order.set(b.a1 === id ? b.a2 : b.a1, hapto?.kekule.get(bid) ?? b.order);
   }
   for (const kk of slipped) { const [p, q] = unkey(kk), to = p === id ? q : q === id ? p : null; if (to !== null && order.has(to)) order.set(to, order.get(to)! - 1); }
   for (const [kk, d] of de) { const [p, q] = unkey(kk), to = p === id ? q : q === id ? p : null; if (to !== null) order.set(to, (order.get(to) ?? 0) + d / 2); }
@@ -543,14 +639,55 @@ function pairOf(doc: Doc, e: PushEnd): [number, number] {
 /** Whether an atom has a double or triple bond. */
 const inDouble = (doc: Doc, id: number): boolean => (doc.adj.get(id) ?? []).some((x) => doc.bonds.get(x)!.order >= 2);
 
+/** The hydrogens of a plain atom as a drawing has them; none for a label, which writes its own. */
+const plainH = (d: Doc, id: number): number => { const a = d.atoms.get(id); return a && !a.label && hasImplicitH(a.z) ? implicitHydrogens(a.z, d.valenceSum(id), a.charge) : 0; };
+
 /**
- * The lines from a metal to these atoms, all that is left of a diene or a ring drawn so: partial bonds where they are no longer to three
- * atoms or more in a row, as they would take the place of hydrogens (splitHapto). None to the far end of an allene, in the double bond that is left.
+ * The lines from a metal to these atoms, all that is left of an allyl, a diene or a ring drawn so, where they are no longer to three
+ * atoms or more in a row. Two in a double bond are an alkene on the metal, held by partial bonds, which take the place of no hydrogen. Any other keeps its single bond (the ends of an allyl
+ * attacked in the middle, a metallacyclobutane), unless it would then not have the hydrogens it had in the drawing `was`. None to the far end of an allene, in the double bond that is left.
  */
-function besideLeft(out: Doc, metal: number, atoms: readonly number[]): void {
+function besideLeft(was: Doc, out: Doc, metal: number, atoms: readonly number[]): void {
   const still = new Set(lineLigands(out, [metal], out.atoms).flatMap((l) => l.atoms));
   if (atoms.length === 1 && inDouble(out, atoms[0])) { const b = out.bondBetween(atoms[0], metal); if (b?.order === 1) out.removeBond(b.id); }
-  if (atoms.length > 1) for (const x of atoms) { const b = out.bondBetween(x, metal); if (b?.order === 1 && !still.has(x)) out.updateBond(b.id, { order: PARTIAL }); }
+  if (atoms.length > 1) for (const x of atoms) { const b = out.bondBetween(x, metal); if (b?.order === 1 && !still.has(x) && (atoms.some((y) => y !== x && (out.bondBetween(x, y)?.order ?? 0) > 1) || plainH(out, x) !== plainH(was, x))) out.updateBond(b.id, { order: PARTIAL }); }
+}
+
+/** What is said where an atom of a metal's ligand would have more or fewer hydrogens than it had: nothing is drawn then. */
+export const LIGAND_UNDRAWN = 'These arrows would leave an atom of the metal\'s ligand with more or fewer hydrogens than it has, and no arrow moves one. Another arrow may be missing, or one may have to start at a double bond.';
+/** What is said where a metal has only some atoms of a chain drawn with 1½ bonds. */
+export const LIGAND_UNCLEAR = 'How the metal holds this ligand can be read more than one way. Draw a line from the metal to each atom that it holds.';
+
+/**
+ * What is left of an allyl or a longer chain drawn with 1½ bonds when a metal that had the atoms `held` no longer has those `gone`: the
+ * bonds to these are single, and an even number of atoms left beside one another are an alkene, a diene and so on. A ring of such bonds is left
+ * to its Kekulé form. Returns the carbons of a chain that the metal has only some of, which could be read more than one way: it stays as drawn, and so does a carboxylate.
+ */
+function chainLeft(out: Doc, held: ReadonlySet<number>, gone: ReadonlySet<number>): number[] {
+  const unread: number[] = [];
+  const half = (id: number) => (out.adj.get(id) ?? []).map((x) => out.bonds.get(x)!).filter((b) => b.order === 1.5);
+  const over = (id: number, b: Bond) => (b.a1 === id ? b.a2 : b.a1);
+  const done = new Set<number>();
+  for (const start of gone) {
+    if (done.has(start) || !half(start).length) continue;
+    const chain = [start], bonds = new Set<Bond>();
+    done.add(start);
+    for (const x of chain) for (const b of half(x)) { bonds.add(b); const o = over(x, b); if (!done.has(o)) { done.add(o); chain.push(o); } }
+    if (bonds.size !== chain.length - 1) continue;
+    if (!chain.every((x) => held.has(x))) { if (chain.every((x) => out.atoms.get(x)!.z === 6)) pushAll(unread, chain); continue; }
+    for (const b of bonds) if (gone.has(b.a1) || gone.has(b.a2)) out.updateBond(b.id, { order: 1, display: 'solid' });
+    // each piece that is left, from an end of it
+    const seen = new Set(gone);
+    for (const end of chain) {
+      if (seen.has(end) || half(end).length !== 1) continue;
+      const row = [end], between: Bond[] = [];
+      seen.add(end);
+      for (const x of row) for (const b of half(x)) { const o = over(x, b); if (!seen.has(o)) { seen.add(o); row.push(o); between.push(b); } }
+      if (row.length % 2 || row.some((x) => half(x).length > 2)) continue;
+      between.forEach((b, k) => out.updateBond(b.id, { order: k % 2 ? 1 : 2, display: 'solid' }));
+    }
+  }
+  return unread;
 }
 
 /**
@@ -558,7 +695,7 @@ function besideLeft(out: Doc, metal: number, atoms: readonly number[]): void {
  * double bond, which is on the metal with the carbon that is now bonded to it, an allyl drawn with a line to each carbon. An allyl has its other end, which is on the metal by a single bond of its own, with the charge or the
  * unpaired electron it was drawn with in that bond.
  */
-function leaveMiddle(out: Doc, id: number, gone: ReadonlySet<number>): void {
+function leaveMiddle(was: Doc, out: Doc, id: number, gone: ReadonlySet<number>): void {
   const c = out.atoms.get(id)!, rest = c.multi!.filter((x) => !gone.has(x) && out.atoms.has(x));
   const metals = out.neighbors(id).filter(isMetalAtom);
   if (rest.length > 1) {
@@ -566,7 +703,7 @@ function leaveMiddle(out: Doc, id: number, gone: ReadonlySet<number>): void {
     if (!held) { out.updateAtom(id, { multi: rest }); return; }
     out.removeAtom(id);
     for (const x of rest) if (!out.bondBetween(x, metals[0].id)) out.addBond(x, metals[0].id, 1, held.display === 'dative' ? 'solid' : held.display);
-    besideLeft(out, metals[0].id, rest);
+    besideLeft(was, out, metals[0].id, rest);
     return;
   }
   out.removeAtom(id);
@@ -703,6 +840,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   out.reserveIds(maxId);
   // how each atom's structure was turned (or turned and flipped), to take its symbols with it
   const turned = new Map<number, Lin>();
+  const unclearLabels: number[] = [];
   const formed: [number, number][] = [];
   const broken: [number, number][] = [];
   // (the repeat brackets come too, ids kept: without them a polymer's product would be one short molecule)
@@ -725,10 +863,19 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       if (copy.hybrid) { delete copy.hybrid; copy.dpos = 'auto'; }
       out.addBond(b.a1, b.a2, b.order, b.display, copy);
     }
+    const used = (id: number, a: Atom, bare: string, before = Math.round(doc.valenceSum(id)), order = bondsAfter(id)): { label: string; z?: number } => {
+      const now = joined(a, bare, order, before);
+      if (joinUnclear(a, bare, now.label, order, before)) unclearLabels.push(id);
+      return now;
+    };
+    const bondsAfter = (id: number): number => Math.max(0, Math.round(doc.valenceSum(id) + [...reading.de].reduce((n, [kk, d]) => n + (unkey(kk).includes(id) ? d / 2 : 0), 0)));
     const rebonded = new Set([...reading.de].flatMap(([kk, d]) => (d ? unkey(kk) : [])));
     for (const [id, x] of reading.after) {
       const a = out.atoms.get(id)!;
       const patch: Partial<Atom> = { charge: x.charge, radical: x.radical };
+      // (the dot typed in a radical's label goes with its electron)
+      const was = (reading.dn.get(id) ?? 0) % 2 ? typedRadical(doc, doc.atoms.get(id)!) : null;
+      if (was !== null) { const now = used(id, a, was); if (now.label !== a.label!.trim()) Object.assign(patch, now, { fileLabel: false }); }
       // a circled charge stays circled only while there is still a charge of one to circle; one shown by
       // a plain sign or a radical ion's goes back into the label
       if (a.hideCharge && (Math.abs(x.charge) !== 1 || !symbols.get(id)?.some((s) => CIRCLED.has(s.symbol ?? '')))) patch.hideCharge = undefined;
@@ -738,7 +885,14 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       const ion = x.charge === a.charge ? null : typedIon(doc, id);
       // (acetylide keeps its triple bond and the minus of its other carbon)
       if (ion?.bare === 'C2' && ion.typed === -2) { patch.label = 'C≡C−'; patch.charge = x.charge + (a.charge ? 1 : ion.typed + 1); patch.fileLabel = false; }
-      else if (ion?.own && ion.bare !== a.label!.trim()) { patch.label = ion.bare; patch.charge = x.charge + (a.charge ? 0 : ion.typed); patch.fileLabel = false; }
+      else if (ion?.own && ion.bare !== a.label!.trim()) Object.assign(patch, used(id, a, ion.bare), { charge: x.charge + (a.charge ? 0 : ion.typed), fileLabel: false });
+      // (the other charge on the atom beside it, the + on phosphorus as OPPh3+ leaves with a pair, or the − of CO2− as it gives its bond's pair: none is left)
+      else if (ion && !a.charge && ion.typed + x.charge === 0 && besideTyped(a.label!, { ...ion, bare: dioxide(ion.bare) }, bondsAfter(id), Math.round(doc.valenceSum(id)))) Object.assign(patch, used(id, a, dioxide(ion.bare)), { charge: 0, fileLabel: false });
+      // (with its charge or dot on the atom: joined by the same atom as with it typed where the first has no room, CH3O by its O. The dot is no bond)
+      else if (!ion && was === null && (a.charge || a.radical) && a.label && !a.group && !doc.degree(id)) {
+        const text = a.label.trim(), order = Math.max(0, Math.round(bondsAfter(id) - doc.valenceSum(id)));
+        if (order && labelOverValent(text, order, 0).length) { const now = used(id, a, text, 0, order); if (now.label !== text) Object.assign(patch, now, { fileLabel: false }); }
+      }
       out.updateAtom(id, patch);
     }
     for (const [kk, d] of reading.de) {
@@ -789,11 +943,21 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     for (const [c, { gone, metals }] of reading.unheld) {
       if (!out.atoms.has(c)) continue;
       for (const m of metals) { const b = out.bondBetween(c, m); if (b) out.removeBond(b.id); }
-      if (!out.degree(c)) out.removeAtom(c); else if (gone.size) leaveMiddle(out, c, gone);
+      if (!out.degree(c)) out.removeAtom(c); else if (gone.size) leaveMiddle(doc, out, c, gone);
     }
-    // (and what is left of one drawn with a line to each atom)
-    const metals = new Set([...reading.slipped].flatMap((kk) => unkey(kk).filter((id) => isMetalAtom(doc.atoms.get(id)!))));
-    for (const l of lineLigands(doc, metals, doc.atoms)) if (l.atoms.some((id) => reading.slipped.has(key(id, l.metal)))) besideLeft(out, l.metal, l.atoms.filter((id) => !reading.slipped.has(key(id, l.metal))));
+    // (and what is left of one drawn with a line to each atom, whether a line went with the bond that slipped or an arrow took it)
+    const off = (id: number, m: number) => reading.slipped.has(key(id, m)) || !out.bondBetween(id, m);
+    const metals = new Set([...[...reading.slipped].map(unkey), ...broken].flat().filter((id) => isMetalAtom(doc.atoms.get(id)!)));
+    const unclear: number[] = [];
+    for (const m of metals) {
+      const held = new Set(doc.neighbors(m).map((a) => a.id));
+      pushAll(unclear, chainLeft(out, held, new Set([...held].filter((id) => out.atoms.has(id) && off(id, m)))));
+    }
+    for (const l of lineLigands(doc, metals, doc.atoms)) {
+      const rest = l.atoms.filter((id) => !off(id, l.metal));
+      if (rest.length === l.atoms.length) continue;
+      besideLeft(doc, out, l.metal, rest);
+    }
     // a structure that came away moves off a little, so it looks apart
     const away: { moving: Set<number>; d: Vec }[] = [];
     const shift = ({ moving, d }: (typeof away)[number]) => { for (const id of moving) { const a = out.atoms.get(id)!; out.updateAtom(id, { x: a.x + d.x, y: a.y + d.y }); } };
@@ -806,6 +970,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       away.push({ moving, d });
       shift({ moving, d });
     }
+    // (a structure turned to meet another: its CO2 or CONH still has each bond at the end it was drawn at)
+    keepLabelEnds(out, new Map<string, unknown>([...[...out.atoms.keys()].map((id) => [`a${id}`, doc.atoms.get(id) ?? null] as const), ...[...atoms].flatMap((id) => doc.adj.get(id) ?? []).map((id) => [`b${id}`, doc.bonds.get(id)!] as const), ...[...out.bonds.keys()].filter((id) => !doc.bonds.has(id)).map((id) => [`b${id}`, null] as const)]));
 
     for (const s of bracketed?.shapes.values() ?? []) {
       const copy = structuredClone(s);
@@ -819,14 +985,36 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     }
     if (bracketsUnsettled(out)) reading.issues.push({ level: 'warning', text: BRACKETS_UNSETTLED, arrows: [], atoms: [...touched], bonds: [] });
 
+    // arrows move no hydrogens: where the arrows change how an atom of a ligand that a metal holds by three atoms or more is bonded in the ligand or to the metal, and it would
+    // have others than it had, there is no product (the two carbons of an alkene drawn with a line to each are read as a metallacycle's, so theirs say nothing)
+    const metalAtoms = [...doc.atoms.values()].filter(isMetalAtom).map((a) => a.id), ligand = new Set(lineLigands(doc, metalAtoms, doc.atoms).flatMap((l) => l.atoms));
+    for (const a of doc.atoms.values()) if ((a.multi?.length ?? 0) > 2 && doc.neighbors(a.id).some(isMetalAtom)) for (const id of a.multi!) ligand.add(id);
+    const inLigand = new Set([...ligand, ...metalAtoms]);
+    const bonding = (d: Doc, id: number) => d.neighbors(id).filter((n) => inLigand.has(n.id)).map((n) => `${n.id}:${d.bondBetween(id, n.id)!.order}`).sort().join(' ');
     // hydrogens are kept as they were: where the usual valences would now give another number (a
-    // carbene, an odd ion), the atom is written out with them
-    for (const [id, x] of reading.after) {
-      if (x.h === null || reading.issues.some((i) => i.level === 'error' && i.atoms.includes(id))) continue;
-      const a = out.atoms.get(id)!;
-      if (!hasImplicitH(a.z)) continue;
-      const h = implicitHydrogens(a.z, out.valenceSum(id), a.charge);
-      if (h !== x.h) out.updateAtom(id, { label: (SYMBOLS[a.z] ?? '') + (x.h ? 'H' + (x.h > 1 ? x.h : '') : ''), fileLabel: false });
+    // carbene, an odd ion, an atom of a ligand whose charge is now drawn on another), the atom is written out with them
+    const hydrogens = new Map([...reading.after].flatMap(([id, x]) => (x.h === null ? [] : [[id, x.h] as const])));
+    const undrawn: number[] = [];
+    for (const id of ligand) {
+      if (hydrogens.has(id) || !out.atoms.has(id) || out.atoms.get(id)!.label) continue;
+      if (bonding(out, id) === bonding(doc, id)) hydrogens.set(id, plainH(doc, id)); else if (plainH(out, id) !== plainH(doc, id)) undrawn.push(id);
+    }
+    if (unclear.length) reading.issues.push({ level: 'error', text: LIGAND_UNCLEAR, arrows: [], atoms: [...new Set(unclear)], bonds: [] });
+    else if (undrawn.length) reading.issues.push({ level: 'error', text: LIGAND_UNDRAWN, arrows: [], atoms: undrawn, bonds: [] });
+    // (one written out can change how the rest of its ligand is read, so again until none is)
+    for (let more = true; more;) { // bounded: each round writes out an atom that was not yet
+      more = false;
+      for (const [id, had] of hydrogens) {
+        if (reading.issues.some((i) => i.level === 'error' && i.atoms.includes(id))) { hydrogens.delete(id); continue; }
+        const a = out.atoms.get(id)!;
+        // (a charge on a ligand's carbon that has a double bond, ends a chain on a 1½ one, or is put by the arrows on one between two may be the ligand's own or one more: its hydrogens say which)
+        const orders = out.neighbors(id).map((n) => out.bondBetween(id, n.id)!.order);
+        const unsaid = !a.label && !!a.charge && ligand.has(id) && (orders.includes(2) || orders.filter((o) => o === 1.5).length === 1 || (orders.includes(1.5) && a.charge !== doc.atoms.get(id)!.charge));
+        if (!hasImplicitH(a.z) || (!unsaid && implicitHydrogens(a.z, out.valenceSum(id), a.charge) === had)) continue;
+        out.updateAtom(id, { label: (SYMBOLS[a.z] ?? '') + (had ? 'H' + (had > 1 ? had : '') : ''), fileLabel: false });
+        hydrogens.delete(id);
+        more = true;
+      }
     }
 
     // lone pairs, radical dots and circled charges, as the starting drawing showed them
@@ -864,7 +1052,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       // dots): the pair nearest where an arrow from this atom starts is counted last, and goes first
       const ownPairs = list.filter(isLonePair);
       const used = new Set<number>();
-      let unpaired = unpairedOn(doc, id);
+      // (the electron of a dot typed in the label, Br•, is counted as a drawn one is)
+      const typed = (reading.dn.get(id) ?? 0) % 2 !== 0 && typedRadical(doc, doc.atoms.get(id)!) !== null;
+      let unpaired = unpairedOn(doc, id) || (typed ? 1 : 0);
       for (const st of reading.steps) {
         const tail = st.from.kind === 'atom' && st.from.id === id ? doc.arrows.get(st.arrow)?.tail : undefined;
         if (!tail) continue;
@@ -886,7 +1076,7 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       // less the dot it has after. A fishhook from a lone pair leaves one pair fewer and a dot;
       // one electron onto a radical makes its dot a pair.
       const nDots = x.radical === 'doublet' ? 1 : 0;
-      const drawn = 2 * pairLooks.length + (was.radical === 'doublet' ? 1 : 0) + dnA - nDots;
+      const drawn = 2 * pairLooks.length + (was.radical === 'doublet' || typed ? 1 : 0) + dnA - nDots;
       // (a pair an arrow brings is shown only where the whole structure's are: a leaving group gets its charge alone)
       const nPairs = Math.max(0, Math.min(Math.floor(drawn / 2), showsAll(id) ? Infinity : pairLooks.length - used.size));
       const taken: Vec[] = [];
@@ -969,6 +1159,12 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     reading.issues.push({ level: 'error', text: aromaticError, arrows, atoms: [id], bonds });
   }
   if (blockedRing) return null;
+  // (a label whose joining atom can't be told is left to be drawn out)
+  for (const id of unclearLabels) {
+    const arrows = reading.steps.filter((s) => endAtoms(doc, s.from).includes(id) || endAtoms(doc, s.to).includes(id)).map((s) => s.arrow);
+    reading.issues.push({ level: 'error', text: `It can't be told which atom of “${doc.atoms.get(id)!.label!.trim()}” has the new bond. Draw that group out with its atoms and bonds.`, arrows, atoms: [id], bonds: [] });
+  }
+  if (unclearLabels.length) return null;
 
   // what the usual chemistry warnings say about the changed atoms that have labels
   for (const id of touched) {
@@ -1100,7 +1296,7 @@ export function fitAlongside(doc: Drawing, links: [number, number][], moving: Se
         const depth = a.depth === undefined ? undefined : -a.depth;
         if (depth !== undefined) deep.push(id);
         // (no 3-D place, xyz, to turn over: productDrawing leaves it off every atom it copies)
-        doc.updateAtom(id, { x: q.x, y: q.y, ...(h ? { hDot: h === 'dot' ? 'dash' : 'dot' } : {}), ...(depth !== undefined ? { depth } : {}) });
+        doc.updateAtom(id, { x: q.x, y: q.y, ...nudgeOver(a, (p) => apply(flip, turn(p, ang))), ...(h ? { hDot: h === 'dot' ? 'dash' : 'dot' } : {}), ...(depth !== undefined ? { depth } : {}) });
       }
       for (const b of marked) doc.updateBond(b.id, { display: turnedOverWedge(b.display) });
       if (deep.length) layerByDepth(doc, deep);
@@ -1108,7 +1304,7 @@ export function fitAlongside(doc: Drawing, links: [number, number][], moving: Se
     }
   }
   if (plain !== null) {
-    for (const id of moving) { const q = placed(id); doc.updateAtom(id, { x: q.x, y: q.y }); }
+    for (const id of moving) { const q = placed(id); doc.updateAtom(id, { x: q.x, y: q.y, ...nudgeOver(doc.atoms.get(id)!, (p) => turn(p, ang)) }); }
     return turnLin(ang);
   }
   return null;
@@ -1168,7 +1364,7 @@ function capAlongside(doc: Drawing, anchors: number[], mover: number, moving: Se
     const other = place(mul(n, -1));
     if (overlap(other.pts, hard, 1.15) === 0 && (hardHere > 0 || overlap(other.pts, soft) < softHere)) put = other;
   }
-  for (const { id, q } of put.pts) doc.updateAtom(id, { x: q.x, y: q.y });
+  for (const { id, q } of put.pts) doc.updateAtom(id, { x: q.x, y: q.y, ...nudgeOver(doc.atoms.get(id)!, (p) => turn(p, put.ang)) });
   return turnLin(put.ang);
 }
 

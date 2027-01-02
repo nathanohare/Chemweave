@@ -12,7 +12,7 @@ Open **Help ▸ Send Feedback…** (or **Help ▸ Report a Problem…** if somet
 2. Give it a short title, and say what you'd like or what went wrong. For a problem, the steps that make it happen help most: what you opened, what you clicked, and what you saw.
 3. Choose **Who can read it**: **Only the Chemweave team** (the default) or **Everyone (public on GitHub)**, which puts it on the project's public issues page so others can follow it and add to it.
 4. If you'd like an answer, give an **Email for a reply**. Only the Chemweave team sees it, even on a public report.
-5. To show what you mean, check **Attach a picture of the current page** (a preview shows what will be sent), or click **Attach File…** to pick a screenshot or other picture. Pictures are left out unless you check the box, so nothing unpublished goes by accident; on a public report the picture is public too.
+5. To show what you mean, check **Attach a picture of the current page** (a preview shows what will be sent), or click **Attach File…** to pick a screenshot or other picture. Pictures are left out unless you check the box, so nothing unpublished goes by accident; on a public report the picture is public too, with any names that can be read in it. A file you attach is drawn again first, so only what the preview shows is sent: not the file's name, nor details kept in it, such as where a photo was taken. A GIF is sent as a still picture.
 6. Leave **Include Chemweave's version and computer** checked, unless you'd rather not share them. It adds the version number, the kind of computer (Windows, macOS or Linux) and which mode you were in. Nothing else about you or your files is included.
 7. Click **Send**. No account is needed. The window then shows the report's number (and, for a public report, a link to it). If it can't be sent, for example with no internet connection, your text stays in the window: click **Try Again**, or use one of the other ways below.
 
@@ -35,12 +35,12 @@ If the desktop app closed unexpectedly last time, the next start says so in a no
 - the names of the last commands you ran, such as *clean-up* or *paste*, and how long before the end each one was;
 - the errors Chemweave noted in that session.
 
-An error message can repeat what you typed or opened. So a report keeps the kind of error, the place in the program and the start of the message, as far as its words are ones error messages are written in, and puts "…" for the rest: file and folder names, structures, names you gave things and text from your files. **Help ▸ Copy Diagnostics** does the same. Your drawings and documents are never included. Click **Show them** to read the details, and change or delete anything there, before you send them.
+An error message can repeat what you typed or opened. So a report keeps the kind of error, the place in the program and the start of the message, as far as its words are ones error messages are written in, and puts "…" for the rest: file and folder names, structures, names you gave things and text from your files. Many messages say in the log itself what a report carries in their place, on a line that starts with "(a report says)", and a report then uses that line, so a report can start with "…" where the message starts with a name of ordinary words. **Help ▸ Copy Diagnostics** does the same. Your drawings and documents are never included. Click **Show them** to read the details, and change or delete anything there, before you send them.
 
 Chemweave keeps a small error log **on your computer only**, and never sends it anywhere automatically. File paths in it have your user name replaced with `~`.
 
 - **Help ▸ Copy Diagnostics** copies the version, the computer and the newest part of the log, to paste into a report or message.
-- **Help ▸ Open Log Folder** (desktop app) opens the folder that holds the log file, `log.txt`, in the app's data folder.
+- **Help ▸ Open Log Folder** (desktop app) opens the folder that holds the log file, `log.txt`, in the app's data folder. It holds the whole message, with the names in it, and the "(a report says)" line under it.
 - **View ▸ Developer Tools** adds an **Error Console** to the side panel, listing this session's errors and warnings (click one for where it happened). On Windows and Linux its **Inspector** button opens the web inspector (Ctrl+Shift+I also opens it). The Mac and iPad apps don't have the inspector, because the App Store doesn't allow it.
 
 ## Supporting the project

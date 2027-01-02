@@ -21,7 +21,9 @@ const later = (name: string) => import(/* @vite-ignore */ '../src/' + name);
 let RDKit: any;
 beforeAll(async () => {
   RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
-}, 30000);
+  // (loading the panel for the first time can take longer than one test may)
+  await import('../src/ui/analysis-panel');
+}, 60000);
 const jsonOf = (smiles: string): string => { const m = RDKit.get_mol(smiles); try { return m.get_json(); } finally { m.delete(); } };
 
 describe('Knowledge Base ▸ Acids and Bases', () => {
@@ -265,9 +267,9 @@ describe('Analysis panel ▸ estimates and analysis', () => {
     const p = panelProps(RDKit, m);
     m.delete();
     // (two acid sites; the values are placeholders, only the listing is checked)
-    p.pka = [{ atom: 0, kind: 'acid', pka: 4.2, group: 'carboxylic acid' }, { atom: 1, kind: 'acid', pka: 9.9, group: 'phenol OH' }];
+    p.pka = ([[0, 4.2, 'carboxylic acid'], [1, 9.9, 'phenol OH']] as const).map(([atom, value, group]) => ({ atom, alike: [atom], kind: 'acid', value, group, solvent: 'water', from: { how: 'estimated' } }));
     const html = analysisHtml({ formula: 'C7H6O2', exact: 122.0368, mw: 122.12, charge: 0, smiles: 'O=C(O)c1ccccc1', props: p }, 0, '[M+H]+', {});
-    expect(html).toContain('All p<i>K</i><sub>a</sub> sites');
+    expect(html).toContain('Acidic Sites, p<i>K</i><sub>a</sub>');
     expect(html).toContain('phenol OH');
   });
 

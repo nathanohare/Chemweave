@@ -1,0 +1,6 @@
+Fixed: SI Project: a change that could not be written, because the disk was full or the drive did not answer, was forgotten when you switched to another tab or page, and the project then seemed saved. The project now stays unsaved, and Chemweave tries again at each save. If the text still can't be saved, a message gives it back to you.
+Fixed: Files: a save by hand that was still waiting for a slow drive wrote over the file after you had closed the tab with Don't Save. The file is now left as it was, for drawings, Office files and SI projects.
+Fixed: Files: after a save to a drive that was slow to answer, the next save asked whether the file had been changed somewhere else, and AutoSave stopped for it. Drawings and Office files are now checked again once the drive answers.
+Fixed: Files: in a browser, using Save As on the file a tab already had, and then Save As to another file, could leave the tab saving to the first one.
+Fixed: SI Project: saving an SI project folder as a file no longer waits without end for a drive that doesn't answer. A message says when the file is there.
+Fixed: SI Project: if the drive stops answering while Reload Project opens a shared project again, a message now says that the saved file is safe, instead of the tab being gone with no word.

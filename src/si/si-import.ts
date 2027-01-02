@@ -11,6 +11,8 @@
 // text outside the compounds and procedures is kept as `other`. Values are kept as printed
 // (significant figures, dashes) so that the SI prints them as before; only spacing is evened out.
 
+import type { AdductDoubt } from './hrms-evidence';
+import type { Reading } from './suggestions';
 import { withoutOuterSquares } from '../chem/nmr/shift-labels';
 import { findSolvent, isSolventName } from '../chem/nmr/solvents';
 import { parseMarkup, type Run } from './markup';
@@ -31,7 +33,10 @@ import { charBefore } from '../regex-behind';
 import { oneSpace, trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
 import { drBeforeLabel, drPattern, methodAside, plainRatios, ratioAfterIsOwn, ratioNext, ratioPoints, unclearRatios, valuesFirst, ofMaterial, METHOD_NOTE } from './dr';
+import { amountPoints, decimalPoints } from './decimal-points';
 import { goesOnAsSentence } from './caption-sentence';
+import { findLabel, gpCitations, labelAtStart, labelInside, type GpCitation } from './gp-labels';
+import { isOwnNumber, isOwnYield } from './own-number';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Values = Record<string, any>;
@@ -43,6 +48,7 @@ export interface ImportedGP {
   text: string;           // its text (markup)
   label: string;          // "A", "1", … ("" when it has none)
   sentence: string;       // the compound sentence worked out from its compounds
+  named_by?: string[];    // the compounds that cite it only in their own text, as printed
   sentence_of?: ImportedCompound; // the compound whose own sentence it is made from, for the reference list its citations are to
   original: string;       // as printed (plain), for the review window
   keep: boolean;
@@ -64,6 +70,8 @@ export interface ImportedCompound {
   cites: string[];        // citation numbers
   hrms_calcd: string;     // the calculated m/z as printed (checked, not stored)
   warnings: string[];
+  /** Its HRMS adduct, when none is printed: settled from what else is known, or left to ask (hrms-evidence.ts). */
+  adduct_doubt?: AdductDoubt;
   keep: boolean;
   /** Its structure (SPEC §13u.7): a MOL block, how it was found, the ChemDraw picture (EMF) when the drawing shows just this structure. */
   structure: string;
@@ -122,26 +130,26 @@ export const ID = "(?:[A-Z]{1,4}-?|[a-z]{2,4}-)?\\d{1,3}[a-z]{0,3}[′'″‴]*(
 // (r and s after a locant are pseudoasymmetric centers, (1r,4r), and alone a solid; aR and Rp an axis and a plane; M and P helices: IUPAC 2013, P-31.1.4.3.4)
 const CENTER = "(?:\\d{1,2}[a-z]?[′″']{0,2}(?:RS|SR|E/Z|Z/E|[RSEZrs])|RS|SR|[RSEZ]|[ap][RS]|[RS][ap]|[MP]|E/Z|Z/E|R/S|S/R)\\*?";
 const DASH = '[-‐‑–—−]';
-export const STEREO = '(?:\\((?:' + CENTER + '(?:,\\s*' + CENTER + ')*|rac|DL|D,L|rel|ent|±|[+−-])\\)' + DASH + '|(?:rac|rel|ent|DL|D,L)' + DASH + '){0,2}';
+export const STEREO = '(?:\\((?:' + CENTER + '(?:,\\s*' + CENTER + ')*|rac|DL|D,L|rel|ent|±|[+−–-])\\)' + DASH + '|(?:rac|rel|ent|DL|D,L)' + DASH + '){0,2}';
 // What says the same after the ID: "3-rac", "3a (rac)", "3 (±)" (IUPAC Recommendations 2013, P-93).
 const STEREO_AFTER = '(?:[-\\s]?\\((?:rac|rel|RS|±)\\)|-(?:rac|rel))?';
 // An ID with capital letters after its number: 3A, 12AB, S4B, Int-4B, 3A-DA. Not a formula (H2O, D2O), and not a range (3A-C).
 const CAPITAL_ID = "(?:SI?-?|[A-Z]{1,4}-|[A-Za-z][a-z]{1,3}-)?\\d{1,3}[A-Z]{1,3}[′'″‴]*(?:-[A-Z][A-Za-z]{1,3})?";
 const ANY_ID = `(?:${ID}|${CAPITAL_ID})`;   // (one with capitals counts only where capitalFits says so)
+// In a heading's brackets, also Int-4b; a drawing's label of that form is an ID only where the SI has it (labelId).
+const HEAD_ID = `(?:Int-)?${ANY_ID}`;
 // The ID after the word "compound", where a number is an ID however its letters are written ("Compound s12", "COMPOUND INT-4B"),
 // but no amount ("Product 50MG"); "-rac" and "-rel" after it are left to STEREO_AFTER.
 const NOT_RAC = '(?!(?i:rac|rel)(?![A-Za-z]))';
 const WORD_ID = `(?:[A-Z]{1,4}-?|s|[A-Za-z][a-z]{1,3}-)?\\d{1,3}(?:[a-z]{0,3}[′'″‴]*(?:-${NOT_RAC}[A-Z][A-Za-z]{0,3})?`
   + `|(?!(?:[MK]G|ML|[MN]M|M?HZ|M?MOL|PPM|MIN|EQ)(?![A-Z]))[A-Z]{1,3}[′'″‴]*(?:-${NOT_RAC}[A-Z][A-Za-z]{1,3})?)`;
-const HEAD = rx(`^(?P<name>.*?\\S)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ANY_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]?\\s*$`);
+const HEAD = rx(`^(?P<name>.*?\\S)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${HEAD_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]?\\s*$`);
 const COMPOUND_WORD = rx(`^(?i:compound|product)\\s+(?P<stereo>(?i:${STEREO}))(?P<id>${WORD_ID})(?i:${STEREO_AFTER})\\s*[.:]?\\s*$`);
-const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${ANY_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]\\s+(?P<rest>\\S.*)$`, 's');
+const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id>${HEAD_ID})${STEREO_AFTER}\\s*\\)\\s*[.:]\\s+(?P<rest>\\S.*)$`, 's');
 // Words that make a heading a sentence rather than a compound's name.
 const NOT_NAME = rx('\\b(?:was|were|is|are|the|to|from|with|by|using|according|following|prepared|obtained|afforded|gave|yield|synthesis|general|procedure|see|table|scheme|figure)\\b', 'i');
 // ("GPC Analysis", "GPC-MALS" and "GPC – Molecular Weight Data" are gel permeation chromatography: "GPC" is Procedure C only as a label, "GPC: Amide coupling")
-const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+)\\.?\\s+)?(?P<head>(?i:general|typical|representative)\\s+(?i:experimental\\s+)?(?i:procedures?)|GP(?!(?![IVX]{1,4}\\b)[A-Za-z]{2}|C(?!\\s*[:.]|\\s+[–—-]\\s)|C[\\s:.–—-]+(?i:analys[ie]s|chromato|instrument|molecular\\s+weight|(?:data|traces?|curves?|measurements?|conditions?|mals|sec|ri|uv)\\b)))(?P<rest>.*)$', 's');
-const GP_LABEL = rx('^\\s*[-–—]?\\s*\\(?(?P<label>[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\)?(?=[\\s:.,)–—-]|$)');
-const GP_LABEL_INSIDE = rx('\\((?:GP|General\\s+Procedure)\\s*[-–]?\\s*(?P<label>[A-Z]{1,2}|\\d{1,2}|[IVX]{1,4})\\)', 'i');
+const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+)\\.?\\s+)?(?P<head>(?i:general|typical|representative)\\s+(?i:experimental\\s+)?(?i:procedures?)|GP(?!(?![IVX]{1,4}[a-d]?\\b)[A-Za-z]{2}|C(?!\\s*[:.]|\\s+[–—-]\\s)|C[\\s:.–—-]+(?i:analys[ie]s|chromato|instrument|molecular\\s+weight|(?:data|traces?|curves?|measurements?|conditions?|mals|sec|ri|uv)\\b)))(?P<rest>.*)$', 's');
 const LEADERS = rx('(?:\\.\\s?){5,}|…{2,}');   // a table of contents' dot leaders
 export { goesOnAsSentence };
 const CAPTION = rx('^(?:Scheme|Figure|Fig\\.|Table|Chart)\\s+S?\\d+[A-Za-z]?\\b', '', (m, t) => !goesOnAsSentence(t.slice(m.index + m[0].length)), false);
@@ -168,7 +176,10 @@ const withoutStereo = (id: string): string => id.slice(match(LEADING_STEREO, id)
  */
 function ownIds(heads: readonly (readonly [string, string, string])[]): string[] {
   const full = heads.map(([name, id, text]) => {
-    const clean = cleanSpace(text), at = clean.indexOf(id, name.length);
+    const clean = cleanSpace(text);
+    // (the ID itself, not the same number in a locant before it, "((2R)-2)")
+    let at = clean.indexOf(id, name.length);
+    for (let k = 0; at >= 0 && k < 20 && (/[\d]/.test(clean[at - 1] ?? '') || /[\w,]/.test(clean[at + id.length] ?? '')); k++) at = clean.indexOf(id, at + 1); // bounded: 20 places
     // (the end of what is before the ID, which its prefix is; the longest prefixes have a few centers)
     const before = at < 0 ? '' : clean.slice(Math.max(0, at - 80), at);
     for (let i = 0; i < before.length; i++) { const m = /[\w-]/.test(before[i - 1] ?? ' ') ? null : fullmatch(LEADING_STEREO, before.slice(i)); if (m) return before.slice(i).replace(/[-‐‑–]/g, '-') + id; } // bounded: 80 letters
@@ -192,9 +203,17 @@ function capitalFits(id: string, series?: ReadonlySet<string>): boolean {
 
 /** What is numbered or measured with a number and a capital letter and is no compound: "Method (2A)", "Current density (5A)", "Zeolite (4A)", "aromatic carbons (2C)". */
 const NO_COMPOUND = /(?:^|[^A-Za-z])(?:sieves?|zeolites?|methods?|procedures?|protocols?|schemes?|tables?|figures?|routes?|entry|entries|peaks?|groups?|fractions?|buffers?|steps?|paths?|pathways?|conditions?|batch(?:es)?|samples?|runs?|lanes?|parts?|panels?|sections?|cycles?|phases?|current|density|electrolysis|amperes?|carbons?|protons?|hydrogens?|(?:Ar|Ph)?(?:CH[₂₃23]?|NH[₂2]?|OH))$/i;
-/** Whether what is before an ID in parentheses can be a name: before one with capitals, no NMR data ("δ 128.5 (2C)") and nothing of NO_COMPOUND. */
+/** Whether a match stands at a text's start or after a full stop, a semicolon or a comma. */
+const startsPart = (m: RegExpExecArray, t: string): boolean => /(?:^|[.;,]\s{0,3})$/.test(t.slice(Math.max(0, m.index - 4), m.index));
+/** What a low-resolution mass spectrum, a UV–vis or Raman spectrum, a purity or a formula and mass pasted from a drawing begins with: no field holds them, and they end the value before them. (νmax with no "IR" before it may be a Raman or UV–vis spectrum's.) */
+const OTHER_DATA = rx('(?:(?:LR|GC|(?:UP|HP)?LC|TOF|ESI|EI|CI|APCI|APPI|FAB|FD|DART|ASAP|MALDI)(?:\\([+\\-−–]\\)|\\+)?[-‐‑–−/\\s]?){0,4}MS(?:[-‐‑–−/](?:ESI|EI|CI|APCI|FAB|MALDI))?(?=\\s*(?:\\(|:|=|,?\\s?m/z|\\[|ES[I+\\-−])|\\s\\d{2,4}(?:\\.\\d{1,4})?(?:\\s?[(\\[]|,\\s?\\d))|(?:[Ll]ow[- ]resolution\\s)?[Mm]ass\\sspectrum(?=\\s*[(:])|λ\\s?_?\\{?max\\}?(?=\\s*[(/:=]|\\s+\\d)|UV(?:[-‐‑–−/ ]?[Vv]is(?:ible)?)?(?=\\s*(?:\\(|:|[λνṽ]))|(?:FT-?)?(?:Raman|RAMAN)(?=\\s*(?:\\(|:|[νṽ]))|(?:Chemical\\sFormula|Exact\\sMass|Molecular\\sWeight)(?=\\s?:)|ν̃?\\s?_?\\{?max\\}?(?=\\s*[(/:=]|\\s+(?:\\d|Raman|UV))|(?:(?:(?:UP|HP)?LC|GC|[Cc]hemical)\\s)?[Pp]urity(?=\\s*[(:=]|\\s(?:by|>|\\d))', '',
+  startsPart);
+/** What no compound's name is: a list that ends in a number, "153 (25), 115", or a spectrum's line, "EI-MS 94.0 [M]+". */
+const SPECTRUM = /\d\s?(?:\(\d{1,3}(?:\.\d+)?%?\)|\[[^\]]{1,12}\][•·]?[+⁺]?)[,;]\s?\d{2,4}(?:\.\d{1,4})?$|\bm\/z\b|λ\s?max|ν\u0303?\s?max|\[\d?M(?:\]|\s?[+\-−–•])|^(?:(?:LR|HR|GC|(?:UP|HP)?LC|TOF|ESI|EI|CI|APCI|APPI|FAB|FD|DART|ASAP|MALDI)(?:\([+\-−–]\)|\+)?[-‐‑–−/\s]?){1,4}MS(?![A-Za-z])|^MS[-‐‑–−/](?:ESI|EI|CI|APCI|FAB|MALDI)|^MS\s\d{2,4}(?:\.\d{1,4})?,\s?\d|^mass\s(?:spec|\()/i;
+/** Whether what is before an ID in parentheses can be a name: no mass spectrum ("m/z 168 (100), 115 (10)"); before one with capitals, no NMR data ("δ 128.5 (2C)") and nothing of NO_COMPOUND. */
 function nameFits(name: string, id: string): boolean {
-  if (!looksLikeName(name)) return false;
+  // ("MS 275 (2)" is a drug's number; "MS 94 (100)" a base peak)
+  if (!looksLikeName(name) || SPECTRUM.test(name) || (/^MS\s\d{2,4}$/.test(name) ? id === '100' : match(OTHER_DATA, `${name} (`))) return false;
   return !CAPITALS.test(id) || (/\p{L}{3}/u.test(name) && !/\b(?:NMR|MHz|ppm)\b|δ|(?:^|[\s,;(–−-])\d+(?:\.\d+)?$/i.test(name) && !NO_COMPOUND.test(name));
 }
 
@@ -208,6 +227,16 @@ export function compoundHeading(textIn: string, series?: ReadonlySet<string>): [
   return null;
 }
 
+/** Whether a verb follows a procedure's name, "General Procedure A (0.5 mmol scale) gave it": a sentence about it, no heading. */
+const says = (rest: string): boolean => /^\s?(?:\([^()]*\)\s)?(?:was|were|gives?|gave|affords?|afforded|provides?|provided|yields?|yielded|furnished|delivered|produced)\b/i.test(rest);
+/** Whether the text after a procedure's name goes on in the same sentence: ", 24 h", "from aniline". A title stands after a colon or a point, or starts with a capital, "for" or "of". */
+const goesOn = (rest: string): boolean => /^\s?(?:\([^()]*\)\s?)?(?:,|(?!(?:for|of)\b)\p{Ll})/u.test(rest);
+/** What a paragraph says after the name and the label of a general procedure at its start. */
+function afterGpName(text: string): string {
+  const rest = match(GP, text)?.group('rest') ?? '';
+  return rest.slice(labelAtStart(rest)?.end ?? 0);
+}
+
 /** [label, title] of a general procedure's heading ("" when it has no label/title). */
 export function gpHeading(textIn: string): [string, string] | null {
   const text = cleanSpace(textIn);
@@ -215,14 +244,15 @@ export function gpHeading(textIn: string): [string, string] | null {
   if (!m) return null;
   let rest = m.group('rest') ?? '';
   let label = '';
-  const lm = match(GP_LABEL, rest);
-  if (lm && !match(rx('\\s*(?:for|of)\\b', 'i'), rest)) {
-    label = lm.group('label')!;
+  const lm = match(rx('\\s*(?:for|of)\\b', 'i'), rest) ? null : labelAtStart(rest);
+  if (lm) {
+    label = lm.label;
     rest = rest.slice(lm.end);
   }
-  const inside = search(GP_LABEL_INSIDE, rest);
+  if (says(rest)) return null;
+  const inside = labelInside(rest);
   if (inside) {
-    label = label || inside.group('label')!.toUpperCase();
+    label = label || inside.label;
     rest = rest.slice(0, inside.index) + rest.slice(inside.end);
   }
   let title = strip(rest, ' :.,–—-');
@@ -326,7 +356,7 @@ export const KEYS: [string, RegExp][] = [
   ['dr', rx(`(?:d\\.\\s?r\\.|dr)(?=${METHOD_FIRST}|\\s*[=:>]|\\s+\\d|\\s*\\()|dr\\.(?=\\s?[=:]\\s?\\d|\\s+\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d)|(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?(?:\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?){1,6})\\s?(?:dr\\b\\s{0,8}(?=[.;]|$|${METHOD}(?:[.;]|$)|${ER_NEXT})|d\\.\\s?r\\.\\s{0,8}(?=[.;]|$|[A-Z\\d<>≥≤]|${METHOD}(?:[.;]|$)|${ER_NEXT}))`, '',
     (m, t) => (/^\D*r/.test(m[0]) ? drStarts(m, t) : /(?:^|[.;]\s?|\d\s?e\.?\s?r\.?,?\s?(?:(?:and|&)\s)?)$/.test(t.slice(Math.max(0, m.index - 13), m.index)) && ownDr(m, t)), false)],
   ['xray', rx('\\bCCDC\\b')],
-  ['references', rx('(?:[Ss]pectr(?:al|oscopic)\\s+data|[Tt]he\\s+(?:NMR\\s+)?data|[Aa]nalytical\\s+data|[Dd]ata)\\s+(?:\\w+\\s+){0,4}?(?:matched|match|were\\s+(?:consistent|in\\s+(?:good\\s+)?agreement)|(?:are|is)\\s+(?:consistent|in\\s+agreement)|agree|corresponded|correspond)')],
+  ['references', rx('(?:[Ss]pectr(?:al|oscopic)\\s+data|[Tt]he\\s+(?:NMR\\s+)?data|[Aa]nalytical\\s+data|[Dd]ata)\\s+(?:\\w+\\s+){0,4}?(?:matched|match|were\\s+(?:consistent|in\\s+(?:good\\s+)?agreement)|(?:are|is)\\s+(?:consistent|in\\s+(?:(?:good|full)\\s+)?(?:agreement|accord(?:ance)?))|agree|corresponded|correspond)')],
 ];
 const KEY = new Map(KEYS);
 const STATE_WORDS = 'oil|solid|liquid|powder|crystals?|foam|gum|wax|syrup|semi-?solid|needles|plates|prisms|glass|film|amorphous\\s+solid|crystalline\\s+solid|resin';
@@ -335,11 +365,13 @@ const STATE = rx(`^(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,4}?(?:${STATE_WORDS}))\\b
 const STATE_IN_TEXT = rx(`\\bas\\s+(?:an?\\s+)?(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,5}?(?:${STATE_WORDS})(?:/(?:${STATE_WORDS}|crystal))?)\\b\\s*(?:\\((?P<inside>[^()]*)\\))?`, 'i');
 const YIELD_WORD = rx('^(?:Yield|Isolated\\s+yield)\\b\\s*[:=]?\\s*(?P<inside>[\\d(].*?)[.;]?\\s*$', 'i');
 // (digits counted: a run of tens of thousands of them was read again from each)
-const MASS = rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>mg|g|µg|μg|kg)\\b');
+// ("1,250 mg" can be 1250 or 1.25: not read, and never as 250)
+const MASS = rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>mg|g|µg|μg|kg)\\b', '', (m, t) => !/\d,\d{0,3}(?:\.\d{0,3})?$/.test(t.slice(Math.max(0, m.index - 9), m.index)));
+const UNCLEAR_MASS = /\d{1,3},\d{3}(?:\.\d{1,3})?\s?(?:mg|g|µg|μg|kg)\b/, UNCLEAR_PERCENT = /\d{1,3},\d{1,3}\s?%(?!\s?(?:ee|de|e\.\s?e\.))/;
 const PERCENT = rx('(?P<sign>[<>≤≥]\\s*)?(?P<v>\\d+(?:\\.\\d+)?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))', '',
-  // (nor one after its own "ee", "ee 97%", or the end of such a number)
-  (m, t) => !/(?:(?:^|[^A-Za-z])(?:ee|de|e\.\s?e\.|excess)\s?[=:]?\s?[<>≤≥]?\s?(?:[-−–]\s?)?|[\d.])$/.test(t.slice(Math.max(0, m.index - 12), m.index)));
-const LABEL_BEFORE = rx("(?:^|[.;]\\s+)(?P<label>[A-Za-z][A-Za-z ,'′-]{1,40}):\\s*$");
+  // (nor one that may be two values or one with a decimal comma, "81,55%"; nor one after its own "ee", "ee 97%", or the end of such a number)
+  (m, t) => !/(?:(?:^|[^A-Za-z])(?:ee|de|e\.\s?e\.|excess)\s?[=:]?\s?[<>≤≥]?\s?(?:[-−–]\s?)?|[\d.]|\d,\d{0,3})$/.test(t.slice(Math.max(0, m.index - 12), m.index)));
+const LABEL_BEFORE = rx("(?:^|[.;]\\s+)(?P<label>[A-Za-z][A-Za-z ,'′-]{1,40}(?:\\((?![^()]{0,30}\\d\\s?m?g\\b)[^()]{1,30}\\))?):\\s*$");
 const unitOf = (u: string): string => (u === 'μg' ? 'µg' : u);
 
 export function nucleusOf(report: string): string {
@@ -419,7 +451,7 @@ export function adductText(raw: string): string {
 }
 
 /** The charge an adduct in the text ends with: its number and space, its first sign with a radical's dot, and whatever dashes follow. */
-const CHARGE_TAIL = /^(\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]\s*)?)(?:([•·])\s*)?([+⁺]+|[-−–⁻])\s*([•·]?)([-−–⁻]?)/;
+const CHARGE_TAIL = /^(\s*(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]\s*)?)(?:([•·])\s*)?([+⁺]+|[-−–⁻])\s*([•·]?)([-−–⁻]{0,3})/;
 
 /**
  * An adduct as ADDUCT found it in a sentence, without a dash that is the sentence's own: a charge
@@ -433,10 +465,13 @@ export function adductIn(raw: string): string {
   const m = /^[[(]/.test(raw) && close > 0 ? CHARGE_TAIL.exec(raw.slice(close + 1)) : null;
   if (!m) return adductText(raw);
   const body = raw.slice(0, close + 1);
-  const [, count, before = '', , after, more] = m;
+  const [, count, before = '', , after, dashes] = m;
   let sign = m[3];
   if (/^[-−–⁻]$/.test(sign)) {
-    if (more && !after && /^.\s*M\s*.$|[-−–]\s*2\s*[A-Z]/.test(body)) sign += more;
+    // ("[M−2H]⁻⁻– found": the last one is the sentence's)
+    const more = sign === '⁻' ? /^⁻*/.exec(dashes)![0] : dashes;
+    // ("[M−3H]−−−": as many signs as H lost)
+    if (more && !after && (more.length === 1 ? /^.\s*M\s*.$|[-−–]\s*2\s*[A-Z]/.test(body) : new Set(body.match(/[-−–]\s*\d\s*H/g)?.map((h) => Number(/\d/.exec(h)![0]))).has(more.length + 1))) sign += more;
     if (sign !== '⁻' && !before && !after && /\s$/.test(count) && body.includes('+')) {
       let z = -1;
       try { // (a mass number stays raised, [M+⁷Li] is not seven of them)
@@ -839,6 +874,35 @@ function ionCharges(textIn: string, adduct: string): string {
     .replace(/(\[(?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\]|\((?!\d?M(?![a-z]))[A-Z][A-Za-z0-9]{1,60}\)|\b(?=[A-Za-z]{1,8}\d)[A-Z][A-Za-z0-9]{1,60})([+⁺]{2,4}|[−⁻]{2,4}|--)(?![+\-−⁺⁻A-Za-z0-9])/g, (all, ion: string, signs: string) => (signs === '--' && adduct ? all : `${ion}${plainToSuper(String(signs.length))}${/[+⁺]/.test(signs) ? '+' : '−'}`));
 }
 
+/**
+ * The measured mass of an HRMS line that prints it before its word, "169.1010 found", "93.0697 obs., 93.0699 calcd", or before the calculated one with no
+ * word, "m/z = 169.1010 [M+H]+ (calcd 169.1012)"; '' where the line has not one mass on each side; 'none' where its words say that no mass can be told.
+ */
+function foundBefore(text: string): string {
+  const masses = [...text.matchAll(/\d[\d.,]*\d/g)].filter((m) => /^\d+\.\d{3,}$/.test(m[0])), word = /\b(?:found|obs(?:d|erved)?|meas(?:ured)?|exp(?!ected)[a-z]*)(?![A-Za-z])/i.exec(text), calc = text.search(/\bcalc/i);
+  if (!masses.length) return '';
+  const after = (k: number): string => text.slice(masses[k].index + masses[k][0].length);
+  // ("calcd/found 169.1012/169.1010": in the order of the words)
+  const both = /\bcalc[a-z]{0,7}\.?\s?(?:\/|and|,)\s?(?:found|obs)[^\d]{0,40}$/i.test(text.slice(Math.max(0, masses[0].index - 70), masses[0].index));
+  if (both) return masses.length > 1 && /^\s?(?:[/,;]|and)\s?$/.test(text.slice(masses[0].index + masses[0][0].length, masses[1].index)) ? masses[1][0] : 'none';
+  // ("123.0802 found, 123.0804 calcd": where no word comes before the first mass and "found" comes right after it, with a new part or the calculated mass after that, it is that one's)
+  const own0 = /^\s?(?:[[(]\d?M[^\])]{0,20}[\])]\d?[+⁺\-−⁻]?\s?)?\(?(?:found|obs[a-z]*|meas[a-z]*)(?![a-z])\.?/i.exec(after(0)), rest0 = own0 ? after(0).slice(own0[0].length) : '';
+  if (own0 && !/\b(?:calc|found|obs|meas|theor|req)/i.test(text.slice(0, masses[0].index)) && /^\s?(?:$|[),;]|and\b|(?:for\b|calc|theor|req|expected)|\d+\.\d{3,}\s?\(?(?:calc|theor|req|expected))/i.test(rest0)) return masses[0][0];
+  if (masses.length !== 2 || calc < 0) return '';
+  // (the first mass after "calcd" is the calculated one, whatever follows it: "calcd 169.1012 (obs. 169.1010)")
+  const calculated = masses.find((m) => m.index > calc);
+  const own = word && masses.find((m) => m !== calculated && m.index < word.index && /^\s?\(?$/.test(text.slice(m.index + m[0].length, word.index)));
+  if (word) return own ? own[0] : '';
+  // (only where "calcd" starts a part of its own: in "169.1012 calcd for C13H13, 169.1010" it is the word of the mass before it)
+  if (!(masses[0].index < calc && calc < masses[1].index && /[(,;]\s?$/.test(text.slice(0, calc)))) return '';
+  // (and the second mass is in its brackets: "123.0804 (calcd for C8H10O), 123.0802" has the calculated one first)
+  let depth = 0;
+  if (/\(\s?$/.test(text.slice(0, calc))) for (const ch of text.slice(calc, masses[1].index)) if (ch === '(') depth++; else if (ch === ')' && --depth < 0) return '';
+  return masses[0][0];
+}
+
+/** The HRMS values whose adduct no line prints: a radical's dot on the ion's formula gave it. */
+const adductByDot = new WeakSet<object>();
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed, a charge of two or more as "²+" at its end] from an HRMS sentence. */
 export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
@@ -897,8 +961,9 @@ export function parseHrms(textIn: string): [Values, string, string] {
   const a = search(ADDUCT, text);
   // (M• with no charge written is the ion the ionization says: negative EI gives the radical anion)
   if (a) value.adduct = /^(?:M|[[(]\s*M\s*[\])])\s*[•·]$/.test(a[0]) && eiIonization(value.ionization ?? '') ? (negativeIonization(value.ionization ?? '') ? '[M]−•' : '[M]+•') : adductIn(a[0]);
-  const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b\\s?[,:]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:]?\\s?)?(?:m\\s?/\\s?z)?\\s?[:=]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:=]?\\s?)?(?P<v>\\d+\\.\\d+)', 'i'), text);
-  if (found) value.found = found.group('v');
+  const found = search(rx('\\b(?:found|obsd\\.?|observed|measured)\\b(?:\\s(?:value|mass))?\\s?[,:]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:]?\\s?)?(?:m\\s?/\\s?z)?\\s?[:=]?\\s?(?:\\[\\d?M[^\\]]*\\]\\d?[+⁺\\-−⁻]?\\s?[,:=]?\\s?)?(?P<v>\\d+\\.\\d+)(?!,?\\d|\\s?ppm)', 'i'), text);
+  const before = foundBefore(text), measured = before === 'none' ? '' : before || found?.group('v');
+  if (measured) value.found = measured;
   let calcd = '', formula = '';
   // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+", and with
   // isotope labels as in "calcd for C[13C]H5O2+" (the labels' brackets kept, the ion's taken off);
@@ -913,7 +978,7 @@ export function parseHrms(textIn: string): [Values, string, string] {
     const many = /([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(f);
     // (a radical's dot by its charge says the ion is M itself, C10H8•+, where no adduct is printed; a dot before
     // another formula is a salt's or a solvate's, C19H42N+·Br−)
-    if (!a && /[•·]\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[+⁺\-−⁻]$|[+⁺\-−⁻][•·]$/.test(printed) && !(/[•·]$/.test(printed) && /^\s?\d*[[(]?[A-Z]/.test(text.slice(c.end)))) value.adduct = `[M]${many ? Number(superToPlain(many[1])) : ''}${/[+⁺]/.test(printed) ? '+' : '−'}•`;
+    if (!a && /[•·]\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,2}[+⁺\-−⁻]$|[+⁺\-−⁻][•·]$/.test(printed) && !(/[•·]$/.test(printed) && /^\s?\d*[[(]?[A-Z]/.test(text.slice(c.end)))) { value.adduct = `[M]${many ? Number(superToPlain(many[1])) : ''}${/[+⁺]/.test(printed) ? '+' : '−'}•`; adductByDot.add(value); }
     if (many) f = f.slice(0, many.index) + f.slice(-1);
     f = f.replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
     // (a formula written with bracketed labels and no counts, "[13C]O", is a formula; labels made from
@@ -923,7 +988,18 @@ export function parseHrms(textIn: string): [Values, string, string] {
     if (fullmatch(rx('(?:(?:\\[\\d+[A-Z][a-z]?\\]|[A-Z][a-z]?)\\d*)+[+\\-−]?'), f) && (/\d/.test(f.replace(/\[\d+/g, '[')) || (bracketed && /[A-Z]/.test(f.replace(/\[\d+[A-Z][a-z]?\]/g, ''))))) formula = many && !/^⁰*¹?$/.test(many[1]) ? `${f.slice(0, -1)}${many[1]}${f.endsWith('+') ? '+' : '−'}` : f;
     const num = search(rx('\\d+\\.\\d{3,}'), text.slice(c.end));
     if (num) calcd = num[0];
+    // (the mass after "found" is not the calculated one: "169.1012 calcd for C13H13; found 169.1010")
+    const isFounds = !!num && !before && !!found && c.end + num.index === text.indexOf(found.group('v')!, found.index + found[0].length - found.group('v')!.length);
+    // (a mass right before its word is that word's: "123.0804 calcd for C7H11N2, 123.0802 found", "123.0802 found, 123.0804 calcd")
+    const own = /(\d+\.\d{3,})\s?\(?\s?$/.exec(text.slice(Math.max(0, c.index - 30), c.index))?.[1] ?? '', next = num ? text.slice(c.end + num.end, c.end + num.end + 60) : '';
+    if (num && /^\s?\(?(?:found|obs|meas)/i.test(next) && !/^\s?(?:\(?[a-z]+[^\d,;]{0,25}|\([a-z]+[,;:]\s?)\d+\.\d{3,}/i.test(next)) { calcd = own; if (own && /^\s?\(?(?:found|obs[a-z]*|meas[a-z]*)\.?\)?\s?(?:$|[.,;)])/i.test(next)) value.found ??= num[0]; }
+    // (with no word at the second mass, "123.0804 calcd for C7H11N2, 123.0802" may be either way round: unread)
+    else if (isFounds) calcd = own;
+    else if (num && own && /^[^()]{0,60}[,;]\s?$/.test(text.slice(c.end, c.end + num.index)) && !/\(\s?$/.test(text.slice(0, c.index))) calcd = '';
+    else if (!num && value.found && own !== value.found && /\b(?:found|obs|meas)/i.test(text.slice(0, c.index))) calcd = own;
   }
+  // ("found/calcd 169.1010/169.1012", "found and calcd for …": neither mass is at its own word)
+  if (/\b(?:found|obsd?|observed|measured)\.?\s?(?:[/,&]|and\s)\s?calc[a-z]*\.?[^.;]{0,60}?\d+\.\d{3,}\s?(?:[/,;]|and)\s?\d+\.\d{3,}/i.test(text) && !/\d+\.\d{3,}[^\d]{0,12}\b(?:found|obs|meas)/i.test(text)) { delete value.found; calcd = ''; }
   return [value, calcd, formula];
 }
 
@@ -1047,9 +1123,14 @@ function saysLabeled(name: string, line: string): (isotope: string) => boolean {
   return (isotope) => named.has(isotope);
 }
 
+/** An IR line with its wavenumber sign and unit written plainly: "ν̃" and "ṽ" as ν, and no "cm−1" in the brackets or after a slash, "IR (KBr, cm−1)", "νmax/cm−1", "νmax (film)/cm−1". */
+const plainWavenumbers = (text: string): string => text.replace(/[ν𝜈v]\u0303|ṽ/gu, 'ν')
+  .replace(/^([^()]{0,30}(?:\([^()]{1,40}\)[^()]{0,20})?)\(\s?cm\s?[-−–⁻]\s?[¹1]\s?\)/, '$1').replace(/^([^()]{0,30}\([^()]{1,24}?)(?:[,;/]\s?)?(?:ν(?:max)?\s?[/,]?\s?)?cm\s?[-−–⁻]\s?[¹1]\s?\)/, '$1)')
+  .replace(/^([^()]{0,10}\([^()]{1,40}\)),\s?(?=ν)/, '$1 ').replace(/^([^/]{0,60}?)\s?\/\s?\(?cm\s?[-−–⁻]\s?[¹1]\)?/, '$1');
+
 export function parseIr(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
-  const text = oneSpace(textIn);
+  const text = plainWavenumbers(oneSpace(textIn));
   const head = search(KEY.get('ir')!, text);
   let rest = head ? text.slice(head.end) : text;
   const value: Values = {};
@@ -1059,8 +1140,8 @@ export function parseIr(textIn: string): Values {
     rest = lstrip(rest).slice(end);
   }
   rest = sub(rx('^\\s*[:=]?\\s*(?:ν|v|nu)?\\s*(?:_?\\{?max\\}?)?\\s*[:=]?\\s*'), '', rest);
-  rest = sub(rx('\\s*\\(?\\s*cm\\s*[-−–]?\\s*[¹1]\\s*\\)?\\s*[.;,]?\\s*$'), '', rest);
-  rest = strip(sub(rx('\\s*cm\\s*[-−–]\\s*1'), '', rest), ' .;:');
+  rest = sub(rx('\\s*\\(?\\s*cm\\s*[-−–⁻]?\\s*[¹1]\\s*\\)?\\s*[.;,]?\\s*$'), '', rest);
+  rest = strip(sub(rx('\\s*cm\\s*[-−–⁻]\\s*[¹1]'), '', rest), ' .;:');
   if (/\d{3}/.test(rest)) value.bands = rest;
   return value;
 }
@@ -1261,7 +1342,8 @@ function readMp(textIn: string): { value: Values; left: string } {
   const closes = inBracket ? /^[^()]{0,120}\)/.exec(text.slice(m.end))?.[0] : undefined;
   if (closes && strip(closes.slice(0, -1), ' ,;')) left.push(strip(closes.slice(0, -1), ' ,;'));
   const rest = text.slice(m.end + (closes?.length ?? 0));
-  let tail = lstrip(scale && !closes ? rest.replace(/^\s?[FK]/, '') : rest, ' .,;');
+  // (its unit in another writing, "120 oC", "120 ºC" or "120 deg C", says no more)
+  let tail = lstrip(scale && !closes ? rest.replace(/^\s?[FK]/, '') : rest.replace(/^\s?(?:[°º˚◦∘]\s?C?|℃|[o0]\s?C|deg(?:rees?)?\.?(?:\s?C)?)(?![A-Za-z])/, ''), ' .,;');
   while (/^[([]/.test(tail)) {
     const square = tail[0] === '[' ? /^\[([^\]]*)\]?/.exec(tail)! : null;
     const [inside, end] = square ? [square[1], square[0].length] : paren(tail, 0);
@@ -1271,7 +1353,9 @@ function readMp(textIn: string): { value: Values; left: string } {
     else if (strip(inside)) left.push(strip(tail.slice(0, end)));
     tail = lstrip(tail.slice(end), ' .,;');
   }
-  if (/^lit\b/i.test(tail)) left.push(strip(tail));
+  // (whatever else is said after it, "dec." or a sentence: no box holds it)
+  // (but for a citation's number, "120 °C.5")
+  if (tail && !/^\d{1,3}(?:\s?[-–,]\s?\d{1,3}){0,5}\.?$/.test(tail)) left.push(strip(tail, ' ,;'));
   return { value, left: left.join(passed ? '; ' : ' ') };
 }
 
@@ -1285,15 +1369,58 @@ function solventOnly(inside: string): { solvent: string; said: string } {
 
 export const parseRotation = (text: string): Values => readRotation(text).value;
 
+/** The unit of a specific rotation written out, up to its brackets: "deg cm3 g−1 dm−1", "deg·mL/(g·dm)"; signs and digits may be raised. */
+const ROTATION_UNIT = /^\s?(?:°|º|deg(?:rees?)?\.?)?[\s·∙⋅•]?(?:cm(?:\^\{|<sup>)?[3³](?:\}|<\/sup>)?|m[lL])(?:\s?\/\s?\(\s?(?:g[\s·∙⋅•]?dm|dm[\s·∙⋅•]?g)\s?\)|(?:[\s·∙⋅•]?(?:g|dm)(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?){2})(?=\s?[([,;.]|\s?$)/;
+/** The same with centimeters, "10^{−1} deg cm^{2} g^{−1}" in any order and spelling: the number before it is the usual one. */
+const TENTH_UNIT = /^\s?[×x·∙⋅•*]?\s?10(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?[\s·∙⋅•]{0,2}\(?(?:(?:°|º|deg(?:rees?)?|cm(?:\^\{|<sup>)?[2²](?:\}|<\/sup>)?|g(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?|\/\s?g)[\s·∙⋅•.]{0,2}){3}\)?(?=\s?[([,;.]|\s?$)/;
+/** A rotation's brackets before its value, "[α]D20 (c 1.0, CHCl3) = +12.5", and a temperature in brackets there, "[α]D (20 °C) = −7.5". */
+const BRACKETS_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\](?![^()]{0,24}(?:[+\-−–]\s?\d|\s\d+(?:\.\d+)?\s?°?\s?\([^()]{0,84}\)(?!\s?[=:])))[^[\]=:()]{0,24}?)\s?\((c\s?[=:]?\s?\d[^()]{2,80})\)\s?(?=[=:+\-−–])[=:]?\s?([+\-−–]?\s?\d{1,4}(?:[.,]\d{1,3})?)(?![\d.,]*\d)\s?°?(?:[⁰¹²³⁴⁵⁶⁷⁸⁹][⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉᶠ,– -]{0,15})?(?=\s?(?:$|[;,.]\s?$))/, WARM_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\][^[\]=:()\d]{0,24}?)\s?\(\s?(\d{1,3}(?:\.\d)?)\s?°\s?C\s?\)\s?[=:]?(?=\s?[+\-−–\d])/;
+
+/** What says that a value can be the literature's. */
+const PUBLISHED = /(?:^|[^A-Za-z])(?:litt?|literature|reported|published|previously|known|refs?|references?|cf(?!\d)|natural|authentic)(?![A-Za-z])/i;
+/** Words that lead in the literature's values, "Literature data (ref 3): …", not its way of making the compound, "by the published procedure: …". */
+const PUBLISHED_DATA = /(?:^|[^A-Za-z])(?:litt?|literature|reported|published|previously|known|refs?|references?|natural|authentic)(?![A-Za-z])(?![^.;:]{0,60}(?:procedure|method|protocol|route|conditions))[^.;:]{0,60}:/i;
+/**
+ * Whether what stands before a rotation says that it can be the literature's: in the same clause, "White solid, reported [α]D …", or as a lead-in with a colon anywhere before it,
+ * "Literature data: mp 100 °C; [α]D …". Not in the brackets of another value, "mp 99–101 °C (lit. 100 °C). [α]D …", nor in an earlier sentence, "The data matched those reported."
+ */
+function isPublished(before: string): boolean {
+  // (twice, for brackets in brackets; the last ones stay where they have no number: "(lit.) [α]D …")
+  const less = (t: string): string => t.replace(/[([][^()[\]]{0,200}[)\]]/g, (b: string, at: number) => (/\d/.test(b) || t.slice(at + b.length, at + b.length + 200).trim() ? ' ' : b));
+  const own = less(less(before)).replace(/(^|[^A-Za-z])(litt?|refs?|cf)\./gi, '$1$2');
+  return PUBLISHED_DATA.test(own) || PUBLISHED.test(own.split(/[.;](?:\s|$)/).pop()!);
+}
+/** The same in brackets after a value, with no other value there: "−12.5 (lit.)", "(lit.^{14}, c 1.0, CHCl3)"; not "−12.5 (lit. −12.0)". */
+const PUBLISHED_ALONE = /[([](?:[^()[\]]{0,80}[^A-Za-z()[\]])?(?:litt?|literature|reported|published|previously|known|refs?|references?|natural(?!\sproduct:)|authentic)(?![A-Za-z])(?!\.?:?\s?(?:values?:?\s)?\d{1,4}\.\d|[^()[\]]{0,80}(?:[+\-−–]\s?\d|\d\s?°(?!\s?C)))/i;
+/**
+ * All that may stand between "[α]" and the value, with its markup, "=" and ":" taken out: a temperature (or "rt") and a line, in either order. Anything else (a sign, a
+ * second number, a word) can be the value itself or a part of it, "[α]D −12.5, ±0.5", so nothing is read.
+ */
+const ROTATION_LINE = /^(?:at )?(?:(?:\d{1,2}(?:\.\d)?(?: ?[°º] ?C)?|rt|RT)?[ ,;/]{0,2}(?:(?:Na)?D|Na|\d{3}(?:\.\d{1,2})?(?: ?nm)?)?|(?:(?:Na)?D|Na|\d{3}(?:\.\d{1,2})?(?: ?nm)?)[ ,;/]{0,2}(?:\d{1,2}(?:\.\d)?(?: ?[°º] ?C?)?|rt|RT))$/;
+/** Brackets after a value that speak of the literature before anything of the measurement, unless its value is next: not "(lit. −12.0)", but "(lit., J. Example 2015, 80, 1234)" and "(lit. for the enantiomer, c 1.0, CHCl3)". */
+const PUBLISHED_FIRST = /^[^()[\]]{0,40}[([]\s?(?:litt?|literature|reported|published|previously|known|refs?|references?)(?![A-Za-z])(?!(?:\.|,|:|\s|\^\{[^{}]{1,12}\}|[⁰¹²³⁴⁵⁶⁷⁸⁹]|values?|\[\s?[αa]\s?\]\s?_?\{?[D\d_^{}]{0,8}\}?|=){0,8}(?:[+\-−–]\s?\d|\d{1,4}\.\d))/i;
+/** A second value right after the first, "−12.5, −13.0" or "−12.5–+13.0": which one is the compound's is not known. */
+const SECOND_VALUE = /^\s?°?\s?(?:[,;–—-]|and|or|to)?\s?[+\-−–]\s?\d|^\s?°?\s?,\s\d{1,4}\.\d{1,3}\s?°?\s?(?:\(|$)/;
+/** The value again after brackets, "20 (c 1.0, CHCl3) 12.5°": the first number is none then. */
+const VALUE_AGAIN = /^\s?°?\s?[([][^()[\]]{0,80}[)\]]\s?[=:]?\s?(?:[+\-−–]\s?\d|\d{1,4}\.\d|\d{1,4}\s?°(?!\s?C))/;
+/** An optical rotation that wasn't read, by the kind of piece it is. */
+const ROTATION_UNREAD = 'An optical rotation is written in a way that is not read for certain, so its box stays empty. Its text is under Not recognized: type the value in.';
+const ROTATION_CITED = 'The text before the optical rotation speaks of the literature or a reference, so the value can be a published one: its box stays empty. If it is this compound’s own, type it in.';
+
 /** A rotation, and what stands after it that no box holds (", lit. +12.0 (c 1.0, CHCl3)"). */
 function readRotation(textIn: string): { value: Values; left: string } {
   const none = { value: {}, left: '' };
   // (runs of spaces read as one, as in parseEe: the patterns below would try every split of a run)
   // ("[α]λ=546 +10" and "[α]λ 546": the λ says what the number after it is)
-  // (subscript and superscript digits as plain ones, those of each apart: "[α]₅₄₆²⁰"; and "[α]546, 20 °C = −12.3" as "[α]546 20 = −12.3")
-  const text = oneSpace(textIn).replace(/(\[\s?[αa]\s?\])([₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹D]{1,12})/, (_, head: string, digits: string) => head + digits.replace(/[₀-₉]+|[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (run) => `_${subToDigits(run).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUP_DIGITS.indexOf(c)))}`))
+  // (subscript and superscript digits as plain ones, those of each apart: "[α]₅₄₆²⁰", "[α] ²⁰ ₅₄₆"; and "[α]546, 20 °C = −12.3" as "[α]546 20 = −12.3")
+  const text = oneSpace(textIn).replace(/(\[\s?[αa]\s?\])\s?([₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹D](?:\s?[₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹D]){0,11})/, (_, head: string, digits: string) => head + digits.replace(/\s/g, '').replace(/[₀-₉]+|[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (run) => `_${subToDigits(run).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUP_DIGITS.indexOf(c)))}`))
     .replace(/(\[\s?[αa]\s?\][^=:\s(]{0,40}?)λ\s?=?\s?(?=\d)/, '$1')
-    .replace(/(\[\s?[αa]\s?\]\s?[^=:\s(,]{0,40}),?\s(\d{1,3}(?:\.\d)?)\s?°\s?C(?=\s?[=:+\-−–]|\s\d)/, '$1 $2');
+    // ("[α]λ=546²⁰": the temperature raised after it)
+    .replace(/(\[\s?[αa]\s?\])\s?(\d{3})([⁰¹²³⁴⁵⁶⁷⁸⁹]{2})(?![⁰¹²³⁴⁵⁶⁷⁸⁹])/, (_, head: string, nm: string, warm: string) => `${head}_${nm}_${[...warm].map((c) => SUP_DIGITS.indexOf(c)).join('')}`)
+    .replace(/(\[\s?[αa]\s?\]\s?[^=:\s(,]{0,40}),?\s(\d{1,3}(?:\.\d)?)\s?°\s?C(?=\s?[=:+\-−–]|\s\d)/, '$1 $2')
+    // ("[α]D20- 12.5": the sign is the value's)
+    .replace(/^([^[\]]{0,40}\[\s?[αa]\s?\][^=:\s(]{0,30}[D\d])([+\-−–])\s(?=\d)/, '$1 $2')
+    .replace(BRACKETS_FIRST, '$1 = $3 ($2)').replace(WARM_FIRST, '$1 $2 =');
   // (the temperature and line, "D20", "20D", "^{20}_{D}" or "D 20", then "=", ":", a space or the
   // sign before the value: "[α]D20 +12.3" is +12.3, not a temperature "D20 +12." and a value "3";
   // a temperature with decimals only before "=" or ":", "[α]D 22.5 = +10.2")
@@ -1301,8 +1428,17 @@ function readRotation(textIn: string): { value: Values; left: string } {
   if (!m) return none;
   // (what is read must be all of the value: a number with a unit of temperature or length, a range, or another "=" and
   // number after it is no value read, and the text is kept; a degree sign after the value is its unit)
-  const rest = text.slice(m.end);
-  if (/^(?:\s?°\s?[CF](?![a-z])|\s?(?:K|nm)(?![A-Za-z])|[.,]\d|\s?[-–—−]\s?\d|[^(]{0,40}[=:]\s?[+\-−–]?\d)/.test(rest)) return none;
+  // (a reference's raised number after it, "−12¹⁴", is none of its digits)
+  const rest = text.slice(m.end).replace(/^(\s?°)?,{0,2}[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[ᵃᵇᶜᵈᵉᶠ]?(?:\s?[,–−-]{1,2}\s?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}[ᵃᵇᶜᵈᵉᶠ]?){0,4}(?:,{1,2}(?=\s|$))?/, '$1').replace(TENTH_UNIT, '');
+  // ("[α]D 20 (c 1.0, CHCl3) −12.5" and "[α] 20 546 −12.5": a number with no sign, and one with a sign after it, is the temperature or the wavelength)
+  if (/^\d/.test(m.group('v')!) && /^\s?°?\s?(?:[([][^()[\]]{0,80}[)\]]\s?)?[=:]?\s?(?:[+\-−–]\s?\d|\d{1,4}\.\d{1,3}\s?°?\s?\.?$)/.test(rest)) return none;
+  if (/^(?:\s?[°ºo]\s?[CF](?![a-z])|\s?(?:K|nm)(?![A-Za-z])|[.,]\d|\s?[-–—−]\s?\d|[^(]{0,40}[=:]\s?[+\-−–]?\d)/.test(rest)) return none;
+  // (nor is the number before a power of ten, "−1.2 × 10²", before an arrow, "+112 → +52.7", or with a comma that can be the thousands', "−1,250")
+  if (/^\s?°?\s?[×x·∙⋅•*]\s?10(?!\d?[.,]\d)|^\s?°?\s?(?:→|⟶|->|(?:to|and|or|\/)\s?[+\-−–]?\s?\d)/.test(rest) || /[1-9]\d{0,2},\d{3}$/.test(m.group('v')!)) return none;
+  const line = oneSpace(text.slice(m.index + text.slice(m.index).indexOf(']') + 1, m.end - m.group('v')!.length).replace(/<\/?su[bp]>|[_^{}=:()]/g, ' ')).trim();
+  // (nor is a number cut in two, "−12·5", "+12 .5", "+1 250", or the first of a mutarotation, "+112 (10 min) → +52.7 (24 h)")
+  if (/^\s?[.·∙⋅•]\s?\d|^\s\d/.test(rest) || /^[^[\]]{0,60}(?:→|⟶|->)/.test(rest)) return none;
+  if (!ROTATION_LINE.test(line) || VALUE_AGAIN.test(rest) || SECOND_VALUE.test(rest) || PUBLISHED_ALONE.test(rest) || PUBLISHED_FIRST.test(rest)) return none;
   const value: Values = { value: m.group('v')!.replaceAll(' ', '').replaceAll('−', '-').replaceAll('–', '-').replace(',', '.') };
   // (with no D, a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", and so is one from 200 up to
   // 272, too hot to be the temperature; 589 is the D line, which the empty box means. What can't be told is kept as
@@ -1319,11 +1455,15 @@ function readRotation(textIn: string): { value: Values; left: string } {
   if (high.length && (!rotationWavelength(high[0]) || (Number(high[0]) >= 273 && Number(high[0]) < 300))) return none;
   if (high.length) value.wavelength = high[0];
   if (temps.length) value.temperature = temps[0];
-  const after = lstrip(rest.replace(/^\s?(?:°|º|deg\b\.?)/, ''), ' ,');
+  // ("−12.5 ± 0.5 (c 1.0, CHCl3)": the error has no box; "+12.5 at 20 °C (c 1.0, CHCl3)")
+  const unit = rest.replace(ROTATION_UNIT, '').replace(/^\s?(?:[°º◦˚∘]|deg(?:rees?)?\b\.?|o(?=\s?(?:[([,;.]|$)))/, ''), spread = /^\s?(?:±|\+\/[-−–])\s?\d{1,3}(?:[.,]\d{1,3})?\s?°?(?=\s?\()/.exec(unit)?.[0] ?? '';
+  const warm = temps.length ? null : /^\s?(?:,\s)?at\s(\d{1,3}(?:\.\d)?)\s?°\s?C(?=\s?\()/.exec(unit);
+  if (warm) value.temperature = warm[1];
+  const after = lstrip(unit.slice(spread.length || (warm?.[0].length ?? 0)).replace(/^(\s?)\[(c\s?[=:]?\s?\d[^()[\]]{2,80})\]/, '$1($2)'), ' ,');
   const [within, end] = paren(after, 0);
   const { left: aside, ...said } = within ? readRotationBrackets(within, { isD, temperature: value.temperature as string | undefined, wavelength: value.wavelength as string | undefined }) : { left: [] as string[] };
   Object.assign(value, said);
-  return { value, left: [...aside, strip(after.slice(end), ' ,;.')].filter(Boolean).join('; ') };
+  return { value, left: [strip(spread), ...aside, strip(after.slice(end), ' ,;.')].filter(Boolean).join('; ') };
 }
 
 export function parseEa(textIn: string): Values {
@@ -1400,10 +1540,59 @@ function columnIn(text: string): { name: string; end: number } | null {
   return null;
 }
 const COLUMN_NEXT = /^\s?(?:chiral(?:pak|cel)|lux|whelk|cyclobond)/i;
-const ELUENT = rx('\\d+(?:\\.\\d+)?\\s*%\\s*[A-Za-z][\\w-]*(?:\\s*(?:,|/|in)\\s*(?:\\d+(?:\\.\\d+)?\\s*%\\s*)?(?!flow\\b)[nA-Za-z][\\w-]*'
-  // ("and" only before another solvent or additive, not "5% iPrOH and 95% major")
-  + '|\\s*(?:\\band|&)\\s*\\d+(?:\\.\\d+)?\\s*%\\s*(?:aq\\.?\\s*)?(?:n-?|i-?|iso-?|[Ii]so|t-?|tert-?|2-|1-|cyclo)?(?:[Hh]exanes?|[Hh]ex|[Hh]eptanes?|[Hh]ept|[Pp]entanes?|PrOH|[Pp]ropanol|IPA|BuOH|[Bb]utanol|EtOH|[Ee]thanol|MeOH|[Mm]ethanol|EtOAc|MeCN|CH3CN|ACN|[Aa]cetonitrile|CO[2₂]|CH[2₂]Cl[2₂]|DCM|[Dd]ichloromethane|CHCl[3₃]|[Cc]hloroform|MTBE|TBME|MTB|THF|Et[2₂]O|[Dd]ioxane|[Aa]cetone|[Tt]oluene|PhMe|[Ww]ater|H[2₂]O|[Bb]uffer|DEA|TEA|TFA|AcOH|HCOOH|HCO2H|Et[23]N|Et[2₂]NH|[Dd]iethylamine|[Tt]riethylamine|[Pp]etroleum\\s+ether)(?![\\w-])'
-  + '|\\s*(?:\\band|&)\\s*(?:(?:n-|iso-?)?(?:hexanes?|heptanes?|pentane|octane)|cyclohexane|CO2|CO₂|(?:pet(?:roleum)?\\.?\\s)ether|light\\s(?:petroleum|petrol)|[in]-?PrOH|EtOH|MeOH|MeCN|CH3CN|EtOAc|DCM|CH2Cl2|CHCl3|THF|water|H2O|H₂O|ethanol|methanol|isopropanol|(?:2-)?propanol|acetonitrile)(?![\\w-]))*');
+/**
+ * A word of an eluent. The eluent of an HPLC or SFC is never saved: written in too many ways (gradients, additives, buffers, ratios, a purity's own run), a part
+ * of one passed for the whole each time it was read. The line is listed instead, for a person to type it in.
+ */
+const ELUENT_SAID = /(?:[Hh]ex(?:anes?)?|[Hh]eptanes?|[Pp]entanes?|[Oo]ctane|[Pp]r\W?OH|[Pp]ropanol|[Bb]u\W?OH|[Bb]utanol|[Ee]t\s?OH|[Ee]thanol|[Mm]e\s?OH|[Mm]ethanol|CH3OH|[Aa]lcohol|IPA|Et\s?OAc|[Aa]cetate|[Mm]e\s?CN|CH3CN|ACN|[Nn]itrile|CO2|CH2Cl2|DCM|[Mm]ethane|CHCl3|[Cc]hloroform|Et2O|\b(?:[Dd]iethyl\s?)?[Ee]ther|petrol(?:eum)?|MTBE|TBME|THF|[Dd]ioxane|[Aa]cetone|[Tt]oluene|[Ww]ater|H2O|DEA|TEA|TFA|FA|AcOH|HCO2H|HCOOH|Et2NH|Et3N|[Aa]cid|[Aa]mine|NH[34]\w*)(?![A-Za-z\d])|[Gg]radient|[Ii]socratic|[Mm]obile\s?phase|\b[Ee]lu(?:t|en|an)|[Bb]uffer|[Mm]odifier|[Aa]dditive|[Ss]olvent|\d\s?%\s?[A-D](?![\w-])|\b[A-D]\s?[/:]\s?[A-D]\b/;
+/** Whether an ee's line tells an eluent: by a solvent's name or, beside a method, a column or a flow, by any percentage, ratio, concentration or pH that is not the ee's or er's own. */
+function tellsEluent(line: string, value: Values): boolean {
+  if (ELUENT_SAID.test(line)) return true;
+  if (!value.method && !value.column && !value.flow) return false;
+  const rest = line.replace(/\d\s?%\s?(?:[ed][er]|e\.\s?e|yield|isolated|recover|purity|major|minor)|(?:\be\.?[er]|excess|ratio|purity|yield)\b[^\d,;]{0,40}\d{1,3}(?:\.\d{1,3})?\s?[%:]|\d\s?:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:[ed]r|[ed]\.\s?r)\b/gi, ' ');
+  // (a percentage with nothing after it, "HPLC: 99%", is a result)
+  return /\d\s?%\s?[A-Za-z]|\d\s?:\s?\d|\d\/\d|\bpH\b|\d\s?[mµμ]?M\b/.test(rest);
+}
+/** A whole printed number, whatever its points and commas: a pattern that stops at the comma of "10,876" reads 10. `plainNumber` says what it is. */
+const NUMBER = '\\d+(?:[.,]\\d+)*';
+/** Whether a match is not the rest of a number before it (guards such a pattern, which would try every start of a long list too). */
+const startsNumber = (m: RegExpExecArray, t: string): boolean => !/\d\s?(?:[–—−-]|to)\s?$/.test(t.slice(Math.max(0, m.index - 6), m.index)) && !/(?:\d|[.,/])$/.test(t.slice(Math.max(0, m.index - 1), m.index)) && !/\d[.,]$/.test(t.slice(Math.max(0, m.index - 2), m.index));
+/** Such a number with a point, where a comma can only be a decimal one (a retention time, a flow rate): "10,876" as 10.876; '' for "1.234,5". */
+const plainNumber = (v: string): string => (/^\d+(?:[.,]\d+)?$/.test(v) ? v.replace(',', '.') : '');
+/** A unit of seconds after a retention time, not the S of a stereocenter or a compound's "3s". */
+const SECONDS = '(?:s|secs?|seconds?)(?![A-Za-z-])';
+/** What may stand after "(major" for it to be one peak's label: not "(major/minor)", "(major enantiomer and minor enantiomer)", "(major 99%, minor 1%)", which name two. */
+const ONE_PEAK = '(?:or)?(?![a-z])(?![^()\\d]{0,40}[^()A-Za-z](?:maj|min))(?![^()]{0,60}[^()A-Za-z](?:maj|minor))';
+/** A peak's retention time in the text and its unit ('' for none): "tR (major) = 10.9 min", "10.9 min (major)", "tmajor = 10.9 min". */
+function peakTime(text: string, peak: 'maj' | 'min'): { v: string; unit: string } | null {
+  // ("t (min) =" gives the unit, unless the text has "t (maj) =" too)
+  const isShort = peak === 'maj' || /\bt\s?_?\{?R?\}?\s?[({]?\s?maj(?![a-z])/i.test(text);
+  const which = `${peak}${isShort ? '(?:or)?' : 'or'}`, value = `(?P<v>${NUMBER})(?!\\d|[.,]\\d|\\s?(?:[–—−-]|to\\s)\\s?\\d)(?:\\s?(?P<u>min|${SECONDS}))?`;
+  const m = search(rx(`t\\s?_?\\{?R\\}?\\s*\\(?\\s*${which}\\s*\\)?\\s*[=:]?\\s*${value}`, 'i'), text)
+    ?? search(rx(`(?P<v>${NUMBER})(?:\\s*(?=min)|\\s(?=s))(?P<u>min|${SECONDS})\\s*\\(\\s*${peak}${ONE_PEAK}`, 'i', (x, t) => startsNumber(x, t) && !/\d\s{1,3}S\s?\(/.test(x[0])), text)
+    ?? search(rx(`\\bt\\s?_?[({]?${which}[)}]?\\s*[=:]\\s*${value}`, 'i'), text);
+  const v = plainNumber(m?.group('v') ?? '');
+  return v ? { v, unit: m!.group('u') ?? '' } : null;
+}
+/** Two times each with its peak after them and the unit before or after, "t (min) = 9.1 (major), 12.0 (minor)". */
+const LABELLED_TIMES = rx(`\\bt\\s?_?\\{?R?\\}?\\s?(?:[([]\\s?(?P<h>min)\\s?[)\\]])?\\s?[=:]\\s?(?P<a>${NUMBER})(?:\\s?(?P<u>min|${SECONDS}))?\\s?\\(\\s?(?P<p>maj|min)(?:or)?\\.?\\s?\\)\\s?(?:[,;/]|and|,\\s?and)?\\s?(?P<b>${NUMBER})(?:\\s?(?P<w>min|${SECONDS}))?\\s?\\(\\s?(?P<q>maj|min)(?:or)?\\.?\\s?\\)`, 'i');
+/** Times whose unit isn't plain: a unit of seconds after both, "9.1 (major), 12.0 (minor) s", in brackets or at the label, "84 (sec.)", "tR/s =", "tR in seconds =", and minutes with seconds, "9 min, 30 s". */
+const LATE_SECONDS = rx(`\\(\\s?(?:maj|min)(?:or)?\\.?\\s?\\)\\s?(?:${SECONDS})|[\\d)]\\s?[([]\\s?(?:s|[Ss][Ee][Cc][A-Za-z]{0,4})\\.?\\s?[)\\]]|(?:\\b(?:[Rr]?[Tt]|[Tt]imes?)|τ)[^\\d=:;]{0,40}[\\s,([/](?:s|[Ss][Ee][Cc][A-Za-z]{0,4})\\.?\\s?[)\\]]?\\s?(?:[=:]|\\bt)|\\b[Ii]n\\s(?:s|[Ss]ec[a-z]{0,4})(?![A-Za-z-])|\\d\\s?min[a-z]*\\.?,?\\s?(?:and\\s)?\\d{1,2}(?:[.,]\\d+)?\\s?(?:${SECONDS})|\\d\\s?(?:m\\s?\\d{1,2}\\s?s(?![A-Za-z])|['′’]\\s?\\d|h\\s?\\d)`);
+/** One label for both peaks, "tmajor/tminor = 9.1/12.0 min", "tR (major) and tR (minor) = 9.1, 12.0": which time is whose isn't said at each. */
+const BOTH_PEAKS = rx('(?:\\bt[^\\d=:;]{0,8}maj(?:or)?\\.?\\s?[)}]?\\s?(?:[/,&]|,?\\s?and\\s)[^\\d=:;]{0,8}min(?:or)?|\\bt[^\\d=:;]{0,8}min(?:or)?\\.?\\s?[)}]?\\s?(?:[/,&]|,?\\s?and\\s)[^\\d=:;]{0,8}maj(?:or)?)\\.?\\s?[)}]?\\s?[=:]?\\s?\\d', 'i');
+/** Both peaks' retention times in minutes: those printed in seconds are worked out, "84 s" as 1.4, and a unit printed once is both's, "tmajor = 84, tminor = 100 s". */
+function retention(textIn: string): { major: string; minor: string } {
+  // ("9 min 30 s" is 9.5 min; "9:30" stays unread)
+  const text = textIn.replace(/\bselectivity[^();\d]{0,20}\(\s?s\s?\)/gi, 'selectivity').replace(/(\d{1,3})\s?min(?:ute)?s?\.?\s?(\d{1,2})\s?s(?:ecs?|econds?)?(?![A-Za-z])/g, (_m, min: string, sec: string) => `${Number((Number(min) + Number(sec) / 60).toFixed(2))} min`)
+    .replace(/(\bt\s?_?\{?R?\}?[^=:\d]{0,14}[=:]\s?)\d{1,3}:\d{2}(?!\d)/gi, '$1').replace(/(^|[^\d.:])\d{1,3}:\d{2}(?=\s?min)/g, '$1');
+  if (search(LATE_SECONDS, text) || search(BOTH_PEAKS, text)) return { major: '', minor: '' };
+  const pair = search(LABELLED_TIMES, text), a = plainNumber(pair?.group('a') ?? ''), b = plainNumber(pair?.group('b') ?? '');
+  const isMajorFirst = /^maj/i.test(pair?.group('p') ?? ''), isPair = !!a && !!b && pair!.group('p')!.toLowerCase() !== pair!.group('q')!.toLowerCase();
+  const header = pair?.group('h') ?? '', first = { v: a, unit: pair?.group('u') ?? header }, second = { v: b, unit: pair?.group('w') ?? header };
+  const major = isPair ? (isMajorFirst ? first : second) : peakTime(text, 'maj'), minor = isPair ? (isMajorFirst ? second : first) : peakTime(text, 'min');
+  const minutes = (own: typeof major, other: typeof major): string => (!own ? '' : /^(?:s$|[Ss][Ee][Cc])/.test(own.unit || other?.unit || '') ? String(Number((Number(own.v) / 60).toFixed(2))) : own.v);
+  return { major: minutes(major, minor), minor: minutes(minor, major) };
+}
 
 /** An er written after its ratio: "97:3 er", "97:3 e.r.". */
 const RATIO_ER = rx('(?P<v>(?:[<≤>≥]\\s?)?\\d{1,3}(?:\\.\\d{1,3})?\\s?:\\s?\\d{1,3}(?:\\.\\d{1,3})?)\\s?(?:er\\b|e\\.\\s?r\\.)', '', ownEr, false);
@@ -1460,12 +1649,15 @@ function eeOfAnother(text: string, at: number): boolean {
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
-  const text = selectivityText(oneSpace(textIn)), said = methodAside(text);
+  // (two values with no space after the comma are two: "95:5,1 mL/min", "9.1,12.0 min")
+  const text = selectivityText(oneSpace(textIn)).replace(/([^\d\s]),(?=\d)/g, '$1, ').replace(/([:/]\s?\d{1,3}),(?=(?!0+\s?mL)\d{1,2}(?:\.\d{1,3})?\s?mL)|(\d\.\d{1,4}),(?=\d{1,3}\.\d)/g, '$1$2, '), said = methodAside(text);
   const value: Values = {};
   let m = search(rx('(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?)\\s*%\\s*(?:ee\\b|e\\.\\s?e\\.)'), said);
   // (a label with its value before that one has it: "ee = 99% (starting material 95% ee)")
   if (m && eeOfAnother(said, m.index)) m = null;
-  if (m) value.value = minusBefore(said, m.index, m.group('v')!) + '% ee';
+  // (over 100 is the end of a cut number, "98,555% ee": unread)
+  if (m && parseFloat(m.group('v')!.replace(/^\D*/, '')) > 100) m = null;
+  else if (m) value.value = minusBefore(said, m.index, m.group('v')!) + '% ee';
   else {
     // (an ee's minus, for the other enantiomer: "ee = −94%"; a hyphen or a dash is one only after "=" or ":", "ee – 94%" has a dash)
     const signed = search(rx('\\b(?:ee|e\\.\\s?e\\.|enantiomeric\\s+excess)\\s*(?:(?:[=:]|of)\\s*(?P<w>[<≤>≥]?)\\s*[-−–]|−)\\s?(?P<v>\\d+(?:\\.\\d+)?)\\s*%'), said);
@@ -1488,19 +1680,14 @@ export function parseEe(textIn: string): Values {
   const short = col ? null : /\b(?:HPLC|UPLC|SFC|GC)(?:\sanalysis)?,\s?((?:A[DSYZ]|O[DJXZ]|I[A-N])(?:-(?:3R?|R?H|R))?)(?:\scolumn)?\s?[),]/.exec(text);
   if (col) value.column = rstrip(cleanSpace(col.name), ' ,;.');
   else if (short) value.column = short[1];
-  // (a percentage of ee, de or yield is no eluent's: "99% ee, er (97:3)")
-  const elu = search(ELUENT, (col ? text.slice(col.end) : text).replace(/\d{1,3}(?:\.\d{1,3})?\s?%\s?(?:[ed][er]|rr|yield|isolated|overall|crude|recover(?:y|ed)|major|minor|purity|pure|conversion|before|prior|after|and)(?![\w-])/gi, (p) => ' '.repeat(p.length)));
-  if (elu) value.eluent = strip(elu[0]);
-  const flow = search(rx('(\\d+(?:\\.\\d+)?)\\s*mL\\s*/\\s*min'), text);
-  if (flow) value.flow = flow.group(1);
+  // (a dash after a ratio is none of a range: "90/10 - 1.0 mL/min")
+  const flow = plainNumber(search(rx(`(${NUMBER})\\s*mL\\s*/\\s*min`, '', startsNumber), text.replace(/((?:\d\s?[:/]\s?|[A-Z]-)\d{1,3})\s[–—−-]\s(?=\d)/g, '$1, '))?.group(1) || '');
+  if (flow) value.flow = flow;
   const nm = search(rx('(?:λ\\s*=?\\s*)?(\\d{3})\\s*nm\\b'), text);
   if (nm) value.wavelength = nm.group(1);
-  const tmaj = search(rx('t\\s?_?\\{?R\\}?\\s*\\(?\\s*maj(?:or)?\\s*\\)?\\s*[=:]?\\s*(?P<v>\\d+(?:\\.\\d+)?)', 'i'), text)
-    ?? search(rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*min\\s*\\(\\s*maj', 'i'), text);
-  const tmin = search(rx('t\\s?_?\\{?R\\}?\\s*\\(?\\s*min(?:or)?\\s*\\)?\\s*[=:]?\\s*(?P<v>\\d+(?:\\.\\d+)?)', 'i'), text)
-    ?? search(rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*min\\s*\\(\\s*min', 'i'), text);
-  if (tmaj) value.t_major = tmaj.group('v');
-  if (tmin) value.t_minor = tmin.group('v');
+  const { major, minor } = retention(text);
+  if (major) value.t_major = major;
+  if (minor) value.t_minor = minor;
   return value.value || value.t_major ? value : {};
 }
 
@@ -1570,18 +1757,31 @@ function unreadSelectivity(textIn: string, values: Values, inYield: boolean): st
   const text = selectivityText(withoutAnother(textIn).text), dr = drSpans(text, String(values.dr?.value ?? ''));
   const read = blanked(text, [...eeSpans(text), ...dr.value, ...dr.method]);
   const out: string[] = [];
+  let past = 0;
   // (split at commas and semicolons, but not in a number, "5,5:1", or in brackets that hold none, "20:1 dr (isolated)", and at the ends of sentences)
   for (const m of text.matchAll(/(?:\([^(),;]{0,60}\)|\d,(?=\d)|[^,;])+/g)) {
     let at = m.index;
     for (const part of m[0].split(/(?=\. [A-Z\d<>])/)) {
       const left = read.slice(at, at + part.length), from = at;
       at += part.length;
+      if (from < past) continue;
       if (!search(inYield ? SELECTIVITY : OTHER_SELECTIVITY, left) && !(inYield && /\d\s?:\s?\d/.test(left))) continue;
       // (only what was not read, where that is a value of its own: the "5:1 rr" of "10:1 dr 5:1 rr")
       const rest = strip(left, ' ,;.)(');
       let own = strip(part, ' ,;.');
       if (/^[<≤>≥]?\s?\d/.test(rest)) own = strip(part.slice(left.length - left.trimStart().length, left.trimEnd().length), ' ,;.');
       if ((own.match(/\(/g)?.length ?? 0) < (own.match(/\)/g)?.length ?? 0)) own = own.replace(/\)$/, '');
+      // (cut in a bracket: kept to the bracket's end, and with the value after it where the label has none yet, "ee (HPLC, AD-H), −94% (S,S) major")
+      const start = text.indexOf(own, from), open = own.indexOf('(');
+      if (open >= 0 && start >= from && (own.match(/\(/g)?.length ?? 0) > (own.match(/\)/g)?.length ?? 0)) {
+        const [inside, end] = paren(text.slice(start + open), 0);
+        if (inside && !/\s{3}/.test(inside)) {
+          let to = start + open + end;
+          if (!/\d/.test(own.slice(0, open))) to += /^\s?,?\s?[<≤>≥]?\s?[-−–]?\s?\d{1,3}(?:\.\d{1,3})?\s?%(?:\s?\([^()]{0,20}\))?[^,;.()%]{0,40}/.exec(read.slice(to))?.[0].length ?? 0;
+          own = strip(text.slice(start, to), ' ,;.');
+          past = to;
+        }
+      }
       if (listed.includes(own) && from < listedAt + listed.length && at > listedAt) continue;
       // ("99% de" is in the yield's note already)
       if (!String(values.yield?.note ?? '').includes(own) || !search(OTHER_SELECTIVITY, own)) out.push(own);
@@ -1652,6 +1852,14 @@ function sentencesOf(piece: string): string[] {
   }
   return out;
 }
+/** The words a sentence with such a value is made of, beside its ions, formulas and numbers. */
+const VALUE_WORDS = new Set("the for and was were with calc calcd calc'd calculated theor theoretical requires required expected found observed obsd measured exact accurate monoisotopic molecular mass masses value ion peak adduct formula anal analysis elemental error tof orbitrap positive negative mode ppm sodium potassium ammonium".split(' '));
+/** How a sentence that gives such a value starts: "Found 120.0572 (1.7 ppm).", "Found: C, 79.90", "Calcd for C8H8O". */
+const VALUE_START = /^(?:(?:Also|And)\s)?(?:[Ff]ound|[Oo]bs(?:erve)?d|[Mm]easured|[Cc]alc(?:ulate|['’])?d?|[Aa]nal)[.\s:,]{1,3}(?:for\s(?=\S*\d)|C[,\s:]{1,2}\d|m\/z|[[(]\d?M|[A-Z][a-z]?_?\{?\d|\d{2,4}\.\d{3})/;
+/** The sentences after a mass, analysis or CCDC number that say anything but its values: "The reaction requires 1.5 equivalents of base.", not "Found 120.0572." */
+const saidAfter = (piece: string): string[] => sentencesOf(piece).slice(1).filter((t) => /[a-z]{3}/.test(t) && !/CCDC/i.test(t) && !VALUE_START.test(t) && (!/\d|[[(]M\b/.test(t) || (t.match(/[A-Za-z'’]*[a-z]{3}[a-z]*/g) ?? []).some((w) => !VALUE_WORDS.has(w.toLowerCase().replace('’', "'")))));
+/** The first words of the next value, left at the end of this one: "The" of "The enantiomeric excess was", "Specific" of "Specific rotation". */
+const LEADS_ON = /([.;]\s?)(?:(?:(?:The|All|Its|Chiral|Specific|Optical|rotation|Analytical|TLC|NMR|HPLC|SFC|GC)\s?){1,4}|\{1H\})$/i;
 /** Whether a sentence, or a part of one up to a semicolon, gives the compound's purity, "Purity 98% by GC", not the ee by another name ("enantiomeric purity") nor retention times. */
 const isPurity = (t: string): boolean => /\bpurity\b/i.test(t) && !/\b(?:enantio\w*|optical|chiral|peak)\s+purity\b|\b(?:ee|er)\b|\bt\s?_?\{?R(?![aeiou])/i.test(t);
 /** The sentences after an ee's own, each in its parts that give a purity and the rest. */
@@ -1769,11 +1977,14 @@ export function citations(textIn: string): [string, string[]] {
 
 // ---------------------------------------------------------------------- one compound
 
+/** Where the sentence of a word at `at` starts, when only a few words stand before it, "The characterization data match …"; else `at`. */
+const sentenceStart = (text: string, at: number): number => at - (/[.;]\s((?:[A-Za-z]{1,20}\s){1,4})$/.exec(text.slice(Math.max(0, at - 90), at))?.[1].length ?? 0);
 /** [kind, start, end] of every value in a data paragraph, in order. */
 export function itemSpans(textIn: string): [string, number, number][] {
   const text = selectivityText(plainNmrHeadings(textIn));
   const starts: [number, string][] = [];
-  for (const [kind, pattern] of KEYS) for (const m of finditer(pattern, text)) starts.push([kind === 'ee' ? eeStart(text, m.index) : m.index, kind]);
+  for (const [kind, pattern] of KEYS) for (const m of finditer(pattern, text)) starts.push([kind === 'ee' ? eeStart(text, m.index) : kind === 'references' ? sentenceStart(text, m.index) : m.index, kind]);
+  for (const m of finditer(OTHER_DATA, text)) starts.push([m.index, 'other']);
   starts.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
   // How deep in parentheses each character is: a value inside parentheses belongs to what they follow.
   let depth = 0;
@@ -1785,10 +1996,19 @@ export function itemSpans(textIn: string): [string, number, number][] {
   }
   // one start per place; an "ee" start inside an HPLC description belongs to it
   const merged: [number, string][] = [];
+  /** Where what is no ee begins. */
+  const others = starts.filter(([pos, kind]) => kind !== 'ee' && !depths[pos]).map(([pos]) => pos);
   for (const [pos, kind] of starts) {
     if (depths[pos] > 0) continue;
     if (merged.length && pos - merged[merged.length - 1][0] < 3) continue;
-    if (merged.length && kind === 'ee' && merged[merged.length - 1][1] === 'ee') continue;
+    const before = merged[merged.length - 1];
+    if (before && kind === 'ee' && before[1] === 'ee') continue;
+    // (a mass or UV spectrum after an NMR report or IR bands is no part of them; elsewhere the value before it says what to do with it)
+    if (kind === 'other' && !(before && ['nmr', 'ir', 'other'].includes(before[1]))) continue;
+    // (the method of "Purity by HPLC: 99%", and the "νmax" of "IR (neat): νmax 3028")
+    if (before && ((kind === 'ee' && before[1] === 'other' && /^[HUS]/.test(text[pos]) && /^(?:HPLC\s)?purity[^.;:,\d%]*$/i.test(text.slice(before[0], pos))
+      // (one with an ee, "Purity by HPLC: 99% (98% ee)", is the ee's)
+      && !/(?:\b(?:ee|er|dr|t_?R|Chiral\w*|Daicel|Lux)\b|\be\.\s?[er]\.)/i.test(text.slice(pos, others.find((x) => x > pos) ?? text.length))) || (kind === 'other' && before[1] !== 'nmr' && /[νṽ]/.test(text[pos]) && ((before[1] === 'ir' && !/^[^:;=\d]{0,20}(?:Raman|UV)/i.test(text.slice(pos, pos + 30))) || !/\d{3}/.test(text.slice(before[0], pos)))))) continue;
     merged.push([pos, kind]);
   }
   return merged.map(([pos, kind], i) => [kind, pos, i + 1 < merged.length ? merged[i + 1][0] : text.length]);
@@ -1838,13 +2058,13 @@ function asPrinted(raw: string, at: number, own: string): string {
   return raw.slice(a, b).trim();
 }
 
-/** Sort one data paragraph's values into the compound's fields (as printed); what is not recognized goes into `into.unrecognised`. */
-export function parseData(textIn: string, into: ImportedCompound): void {
+/** Sort one data paragraph's values into the compound's fields (as printed); what is not recognized goes into `into.unrecognised`. `before`: the procedure before it in its paragraph. */
+export function parseData(textIn: string, into: ImportedCompound, before = ''): void {
   const values = into.values;
   // (spaces a PDF puts inside parentheses: "7.47 ( d, J = 8.5 Hz, 2H )")
   const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(plainNmrHeadings(withoutOuterSquares(textIn)))));
   // (an er or ee in brackets after a dr is a value of its own, "10:1 dr (97:3 er)", "10:1 dr (94% ee)", but not another isomer's, "10:1 dr (75:25 er) for the minor diastereomer"; as many characters)
-  const text = ratioPoints(plainRatios(valuesFirst(raw))).replace(/(\d\s?(?:dr|d\.\s?r\.)|(?:dr|d\.\s?r\.)\s?[=:]?\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3})(\s{1,8})[([](\s{0,8}(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?(?:ee|e\.\s?e\.)|:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:er|e\.\s?r\.))|(?:er|e\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?)\s{0,8})(?:,?\s?major(?:\s(?:isomer|diastereomer))?\s?)?[)\]](?!\s{0,3}[,(]?\s{0,3}(?:(?:for|of|in|as)\s)?(?:the\s|a\s|its\s)?(?:minor|other|second|starting|SM|recovered|before)\b)/g, (w: string, a: string, sp: string, value: string) => `${a},${sp}${value}`.padEnd(w.length)), kept = into.unrecognised.length;
+  const text = ratioPoints(plainRatios(valuesFirst(decimalPoints(raw)))).replace(/(\d\s?(?:dr|d\.\s?r\.)|(?:dr|d\.\s?r\.)\s?[=:]?\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3})(\s{1,8})[([](\s{0,8}(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?(?:ee|e\.\s?e\.)|:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:er|e\.\s?r\.))|(?:er|e\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?)\s{0,8})(?:,?\s?major(?:\s(?:isomer|diastereomer))?\s?)?[)\]](?!\s{0,3}[,(]?\s{0,3}(?:(?:for|of|in|as)\s)?(?:the\s|a\s|its\s)?(?:minor|other|second|starting|SM|recovered|before)\b)/g, (w: string, a: string, sp: string, value: string) => `${a},${sp}${value}`.padEnd(w.length)), kept = into.unrecognised.length;
   const spans = itemSpans(text);
   const prefix = spans.length ? text.slice(0, spans[0][1]) : text;
   let labelNext = '';
@@ -1872,7 +2092,7 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     }
     if (rest) {
       lm = search(LABEL_BEFORE, rest);
-      if (lm && spans.length) { labelNext = lm.group('label')!; rest = strip(rest.slice(0, lm.index)); }
+      if (lm && spans.length && (spans[0][0] === 'nmr' || !lm.group('label')!.includes('('))) { labelNext = lm.group('label')!; rest = strip(rest.slice(0, lm.index)); }
     }
     // ("10:1 dr (NMR), 97:3 er.": a dr alone before the first value)
     // ("6:1 dr before recrystallization, 10:1 dr after.": the one before is kept as text)
@@ -1887,14 +2107,24 @@ export function parseData(textIn: string, into: ImportedCompound): void {
       else if (strip(rest, ' .;,')) into.unrecognised.push(strip(rest));
     }
   }
-  for (const [kind, start, end] of spans) {
+  for (const [k, [kind, start, end]] of spans.entries()) {
     let piece = strip(text.slice(start, end));
+    const alone = kind === 'hrms' || kind === 'ea' || kind === 'xray';
+    if (k + 1 < spans.length && (alone || kind === 'mp')) piece = piece.replace(LEADS_ON, '$1');
     // A label for the next value written at the end of this one ("…; minor isomer:")
     let nextLabel = '';
     const lm = search(LABEL_BEFORE, piece);
-    if (lm && kind !== 'references') { nextLabel = lm.group('label')!; piece = rstrip(piece.slice(0, lm.index)); }
+    // (one with brackets, "Minor rotamer (25 °C):", only before an NMR report: "TLC (hexanes): Rf" keeps its eluent)
+    if (lm && kind !== 'references' && (spans[k + 1]?.[0] === 'nmr' || !lm.group('label')!.includes('('))) { nextLabel = lm.group('label')!; piece = rstrip(piece.slice(0, lm.index)); }
     piece = rstrip(piece, ' ;,');
-    if (!parseItem(kind, piece, into, labelNext)) into.unrecognised.push(piece);
+    // ("…; lit. [α]D20 −12.5": a rotation that can be the literature's is left for the person to put in)
+    const maybeCited = kind === 'rotation' && (isPublished(before + text.slice(0, start)) || PUBLISHED.test(/^[^\]]{0,20}\][^(+−–-]{0,40}/.exec(piece)?.[0] ?? ''));
+    if (maybeCited && !into.values.rotation && !into.warnings.includes(ROTATION_CITED)) into.warnings.push(ROTATION_CITED);
+    if ((maybeCited || !parseItem(kind, piece, into, labelNext)) && piece) {
+      into.unrecognised.push(piece);
+      if (kind === 'rotation' && !maybeCited && !into.values.rotation && /\d/.test(piece) && !into.warnings.includes(ROTATION_UNREAD)) into.warnings.push(ROTATION_UNREAD);
+    }
+    else if (alone) pushAll(into.unrecognised, saidAfter(piece));
     labelNext = nextLabel;
   }
   // (kept as printed: "5,5:1", not as it was read, 5.5:1)
@@ -1912,6 +2142,10 @@ export function parseData(textIn: string, into: ImportedCompound): void {
 
 /** Keep, as text, what the text of a yield's brackets says of the selectivity and no box took. */
 function keepUnread(into: ImportedCompound, inside: string): void {
+  const mass = into.values.yield?.mass ? null : UNCLEAR_MASS.exec(inside);
+  if (mass) into.unrecognised.push(mass[0]);
+  const percent = into.values.yield?.percent ? null : UNCLEAR_PERCENT.exec(inside);
+  if (percent) into.unrecognised.push(percent[0]);
   if (into.values.ee && eeDiffer(withoutAnother(inside).text)) into.unrecognised.push(strip(inside));
   else pushAll(into.unrecognised, unreadSelectivity(inside, into.values, true));
 }
@@ -1963,6 +2197,8 @@ function eeItem(piece: string, value: Values, into: ImportedCompound): boolean {
   // (an ee or er that couldn't be read is shown with the unrecognized text, and so is one with a second ee or er, of the other diastereomer)
   const own = withoutAnother(piece);
   if (eeDiffer(own.text) || (!value.value && search(rx('\\b(?:ee|er)\\b|\\be\\.\\s?[re]\\.|enantiomeric', 'i'), piece))) into.unrecognised.push(piece);
+  // (the eluent has no reader: the line that tells it is shown)
+  else if (tellsEluent(subToDigits(own.text), value)) into.unrecognised.push(piece);
   // (an earlier ratio with no label is listed by itself: "94% ee; 97:3 before recrystallization")
   else pushAll(into.unrecognised, [...own.text.matchAll(NO_LABEL_BEFORE)].map((m) => m[0].trim()));
   return true;
@@ -1984,7 +2220,8 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // (the words of a dr's method, "10:1 dr (NMR)", are read)
     // (nor are those of an earlier er, "97:3 er before recrystallization, 99:1 er after", which is listed by itself)
     const now = more ? withoutAnother(piece).text.replace(/((?:[^A-Za-z.](?:[ed]r|ee)|[ed]\.\s?r\.)\s)(?:after|thereafter)(?=\s?[),;.])/g, '$1') : '';
-    if ((more && parseYield(blanked(now, drSpans(now, String(values.dr?.value ?? '')).method))[2]) || (ee && eeDiffer(withoutAnother(piece).text))) {
+    // (an amount that may be read two ways, "1,250 mg", "81,55%", is listed too)
+    if (UNCLEAR_MASS.test(piece) || UNCLEAR_PERCENT.test(piece) || (more && parseYield(blanked(now, drSpans(now, String(values.dr?.value ?? '')).method))[2]) || (ee && eeDiffer(withoutAnother(piece).text))) {
       // (kept, to print by hand; a part of it listed already is in it)
       for (let k = into.unrecognised.length - 1; k >= had; k--) if (piece.includes(into.unrecognised[k])) into.unrecognised.splice(k, 1);
       into.unrecognised.push(piece.endsWith('.') ? piece : piece + '.');
@@ -1998,8 +2235,8 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     let report = piece.endsWith('.') ? piece : piece + '.';
     if (report.slice(-2, -1) === '.') report = report.slice(0, -1);
     let label = strip(labelIn);
-    // A label is printed in the report's conditions: a short description only; a sentence is kept as text.
-    if (label && (label.length > 30 || search(rx('\\b(?:is|are|was|were|be|been)\\b'), label))) {
+    // A label is printed in the report's conditions: a short description only (not counting its brackets); a sentence is kept as text.
+    if (label && (label.replace(/\s?\(.*/, '').length > 30 || search(rx('\\b(?:is|are|was|were|be|been)\\b'), label))) {
       into.unrecognised.push(label + ':');
       label = '';
     } else if (label && isUpper(label[0]) && isLower(label.slice(1, 2))) label = label[0].toLowerCase() + label.slice(1);
@@ -2022,12 +2259,24 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     const charges = Number(superToPlain(/([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(printed)?.[1] ?? '')) || 1;
     const shown = (f: string) => chem.hillFormula(chem.labeledFormula(f)).replace(/\d/g, (d) => String.fromCharCode(0x2080 + Number(d)));
     // (a formula alone can't tell a protonated compound from a quaternary ion, so it is said)
+    // (and is settled by the structure or the name when they are known, else asked after the import: hrms-evidence.ts)
+    const calcAt = piece.search(/calc/i), calcEnd = calcd ? piece.indexOf(calcd, Math.max(0, calcAt)) + calcd.length : 0;
+    const doubt = (why: string, readings: Reading[], more: Partial<AdductDoubt> = {}): void => {
+      const minus = '-−'.includes((formula ?? '').slice(-1) || 'x'), plus = (formula ?? '').endsWith('+');
+      into.adduct_doubt = { why, readings, ion: rstrip(rstrip(formula ?? '', '+-−'), SUP_DIGITS), sign: minus ? -1 : plus ? 1 : 0, calcd: calcd ?? '', text: piece,
+        mark: calcAt >= 0 && calcEnd > calcAt ? piece.slice(calcAt, calcEnd) : calcd || piece, warnings: into.warnings.slice(said).filter((w) => /^HRMS: (?:no adduct is printed|the formula printed)/.test(w)), ...more };
+    };
+    const said = into.warnings.length, isByDot = adductByDot.has(value), isAdductPrinted = !!value.adduct && !isByDot;
+    const reading = (adduct: string, f: string, note: string): Reading => ({ label: chem.adductDisplay(adduct), note, set: { adduct, formula: f } });
+    const shownM = (t: string): string => { const at = t.search(/[+\-⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/); return at < 0 ? shown(t) : shown(t.slice(0, at)) + plainToSuper(t.slice(at)).replace('+', '⁺').replace('-', '⁻'); };
     const warnQuaternary = (bare: string) => {
       const either = maybeQuaternary(bare, charges, into.name);
       if (!either) return;
       const q = charges > 1 ? '²⁺' : '⁺', took = charges > 1 ? '[M+2H]²⁺' : '[M+H]⁺', ion = shown(bare) + q;
       into.warnings.push(`HRMS: no adduct is printed, and the ion ${ion} can be ${took} of the ${either[0]} ${shown(value.formula!)} or ${either[1]}, [M]${q}. ${took} was taken; if the compound is a salt of such an ion, change the adduct to [M]${q} and the formula to ${ion}.`);
+      doubt('No adduct is printed', [reading(value.adduct!, value.formula!, `M is the ${either[0]} ${shown(value.formula!)}`), reading(charges > 1 ? '[M]2+' : '[M]+', plainOf(bare) + (charges > 1 ? '²⁺' : '+'), `M is ${either[1]}, ${ion}`)]);
     };
+    const plainOf = (bare: string): string => chem.hillFormula(chem.labeledFormula(bare));
     if (!value.found && !calcd) return false;
     // (isotope labels that only name a natural peak, unless the name or line says it is labeled)
     const labeled = saysLabeled(into.name, line), natural: string[] = [], kept: string[] = [];
@@ -2094,13 +2343,19 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
           if (g && (adduct.startsWith('[M]') || chem.hillFormula(chem.labeledFormula(bare)) !== g)) { value.adduct = adduct; value.formula = mFormula(bare, adduct, calcd, { labeled, natural, kept }); break; }
         }
         if (value.adduct === '[M+H]+') warnQuaternary(bare);
-        if (base && value.adduct === tries[0]) into.warnings.push(`HRMS: no adduct is printed, and the ion ${shown(bare)}⁻ was read as [M+${base.replace('3', '₃').replace('C2H5', 'C₂H₅')}]⁻ of ${shown(value.formula!)}. If the compound is a salt of this borate ion itself, change the adduct to [M]⁻ and the formula to ${shown(bare)}⁻.`);
+        if (base && value.adduct === tries[0]) {
+          into.warnings.push(`HRMS: no adduct is printed, and the ion ${shown(bare)}⁻ was read as [M+${base.replace('3', '₃').replace('C2H5', 'C₂H₅')}]⁻ of ${shown(value.formula!)}. If the compound is a salt of this borate ion itself, change the adduct to [M]⁻ and the formula to ${shown(bare)}⁻.`);
+          doubt('No adduct is printed', [reading(value.adduct, value.formula!, `M is the boron compound ${shown(value.formula!)}`), reading('[M]−', plainOf(bare) + '-', `M is the borate ion itself, ${shown(bare)}⁻`)]);
+        }
         const protonated = tries.find((a) => a.includes('+H]'))!;
         // (only a fit that takes the H off: with no calculated value the printed formula itself is
         // accepted as M, which is no [M+H]+ of anything, as for C2F3NaO2+ with no H)
         let other = metals.includes(value.adduct) ? mFormula(bare, protonated, calcd) : '';
         if (other && other === chem.hillFormula(chem.labeledFormula(bare))) other = '';
-        if (other) into.warnings.push(`HRMS: no adduct is printed, and the ion ${formula} fits both ${value.adduct} of ${value.formula} and ${protonated} of ${other}. ${value.adduct} was taken; change the adduct if the compound itself holds the metal.`);
+        if (other) {
+          into.warnings.push(`HRMS: no adduct is printed, and the ion ${formula} fits both ${value.adduct} of ${value.formula} and ${protonated} of ${other}. ${value.adduct} was taken; change the adduct if the compound itself holds the metal.`);
+          doubt('No adduct is printed', [reading(value.adduct!, value.formula!, `M is ${shown(value.formula!)}, which took on ${value.adduct!.slice(3, -2)}⁺`), reading(protonated, other, `M is ${shown(other)}, which holds the metal`)]);
+        }
       }
       f = value.formula ?? '';
     } else f = mFormula(formula, value.adduct ?? '', calcd, { labeled, natural, kept });
@@ -2122,6 +2377,8 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
       into.warnings.push(`HRMS: no adduct is printed, ${/[+\-−]$/.test(formula) ? `and no usual one gives the calculated m/z printed (${calcd}) from the formula printed (${told}), so no formula was taken` : `so the formula printed (${told}) was not taken`}. Set the formula and the adduct by hand.`);
     }
     into.hrms_calcd = calcd;
+    // (the usual reading of an ion's formula, or the one its ionization gives)
+    if (!isAdductPrinted && !into.adduct_doubt) doubt('No adduct is printed', !value.adduct ? [] : f ? [reading(value.adduct, f, `M is ${shownM(f)}`)] : [{ label: chem.adductDisplay(value.adduct), set: { adduct: value.adduct } }], isByDot ? { isRadical: true } : { quaternary: formula && charges === 1 ? maybeQuaternary(formula, 1, into.name)?.[1] : undefined });
     values.hrms = value;
     return true;
   }
@@ -2150,6 +2407,9 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     }
     if (!Object.keys(value).length) return false;
     if (kind in values) return false;
+    // ("1700. The band moved on standing", "1700. A white solid", "1700. 20 mg of it": a sentence after the bands is none)
+    const bands = kind === 'ir' ? String(value.bands ?? '') : '', ends = bands.search(/\.\s(?:[A-Z][a-z]|A\s[a-z]|\d{1,2}\s[a-z])/);
+    if (ends > 0) { value.bands = bands.slice(0, ends); into.unrecognised.push(strip(bands.slice(ends + 1))); }
     values[kind] = value;
     // (what was read of it is kept; what no box holds is shown with the unrecognized text)
     if (own && dr) pushAll(into.unrecognised, dr.left ? [...own.parts, dr.left] : own.parts);
@@ -2244,26 +2504,32 @@ export function parseCompound(cid: string, name: string, paras: Para[]): Importe
   c.original = paras.map(paraMarkup).join('\n');
   let dataSeen = false;
   const procedure: string[] = [];
+  // (a paragraph that ends "Literature data:" says whose the next one's are)
+  let last = '', cited = '';
   for (const p of paras) {
     const text = paraText(p);
     if (!text) continue;
+    // ("Literature data:" holds for every paragraph of the compound after it)
+    if (/:\s*$/.test(last) && PUBLISHED.test(last.slice(-120))) cited = last.slice(-120);
+    const led = /:\s*$/.test(last) ? last.slice(-120) : cited;
+    last = text;
     if (!dataSeen) {
       const cut = dataStart(text);
       if (cut) {     // the procedure, then the data, in one paragraph
         procedure.push(runsMarkup(splitRuns(p.runs, cut)[0]));
         dataSeen = true;
-        parseData(text.slice(cut), c);
+        parseData(text.slice(cut), c, `${led} ${text.slice(0, cut)}`);
         continue;
       }
     }
-    if (isData(text)) { dataSeen = true; parseData(text, c); } else if (!dataSeen) procedure.push(paraMarkup(p));
+    if (isData(text)) { dataSeen = true; parseData(text, c, led); } else if (!dataSeen) procedure.push(paraMarkup(p));
     else c.unrecognised.push(text);
   }
   c.procedure = procedure.join('\n');
   // The state, mass and yield written in the procedure when the data don't give them.
   if (!('physical_state' in c.values) || !('yield' in c.values)) {
     const plain = cleanSpace(procedure.filter((line) => strip(line)).map((line) => plainOf(parseMarkup(line)[0]?.runs ?? [])).join(' '));
-    const m = search(STATE_IN_TEXT, plain);
+    const m = search(STATE_IN_TEXT, decimalPoints(plain));
     if (m) {
       const before = Object.keys(c.values).length;
       setState(c, m.group('state')!, m.group('inside') ?? '');
@@ -2285,7 +2551,7 @@ interface Block {
 }
 
 const NUCLEUS = /^(?:[123]H|1[01]B|13C|1[45]N|17O|19F|31P|33S|45Sc|6[35]Cu|133Cs)$/;
-const ONLY_ID = rx(`${STEREO}(?P<id>${ANY_ID})${STEREO_AFTER}\\s*[.:]`);
+const ONLY_ID = rx(`${STEREO}(?P<id>${HEAD_ID})${STEREO_AFTER}\\s*[.:]`);
 
 /** A paragraph that starts a block: [kind, head, heading runs, the rest as a paragraph or null]; ["", [], [], null] if it starts none. `series`: as for compoundHeading. */
 export function splitRunIn(p: Para, series?: ReadonlySet<string>): [string, string[], Run[], Para | null] {
@@ -2301,8 +2567,8 @@ export function splitRunIn(p: Para, series?: ReadonlySet<string>): [string, stri
   if (headRuns.length && restPara) {
     h = compoundHeading(headText, series);
     if (h) return ['compound', h, headRuns, restPara];
-    // only the ID, in bold, starting the text: "**SI-01.** Acetone (56 mL, …"
-    const onlyId = fullmatch(ONLY_ID, headText);
+    // only the ID, in bold, starting the text: "**SI-01.** Acetone (56 mL, …", and "**Int-4b**: …", its colon not bold
+    const onlyId = fullmatch(ONLY_ID, /^\s?:/.test(plainOf(restRuns)) ? `${headText}:` : headText);
     // (never a nucleus: "**1H:** 7.26 (s)" is data, also after a compound 1A)
     if (onlyId && capitalFits(onlyId.group('id')!, series) && !NUCLEUS.test(onlyId.group('id')!)) return ['compound', ['', onlyId.group('id')!], headRuns, restPara];
   }
@@ -2315,7 +2581,8 @@ export function splitRunIn(p: Para, series?: ReadonlySet<string>): [string, stri
   if (wholeGp) return ['gp', wholeGp, p.runs, null];
   if (headRuns.length && restPara) {
     const g = gpHeading(headText);
-    if (g) return ['gp', g, headRuns, restPara];
+    // ("**General Procedure A** was followed with …" is a sentence)
+    if (g && (/[:.]$/.test(headText) || !says(plainOf(restRuns)))) return ['gp', g, headRuns, restPara];
   }
   m = match(GP, text);
   if (m) {
@@ -2373,7 +2640,10 @@ export function analyse(paras: Para[]): ImportPlan {
       continue;
     }
     const [kind, head, , rest] = splitRunIn(p, series);
-    if (kind) {
+    // (a procedure's name that starts a compound's text and goes on in a sentence, or one that the SI has already, before the compound's data, is cited there: only a line formatted as a heading starts one)
+    const cited = kind === 'gp' && last().kind === 'compound' && !p.heading && (!!rest || boldShare(p) < 0.8) 
+      && ((!last().paras.length && goesOn(afterGpName(text))) || (!!head[0] && !last().paras.some((q) => isData(paraText(q))) && blocks.some((b) => b.kind === 'gp' && b.head[0] === head[0])));
+    if (kind && !cited) {
       // The Data section's name: the heading above the first compound (or above the first GP).
       if (kind === 'compound' && !compoundSeen) {
         compoundSeen = true;
@@ -2434,8 +2704,8 @@ export function analyse(paras: Para[]): ImportPlan {
     }
   }
   plan.objects = allObjects;
-  nameUnlabeledGps(plan);
   linkGeneralProcedures(plan);
+  nameUnlabeledGps(plan);
   for (const c of plan.compounds) purificationFromText(c);
   plan.body_size = bodySize;
   outline(plan, bodySize);
@@ -2448,7 +2718,8 @@ export function analyse(paras: Para[]): ImportPlan {
 function nameUnlabeledGps(plan: ImportPlan): void {
   const unlabeled = plan.gps.filter((g) => !g.label);
   if (plan.gps.length > 1 && unlabeled.length) {
-    const used = new Set(plan.gps.filter((g) => g.label).map((g) => g.label));
+    // (nor a label that a compound cites: this one is not known to be meant)
+    const used = new Set([...plan.gps.map((g) => g.label), ...plan.compounds.flatMap((c) => gpCitations(c.original)).map((c) => c.label)]);
     // (A–Z, then 1, 2, 3…, as a new general procedure is named in a project)
     const marks = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ', ...Array.from({ length: unlabeled.length }, (_x, i) => String(i + 1))].filter((ch) => !used.has(ch));
     unlabeled.forEach((g, i) => { g.label = marks[i]; g.name = `General Procedure ${g.label}`; });
@@ -2490,19 +2761,19 @@ export function sentences(markup: string): string[] {
   return out.filter((s) => strip(s));
 }
 
-export function citesGp(sentence: string, gp: ImportedGP, onlyOne: boolean): boolean {
-  const plain = sentence.replace(/[*^_{}\\]/g, '');
-  for (const m of finditer(rx('\\b(?:general\\s+(?:experimental\\s+)?procedure|GP)\\s*[-–]?\\s*\\(?(?P<label>[A-Z]{1,2}\\b|\\d{1,2}\\b|[IVX]{1,4}\\b)?', 'i'), plain)) {
-    if (m[0] === 'GPC' && !gp.glued) continue;      // (gel permeation chromatography)
-    const label = m.group('label') ?? '';
-    if (gp.label && label.toUpperCase() === gp.label.toUpperCase()) return true;
-    if (onlyOne && (!label || ['a', 'an', 'the'].includes(label.toLowerCase()))) return true;
-  }
-  return false;
+/** Whether a citation names `gp`, one of `gps`: by its whole label, or as "the general procedure" where it is the `onlyOne`. */
+function namesGp(cited: GpCitation, gp: ImportedGP, onlyOne: boolean, gps: readonly ImportedGP[]): boolean {
+  if (cited.glued && cited.label === 'C' && !gp.glued) return false;      // (gel permeation chromatography)
+  if (cited.literature) return false;
+  if (!cited.label) return onlyOne;
+  const at = findLabel(cited.label, gps.map((g) => g.label));
+  return at >= 0 && gps[at].label === gp.label;
 }
 
+export const citesGp = (sentence: string, gp: ImportedGP, onlyOne: boolean, gps: readonly ImportedGP[] = [gp]): boolean => gpCitations(sentence).some((c) => namesGp(c, gp, onlyOne, gps));
+
 // Words (with their digits and hyphens: "4-methylphenol", "4a", "CH2Cl2" are one each), numbers ("54.1", "88%"), markup marks, spaces, single characters.
-const TOKEN = /\*\*|\^\{|_\{|\}|[\p{L}\p{N}_′'-]*[\p{L}\p{Nl}\p{No}][\p{L}\p{N}_′'-]*|\p{Nd}+(?:\.\p{Nd}+)?%?|\s+|./gu;
+const TOKEN = /\*\*|\^\{|_\{|\}|[\p{L}\p{N}_′'-]*[\p{L}\p{Nl}\p{No}][\p{L}\p{N}_′'-]*|\p{Nd}+(?:\.\p{Nd}+|,\p{Nd}{1,3}(?=\s?(?:%|(?:[mkµμ]?g|[mµμ]?mol|[mµμ]L|equiv|h|min)(?![\p{L}\p{N}]))))?%?|\s+|./gu;
 
 export const tokens = (text: string): string[] => text.match(TOKEN) ?? [];
 
@@ -2619,19 +2890,29 @@ export function commonPrefix(values: string[]): string {
   while (values.every((v) => v.length > n && v[n] === first[n])) n++;
   if (n === Math.min(...values.map((v) => v.length))) return first.slice(0, n);   // (a whole value: it may end anywhere)
   // never inside a word ("4-methylphenol", "4-bromophenol" share no "4-")
-  while (n && (isAlnum(first[n - 1]) || "-′'".includes(first[n - 1]))) n--;
+  // (nor inside a number at its decimal point or comma: "1.5 mmol", "2.5 mmol" share " mmol", not ".5 mmol")
+  const inNumber = (at: number): boolean => /[.,]/.test(first[at - 1]) && /\d/.test(first[at - 2] ?? '') && values.every((v) => /\d/.test(v[at] ?? ''));
+  while (n && (isAlnum(first[n - 1]) || "-′'".includes(first[n - 1]) || inNumber(n))) n--;
   return first.slice(0, n);
 }
 
 /** A name for a blank of the template, and whether it is one the program fills. */
-function blankName(before: string, after: string, vals: string[], comps: ImportedCompound[], used: Set<string>): [string, boolean] {
+function blankName(before: string, after: string, vals: string[], comps: ImportedCompound[], used: Set<string>, around: [string, string][]): [string, boolean] {
   const stripped = vals.map((v) => strip(v.replace(/\*\*/g, '')));
-  if (stripped.every((s, i) => s === comps[i].cid)) return ['product', true];
+  // ("on a 1.0 mmol scale" and "on a 2.0 mmol scale": only the number differs)
+  if (AMOUNT_UNIT.test(after) && !used.has('scale') && isScale(before, after.replace(AMOUNT_UNIT, '')) && stripped.every((s) => amountPoints(s) && /^\d+(?:[.,]\d+)?$/.test(s))) return ['scale', true];
+  // (the same digits are the compound's number or yield only where they stand for it: "{product} mmol scale" would be wrong once it is renumbered)
+  if (!AMOUNT_UNIT.test(after) && stripped.every((s, i) => s === comps[i].cid && isOwnNumber(around[i].join(vals[i]), around[i][0].length + vals[i].indexOf(s), s))) return ['product', true];
   const yields = comps.map((c) => String(c.values.yield?.percent ?? ''));
-  if ((stripped.every((s, i) => yields[i] && (s === `${yields[i]}%` || s === yields[i])) && stripped.every((s) => s.endsWith('%')))
-    || (stripped.every((s, i) => yields[i] && s === yields[i]) && after.startsWith('%'))) return ['yield', true];
-  if (stripped.every((s) => fullmatch(rx('\\d+(?:\\.\\d+)?\\s*(?:mmol|µmol|μmol|mol)'), s))) return ['scale', true];
-  let base = 'value';
+  const isYield = stripped.every((_s, i) => isOwnYield(around[i][0], around[i][1].replace(/^%/, '')));
+  if (isYield && ((stripped.every((s, i) => yields[i] && (s === `${yields[i]}%` || s === yields[i])) && stripped.every((s) => s.endsWith('%')))
+    || (stripped.every((s, i) => yields[i] && s === yields[i]) && after.startsWith('%')))) return ['yield', true];
+  let isAmount = false;
+  if (stripped.every((s) => fullmatch(rx('\\d+(?:[.,]\\d+)?(?:-|\\s*)(?:mmol|µmol|μmol|mol)'), s) && amountPoints(s.split(/[\s-]|(?=[mµμ])/)[0]))) {
+    if (!used.has('scale') && isScale(before, after)) return ['scale', true];
+    isAmount = true;
+  }
+  let base = isAmount ? 'amount' : 'value';
   if (stripped.every((s) => fullmatch(rx(ID), s)) && (stripped.some((s) => /[a-z]/.test(s)) || search(rx('(?:\\(|\\*\\*)\\s*$'), before))) {
     base = used.has('starting material') ? 'starting material ID' : 'ID';
   } else if (search(rx('\\bfrom\\s*\\(?\\s*$'), before)) base = 'starting material';
@@ -2641,31 +2922,68 @@ function blankName(before: string, after: string, vals: string[], comps: Importe
   return [name, false];
 }
 
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+/** Said of compounds that cite a procedure after other sentences: its own would stand first, and turn the order of the steps round. */
+const CITED_LATER = (name: string, ids: string): string => `${ids} ${ids.includes(',') ? 'cite' : 'cites'} ${name} after other sentences: the text is kept as printed and not linked to it.`;
+/** A reference's raised number between a full stop and the next sentence. */
+const AFTER_REFERENCE = /\.\s?\^\{[^{}]{1,40}\}\s+(?=[A-Z]|\*\*)/;
+const GIVES = /\b(?:(?:to|which|and)\s(?:give|gave|afford|provide|yield|furnish|deliver|obtain)|(?:giv|afford|provid|yield|furnish|deliver)ing|gave|afforded|provided|yielded|furnished|(?:obtained|isolated)(?!\s(?:according|by|following|from|as|using|via|with)\b))/;
+/** The amounts in mol, mmol or µmol a sentence names before its product: not "5 mol%", "0.1 mol/L" or "0.2 mmol mL−1"; an "L-alanine" after one is no liter. */
+const startingAmounts = (text: string): RegExpMatchArray[] => [...text.slice(0, GIVES.exec(text)?.index ?? text.length).matchAll(/(\d+(?:[.,]\d+)?)[\s-]?([mµμ]?)mol(?![A-Za-z%/]|[\s-]?%|\s?\/|\sper\s|[\s·∙⋅•.]{0,2}[mµμ]?(?:L|g|dm)\s?(?:\^\{|<sup>)?[-−–⁻]\s?[1¹3³](?![,\d-])|\s[mµμ]?L(?:[\s).,;]|$))/g)];
+/** The unit after an amount whose number alone differs between the compounds. */
+const AMOUNT_UNIT = /^[\s-]?(mmol|[µμ]mol)(?![A-Za-z%/])/;
+const SCALE_WORD = /^[\s-](?:reaction\s)?scale\b(?!\srun)/;
+/** Whether an amount between two texts is called the scale: "on a 0.50 mmol scale", "on a scale of 0.50 mmol"; not in brackets with a yield, "(78% on a 5.0 mmol scale)", nor "instead of the 5 mmol scale". */
+const isScale = (before: string, after: string): boolean => {
+  const open = before.lastIndexOf('('), inside = open > before.lastIndexOf(')') ? before.slice(open) : '';
+  return !/%|\byields?\b/.test(inside) && !/(?:[\d}]\s?%(?:\s(?:[a-z]{1,12}\s)?yield)?|\byield)\s(?:on|at|in)\s(?:an?\s)?$/.test(before) && (/\bscale(?:\sof|:)\s?$/.test(before) || (SCALE_WORD.test(after) && (/(?:\b(?:on|at|in)\s(?:an?\s)?|[(,:]\s?)$/.test(before) || !before.trim())));
+};
+/** "Prepared … from benzoic acid (61.0 mg, 0.50 mmol).": the one material a compound is made from, and nothing after it, so its amount is the scale too. */
+const FROM_ONE = /\sfrom\s(?:(?!\s(?:and|with|using|in|or|by|via|plus|from)\s|,\s)[^;:])*\((?:[^()%]*,\s)?\d+(?:[.,]\d+)?\s?[mµμ]mol\)\.?$/;
+/** Whether FROM_ONE is the only amount of a sentence, of any reagent and in any unit. */
+const isFromOne = (text: string): boolean => {
+  const m = FROM_ONE.exec(text), at = m ? text.lastIndexOf('(') : -1;
+  // ("with the ylide prepared from …" is another reagent's)
+  return !!m && !/\b(?:with|using|generated|derived|obtained)\b/.test(text.slice(0, m.index)) && !/\b(?:equiv|eq)\b/.test(text) && !/\d\s?(?:[mµμ]?(?:mol|L|g)\b|M\b|%)/.test(text.slice(0, at));
+};
+/** The amount before "scale" is the reaction scale, "on a 0.50 mmol scale"; any other amount is some reagent's, and which one's the words don't settle. */
+const SCALE_UNSAID = (name: string): string => `The compounds made by ${name} have amounts in mmol, but none is called the scale: their Reaction scale boxes stay empty. Type them in.`;
 const TOO_DIFFERENT = (name: string): string => `The compounds made by ${name} cite it in sentences too different to share one compound sentence: they keep their own text and are not linked to it.`;
 
 /** Find each compound's sentence citing a general procedure, work out the GP's compound sentence from them, and link the compounds whose sentence fits it. */
 export function linkGeneralProcedures(plan: ImportPlan): void {
-  const onlyOne = plan.gps.length === 1;
+  const onlyOne = plan.gps.length === 1, asPrinted = new Set<ImportedCompound>();
   for (const gp of plan.gps) {
-    const users: [ImportedCompound, string][] = [];
+    const users: [ImportedCompound, string][] = [], later = new Map<ImportedCompound, { procedure: string; scaled: boolean }>();
     for (const c of plan.compounds) {
-      if (c.gp_key) continue;
-      for (const s of sentences(c.procedure)) if (citesGp(s, gp, onlyOne)) { users.push([c, s]); break; }
+      if (c.gp_key || asPrinted.has(c)) continue;
+      const own = sentences(c.procedure), at = own.findIndex((s) => citesGp(s, gp, onlyOne, plan.gps));
+      if (at < 0) continue;
+      users.push([c, own[at]]);
+      // (what stands before it can be a step in any words, "We reduced nitrobenzene with iron."; a reference's raised number hides the end of a sentence)
+      if (at > 0 || own[at].split(AFTER_REFERENCE).findIndex((s) => citesGp(s, gp, onlyOne, plan.gps)) > 0) later.set(c, { procedure: c.procedure, scaled: 'scale' in c.values });
     }
+    // (a compound that cites it later helps to make its sentence, as the others' sentences depend on it, and then keeps its own text)
+    const unlink = (): void => {
+      const cids = [...later].filter(([c]) => c.gp_key === gp.key).map(([c, had]) => {
+        c.gp_key = c.gp_sentence = '';
+        c.gp_values = {};
+        c.procedure = had.procedure;
+        if (!had.scaled) delete c.values.scale;
+        asPrinted.add(c);
+        return c.cid;
+      });
+      if (!cids.length) return;
+      gp.named_by = cids;
+      plan.warnings.push(CITED_LATER(gp.name, cids.join(', ')));
+    };
     if (!users.length) continue;
     gp.sentence_of = users[0][0];
     const texts = users.map(([, s]) => strip(s));
     const comps = users.map(([c]) => c);
     if (users.length === 1) {
-      let sentence = texts[0];
-      const cid = comps[0].cid;
-      for (const form of [`**${cid}**`, cid]) {
-        const pat = form.startsWith('*') ? rx(escapeRe(form)) : rx(`${escapeRe(form)}(?![\\w′'])`, '', notFollowing(WORD_POINT));
-        if (search(pat, sentence)) { sentence = sub(pat, () => '{product}', sentence, 1); break; }
-      }
-      gp.sentence = gpPlaceholder(sentence, gp);
+      gp.sentence = withProduct(gpPlaceholder(texts[0], gp, plan.gps), comps[0].cid);
       link(comps[0], gp, texts[0], {});
+      unlink();
       continue;
     }
     const induced = induceTemplate(texts);
@@ -2675,14 +2993,19 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
     const names: string[] = [];
     const used = new Set<string>();
     let out = '';
-    let blank = 0;
+    let blank = 0, scaleAt = -1;
     for (let k = 0; k < pieces.length; k++) {
       const piece = pieces[k];
       if (piece === null) {
-        const before = k ? pieces[k - 1] || '' : '';
+        const before = out;
         const after = k + 1 < pieces.length ? pieces[k + 1] || '' : '';
         const vals = values.map((v) => v[blank]);
-        const [name] = blankName(before, after, vals, comps, used);
+        const whole = (v: string[], from: number, to: number): string => { let b = templ.slice(0, from).filter((x) => x === null).length; return templ.slice(from, to).map((x) => x ?? v[b++]).join(''); };
+        let [name] = blankName(before, after, vals, comps, used, values.map((v) => [whole(v, 0, k), whole(v, k + 1, templ.length)]));
+        // ("a 0.2-mmol scale" is printed as it is written, and its number still goes to the box)
+        if (name === 'scale' && (after.startsWith('-') || vals.some((v) => /\d(?:-|[mµμ])/.test(v)))) { for (let n = 1; n === 1 || used.has(name); n++) name = n === 1 ? 'amount' : `amount ${n}`; scaleAt = names.length; } // bounded: one more than the blanks
+        const unit = name === 'scale' || scaleAt === names.length ? AMOUNT_UNIT.exec(after) : null;
+        if (unit) { pieces[k + 1] = after.slice(unit[0].length); for (const v of values) v[names.length] += unit[0]; }
         if (name === 'yield' && after.startsWith('%')) pieces[k + 1] = after.slice(1);   // ({yield} gives "88%")
         used.add(name);
         names.push(name);
@@ -2692,32 +3015,43 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
     }
     // Blanks the program can't name make a sentence nobody can read: with more than three, no link.
     if (names.filter((x) => x.startsWith('value')).length > 3) { plan.warnings.push(TOO_DIFFERENT(gp.name)); continue; }
-    // The same amount in every compound's sentence is the reaction scale: {scale}, with each compound's Reaction scale field filled.
+    // The amount every compound's sentence calls the scale: {scale}, with each compound's Reaction scale field filled.
     let commonScale: [string, string] | null = null;
-    if (!names.includes('scale')) {
-      const amounts = [...finditer(rx('(\\d+(?:\\.\\d+)?)\\s*(mmol|µmol|μmol)\\b', '', notFollowing(/[\p{L}\p{N}_.{]/u)), out)];
-      if (amounts.length === 1) {
-        commonScale = [amounts[0].group(1)!, amounts[0].group(2)!];
-        out = sub(rx('\\d+(?:\\.\\d+)?\\s*(?:mmol|µmol|μmol)\\b', '', notFollowing(/[\p{L}\p{N}_.{]/u)), () => '{scale}', out, 1);
-      }
+    if (!names.includes('scale') && scaleAt < 0) {
+      const amounts = startingAmounts(out).filter((m) => m[2] && !/[\p{L}\p{N}_.{]$/u.test(out.slice(0, m.index!))).map((m) => ({ index: m.index!, end: m.index! + m[0].length, value: m[1], unit: `${m[2]}mol` }));
+      const said = amounts.filter((m) => isScale(out.slice(0, m.index), out.slice(m.end)));
+      const one = said.length === 1 ? said[0] : amounts.length === 1 && texts.every(isFromOne) ? amounts[0] : null;
+      if (one && amountPoints(one.value)) {
+        commonScale = [amountPoints(one.value), one.unit];
+        if (/^\d+(?:\.\d+)?\s[mµ]?mol$/.test(out.slice(one.index, one.end))) out = `${out.slice(0, one.index)}{scale}${out.slice(one.end)}`;
+      } else if (!said.length && texts.some((t) => startingAmounts(t).length) && comps.some((c) => !('scale' in c.values))) plan.warnings.push(SCALE_UNSAID(gp.name));
     }
-    gp.sentence = gpPlaceholder(out, gp);
+    gp.sentence = gpPlaceholder(out, gp, plan.gps);
     for (const c of comps) if (commonScale && !('scale' in c.values)) c.values.scale = { value: commonScale[0], unit: commonScale[1].replaceAll('μ', 'µ') };
     comps.forEach((c, i) => {
       const own: Record<string, string> = {};
       names.forEach((name, j) => {
         const v = values[i][j];
         if (name === 'product' || name === 'yield') return;
-        if (name === 'scale') {
-          const sm = fullmatch(rx('(\\d+(?:\\.\\d+)?)\\s*(\\S+)'), strip(v));
-          if (sm && !('scale' in c.values)) c.values.scale = { value: sm.group(1), unit: sm.group(2)!.replaceAll('μ', 'µ') };
-          return;
+        if (name === 'scale' || j === scaleAt) {
+          const sm = fullmatch(rx('(\\d+(?:[.,]\\d+)?)(?:-|\\s*)(\\S+)'), strip(v));
+          if (sm && !('scale' in c.values)) c.values.scale = { value: amountPoints(sm.group(1)!), unit: sm.group(2)!.replaceAll('μ', 'µ') };
+          if (j !== scaleAt) return;
         }
         own[name] = strip(v);
       });
       link(c, gp, texts[i], own);
     });
+    unlink();
   }
+  // a label that no procedure here has (one from a paper, or a heading that was not recognized): said, as nothing is linked
+  const unknown = new Map<string, string[]>();
+  for (const c of plan.compounds) for (const { label, glued, literature } of gpCitations(c.original)) {
+    if (!label || literature || (glued && !/\d/.test(label)) || findLabel(label, plan.gps.map((g) => g.label)) >= 0) continue;
+    const ids = unknown.get(label) ?? [];
+    if (!ids.includes(c.cid)) unknown.set(label, [...ids, c.cid]);
+  }
+  for (const [label, ids] of unknown) plan.warnings.push(`${ids.join(', ')} ${ids.length > 1 ? 'cite' : 'cites'} General Procedure ${label}, but no procedure with that label was found: the text is kept as printed and not linked to one.`);
 }
 
 const PURIFIED = rx('^The crude product was purified by (?P<method>[^()]+?)(?:\\s*\\((?P<inside>[^()]*(?:\\([^()]*\\)[^()]*)*)\\))?\\.$');
@@ -2746,11 +3080,22 @@ export function purificationFromText(c: ImportedCompound): void {
 }
 
 /** The GP's own name in its compound sentence becomes {GP}. ("GPC" names one only when its heading does.) */
-function gpPlaceholder(sentence: string, gp: ImportedGP): string {
-  if (!gp.label) return sentence;
-  const pattern = rx(`\\b(?:general\\s+(?:experimental\\s+)?procedure|GP)\\s*[-–]?\\s*(?:\\*\\*)?\\(?${escapeRe(gp.label)}\\)?(?:\\*\\*)?(?![\\w])`, 'i');
-  let done = false;
-  return sub(pattern, (m) => { if (done || (m[0] === 'GPC' && !gp.glued)) return m[0]; done = true; return '{GP}'; }, sentence);
+function gpPlaceholder(sentence: string, gp: ImportedGP, gps: readonly ImportedGP[]): string {
+  const cited = gpCitations(sentence).find((c) => c.label && namesGp(c, gp, false, gps));
+  return cited ? `${sentence.slice(0, cited.index)}{GP}${cited.marks}${sentence.slice(cited.end)}` : sentence;
+}
+
+/** A compound's sentence with {product} where its number stands for it. */
+function withProduct(sentence: string, cid: string): string {
+  let out = '', from = 0;
+  for (let at = sentence.indexOf(cid); at >= 0; at = sentence.indexOf(cid, at + 1)) {
+    if (at < from || !isOwnNumber(sentence, at, cid)) continue;
+    // (its bold is the number's own, in {product} too)
+    const bold = sentence.slice(from, at).endsWith('**') && sentence.startsWith('**', at + cid.length) ? 2 : 0;
+    out += `${sentence.slice(from, at - bold)}{product}`;
+    from = at + cid.length + bold;
+  }
+  return out + sentence.slice(from);
 }
 
 function link(c: ImportedCompound, gp: ImportedGP, sentence: string, values: Record<string, string>): void {

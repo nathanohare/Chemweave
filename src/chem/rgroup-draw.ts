@@ -2,15 +2,17 @@
 // point (a wavy line on the end of a bond), put on a core in place of its R label. The atom the R label
 // was on becomes the group's first atom, so what names it (a repeat unit, a multicenter point) still does.
 
+import { nudgeOver } from './atom-place';
 import { copyCrossing, enhancedGroupsFor, usedStereoGroups, outsideValence, type Atom, type Bond, type Contents, type Doc } from '../model';
 import { ACS_1996 } from '../style';
 import { structureDoc } from '../sheet/structure-doc';
 import { atomLabelGraph, isGenericLabel, linkRead, type MiniGraph } from './labels';
 import { addChiralFlag, flagOwners, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
 import { labelBridge } from './diatomic-bridge';
+import { keepLabelEnds } from './label-ends';
 import { hasImplicitH, implicitHydrogens } from './elements';
 import { configurationShown } from './shown-configuration';
-import { bracketRegions } from './polymer';
+import { bracketRegions, PLACE_FIELDS } from './polymer';
 import { stereocentresWithLabels } from './stereo';
 import { maxOf } from '../io/min-max';
 
@@ -99,7 +101,7 @@ export function groupFlag(group: DrawnGroup): ChiralFlag | undefined {
 }
 
 /** Fields that tie an atom to one place (its group, alt text, map number…): left off copies. */
-export const OWN_FIELDS = ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'cdxInner', 'alt', 'mapNo', 'atomNumber', 'showNumber', 'numberLabel', 'focal', 'stack', 'turnMorph'] as const;
+export const OWN_FIELDS = [...PLACE_FIELDS, 'piece', 'ole', 'cdxInner', 'focal', 'stack', 'turnMorph'] as const;
 
 /** A double bond with a group on both ends whose E or Z nobody drew: crossed (drawn wavy), either one. */
 function eitherWay(doc: Doc, b: Bond | undefined): void {
@@ -228,7 +230,7 @@ export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: 
   const bare = (x: Atom): Partial<Atom> => {
     const { id: _id, x: _x, y: _y, xyz: _xyz, ...rest } = structuredClone(x);
     for (const f of OWN_FIELDS) delete (rest as Record<string, unknown>)[f];
-    return chargeInLabel(rest);
+    return { ...chargeInLabel(rest), ...nudgeOver(x, place) };
   };
   const { x: ax, y: ay } = a, kept = doc.adj.get(id)?.length ? core : [];
   const ids = new Map<number, number>([[first.id, id]]);
@@ -263,6 +265,14 @@ export function graftGroup(doc: Doc, id: number, group: DrawnGroup, bondLength: 
       doc.addBond(a1 === point.id ? far : id, a1 === point.id ? id : far, order, display, { ...more, id: joint.id });
     } else if (order > joint.order) doc.updateBond(joint.id, { order, display: 'solid' });
   }
+  // (turned with the group, its CO2 or CONH still has each bond at the end it was drawn at)
+  const before = new Map<string, Atom | Bond>();
+  for (const [from, to] of [...ids, ...(joint ? [[point.id, other(joint, id)]] : [])]) { const p = g.atoms.get(from)!, now = doc.atoms.get(to); if (now && !p.multi) before.set(`a${to}`, { ...now, x: p.x, y: p.y }); }
+  const now = joint && doc.bonds.get(joint.id);
+  if (now) before.set(`b${now.id}`, { ...now, beginAttach: undefined, endAttach: undefined, [now.a1 === id ? 'beginAttach' : 'endAttach']: bond.a1 === first.id ? bond.beginAttach : bond.endAttach });
+  const ownAtoms = new Set(ids.values());
+  if (!joint && core.length) ownAtoms.delete(id);
+  keepLabelEnds(doc, before, (x) => ownAtoms.has(x));
   // (the flag drawn beside the group says what its wedges mean: settled once every group is on, so that it is the same
   // whichever was put on first)
   const put: PutGroup = { atoms: new Set([id, ...[...ids.values()].filter((x) => doc.atoms.has(x))]), flag: groupFlag(group) };

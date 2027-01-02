@@ -214,6 +214,21 @@ const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | '
 /** Shapes that look the same flipped either way (a flip of one changes nothing to warn of). */
 const FLIP_SAME = new Set(['rect', 'roundRect', 'ellipse', 'flowChartProcess', 'flowChartAlternateProcess', 'octagon', 'plus', 'diamond', 'flowChartDecision', 'frame', 'donut', 'flowChartConnector']);
 const FLIP_WARNING = 'Some flipped shapes and pictures came in unflipped.';
+const STACKED_WARNING = 'Text stacked letter under letter (PowerPoint\'s Stacked text direction) is shown here running across. The direction is saved back with its shape or box, unless a text box is resized here.';
+/**
+ * The two text directions that stack one letter on top of another, which are shown here running
+ * across (ECMA-376 Part 1, 20.1.10.82 ST_TextVerticalType: wordArtVert, and wordArtVertRtl, whose
+ * columns go right to left). The rest of that list rotates the text, which this program can show.
+ */
+const STACKED_VERTS = new Set(['wordArtVert', 'wordArtVertRtl']);
+/** A shape's text turned a quarter, which a shape (unlike a text box) shows running across here, and which is written back as the file had it. */
+const TURNED_SHAPE_WARNING = 'Text turned a quarter in a shape (PowerPoint\'s Rotate All Text 90° and 270°) is shown here running across. The direction is saved back with the shape, so PowerPoint still rotates it.';
+/**
+ * The text directions that rotate a quarter turn clockwise: `vert`, `eaVert`, which stands East Asian
+ * letters upright, and `mongolianVert`, which is `eaVert` with its lines going left to right
+ * (ECMA-376 Part 1, 20.1.10.82). PowerPoint itself, LibreOffice and Apache POI all rotate these three.
+ */
+const ROTATED_VERTS = new Set(['vert', 'eaVert', 'mongolianVert']);
 const BOX_WARNING = 'Some slide items had a position or size that could not be read, so a default was used.';
 
 /**
@@ -2943,8 +2958,9 @@ class Reader {
       this.inlineMath = null;
       // (in a turned box the text is turned about the box's middle, so its places are too: ECMA-376 Part 1, 20.1.7.6 xfrm)
       // (and text running down or up is a quarter turn more: the box it is read in is turned that much, as the caption's is)
-      const vert = kid(sp, 'txBody', 'bodyPr')?.getAttribute('vert');
-      const quarter = across ? 0 : vert === 'vert' || vert === 'eaVert' ? 90 : vert === 'vert270' ? -90 : 0;
+      // (a placeholder with no direction of its own runs as its layout or master has it, as its text does: 19.3.1.36 ph)
+      const vert = [sp, ...(ph ? this.inherited(layout, ph) : [])].map((e) => kid(e, 'txBody', 'bodyPr')?.getAttribute('vert')).find((v) => v);
+      const quarter = across ? 0 : ROTATED_VERTS.has(vert ?? '') ? 90 : vert === 'vert270' ? -90 : 0;
       const boxRot = normDegrees((turn(frame).rot ?? 0) + quarter);
       if (quarter) tilt = boxRot;
       made.forEach((e, i) => {
@@ -3387,7 +3403,9 @@ class Reader {
     const rels = this.r.rels(from);
     // PowerPoint shows the SVG when there is one; so do we
     const svg = blip.getElementsByTagNameNS('http://schemas.microsoft.com/office/drawing/2016/SVG/main', 'svgBlip')[0];
-    const target = (svg && rels.get(rAttr(svg, 'embed') ?? '')?.target) || rels.get(rAttr(blip, 'embed') ?? '')?.target;
+    // (an SVG that isn't in the file leaves the picture beside it)
+    const drawn = svg && rels.get(rAttr(svg, 'embed') ?? '')?.target;
+    const target = (drawn && this.r.bytes(drawn) ? drawn : undefined) || rels.get(rAttr(blip, 'embed') ?? '')?.target || drawn;
     if (!target) {
       if (rAttr(blip, 'link')) this.warnings.add('Pictures linked to files outside the PowerPoint file were left out.');
       return null;
@@ -3993,6 +4011,10 @@ class Reader {
     // reference lines saved here are made again from the references
     if (!ph && this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'))[TAG.refLines]) return;
     const from = ph ? this.inherited(layout, ph) : [];
+    // (a text direction this program cannot show, in a shape as well as a text box: said once,
+    // rather than the text running across with no word about it)
+    const stacked = [sp, ...from].map((e) => kid(e, 'txBody', 'bodyPr')?.getAttribute('vert')).find((v) => v);
+    if (stacked && STACKED_VERTS.has(stacked) && this.plain(sp).trim()) this.warnings.add(STACKED_WARNING);
     const spPr = kid(sp, 'spPr');
     const { xfrm, own: here } = placeOn(sp, from);
     const box = boxOf(xfrm, here ? t : IDENTITY, () => this.warnings.add(BOX_WARNING));
@@ -4072,14 +4094,17 @@ class Reader {
     const tags = this.tagsOf(s.path, kid(sp, 'nvSpPr', 'nvPr'));
     // text running down or up: read as text in the box the other way round, turned a quarter more
     // (a placeholder's own, or its layout's: 19.3.1.36 ph)
+    const own = kid(sp, 'txBody', 'bodyPr')?.getAttribute('vert');
     const vert = [sp, ...(ph ? from : [])].map((e) => kid(e, 'txBody', 'bodyPr')?.getAttribute('vert')).find((v) => v);
-    const quarter = vert === 'vert' || vert === 'eaVert' ? 90 : vert === 'vert270' ? -90 : 0;
+    const quarter = ROTATED_VERTS.has(vert ?? '') ? 90 : vert === 'vert270' ? -90 : 0;
     const tbox = quarter ? { ...box, ...swapBox(box), rot: box.rot + quarter } : box;
     const ours = this.ourText(tags[TAG.text], sp, tbox, ph, from);
     // (as this program saved it: not one PowerPoint changed, whose text is read as PowerPoint has it)
     const asSaved = !!ours && this.savedCaptions.has(ours);
     let c = ours ?? turned(this.text(sp, tbox, ph, from), tbox);
     if (c && quarter) c = { ...c, dir: quarter > 0 ? 'vert' : 'vert270' };
+    // (a direction the slide itself gives a placeholder is its own, not its layout's: it keeps it through a change of layout)
+    if (c && ph && own) c = { ...c, ownDir: true };
     // a text box or placeholder of PowerPoint's: its frame as the file had it (size, place, anchor
     // and margins), kept while it isn't resized here (a placeholder placed by its layout has none of
     // its own, and one that comes back as this program saved it keeps the frame in its tag)
@@ -4281,8 +4306,13 @@ class Reader {
       return c ? { runs: c.runs, ...(c.paras ? { paras: c.paras } : {}) } : undefined;
     };
     // where PowerPoint puts the text in the shape: across (centred unless set) and up and down
-    const theirAlign = (): Pick<Shape, 'textAlign' | 'textValign'> => {
-      const out: Pick<Shape, 'textAlign' | 'textValign'> = {};
+    const theirAlign = (): Pick<Shape, 'textAlign' | 'textValign' | 'textDir'> => {
+      const out: Pick<Shape, 'textAlign' | 'textValign' | 'textDir'> = {};
+      // (the direction the file's text runs, kept for writing back: this program shows a shape's text across)
+      const vert = kid(sp, 'txBody', 'bodyPr')?.getAttribute('vert');
+      if (vert && vert !== 'horz' && TEXT_VERTS.includes(vert)) out.textDir = vert;
+      // (a shape shows its text across whichever direction the file gave it: the stacked ones are said above, the turned ones here)
+      if (out.textDir && !STACKED_VERTS.has(out.textDir)) this.warnings.add(TURNED_SHAPE_WARNING);
       const c = this.text(sp, box, null, []);
       if (c?.justify && c.justify !== 'center') out.textAlign = c.justify;
       const anchor = kid(sp, 'txBody', 'bodyPr')?.getAttribute('anchor');
@@ -4392,6 +4422,7 @@ class Reader {
           // (and where it sits, which may be all that was changed there: coordinators #231)
           delete sh.textAlign;
           delete sh.textValign;
+          delete sh.textDir;
           if (t) Object.assign(sh, theirAlign());
         } else if (sh.text && Array.isArray(sh.text.runs)) {
           // (its words and their look unchanged: links added, changed or taken away in PowerPoint
@@ -5740,7 +5771,7 @@ class Reader {
       }
     }
     // (lines spaced as PowerPoint spaces them)
-    const vert = bp('vert') ?? '', turned = { ...(kind ? { ph: kind } : {}), ...(/^(?:vert|eaVert|vert270)$/.test(vert) ? { dir: vert } : {}) };
+    const vert = bp('vert') ?? '', turned = { ...(kind ? { ph: kind } : {}), ...(ROTATED_VERTS.has(vert) || vert === 'vert270' ? { dir: vert } : {}) };
     const lay = layoutText({ ...full, ...turned, wrap: c.wrap, single: PPT_SINGLE }, sizeFor, arialMeasure);
     const first = lay.lines[0] ? lay.lines[0].ascent / ASCENT : sizeFor;
     const anchor = bp('anchor') ?? 't';
@@ -5781,7 +5812,7 @@ const GONE = Symbol('gone');
 // duplicate-ok: what PowerPoint can change; the Format Painter's list also has what only this program has
 const GEO_LOOK_KEYS = ['color', 'filled', 'fill', 'fillColor', 'fill2', 'gradAngle', 'gradRadial', 'shadeSteps', 'pattern', 'patternColor', 'patternSize', 'patternTransparency', 'patternClear', 'fade', 'transparency', 'lineWidth', 'lineTransparency', 'bold', 'dashed', 'dotted', 'hashSpacing', 'shadow', 'shadowBetween', 'shadowSize', 'shadowBlur', 'shadowAngle', 'shadowColor', 'shadowOpacity', 'glow', 'softEdge', 'reflection', 'bevel', 'picFill'] as const;
 /** A text box's settings PowerPoint has no place for, kept from our tag when PowerPoint's text is read. */
-const OWN_CAPTION_KEYS = ['piece', 'ole', 'grp', 'grpPath', 'grpName', 'stack', 'attach', 'ignoreWarnings', 'chem', 'results'] as const;
+const OWN_CAPTION_KEYS = ['piece', 'ole', 'grp', 'grpPath', 'grpName', 'stack', 'attach', 'ignoreWarnings', 'ignored', 'chem', 'results'] as const;
 
 const dropUndefined = (r: TextRun): Partial<TextRun> => Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined));
 
@@ -6808,12 +6839,12 @@ function roundRadius(spPr: Element | null, box: Pick<Shape, 'x1' | 'y1' | 'x2' |
 // (every field of Shape but those is listed, so a field added to Shape must be added here too)
 const PLAIN_SHAPE_FIELDS: { [K in Exclude<keyof Shape, 'id' | 'kind' | 'x1' | 'y1' | 'x2' | 'y2' | 'name' | 'hidden' | 'ring' | 'pin' | 'frame'>]-?: 'number' | 'string' | 'boolean' | 'object' } = {
   piece: 'number', ppt: 'boolean', pen: 'string', grp: 'number', grpPath: 'object', grpName: 'string', stack: 'number', poly: 'object', geo: 'string', adjust: 'object', orbital: 'string', orb: 'object',
-  text: 'object', textAlign: 'string', textValign: 'string', lineWidth: 'number', lineTransparency: 'number', transparency: 'number', rot: 'number', flipH: 'boolean', flipV: 'boolean', dashed: 'boolean',
+  text: 'object', textAlign: 'string', textValign: 'string', textDir: 'string', lineWidth: 'number', lineTransparency: 'number', transparency: 'number', rot: 'number', flipH: 'boolean', flipV: 'boolean', dashed: 'boolean',
   hashSpacing: 'number', dotted: 'boolean', filled: 'boolean', fill: 'string', fill2: 'string', gradAngle: 'number', gradRadial: 'boolean', shadeSteps: 'number',
   pattern: 'string', patternColor: 'string', patternSize: 'number', patternTransparency: 'number', patternClear: 'boolean', fillColor: 'string',
   fade: 'number', rounded: 'boolean', radius: 'number', shadow: 'boolean', shadowBetween: 'boolean', shadowSize: 'number', shadowColor: 'string',
   shadowOpacity: 'number', shadowAngle: 'number', shadowBlur: 'number', glow: 'object', softEdge: 'number', bevel: 'object', reflection: 'object',
-  picFill: 'object', bold: 'boolean', symbol: 'string', bracket: 'string', pair: 'boolean', bracketPair: 'number', repeat: 'string', repeatLook: 'object', ignoreWarnings: 'boolean',
+  picFill: 'object', bold: 'boolean', symbol: 'string', bracket: 'string', pair: 'boolean', bracketPair: 'number', repeat: 'string', repeatLook: 'object', ignoreWarnings: 'boolean', ignored: 'object',
   picture: 'boolean', src: 'string', px: 'object', video: 'object', link: 'string', zoom: 'object', crop: 'object', phPic: 'number', look: 'object', fx: 'object',
   color: 'string', z: 'number', alt: 'string', locked: 'boolean', table: 'object', chart: 'object', math: 'object', editedOutside: 'boolean', energy: 'object',
   newman: 'object', torsion: 'object', plate: 'object', diagram: 'object', smart: 'object', holder: 'object', madeLabels: 'object', ole: 'object', cdObject: 'object', embed: 'object',

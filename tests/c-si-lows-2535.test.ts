@@ -2,6 +2,7 @@
 //
 // Small faults of SI Project's saves and NMR reports: a file that another program saves where a project is about
 // to be saved, and which of two reports is meant. The files and reports are made up; no chemistry values are checked.
+import { webSaving } from './si-web-saves-helpers';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { beforeAll, beforeEach, expect, it, describe } from 'vitest';
@@ -14,6 +15,7 @@ import { readWebStamp, webSavedOverCheck } from '../src/ui/shell-guards';
 import { browserParts, inside } from './c-si-helpers';
 import './doc-mode-harness';
 import { makeMode, openProject, show, tabOf, tick } from './review-batch06-helpers';
+import { maybeSame } from '../src/keep/saves';
 
 beforeAll(browserParts);
 beforeEach(() => { document.body.replaceChildren(); });
@@ -22,7 +24,7 @@ const main = readFileSync('src/main.ts', 'utf8');
 /** A command of main.ts as it is there, with what it uses made here. */
 const command = <T>(name: string, deps: Record<string, unknown>): T => {
   const cut = (of: string): string => { const at = main.indexOf(`async function ${of}(`); return main.slice(at, main.indexOf('\n}\n', at) + 3); };
-  const js = ts.transpileModule(((main.match(/^const (?:noAnswerFrom|notRead|webStampSoon|webSlowNote|PICK_WAIT_MS) = .*$/gm) ?? []).join('\n') + '\n' + cut('siThere') + cut(name)).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const js = ts.transpileModule(((main.match(/^const (?:noAnswerFrom|notRead|webStampSoon|webSlowNote) = .*$/gm) ?? []).join('\n') + '\n' + cut('siThere') + cut(name)).replaceAll('import(', 'load('), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const all: Record<string, unknown> = { inTime, within, ANSWER_MS, ...closing, ...deps };
   return new Function(...Object.keys(all), `${js}; return ${name};`)(...Object.values(all)) as T;
 };
@@ -34,17 +36,19 @@ describe('Save As in a browser', () => {
     let at = 1000, size = 0;
     let reads = 0;
     const handle = { getFile: async () => { if (++reads > (o.readable ?? 99)) throw new DOMException('locked', 'NotReadableError'); return { lastModified: at, size }; } }, stampOf = async () => ({ modified: at, size }), wrote: string[] = [], said: string[] = [];
-    const p = { readOnly: false }, tab = { si: p, name: 'Example.chemsi' };
-    const st = { ref: o.isOwn ? { kind: 'handle', handle } : { kind: 'none' }, stamp: null as unknown, counter: { saved: 0, changes: 3, dirty: true }, folder: { files: new Map() }, saving: null as unknown, name: 'Example.chemsi', recoveryId: 'r' };
-    if (o.isOwn) st.saving = tick(5).then(async () => { at += 9000; size = 7; st.stamp = await stampOf(); st.saving = null; });
+    const p = { readOnly: false }, tab = { si: p, name: 'Example.chemsi' }, saving = webSaving(tab);
+    /** Another save of the project under way for a moment, which leaves `now` in the file. */
+    const other = (now: number): void => { void saving.saves.save({ owner: tab, ref: { kind: 'handle', handle: {} } as never, prepare: () => true, write: async () => { await tick(5); at += 9000; size = now; }, apply: async () => { if (o.isOwn) st.stamp = await stampOf(); }, failed: nothing }); };
+    const st = { ref: o.isOwn ? { kind: 'handle', handle } : { kind: 'none' }, stamp: null as unknown, counter: { saved: 0, changes: 3, dirty: true }, folder: { files: new Map() }, name: 'Example.chemsi', recoveryId: 'r' };
+    if (o.isOwn) other(7);
     // (a save that began just before the file was chosen; one under way as Save As is asked for is waited for before its window)
-    const early = (): void => { if (o.early !== undefined) st.saving = tick(5).then(() => { at += 9000; size = o.early!; st.saving = null; }); };
+    const early = (): void => { if (o.early !== undefined) other(o.early); };
     const save = command<(tab: unknown, how: string, as: boolean) => Promise<boolean>>('saveSiWeb', {
       // (said after a save when the project holds more than this web version could open again: never here)
       webTooBig: async () => null,
       siWebStates: new Map([[p, st]]), flash: (m: string) => said.push(m), siWebSaveName: () => st.name, canSaveBack: () => true, canKeepHandles: () => false, mayWrite: async () => true, saveQuestionOpen: () => false, CHEMSI: { extension: 'chemsi' }, freeName: (n: string) => n,
       saveFileDialog: async () => { early(); return { name: 'Copy.chemsi', ref: { kind: 'handle', handle } }; }, siTyped: async () => true, siMode: { saved: async () => {} }, packWeb: async () => { if (o.comes !== undefined) { at += 9000; size = o.comes; } return new Uint8Array(1); }, writeFile: async (_: unknown, name: string) => { wrote.push(name); }, showError: async (m: string) => { said.push(m); },
-      stampOf, readWebStamp, webSavedOverCheck, ws: { namesOpen: [], noteChange: nothing, takeHandle: async () => ({ replaced: [], end: nothing }), askReplaced: nothing }, sameFile: async (x: unknown, y: unknown) => x === y, keepPrefs: { recoveryMinutes: 0 }, renderTabs: nothing, updateTitle: nothing, siWebKept: async () => ({ remove: async () => {} }),
+      stampOf, readWebStamp, webSavedOverCheck, ws: { ...saving, namesOpen: [], discardChosen: () => false, noteChange: nothing, takeHandle: async () => ({ replaced: [], end: nothing }), askReplaced: nothing }, maybeSame, sameFile: async (x: unknown, y: unknown) => x === y, keepPrefs: { recoveryMinutes: 0 }, renderTabs: nothing, updateTitle: nothing, siWebKept: async () => ({ remove: async () => {} }),
     });
     return { isSaved: await save(tab, 'saved', true), wrote, said };
   };

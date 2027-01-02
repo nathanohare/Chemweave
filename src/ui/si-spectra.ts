@@ -11,7 +11,8 @@
 // of the file ("layout"), as the ribbon's Spectrum tab says. The order the files print in is kept
 // in "spectra_order" (the ribbon's Move Up, Move Down and Automatic Order).
 
-import { ChangedOutsideError, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from '../si/project';
+import { markField, refusalsOf, sameTyping, type SaveTyped } from './si-typed';
+import { ChangedOutsideError, fieldKeys, valuesOf, type Json, type SiCompound, type SiProject, type SiSection } from '../si/project';
 import { copyFloats } from '../si/pyjson';
 import type { Contents } from '../model';
 import {
@@ -47,6 +48,8 @@ export interface SiSpectraHost {
   inkMap(src: string): Promise<InkMap | null>;
   /** Save a change (and say so when it can't be saved). */
   act(f: () => Promise<unknown>): Promise<void>;
+  /** What is typed in the page's boxes, as its save starts: given back to the person when it can't be saved and its box is gone. */
+  saveTyped?: SaveTyped;
   /** What can be done now changed (the Spectrum tab's buttons). */
   chosen(x: SiSpectraPage): void;
   /** Open the Spectra section's page. */
@@ -313,14 +316,23 @@ export class SiSpectraPage {
   /**
    * Change something the compound keeps (`of`: the object it is in, a spectrum's entry or the compound's
    * own data) and save it, in its turn after the saves on their way. One that can't be saved is taken
-   * back: it would show as saved, and go in with the next change of something else.
+   * back: it would show as saved, and go in with the next change of something else. `key`: the field a spectrum's entry is in.
    */
-  private save(of: Json, change: () => void): Promise<void> {
-    return this.host.act(async () => {
+  private save(asked: Json, change: (of: Json) => void, key?: string): Promise<void> {
+    const from = this.typedIn, text = from?.value ?? '', c = this.host.compound;
+    // (never run: the project read again meanwhile)
+    let why: unknown = 'not saved';
+    const files = (): [string, Json][] => fieldKeys(c).flatMap((k) => { const l = valuesOf(c)[k]; return (Array.isArray(l) ? l : []).filter(isObj).map((i): [string, Json] => [k, i]); });
+    // (the entry itself can have been replaced by another program's before this was asked for)
+    const field = key ?? files().find(([, i]) => i === asked)?.[0];
+    const guarded = refusalsOf(this.p).guard([c.id], async () => {
+      // (another program's change that came in meanwhile puts its own entry in this one's place)
+      const now = files(), of = !field || now.some(([, i]) => i === asked) ? asked : now.find(([k, i]) => k === field && i.file === asked.file)?.[1];
+      if (!of) throw new Error('This spectrum is no longer in the project.');
       const was = { ...of };
       copyFloats(of, was);
-      change();
-      try { await this.p.saveCompound(this.host.compound); } catch (err) {
+      change(of);
+      try { await this.p.saveCompound(c); } catch (err) {
         // (what another program changed too has the file's values already)
         if (!(err instanceof ChangedOutsideError)) {
           for (const k of Object.keys(of)) if (!Object.hasOwn(was, k)) delete of[k];
@@ -329,19 +341,20 @@ export class SiSpectraPage {
         }
         throw err;
       }
-    });
+    }, from ?? undefined);
+    const save = this.host.act(async () => { try { await guarded(); why = undefined; } catch (e) { why = e; throw e; } });
+    if (from) this.host.saveTyped?.({ field: this.fieldOf(from), box: from, text, name: from.closest('label')?.querySelector('.si-plabel')?.textContent ?? '' }, save.then(() => why));
+    return save;
   }
-
   /** Change a scope's own settings on the spectrum's entry (left with none, they are taken off), and save the compound. `everyPage`: a dragged place goes from every page too. */
-  private async write(change: (own: Json) => void, scope = this.scope, everyPage = false): Promise<void> {
+  private async write(change: (own: Json, item: Json) => void, scope = this.scope, everyPage = false): Promise<void> {
     const e = this.current;
     if (!e) return;
     this.chosen = true;
-    const item = e.item;
-    await this.save(item, () => {
+    await this.save(e.item, (item) => {
       if (everyPage) this.dropDragged(item);
-      const own = { ...this.ownOf(scope, e) };
-      change(own);
+      const own = { ...this.ownOf(scope, { ...e, item }) };
+      change(own, item);
       if (scope === 'file') {
         if (Object.keys(own).length) item.layout = own; else delete item.layout;
       } else {
@@ -349,7 +362,7 @@ export class SiSpectraPage {
         if (Object.keys(own).length) pages[String(e.page)] = own; else delete pages[String(e.page)];
         if (Object.keys(pages).length) item.pages = pages; else delete item.pages;
       }
-    });
+    }, e.key);
     this.render();
   }
 
@@ -686,8 +699,8 @@ export class SiSpectraPage {
         const isAuto = resizing && !!e && dragged && (own.x === undefined || own.y === undefined);
         const again = isAuto ? this.geometry(e, { ...own, struct_scale: scale }) : null;
         if (e && again && (again.spot !== 'on' || again.eff.struct_scale !== scale)) {
-          const item = e.item, ofFile = this.scope === 'file' && !('struct_scale' in this.pageOwn());
-          void this.write((page) => {
+          const ofFile = this.scope === 'file' && !('struct_scale' in this.pageOwn());
+          void this.write((page, item = e.item) => {
             Object.assign(page, { x: eff.x, y: eff.y });
             const own: Json = ofFile ? { ...(isObj(item.layout) ? item.layout : {}) } : page;
             this.setScale(own, ofFile ? 'file' : 'page', scale, e);
@@ -720,13 +733,17 @@ export class SiSpectraPage {
   /** Goes up each time the settings are drawn: a box of an earlier drawing saves nothing more. */
   private drawn = 0;
   private drawnFor = '';
+  /** The box whose text is being given to be saved. */
+  private typedIn: HTMLInputElement | null = null;
 
   /** Save what is being typed in the settings (Save, Undo, closing): the saves join the project's queue. `left`: its boxes go too (another page chosen), so a number cleared is set back. */
   commit(left = false): void { for (const f of [...this.flushers]) f(left); }
 
+  private fieldOf(box: HTMLElement): string { return `${this.host.compound.id}/${this.drawnFor}/${box.dataset.key ?? ''}`; }
   /** A box saved when it is left, and by commit(). */
   private typed(box: HTMLInputElement, save: () => void): void {
     const drawn = this.drawn;
+    markField(box, this.fieldOf(box));
     // (its default value: what is saved, or on its way to be)
     const flush = (left = false): void => {
       if (drawn !== this.drawn) return;
@@ -737,7 +754,8 @@ export class SiSpectraPage {
       }
       if (box.value === box.defaultValue) return;
       box.defaultValue = box.value;
-      save();
+      this.typedIn = box;
+      try { save(); } finally { this.typedIn = null; }
     };
     box.addEventListener('change', () => flush(true));
     // (one drawn again while it was typed in has its text put back, which the browser reports no change for;
@@ -765,7 +783,7 @@ export class SiSpectraPage {
     back?.focus({ preventScroll: true });
     if (!typing || !(back instanceof HTMLInputElement)) return;
     // (text saved while it is typed: the space at its end, which isn't saved, stays in the box)
-    if (typing.now !== typing.was || (back.type === 'text' && typing.now.trim() === back.value)) back.value = typing.now;
+    if (typing.now !== typing.was || (back.type === 'text' && typing.now.trim() === back.value)) { back.value = typing.now; sameTyping(on, back); }
     if (typing.from !== null) back.setSelectionRange(typing.from, typing.to);
   }
 
@@ -819,6 +837,7 @@ export class SiSpectraPage {
         box.max = String(s.max);
         if (s.step) box.step = String(s.step);
         box.defaultValue = String(Math.round(Number(v) * s.k! * 100) / 100);
+        box.dataset.key = s.key;
         this.typed(box, () => {
           // (emptied: it follows the section again)
           if (!box.value.trim()) { void this.reset(s.key); return; }
@@ -861,7 +880,7 @@ export class SiSpectraPage {
       box.dataset.key = `text:${key}`;
       this.typed(box, () => void (async () => {
         const v = box.value.trim();
-        await this.save(e.item, () => { if (v) e.item[key] = v; else delete e.item[key]; });
+        await this.save(e.item, (item) => { if (v) item[key] = v; else delete item[key]; }, e.key);
         this.render();
       })());
       cell.append(el('span', 'si-plabel', label), box);

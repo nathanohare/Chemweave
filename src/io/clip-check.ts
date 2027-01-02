@@ -16,6 +16,7 @@ import type { BorderLine, BorderSide, CellMargins, Atom, Bond, Caption, Arrow, S
 import { fileOrderShown, soundKept } from '../model';
 import { cleanStyle, STYLE_LIMITS, type StyleNumKey } from '../drawing-styles';
 import { ACS_1996, MAP_LOOKS, mapBoxStyle, type DocStyle } from '../style';
+import { cleanIgnored, cleanIgnoredText, cleanTypesOff } from '../warnings/control';
 import { emptyTable } from '../table';
 import { MAX_PLACE } from './far-places';
 import { MAX_OBJECT_ID } from './xml';
@@ -153,7 +154,7 @@ const background = { tol: 0, keep: [[0]], drop: [[0]] } satisfies Record<keyof B
 const fx = { bright: 0, contrast: 0, sharpen: 0, recolor, alpha: 0, clear: '', bg: background, shape: '', shapeAdj: { prst: '', gd: '' } } satisfies Record<keyof PictureFx, Spec>;
 const media = { src: '', once: true, audio: true, trimStart: 0, trimEnd: 0, fadeIn: 0, fadeOut: 0, start: '', vol: 0, mute: true, rewind: true,
   hide: true, across: true, narration: true, full: true, length: 0 } satisfies Record<keyof Media, Spec>;
-const orb = { kind: '', look: '', style: '', flip: true, colours: [''], part: 0, id: (v: unknown) => typeof v === 'number' && Number.isFinite(v), up: () => true, right: () => true, fixed: true, front: true, behind: true, face: true, gap: 0, pi: () => true } satisfies Record<keyof OrbitalTag, Spec>;
+const orb = { kind: '', look: '', style: '', flip: true, colours: [''], part: 0, id: (v: unknown) => typeof v === 'number' && Number.isFinite(v), up: () => true, right: () => true, fixed: true, front: true, veil: true, behind: true, face: true, gap: 0, pi: () => true } satisfies Record<keyof OrbitalTag, Spec>;
 // (an orbital number that is no id a file keeps is left off the tag, as reading a file does: soundOrbitalIds)
 const glow = { color: '', size: 0, transparency: 0 } satisfies Record<keyof ShapeGlow, Spec>;
 const bevel = { kind: '', w: 0, h: 0 } satisfies Record<keyof ShapeBevel, Spec>;
@@ -162,13 +163,16 @@ const picFill = { src: '', px: { w: 0, h: 0 }, transparency: 0 } satisfies Recor
 const math = { tex: '', size: length, color: '', font: '' } satisfies Record<keyof ShapeMath, Spec>;
 const common = { piece: 0, ole: { id: 0, prog: '' }, id: 0, grp: 0, grpPath: ids, grpName: '', stack: 0 };
 
+/** The warnings ignored on something, each with its code. */
+const ignoredOnes = (v: unknown): boolean => obj(v) && Object.keys(cleanIgnored(v) ?? {}).length === Object.keys(v).length && Object.keys(v).length > 0;
+
 const atom = {
   ...common, x: 0, y: 0, z: (v: unknown) => num(v) && (v as number) >= 0 && (v as number) < 200, label: orNull(str), charge: 0, isotope: 0,
-  just: oneOf('auto', 'left', 'right'), fileLabel: true, hByRule: true, ringH: oneOf('circle', 'explicit'), color: '', s: 0, face: 0, font: '', marginWidth: 0, xyz: [0], depth: 0, group: '',
+  just: oneOf('auto', 'left', 'right'), fileLabel: true, hByRule: true, ringH: oneOf('circle', 'explicit'), color: '', s: 0, face: 0, font: '', marginWidth: 0, xyz: [0], depth: 0, nudge: { dx: 0, dy: 0 }, group: '',
   cdxInner: { label: '', type: '', nick: '', xml: '', charge: 0, x: 0, y: 0, isotope: 0, radical: oneOf('singlet', 'doublet', 'triplet') }, alt: '', showCarbon: true, asTyped: true, bare: true, hideCharge: true,
   supDigits: true, labelMarks: '', centred: true, stacked: oneOf('up', 'down'), hDot: oneOf('dot', 'dash'), stackedLoose: true, loose: oneOf('table', 'diagram', 'both'), fixedDir: true,
-  showStereo: true, stereoLabel, ignoreWarnings: true, highlight: '', hl: highlight, radical: oneOf('singlet', 'doublet', 'triplet'), attach: '',
-  attachNum: 0, atomNumber: '', showNumber: true, numberLabel, mapNo: 0, focal: true, enhStereo: enh, multi: ids, kekule: true, variable: true, ringOf: ids,
+  showStereo: true, stereoLabel, ignoreWarnings: true, ignored: ignoredOnes, highlight: '', hl: highlight, radical: oneOf('singlet', 'doublet', 'triplet'), attach: '',
+  attachNum: 0, atomNumber: '', showNumber: true, numberLabel, mapNo: 0, ownNumber: (v) => v === true || str(v), focal: true, enhStereo: enh, multi: ids, kekule: true, variable: true, ringOf: ids,
   // (made sound, or dropped, by sanitizeEcount when pasted: soundContents)
   ecount: null, hybrid: (v) => hybridsOnPage.allowed && (v === true || v === 'charge'), turnMorph: morph,
 } satisfies Record<keyof Atom, Spec>;
@@ -176,13 +180,13 @@ const bond = {
   id: 0, a1: 0, a2: 0, order: 0, fileOrder: (v: unknown) => typeof v === 'string' && fileOrderShown(v) !== null,
   display: oneOf('solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'),
   dpos: oneOf('auto', 'left', 'right', 'center'), color: '', s: 0, boldWidth: 0, hashSpacing: length, marginWidth: 0, bondLength: length, bondSpacing: 0,
-  circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, ignoreWarnings: true, hybrid: (v) => hybridsOnPage.allowed && (v === 1.5 || v === 2 || v === 3),
+  circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, beginEnd: '', endEnd: '', ignoreWarnings: true, ignored: ignoredOnes, hybrid: (v) => hybridsOnPage.allowed && (v === 1.5 || v === 2 || v === 3),
   sigma: true, spokes: true, faceGuessed: true, shapeWavy: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
 } satisfies Record<keyof Bond, Spec>;
 const caption = {
   ...common, x: 0, y: 0, runs: [run], justify: oneOf('left', 'center', 'right', 'justify'), width: 0, lineHeight: 0, lineSpacing: 0, inkLines: true,
-  wrap: 0, paras: [para], ph: oneOf('title', 'subtitle', 'body'), boxH: 0, refsBox: true, attach: attachment, ignoreWarnings: true, results: true,
-  chem: true, rot: 0, name: '', hidden: true, cols: 0, colGap: 0, fit: oneOf('shrink', 'fixed'), dir: oneOf('vert', 'vert270'), pbox: '',
+  wrap: 0, paras: [para], ph: oneOf('title', 'subtitle', 'body'), boxH: 0, refsBox: true, attach: attachment, ignoreWarnings: true, ignored: ignoredOnes, results: true,
+  chem: true, rot: 0, name: '', hidden: true, cols: 0, colGap: 0, fit: oneOf('shrink', 'fixed'), dir: oneOf('vert', 'vert270'), ownDir: true, pbox: '',
   inBox: { l: 0, t: 0, r: 0, b: 0, dy: 0, anchor: oneOf('ctr', 'b') },
 } satisfies Record<keyof Caption, Spec>;
 const arrowHead = oneOf('none', 'full', 'halfLeft', 'halfRight');
@@ -215,7 +219,7 @@ const themeColour: Check = (v) => typeof v === 'string' && /^<a:schemeClr val="\
 const fit = { kind: str, showEq: true, showR2: true, intercept: amount, celsius: true, forward: amount, backward: amount, color: '', legend: true, energy: '', labelAt: { x: amount, y: amount }, scheme: themeColour, themeColor: '' } satisfies Record<keyof SeriesFit, Spec>;
 const errors = { kind: str, value: amount, plus: '', minus: '', dir: '' } satisfies Record<keyof ErrorBars, Spec>;
 const series = { name: '', nameText: true, x: '', xLevels: '', y: '', color: '', marker: oneOf('circle', 'square', 'diamond', 'triangle', 'cross', 'none'), markerSize: 0, line: true, smooth: true, dash: oneOf('solid', 'dash', 'dot'), lineWidth: 0, fit, errors, labels: true, labelX: true,
-  labelFmt: '', sourceFmt: '', pieLabels: '', sticks: true, as: '', secondary: true, size: '', scheme: themeColour, themeColor: '' } satisfies Record<keyof Series, Spec>;
+  labelFmt: '', sourceFmt: '', sourceY: '', sourceX: '', pieLabels: '', sticks: true, as: '', secondary: true, size: '', scheme: themeColour, themeColor: '' } satisfies Record<keyof Series, Spec>;
 const chart = {
   id: 0, kind: oneOf('scatter', 'line', 'column', 'bar', 'area', 'pie', 'combo', 'histogram', 'box', 'bubble', 'radar', 'sankey', 'treemap', 'decomp'), title: '', titleRuns, titleSize: length, autoTitle: '', alt: '', series: [series],
   x: axis, y: axis, y2: axis, legend: '', stacked: true, percent: true, palette: '', themePalette: [''], font: '', fontSize: length, background: '', backgroundScheme: themeColour, themeGround: { scheme: themeColour, color: '' }, border: true, showHidden: true, oneLevel: true,
@@ -267,12 +271,13 @@ const crystal: Check = (v) => {
 const shape = {
   ...common, ppt: true, pen: oneOf('pen', 'highlighter'), kind: oneOf('line', 'rect', 'oval', 'symbol', 'bracket', 'picture', 'table', 'geo', 'ring'), ring: ids, poly: [pt], pin,
   geo: '', adjust: { prst: '', gd: '' }, orbital: '', orb, text: orNull((v) => fits(v, { runs: [run], paras: [para] }, 'text', 1) && obj(v) && Array.isArray(v.runs)),
-  textAlign: oneOf('left', 'center', 'right', 'justify'), textValign: oneOf('top', 'middle', 'bottom'), lineWidth: 0, transparency: 0,
+  textAlign: oneOf('left', 'center', 'right', 'justify'), textValign: oneOf('top', 'middle', 'bottom'),
+  textDir: oneOf('vert', 'vert270', 'wordArtVert', 'eaVert', 'mongolianVert', 'wordArtVertRtl'), lineWidth: 0, transparency: 0,
   x1: 0, y1: 0, x2: 0, y2: 0, rot: 0, flipH: true, flipV: true, dashed: true, hashSpacing: length, dotted: true, filled: true, fill: str,
   fill2: '', gradAngle: 0, gradRadial: true, shadeSteps: 0, pattern: str,
   patternColor: '', patternSize: 0, patternTransparency: 0, patternClear: true, lineTransparency: 0, fillColor: '', fade: 0, rounded: true, radius: 0, shadow: true,
   shadowBetween: true, shadowSize: 0, shadowColor: '', shadowOpacity: 0, shadowAngle: 0, shadowBlur: 0, glow, softEdge: 0, bevel, reflection,
-  picFill, bold: true, symbol: '', bracket: oneOf('square', 'round', 'curly'), pair: true, bracketPair: 0, repeat: '', ignoreWarnings: true,
+  picFill, bold: true, symbol: '', bracket: oneOf('square', 'round', 'curly'), pair: true, bracketPair: 0, repeat: '', ignoreWarnings: true, ignored: ignoredOnes,
   repeatLook: { color: '', face: 0, size: 0 }, picture: true, src: '', px: { w: 0, h: 0 }, video: media, link: '',
   zoom: { back: true, to: '', summary: true }, crop: { l: 0, t: 0, r: 0, b: 0 }, phPic: 0, look, fx, color: '', z: 0, alt: '', name: '',
   hidden: true, locked: true, table, chart: chartBox, math, frame,
@@ -363,7 +368,7 @@ export function soundStyle(style: Obj, fresh: Obj): Obj {
   for (const [k, v] of Object.entries(style)) {
     if (k === '__proto__') continue;
     if (!own(fresh, k)) {
-      const kept = k === 'mapLook' ? (MAP_LOOKS.some((l) => l.value === v) ? v : undefined) : k === 'mapBox' ? (obj(v) ? mapBoxStyle(v) : undefined) : STYLE_OPTIONS.has(k) ? (cleanStyle({ ...ACS_1996, [k]: v }) as Obj | null)?.[k] : v;
+      const kept = k === 'warningsOff' ? cleanTypesOff(v) : k === 'textIgnored' ? cleanIgnoredText(v) : k === 'mapLook' ? (MAP_LOOKS.some((l) => l.value === v) ? v : undefined) : k === 'mapBox' ? (obj(v) ? mapBoxStyle(v) : undefined) : STYLE_OPTIONS.has(k) ? (cleanStyle({ ...ACS_1996, [k]: v }) as Obj | null)?.[k] : v;
       if (kept !== undefined && finite(kept, 0) && !(STYLE_OPTIONS.has(k) && /Size$/.test(k) && !length(kept))) out[k] = kept;
       continue;
     }

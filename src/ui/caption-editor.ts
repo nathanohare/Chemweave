@@ -13,7 +13,9 @@ import { drawLayout } from '../text/draw';
 import { layoutText, wavyLines, type Measure } from '../text/layout';
 import { htmlToRich, leftOutNote, richToHtml, richToPlain } from '../text/html';
 import { fitParas, numberedAsShown, paraCount, parasToPaste } from '../text/paragraphs';
-import { afterTyping, finishTyped, leftAsWritten, setTypingPrefs, typingPrefs } from '../text/typing';
+import { afterTyping, finishTyped, FORMAT_TYPE, leaveAsWritten, leftAsWritten, setTypingPrefs, typingPrefs } from '../text/typing';
+import { formatRules, slipIgnored, slipTypeShown, SPELLING } from '../warnings/text';
+import type { FileChoices } from '../warnings/control';
 import { findIssues, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
 import { linkAtPoint } from '../links';
@@ -113,12 +115,14 @@ export class CaptionEditor {
   /** The speller's personal words as given then: another editor may have given it others since (it is one for all). */
   private dictGiven: ReadonlySet<string> | undefined;
   private prefsSig = '';
-  private checked: { t: RichText; spell: [number, number][]; issues: Issue[] } | null = null;
+  private checked: { t: RichText; left: number; spell: [number, number][]; issues: Issue[] } | null = null;
   private menu: HTMLDivElement | null = null;
   /** Called when the right-click menu closes (its arrow keys go). */
   private menuDone: (() => void) | null = null;
   /** The link window is open: the text stays open while it is. */
   private asking = false;
+  /** What the file has turned off and ignored of its warnings, set up by the app: not underlined. */
+  static fileChoices: (() => FileChoices) | null = null;
   /** Places in the file a link can go to (slides in a deck), set up by the app. */
   static linkPlaces: (() => { places: LinkPlace[]; title?: string } | null) | null = null;
   /** Touch mode: the kind of pointer last pressed on the field over the text (a pen's double-tap is Scribble's). */
@@ -453,8 +457,10 @@ export class CaptionEditor {
 
   /** Misspelled words and chemistry formatting slips (not the word being typed). */
   private checks(): { spell: [number, number][]; issues: Issue[] } {
-    const wantSpell = typingPrefs.spelling;
-    const wantChem = typingPrefs.chemCheck !== false;
+    // (not what is turned off or ignored in this file)
+    const file = CaptionEditor.fileChoices?.(), rules = typingPrefs.chemCheck !== false ? formatRules('list', file) : null;
+    const wantSpell = typingPrefs.spelling && slipTypeShown(SPELLING, 'list', file);
+    const wantChem = !!rules;
     if (!wantSpell && !wantChem) return { spell: [], issues: [] };
     const sp = this.speller;
     // the word lists are read the first time there is text to check, not when the app starts
@@ -474,19 +480,21 @@ export class CaptionEditor {
       this.dictGiven = sp.personal;
       this.checked = null;
     }
-    const sig = JSON.stringify([wantSpell, wantChem, typingPrefs.chemCheckRules]);
+    const sig = JSON.stringify([wantSpell, rules, file?.textIgnored]);
     if (sig !== this.prefsSig) {
       this.prefsSig = sig;
       this.checked = null;
     }
-    if (!this.checked || this.checked.t !== this.ed.t) {
+    // (left as written somewhere else since the last check: this caption is checked again too)
+    if (!this.checked || this.checked.t !== this.ed.t || this.checked.left !== leftAsWritten.size) {
       const text = this.ed.text;
       const looks = this.ed.looks();
       const leave = new Set([...ignored, ...typingPrefs.dictionary.map((w) => w.toLowerCase())]);
       this.checked = {
+        left: leftAsWritten.size,
         t: this.ed.t,
-        spell: wantSpell && sp ? sp.misspelled(text, (i) => looks[i]?.pos === 'sup') : [],
-        issues: wantChem ? findIssues(text, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, typingPrefs.chemCheckRules) : [],
+        spell: wantSpell && sp ? sp.misspelled(text, (i) => looks[i]?.pos === 'sup').filter(([a, b]) => !slipIgnored(file, SPELLING, text.slice(a, b))) : [],
+        issues: rules ? findIssues(text, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, rules).filter((i) => !slipIgnored(file, FORMAT_TYPE[i.kind], text.slice(i.start, i.end))) : [],
       };
     }
     // the word the caret is at the end of is still being typed
@@ -529,7 +537,7 @@ export class CaptionEditor {
     menu.addEventListener('mousedown', (e) => e.preventDefault());
     if (issue) {
       item(`${issue.message}: change to ${issue.fixed}`, () => this.ed.fix(issue.edits, 'fix'));
-      item('Leave as Written', () => { ignored.add(this.ed.text.slice(issue.start, issue.end).toLowerCase()); this.checked = null; this.h.redraw(); });
+      item('Leave as Written', () => { leaveAsWritten(this.ed.text.slice(issue.start, issue.end)); this.checked = null; this.h.redraw(); });
     }
     if (word) {
       if (issue) menu.appendChild(d.createElement('hr'));
@@ -540,7 +548,7 @@ export class CaptionEditor {
       if (!sugg.length) item('No suggestions', null);
       menu.appendChild(d.createElement('hr'));
       item('Add to Dictionary', () => setTypingPrefs({ dictionary: [...typingPrefs.dictionary, text] }), 'Accept this word from now on (Edit ▸ Typing and Spelling lists your words)');
-      item('Ignore', () => { ignored.add(text.toLowerCase()); this.speller?.ignore(text); this.checked = null; this.h.redraw(); }, 'Accept this word until Chemweave is closed');
+      item('Ignore', () => { leaveAsWritten(text); this.speller?.ignore(text); this.checked = null; this.h.redraw(); }, 'Accept this word until Chemweave is closed');
     }
     if (link) {
       if (word || issue) menu.appendChild(d.createElement('hr'));

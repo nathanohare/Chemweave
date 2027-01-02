@@ -4,6 +4,7 @@
 // printed size and its label; the ribbon's Figure tab changes its picture (a file, the
 // clipboard, the drawing tools or a compound), its width, or removes it.
 
+import { markField, refusalsOf, typedAt, whyNot, type SaveTyped } from './si-typed';
 import { EDIT_KEY, isPlain, pictureEditOf, showsCopy, shownEdit } from '../si/picture-edit';
 import { ChangedOutsideError, type Json } from '../si/project';
 import { SiPictures, pictureStep, type SiPictureHost } from './si-picture';
@@ -34,6 +35,10 @@ export interface SiFigureHost extends SiPictureHost {
   captionStep?(save: () => Promise<void>): Promise<void>;
   /** Another program changed what a caption's box could not save: the person is asked whose version stays. */
   whose?(e: ChangedOutsideError, box: SiRichBox): void;
+  /** What is typed in the page's boxes, as its save starts: given back to the person when it can't be saved and its box is gone. */
+  saveTyped?: SaveTyped;
+  /** A save of its own ended: what another program changed, and came in with it, is shown. */
+  saved?(): void;
   /** Its caption was typed. */
   captionChanged?(id: string, caption: string): void;
   /** Its label was typed and saved. */
@@ -76,6 +81,7 @@ export class SiFigureEditor {
     // (refused over another program's label: saved again only once it is typed in again)
     this.labelBox.addEventListener('input', () => { if (this.labelRefused) { this.labelRefused = false; this.labelHeld = null; } });
     this.labelBox.addEventListener('change', () => void this.saveLabel().then((ok) => { if (ok) this.host.labelChanged?.(); }));
+    markField(this.labelBox, this.field('label'));
     lab.append('Label', this.labelBox);
     lab.title = 'The figure’s label, typed over the automatic one (Figure S1, S2…)';
     const row = el('div', 'si-objrow');
@@ -87,13 +93,18 @@ export class SiFigureEditor {
         refused: (m) => host.flash(m),
         changed: (v) => {
           if (host.project.readOnly) { host.flash('This SI project is open read-only.'); return; }
-          if (!host.captionStep) { void this.save({ [CAPTION_KEY]: v }); return; }
-          void host.captionStep(() => this.save({ [CAPTION_KEY]: v }).then(() => {})).catch((err: unknown) => {
+          let ok = false;
+          const at = typedAt(this.captionBox!.el);
+          const save = (): Promise<void> => this.save({ [CAPTION_KEY]: v }, at).then((done) => { ok = done; });
+          const saved = (host.captionStep ? host.captionStep(save) : save()).catch((err: unknown) => {
             host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
             this.captionBox?.unsaved();
+            this.why = err;
           });
+          this.typed('caption', this.captionBox!.el, v, saved.then(() => ok), () => this.entry[CAPTION_KEY]);
         },
       }, false, 'Caption of the figure');
+      markField(this.captionBox.el, this.field('caption'));
       if (host.captionSrc) this.captionBox.el.dataset.src = host.captionSrc(id);
       row.append(captionPart(this.captionBox, 'figure'));
     }
@@ -140,9 +151,19 @@ export class SiFigureEditor {
   /** What the Label box held when painted or last saved (null: that save failed): a box still holding it was not typed in, and another program's label may be in the section by now. */
   private labelHeld: string | null = '';
   private labelRefused = false;
+  private labelWhy: unknown = null;
+  /** Why the last save failed. */
+  private why: unknown = null;
+  /** What is typed in a box, as its save starts. */
+  private field(what: string): string { return `${this.host.section.id}/figure ${this.id}/${what}`; }
+  private typed(what: string, box: HTMLElement, text: string, save: Promise<boolean>, saved: () => unknown, name = ''): void {
+    this.host.saveTyped?.({ field: this.field(what), box, text, name, saved }, whyNot(save, () => this.why));
+  }
   private async saveLabel(): Promise<boolean> {
     const label = this.labelHeld = this.labelBox.value.trim();
-    const ok = await this.save({ label });
+    const save = this.save({ label }, typedAt(this.labelBox));
+    this.typed('label', this.labelBox, label, save, () => this.entry.label, 'Label');
+    const ok = await save;
     if (!ok && this.labelHeld === label && !this.labelRefused) this.labelHeld = null;
     return ok;
   }
@@ -181,18 +202,22 @@ export class SiFigureEditor {
 
   /** Change the figure's entry in section.json (a value of undefined takes it out). */
   // (whether it was saved: a failed save has said so in a flash already)
-  private save(change: Json): Promise<boolean> {
-    const done = this.pending.then(() => this.saveNow(change));
+  private save(change: Json, asked?: number): Promise<boolean> {
+    // (a label asked for before another program's was found is refused with the one that found it)
+    let write = (): Promise<void> => Promise.resolve();
+    const guarded = refusalsOf(this.host.project).guard('label' in change ? [this.field('label')] : [], () => write(), undefined, asked);
+    const done = this.pending.then(() => this.saveNow(change, '', '', (f) => { write = f; return guarded(); }));
     this.pending = done.then(() => {}, () => {});
+    void this.pending.then(() => this.host.saved?.());
     return done.catch(() => false);
   }
 
   /** `picture`: one chosen, to be written first, in the same step of Undo (called `label`), as the entry's file. */
-  private async saveNow(change: Json, picture = '', label = ''): Promise<boolean> {
+  private async saveNow(change: Json, picture = '', label = '', guarded = (f: () => Promise<void>): Promise<void> => f()): Promise<boolean> {
     const s = this.host.section;
     const caption = change[CAPTION_KEY];
     // (asked for before the one ahead of it was refused)
-    if ('label' in change && this.labelRefused) return false;
+    if ('label' in change && this.labelRefused) { this.why = this.labelWhy; return false; }
     const write = async (): Promise<void> => {
       if (picture) change = { ...change, file: await this.pics.writePending(picture) };
       await this.host.project.setFigureEntry(s, this.id, (current) => {
@@ -209,10 +234,11 @@ export class SiFigureEditor {
     };
     try {
       if (picture) await pictureStep(this.host.project.folder, (f) => (this.host.step ? this.host.step(label, f) : f()), write);
-      else await write();
+      else await guarded(write);
     } catch (err) {
+      this.why = err;
       if (typeof caption === 'string' && err instanceof ChangedOutsideError && this.captionBox && this.host.whose) { this.host.whose(err, this.captionBox); return false; }
-      if ('label' in change && err instanceof ChangedOutsideError) this.labelRefused = true;
+      if ('label' in change && err instanceof ChangedOutsideError) { this.labelRefused = true; this.labelWhy = err; }
       // (what a save of the project made now lacks: it may have failed before anything was written)
       this.host.project.refusals++;
       this.host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);

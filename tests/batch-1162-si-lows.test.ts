@@ -67,7 +67,7 @@ describe('Desktop SI save: a project file gone or unreadable', () => {
     const start = main.indexOf('function siPackWay(');
     const body = main.slice(start, main.indexOf('\n}\n', start));
     expect(body).toContain('const missing = now ? undefined : await drive(fileMissing(file));');
-    expect(body).toMatch(/savedOverCheck\(st\.stamp, !!st\.stampUnknown, now, missing\)/);
+    expect(body).toMatch(/savedOverCheck\(of\.stamp, !!of\.unknown, now, missing\)/);
     expect(body).toMatch(/seen === 'missing'[\s\S]{0,120}if \(how === 'autosaved'\)/);
     // (and a stamp that couldn't be read as it was opened makes the first save ask too)
     expect(main).toContain("stampUnknown: !!(file && !stamp && opts.create === undefined)");

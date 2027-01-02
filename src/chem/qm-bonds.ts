@@ -4,7 +4,7 @@
 // transition state, the bonds being made or broken (longer than a bond, shorter than a contact)
 // with their lengths in Å.
 
-import { COVALENT } from './crystal';
+import { actinideReach, covalent } from './crystal';
 import { elementNumber, isMetal } from './elements';
 import { fitsV2000, molCoord, molProgramLine } from './molfile-header';
 import type { QmAtom } from './qm-output';
@@ -20,7 +20,7 @@ export interface QmBond {
   d: number;
 }
 
-const rad = (el: string) => COVALENT[el] ?? 1.5;
+const rad = covalent;
 const dist = (a: QmAtom, b: QmAtom) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 /**
@@ -58,7 +58,8 @@ export function qmBonds(atoms: QmAtom[], ts = false): QmBond[] {
       const d = dist(atoms[i], atoms[j]);
       if (d < 0.4) continue;
       const sum = rad(atoms[i].el) + rad(atoms[j].el), r = d / sum;
-      if (r < FULL || d < sum + FLOOR) { out.push({ i, j, order: 1, partial: false, d }); nb[i].push(j); nb[j].push(i); }
+      const reach = actinideReach(atoms[i].el, atoms[j].el);
+      if (reach !== undefined ? d <= reach : r < FULL || d < sum + FLOOR) { out.push({ i, j, order: 1, partial: false, d }); nb[i].push(j); nb[j].push(i); }
       // (H–H too: H₂ itself is a whole bond by FLOOR, so an H–H longer than that, in a transition
       // state, is one being made or broken, as H + H₂ or H₂ adding across a bond)
       else if (ts && r < PARTIAL) longer.push({ i, j, d, r });

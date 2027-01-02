@@ -166,7 +166,7 @@ describe('F304: Cut deletes what it copied', () => {
 describe('F306, F307: the 3-D Model\'s Place on Page', () => {
   const b = body('show3dModel', 'async function show3dModel(');
   it('works only on the drawing and the structure the model was built from', () => {
-    expect(b.indexOf("sameDrawing('The 3-D view', 'placed')")).toBeLessThan(b.indexOf('await model3d.build'));
+    expect(b.indexOf("sameDrawing('The 3-D view', 'placed')")).toBeLessThan(b.indexOf('await shapes3d.build'));
     const place = b.slice(b.indexOf("viewer3d.show(m, '3-D Model', async (v) => {"));
     expect(place.indexOf('if (here.left()) return;')).toBeLessThan(place.indexOf("doc.edit('3-D Rotation'"));
     expect(place).toMatch(/compoundKey\(doc\.fragmentOf\(root\)\) !== key\) \{ flash\('The structure has changed/);
@@ -450,20 +450,18 @@ describe('F336: a descriptor text box whose structure can\'t be weighed is not s
 
 describe('F338: Check Structure steps through the problems the Warnings box lists', () => {
   it('both read one list, text boxes included', () => {
-    expect(body('checkStructure')).toContain('for (const w of drawingProblems()) {');
-    expect(body('updateWarnings')).toContain('const list = drawingProblems();');
-    const p = body('drawingProblems');
-    expect(p).toContain('labelWarnings');
-    expect(p).toContain('captionWarning(');
-    expect(body('captionWarning')).toContain('captionChemWarning(');
+    expect(body('checkStructure')).toContain("canvasWarned.list('list')");
+    expect(body('updateWarnings')).toContain("canvasWarned.list('list')");
+    expect(main).toContain('[...labelFound(place), ...captionsShown(doc, textFindings(doc,');
+    expect(main).toMatch(/const labelFound = .*labelWarnings/);
+    expect(readFileSync(join(__dirname, '..', 'src/chem/text-warnings.ts'), 'utf8')).toContain('const own = captionChemFinding(');
     expect(body('checkStructure')).toContain("w.kind === 'bond' ? editor.sel.bonds : w.kind === 'shape' ? editor.sel.shapes : editor.sel.captions");
   });
   it('a text box\'s problem is gone to when it is the only one', () => {
     const revealed: [string, number][] = [];
     const flashed: string[] = [];
     const deps = {
-      drawingProblems: () => [{ kind: 'caption', id: 7, text: ['BF4 is an ion: give it its charge (BF4⁻).'] }],
-      ignoredProblems: () => 0,
+      canvasWarned: { list: () => [{ kind: 'caption', id: 7, f: { type: 'structure.ion-charge', text: 'BF4 is an ion: give it its charge (BF4⁻).' } }], ignored: () => [] },
       flash: (m: string) => flashed.push(m),
       editor: { sel: { atoms: new Set(), bonds: new Set(), captions: new Set() }, reveal: (k: string, id: number) => revealed.push([k, id]) },
     };
@@ -475,8 +473,7 @@ describe('F338: Check Structure steps through the problems the Warnings box list
     const revealed: [string, number][] = [];
     const sel = { atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>() };
     const deps = {
-      drawingProblems: () => [{ kind: 'atom', id: 1, text: ['Too many bonds.'] }, { kind: 'caption', id: 7, text: ['Two structures share this number.'] }, { kind: 'caption', id: 7, text: ['Give the ion its charge.'] }],
-      ignoredProblems: () => 0,
+      canvasWarned: { list: () => [['atom', 1, 'Too many bonds.'], ['caption', 7, 'Two structures share this number.'], ['caption', 7, 'Give the ion its charge.']].map(([kind, id, text]) => ({ kind, id, f: { type: 'structure.label-reused', text } })), ignored: () => [] },
       flash: () => {},
       // (reveal selects what it shows, as the editor's does)
       editor: { sel, reveal: (k: string, id: number) => { revealed.push([k, id]); sel.atoms.clear(); sel.captions.clear(); (k === 'atom' ? sel.atoms : sel.captions).add(id); } },

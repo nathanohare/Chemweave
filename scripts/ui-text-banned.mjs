@@ -7,7 +7,7 @@
  * The pages of Edit ▸ Settings, as the Settings window names them: the titles of SETTINGS_PAGES in
  * src/main.ts (kept in step by hand; a test checks).
  */
-export const SETTINGS_PAGE_NAMES = ['General', 'Typing and Proofing', 'Keyboard Shortcuts', 'Appearance and Colors', 'Ribbon, Toolboxes and Bars',
+export const SETTINGS_PAGE_NAMES = ['General', 'Typing and Proofing', 'Warnings', 'Keyboard Shortcuts', 'Appearance and Colors', 'Ribbon, Toolboxes and Bars',
   'Canvas Page and Navigation', 'Structure Drawing', 'Drawing Style', 'Schemes and Reactions', 'Newman Projections', 'Analysis', 'NMR Prediction',
   'Documents, Sheets and Export', 'AutoSave and Recovery', 'AI and Online'];
 export const SETTINGS_PAGE_USE = 'the name of a real page of Edit ▸ Settings';
@@ -26,7 +26,7 @@ export const BANNED = [
   { re: /\byour own\b|\bmy own\b/i, rule: 'S70', use: 'custom' },
   // the separate SI Assistant program is archived: text describes what Chemweave does (S81)
   { re: /\bSI Assistant\b/i, rule: 'S81', use: 'what Chemweave does, without naming the archived SI Assistant' },
-  { re: /\b(?:the|its|their|new|same|default) (?:plain )?looks?\b(?! (?:up|for|at|in|like|right|wrong|broken|different|the same)\b)|\b(?:number format|format|style|colors?|fonts?) and looks?\b|\band look of\b|\blooks? of (?:the|a|its|their|each|every)\b/i, rule: 'S70', use: 'style or formatting, not look' },
+  { re: /\b(?:the|its|their|new|same|default) (?:plain )?looks?\b(?! (?:up|for|at|in|like|right|wrong|broken|different|the same)\b)|\b(?:number format|format|style|colors?|fonts?) and looks?\b|\band look of\b|\b(?!let['’])[a-z]+['’]s looks?\b(?! (?:up|for|at|in|like|right|wrong|broken|different|the same)\b)|\blooks? of (?:the|a|its|their|each|every)\b/i, rule: 'S70', use: 'style or formatting, not look' },
   { re: /\btoggl(?:e|es|ed|ing)\b/i, rule: 'S64', use: 'a checkable command named for what it turns on (Snap to Objects)' },
   { re: /\bwork(?:s|ed|ing)? out\b/i, rule: 'S26', use: 'calculate' },
   { re: /\bby itself\b/i, rule: 'S26', use: 'automatically' },
@@ -39,5 +39,5 @@ export const BANNED = [
   // below, in the same order (tests/shell-lows-935.test.ts checks both against src/main.ts) (an SI
   // project's own Project Settings window has pages of its own, as Windows Settings and a website's
   // settings, "zotero.org ▸ Settings", have theirs)
-  { re: /(?<!(?:Project|Windows|\.org ▸) )\bSettings…? ▸ (?!(?:General|Typing and Proofing|Keyboard Shortcuts|Appearance and Colors|Ribbon, Toolboxes and Bars|Canvas Page and Navigation|Structure Drawing|Drawing Style|Schemes and Reactions|Newman Projections|Analysis|NMR Prediction|Documents, Sheets and Export|AutoSave and Recovery|AI and Online)(?![\w-]| [A-Z]))[A-Z][\w-]*(?: [A-Z][\w-]*)*/, rule: 'S70', use: SETTINGS_PAGE_USE },
+  { re: /(?<!(?:Project|Windows|\.org ▸) )\bSettings…? ▸ (?!(?:General|Typing and Proofing|Warnings|Keyboard Shortcuts|Appearance and Colors|Ribbon, Toolboxes and Bars|Canvas Page and Navigation|Structure Drawing|Drawing Style|Schemes and Reactions|Newman Projections|Analysis|NMR Prediction|Documents, Sheets and Export|AutoSave and Recovery|AI and Online)(?![\w-]| [A-Z]))[A-Z][\w-]*(?: [A-Z][\w-]*)*/, rule: 'S70', use: SETTINGS_PAGE_USE },
 ];

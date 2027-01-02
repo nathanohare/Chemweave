@@ -2,11 +2,13 @@
 // spatial index for fast hit-testing. Every change goes through a transaction so it can
 // be undone as one step.
 
+import { spaceOf } from './chem/atom-place';
 import type { SectionBreak, Embedded } from './document/document';
 import { Vec, Rect, boundSweep, turnedCorners } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, boxOf, gluePoint, paintedBox, ELBOW_STUB, turnsIn } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
+import { drawOutCutLabels, keepLabelEnds } from './chem/label-ends';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { sigmaBonds } from './chem/orbital-follow';
 import { SYMBOLS, nickelBeside } from './chem/elements';
@@ -217,6 +219,12 @@ export interface Atom {
    * cross, it decides which is in front (crossing.ts layerByDepth).
    */
   depth?: number;
+  /**
+   * How far along the page the atom is drawn from its place in space, in a structure turned in 3-D: moved
+   * so the bond between two labels shows (chem/bond-room.ts). x and y are where it is drawn; the next
+   * turn starts from its place in space (chem/atom-place.ts). Only with a depth.
+   */
+  nudge?: { dx: number; dy: number };
   /** A contracted label: the group it stands for, as SMILES from the atom where it joins (Chemistry > Contract Label). */
   group?: string;
   /**
@@ -278,6 +286,8 @@ export interface Atom {
   stereoLabel?: StereoLabel;
   /** The person chose to ignore this atom's chemistry warnings (ChemDraw's IgnoreWarnings). */
   ignoreWarnings?: boolean;
+  /** Which of its warnings are ignored, where Chemweave was told which (warnings/control.ts); ignoreWarnings then only says so to other programs. */
+  ignored?: Record<string, string>;
   /** A highlight drawn behind the atom (a disc of this colour), to pick out part of a structure. */
   highlight?: string;
   /** How the highlight is drawn (its shape, size, shadow…); the usual look when not set. */
@@ -307,6 +317,11 @@ export interface Atom {
    * atom it came from. Written to molfiles (V2000 mmm) and reaction SMILES ([CH3:4]) when asked.
    */
   mapNo?: number;
+  /**
+   * The atom's own number while it has a map number, so that Clear Atom Map gives it back: the hidden number that Map Atoms
+   * wrote its own over, or `true` where the number in place is the atom's own and only happens to be the map number too.
+   */
+  ownNumber?: string | true;
   /**
    * Part of its structure's focal point (chem/focal.ts): the spot that lines up with other
    * structures' when aligning. One marked atom, a bond's two, or a ring's atoms.
@@ -750,8 +765,18 @@ export interface Bond {
   beginAttach?: number;
   /** Which character of a2's label the bond meets, counted from 0 (ChemDraw's EndAttach; unset is the default). */
   endAttach?: number;
+  /**
+   * Which end of a1's label the bond is at, as the label is typed, for a label between two bonds: "L:CONH" its left end, the C=O, "R:CONH" its right, the N.
+   * Said once, as the label is given its bonds (keepLabelEnds), so that moving, joining or copying can't put the bond at the other end: read from the page,
+   * the bond on the left is at the left end. It holds for the label it names only. The label is shown so that the page says the same, and a file says it beside where the page can't (ENDS_TAG).
+   */
+  beginEnd?: string;
+  /** The same for a2's label. */
+  endEnd?: string;
   /** The person chose to ignore this bond's chemistry warnings. */
   ignoreWarnings?: boolean;
+  /** Which of its warnings are ignored (as an atom's `ignored`). */
+  ignored?: Record<string, string>;
   /**
    * In a drawn resonance hybrid: the order its lines are drawn with (1.5 with a dashed second line, 2, or 3 with a
    * dashed third line), where `order` is the best resonance structure's (chem/hybrid.ts). Goes when the bond is given an order.
@@ -1194,6 +1219,8 @@ export interface Caption {
   attach?: Attachment;
   /** Don't warn about this compound label (shared with a different structure on purpose). */
   ignoreWarnings?: boolean;
+  /** Which of its warnings are ignored (as an atom's `ignored`). */
+  ignored?: Record<string, string>;
   /** The Results line under the text below a reaction arrow (yield, ee, dr): its own place and look. */
   results?: boolean;
   /**
@@ -1218,6 +1245,12 @@ export interface Caption {
   fit?: 'shrink' | 'fixed';
   /** Text direction: the text runs down (rotated 90°) or up (270°). Its turn is in `rot`; this says it is the text's direction, for PowerPoint. */
   dir?: 'vert' | 'vert270';
+  /**
+   * Slides: this placeholder's text direction (`dir`) was given to it on its slide, by Text Direction
+   * or by the file (a `vert` of its own, ECMA-376 21.1.2.1.1 bodyPr), and is not its layout's. It
+   * keeps the direction through a change of layout or master, and through a layout with no such box.
+   */
+  ownDir?: boolean;
   /**
    * Slides: a PowerPoint text box's frame as the file had it (JSON, io/pptx-keep.ts): its size and
    * place, where its text sits in it (anchor, margins) and how it fits, written back (moved with the
@@ -1579,6 +1612,8 @@ export interface OrbitalTag {
   fixed?: boolean;
   /** This part is nearer the reader than the structure, and is drawn over it. */
   front?: boolean;
+  /** Seen in perspective: see-through, for the label it lies over (or, of a π system, as its other lobes are where their saturation is compared). */
+  veil?: boolean;
   /** All of it is drawn behind the structure, wherever its lobes are in space. */
   behind?: boolean;
   /** A p orbital seen in perspective whose lobes are drawn at their full length, facing the viewer, whatever the angle they are seen at (a π system's: PiTag.side). */
@@ -1599,6 +1634,26 @@ export interface PiTag {
   side?: boolean;
   /** Every lobe the same size, whatever its coefficient. */
   equal?: boolean;
+  /** The lobes are the more saturated the larger their coefficient is: the coefficients at the low and the high end of the gradient. */
+  tone?: [number, number];
+  /** Those are the orbital's own smallest and largest, whichever orbital is shown. */
+  rel?: boolean;
+  /** The coefficient that was at the high end before, for when they aren't any more. */
+  top?: number;
+  /** How saturated and how see-through the lobes are at the low end, then at the high one (0 to 1), where it isn't the usual. */
+  ends?: number[];
+  /** The lobes start at the middle of their atom, over its label, the near ones see-through; else clear of the label. */
+  center?: boolean;
+  /** Its place among the object's lobes from the back to the front, as they were drawn: they are put in order again once another is right, and not for one moved by hand. */
+  rank?: number;
+  /** Lobes sized by coefficient: those shorter than this share of the largest are left out. */
+  cut?: number;
+  /** Which atoms have their coefficient written beside them: those with no lobe for their coefficient (or that the blended surface leaves out), or all. Not set in a drawing made before there were any. */
+  coef?: 'none' | 'left' | 'all';
+  /** One of those numbers, not a lobe. */
+  mark?: boolean;
+  /** Where that number was put, as its pin has it (Pin.at): one that is elsewhere was moved by hand, and stays. */
+  at?: [number, number];
   /** Only these atoms of a longer π system, picked by hand. */
   part?: boolean;
   /** Deleted by hand: a part with nothing to see, so the object still knows the atom. */
@@ -1674,6 +1729,13 @@ export interface Shape {
   orb?: OrbitalTag;
   /** Text inside a design shape: wraps to the shape's text area and moves with it. */
   text?: { runs: TextRun[]; paras?: ParaStyle[] };
+  /**
+   * The direction the text of a PowerPoint shape runs in its file (bodyPr's `vert`, ECMA-376 Part 1
+   * 20.1.10.82 ST_TextVerticalType), where that is not `horz`. Text stacked letter under letter is
+   * shown here running across, and the direction is written back with the shape, so a file that
+   * comes back to PowerPoint still has it.
+   */
+  textDir?: string;
   /** Text inside a design shape: across (centred unless set) and up and down (middle unless set). */
   textAlign?: Justify;
   textValign?: 'top' | 'middle' | 'bottom';
@@ -1783,6 +1845,8 @@ export interface Shape {
   repeatLook?: { color?: string; face?: number; size?: number };
   /** Brackets: the warning on this one (a repeat label with no partner facing it) was ignored by the person. */
   ignoreWarnings?: boolean;
+  /** Which of its warnings are ignored (as an atom's `ignored`). */
+  ignored?: Record<string, string>;
   /** Stands in for a picture in a ChemDraw file, which is kept as it was when saving. */
   picture?: boolean;
   /**
@@ -1921,7 +1985,9 @@ export const takesAction = (s: Shape): boolean => (s.kind === 'geo' || ((s.kind 
  * Can this shape be turned to any angle (Slides and Design, and an orbital's lobes anywhere),
  * keeping its box and turning it as a whole? (An orbital's lobe stuck to its atom turns too.)
  */
-export function turnsFreely(s: Pick<Shape, 'kind' | 'chart' | 'table' | 'ring' | 'frame'>): boolean {
+export function turnsFreely(s: Pick<Shape, 'kind' | 'chart' | 'table' | 'ring' | 'frame'> & { orb?: OrbitalTag }): boolean {
+  // (a coefficient written beside an atom stays upright, as the atoms' labels do)
+  if (s.orb?.pi?.mark) return false;
   return (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo' || s.kind === 'picture') && !s.chart && !s.frame;
 }
 
@@ -2698,9 +2764,13 @@ export class Doc {
 
   /** Whether a step is being made (between `begin` and `commit`, such as during a drag). */
   get editing(): boolean { return this.tx !== null; }
+  /** Whether a change is being made that keeps no undo step, and is not tidied as it ends (`bulk`). */
+  get inBulk(): boolean { return !!this.tx?.bulk; }
 
   /** Whether an atom ('a') or a shape ('s') was added in the edit under way (a paste being put down), or in the step it joins (amend), not there before it. */
   addedNow(kind: 'a' | 's', id: number): boolean { return !!this.tx && (this.tx.before.get(kind + id) === null || this.joins?.before.get(kind + id) === null); }
+  /** The things the step under way has changed, as they were before it, by key (null for one it added). */
+  get stepBefore(): ReadonlyMap<string, unknown> { return this.tx?.before ?? new Map(); }
   /** The step an amend under way joins. */
   private joins: UndoEntry | undefined;
 
@@ -2717,6 +2787,10 @@ export class Doc {
     try {
       this.dropLoneCentres(tx.before);
       // arrow ends, lone pairs and charges stuck to atoms that moved go with them
+      // a label between two bonds whose bonds changed sides is shown turned round (before what is stuck to it follows)
+      if (tx.before.size) keepLabelEnds(this, tx.before);
+      // (and one left with a bond at one end only is drawn out, where its text would say another molecule)
+      if (tx.before.size) drawOutCutLabels(this, tx.before);
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before), tx.label);
       // what still names an atom the change took away (a frame, a label, a reaction step) lets go of it
@@ -2807,6 +2881,10 @@ export class Doc {
     this.joins = last;
     try {
       fn();
+      // a label between two bonds whose bonds changed sides is shown turned round (before what is stuck to it follows)
+      if (tx.before.size) keepLabelEnds(this, tx.before);
+      // (and one left with a bond at one end only is drawn out, where its text would say another molecule)
+      if (tx.before.size) drawOutCutLabels(this, tx.before);
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before), tx.label);
       if (tx.before.size) { const changed = forgetGoneAtoms(this, tx.before); if (changed.size && this.afterForget) this.afterForget(changed); }
@@ -3104,8 +3182,8 @@ export class Doc {
     } else if (kind === 'b') {
       this.dirtyBonds.add(id);
       const old = this.bonds.get(id), to = e as Bond | null | undefined;
-      // (one that keeps its two atoms keeps its place in their lists: a loop over an atom's bonds that changes them would pass over every other one)
-      const stays = !!old && !!to && old.a1 === to.a1 && old.a2 === to.a2;
+      // (one that keeps its two atoms, either way round, keeps its place in their lists: a loop over an atom's bonds that changes them would pass over every other one)
+      const stays = !!old && !!to && ((old.a1 === to.a1 && old.a2 === to.a2) || (old.a1 === to.a2 && old.a2 === to.a1));
       if (old) {
         if (old.sigma) this.sigmaBondCount--;
         this.bondLenShrunk = true;
@@ -3130,6 +3208,13 @@ export class Doc {
       }
     } else {
       const m = this.mapOf(kind);
+      // (a charge is written beside the lobes on its atom: chem/lobe-room.ts)
+      if (kind === 's' && !this.allDirty) for (const s of [m.get(id), e] as (Shape | null | undefined)[]) {
+        if (!s?.orb || s.pin?.on !== 'atom' || s.orb.pi?.mark) continue;
+        // (or those of other atoms, which can reach over it)
+        const reach = Math.hypot(s.x2 - s.x1, s.y2 - s.y1) / 2 + 4 * this.style.labelSize;
+        for (const at of this.atomsNear({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, reach)) if (at.charge || at.label) this.dirtyAtoms.add(at.id);
+      }
       if (e) m.set(id, e);
       else m.delete(id);
     }
@@ -3334,6 +3419,7 @@ export class Doc {
     if (!a) return;
     this.touch('a', id);
     const n = { ...a, ...patch, id };
+    if (n.nudge && n.depth === undefined) delete n.nudge;
     if (n.label !== a.label && !('ringH' in patch)) delete n.ringH;
     if (n.hybrid && !('hybrid' in patch) && (n.charge !== a.charge || n.radical !== a.radical)) { delete n.hybrid; if (!('hideCharge' in patch)) delete n.hideCharge; }
     // a contracted label's group belongs to the label it was made with: new label text (typed,
@@ -3350,11 +3436,12 @@ export class Doc {
       // the label characters its bonds met (ChemDraw's BeginAttach/EndAttach) no longer name the same ones
       for (const bid of this.adj.get(id) ?? []) {
         const b = this.bonds.get(bid);
-        const key = b?.a1 === id ? 'beginAttach' : 'endAttach';
-        if (!b || b[key] === undefined) continue;
+        const [key, end] = b?.a1 === id ? ['beginAttach', 'beginEnd'] as const : ['endAttach', 'endEnd'] as const;
+        if (!b || (b[key] === undefined && b[end] === undefined)) continue;
         this.touch('b', bid);
         const next: Bond = { ...b };
         delete next[key];
+        delete next[end];
         this.rawSet('b', bid, next);
       }
     }
@@ -3396,7 +3483,7 @@ export class Doc {
       const four = [b.a1, b.a2, first(b.a1, b.a2), first(b.a2, b.a1)];
       const at = four.map((k) => (k === undefined ? undefined : this.atoms.get(k)));
       if (at.some((a) => a?.depth === undefined)) continue;
-      out.push({ bond: bid, four, was: at.map((a) => [a!.x, a!.y, a!.depth!]) });
+      out.push({ bond: bid, four, was: at.map((a) => spaceOf(a!)) });
     }
     return out;
   }
@@ -3419,7 +3506,7 @@ export class Doc {
     for (const { bond, four, was } of doubles) {
       const at = four.map((k) => this.atoms.get(k));
       if (!this.bonds.has(bond) || at.some((a) => a?.depth === undefined)) continue;
-      const now = at.map((a) => [a!.x, a!.y, a!.depth!] as [number, number, number]);
+      const now = at.map((a) => spaceOf(a!));
       const p0 = picture(was), p1 = picture(now);
       if (!p0 || !p1 || p0 === p1) continue;
       // (nearly in line with the bond, as all are seen edge-on, the picture shows no side: a nudge there changes nothing)
@@ -3449,7 +3536,7 @@ export class Doc {
       if (best === undefined) this.updateAtom(four[k], { depth: undefined, xyz: undefined });
       else if (best !== z0) {
         const a = at[k]!;
-        this.updateAtom(four[k], { depth: best, ...(a.xyz ? { xyz: [a.x, a.y, -best] as [number, number, number] } : {}) });
+        this.updateAtom(four[k], { depth: best, ...(a.xyz ? { xyz: [now[k][0], now[k][1], -best] as [number, number, number] } : {}) });
       }
     }
   }
@@ -3541,6 +3628,15 @@ export class Doc {
       if (s) next.beginAttach = s;
       if (e) next.endAttach = e;
     }
+    if ((next.a1 !== b.a1 || next.a2 !== b.a2) && (b.beginEnd || b.endEnd) && !('beginEnd' in patch) && !('endEnd' in patch)) {
+      // (and so do the ends of their labels)
+      const at = (a: number) => (a === b.a1 ? b.beginEnd : a === b.a2 ? b.endEnd : undefined);
+      next.beginEnd = at(next.a1); next.endEnd = at(next.a2);
+    }
+    if (!next.beginEnd) delete next.beginEnd;
+    if (!next.endEnd) delete next.endEnd;
+    // (a bond as read from its file is still so once the ends of its labels are said)
+    if (this.source?.loaded?.has(b) && Object.keys(patch).every((k) => k === 'beginEnd' || k === 'endEnd')) this.source.loaded.add(next);
     this.rawSet('b', id, next);
   }
 

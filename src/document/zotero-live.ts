@@ -24,11 +24,14 @@
 // define the commands, their arguments and the answers they expect.
 
 import * as rt from '../richtext';
+import { pushAll } from '../io/min-max';
 import type { TextRun } from '../model';
+import { parseRev, trackedReplace } from './revisions';
 import { nextObjectId, OBJECT_CHAR, type DocObject, type DocText, type HfKey } from './document';
-import { bibliographies, citationTexts, citeSuper, fieldOrder, piecesText, withCitesRaised, type Piece, type Reference } from './references';
+import { bibliographies, citationNumbers, citationTexts, citeSuper, citeText, fieldOrder, formatOf, piecesText, withCitesRaised, type Piece, type Reference } from './references';
 import { citeFormat } from './cite-styles';
 import { hasDetails, placeRef, readCiteField, styleFromCsl, writeCite, zoteroStyleOf, type CiteLive } from './live-cites';
+import { said } from '../error-text';
 
 /** Zotero's commands, as its Word plugin's toolbar has them. */
 export type ZoteroCommand = 'addEditCitation' | 'addEditBibliography' | 'refresh' | 'setDocPrefs' | 'removeCodes';
@@ -45,8 +48,10 @@ export interface ZoteroHost {
   readonly docId: string;
   /** The document as it is now. */
   text(): DocText;
-  /** Put a changed document in place. */
-  change(t: DocText): void;
+  /** Put a changed document in place (`moved`: where each place in the text before is in it, for the caret). */
+  change(t: DocText, moved?: (at: number) => number): void;
+  /** Who changes are being tracked for, and when; null when they aren't. */
+  tracking?(): { author: string; date: string } | null;
   /** Put runs in place of an object's character (none: take it out), in the text or a table's cell. */
   replaceObject(id: number, runs: TextRun[]): void;
   /** The citation or bibliography picked (its object's id), or null. */
@@ -236,6 +241,42 @@ function noteHolding(t: DocText, id: number): number | undefined {
   return undefined;
 }
 
+/** The citations struck through, or in a note struck through: they stay as they were, for Reject. */
+function struckCites(t: DocText): Set<number> {
+  const live = new Set(fieldOrder(t, isDeleted));
+  return new Set(fieldOrder(t).filter((id) => !live.has(id)));
+}
+
+const isDeleted = (r: TextRun): boolean => parseRev(r.rev)?.kind === 'del';
+
+/** Whether the document's style is one of the numbered ones known here. */
+const isKnownStyle = (t: DocText): boolean => { const id = zoteroStyleOf(t.zoteroPrefs ?? '') ?? ''; return !!styleFromCsl(id) && !/harvard/.test(id); };
+/** Whether a citation shows only numbers (in brackets or not). */
+const isNumber = (text: string): boolean => /^[\s\d()[\],–-]*\d[\s\d()[\],–-]*$/.test(text);
+/** Whether a citation begins with a number of a numbered style's, not a year. */
+const startsNumbered = (text: string): boolean => /^[\s([]*\d{1,3}(?!\d)/.test(text);
+
+/**
+ * The citations struck through that Zotero isn't given: those the text still cites, and the old place of one moved with
+ * changes tracked (it would number and shorten the others by them). finish() notes them, and the numbers and the
+ * bibliography made here leave them out too: both must count the same citations.
+ */
+function leftBehind(t: DocText): Set<number> {
+  const out = new Set<number>();
+  const live = new Set(fieldOrder(t, isDeleted));
+  const cited = new Set<string>(), codes = new Set<string>(), struck = new Set<number>();
+  for (const id of fieldOrder(t)) {
+    const o = t.objects[id];
+    if (o?.kind !== 'cite') continue;
+    if (!live.has(id)) { struck.add(id); continue; }
+    cited.add(refsKey(o.refs));
+    if (o.live?.id) codes.add(o.live.id);
+  }
+  // (one with the code of one in the text cites something else since it was moved)
+  for (const id of struck) { const o = t.objects[id]; if (o.kind === 'cite' && (cited.has(refsKey(o.refs)) || (o.live?.id && codes.has(o.live.id)))) out.add(id); }
+  return out;
+}
+
 /** Each footnote's and endnote's number (as Zotero counts notes: each kind on its own, in order; one with a mark of its own isn't counted, and has the number of the one before). */
 function noteNumbers(t: DocText): Map<number, number> {
   const out = new Map<number, number>();
@@ -251,15 +292,19 @@ function noteNumbers(t: DocText): Map<number, number> {
 
 export const refsKey = (refs: string[]): string => refs.join(' ');
 /** The references cited, in order (what a bibliography's entries are for). */
-const citedKey = (t: DocText): string => {
-  const known = new Set((t.references ?? []).map((r) => r.id));
-  const out: string[] = [];
-  for (const id of fieldOrder(t)) {
-    const o = t.objects[id];
-    if (o?.kind === 'cite') for (const r of o.refs) if (known.has(r) && !out.includes(r)) out.push(r);
-  }
-  return out.join(' ');
-};
+const citedKey = (t: DocText): string => refsKey([...citationNumbers(t).keys()]);
+
+/**
+ * Whether the document has numbers of Zotero's that `after` (`before` with changes decided) may have made wrong: what is cited
+ * changed, and some citations keep the text Zotero gave them for what was cited then.
+ */
+export function numbersLeft(before: DocText, after: DocText): boolean {
+  const left = (t: DocText) => fieldOrder(t, isDeleted).flatMap((id) => { const o = t.objects[id]; return o?.kind === 'cite' ? [refsKey(o.refs)] : []; }).join('|');
+  if (citedKey(before) === citedKey(after) && left(before) === left(after)) return false;
+  // (in a numbered style known here, any words with the number too: "see 2")
+  const known = isKnownStyle(after);
+  return fieldOrder(after).some((id) => { const o = after.objects[id]; return o?.kind === 'cite' && o.live?.app === 'zotero' && o.live.all === undefined && o.live.for === refsKey(o.refs) && o.live.text !== undefined && (known || startsNumbered(o.live.text)); });
+}
 
 /** A citation's code for Zotero: Zotero's own while it is up to date, else written from its references. */
 function citeCode(t: DocText, o: Extract<DocObject, { kind: 'cite' }>, shown: string): string {
@@ -274,6 +319,7 @@ export function zoteroFields(t: DocText): FieldJson[] {
   const notes = Object.values(t.objects).some((o) => o.kind === 'note') ? noteNumbers(t) : null;
   const noteOf = (id: number): number => { const n = notes ? noteHolding(t, id) : undefined; return n !== undefined ? notes!.get(n) ?? 0 : 0; };
   const out: FieldJson[] = [];
+  const behind = leftBehind(t);
   const seen = new Set<number>();
   let bibs: ReturnType<typeof bibliographies> | undefined;
   for (const id of fieldOrder(t)) {
@@ -281,6 +327,7 @@ export function zoteroFields(t: DocText): FieldJson[] {
     seen.add(id);
     const o = t.objects[id];
     if (o?.kind === 'cite') {
+      if (behind.has(id)) continue;
       const text = shown.get(id) ?? '';
       out.push({ id: String(id), code: citeCode(t, o, text), text, noteIndex: noteOf(id) });
     } else if (o?.kind === 'bib') {
@@ -369,31 +416,54 @@ export function writtenCode(refs: Reference[], live: CiteLive | undefined, shown
 export const ZOTERO_PLACEHOLDER = PLACEHOLDER;
 export const ZOTERO_BIBL = BIBL;
 
+const REFUSED = 'This document is protected, so Zotero could not make this change. To allow it, choose Review ▸ Restrict Editing ▸ Stop Protection.';
+
 /** A document (doc-mode.ts gives its host) as Zotero's fields: citation and bibliography objects in the text. */
 class DocStore implements ZoteroStore {
   private bibs = new Set<number>();
   /** The citations put in during this command (Zotero fills them in or takes them out before it ends). */
   private placed: number[] = [];
   readonly notes: string[] = ['footnotes', 'endnotes'];
-  constructor(private host: ZoteroHost) {}
+  /** The document when the command began. */
+  private start: DocText;
+  constructor(private host: ZoteroHost) { this.start = host.text(); }
 
   get docId(): string { return this.host.docId; }
   private get t(): DocText { return this.host.text(); }
 
+  /** Citations moved with changes tracked during this command: the id Zotero has for each, and that of the one put in. */
+  private moved = new Map<number, number>();
+
   private field(fieldId: unknown): { id: number; o: DocObject } {
-    const id = Number(fieldId);
+    const id = this.moved.get(Number(fieldId)) ?? Number(fieldId);
     const o = this.t.objects[id];
-    if (!Number.isInteger(id) || (o?.kind !== 'cite' && o?.kind !== 'bib') || !objectRunOf(this.t, id)) throw new Error(`The citation or bibliography ${String(fieldId)} is no longer in the document.`);
+    if (!Number.isInteger(id) || (o?.kind !== 'cite' && o?.kind !== 'bib') || !objectRunOf(this.t, id)) throw said`The citation or bibliography ${String(fieldId)} is no longer in the document.`;
     return { id, o };
+  }
+
+  /** Put a changed document in place; a protected one can turn it away, which Zotero is told. */
+  private change(t: DocText): void {
+    const was = this.t;
+    if (t === was) return;
+    this.host.change(t);
+    if (this.t === was) throw new Error(REFUSED);
+  }
+
+  /** Put runs in place of an object's character, or tell Zotero that a protected document turned it away. */
+  private replace(id: number, runs: TextRun[]): void {
+    const was = this.t;
+    this.host.replaceObject(id, runs);
+    if (this.t === was) throw new Error(REFUSED);
   }
 
   private setObject(id: number, o: DocObject): void {
     const t = this.t;
-    this.host.change({ ...t, objects: { ...t.objects, [id]: o } });
+    this.change({ ...t, objects: { ...t.objects, [id]: o } });
   }
 
   private fieldJson(id: number): FieldJson | null {
-    return this.fields().find((f) => f.id === String(id)) ?? null;
+    const known = [...this.moved].find(([, now]) => now === id)?.[0] ?? id;
+    return this.fields().find((f) => f.id === String(known)) ?? null;
   }
 
   /** The fields of the document as it last was (Zotero asks for each field's text and code in turn: worked out once until it changes). */
@@ -402,7 +472,11 @@ class DocStore implements ZoteroStore {
   prefs(): string { return this.t.zoteroPrefs ?? ''; }
   fields(): FieldJson[] {
     const t = this.t;
-    if (this.memo?.t !== t) this.memo = { t, fields: zoteroFields(t) };
+    if (this.memo?.t !== t) {
+      const known = new Map([...this.moved].map(([was, now]) => [String(now), String(was)]));
+      const fields = zoteroFields(t).filter((f) => !this.moved.has(Number(f.id)));
+      this.memo = { t, fields: known.size ? fields.map((f) => ({ ...f, id: known.get(f.id) ?? f.id })) : fields };
+    }
     return this.memo.fields;
   }
   cursor(): FieldJson | null { const id = this.host.picked(); return id === null ? null : this.fieldJson(id); }
@@ -436,10 +510,12 @@ class DocStore implements ZoteroStore {
     }
     this.placed = [];
   }
-  remove(id: string): void { this.host.replaceObject(this.field(id).id, []); }
+  remove(id: string): void { this.replace(this.field(id).id, []); }
   select(id: string): void { this.host.select(this.field(id).id); }
   /** Citations into footnotes (or endnotes), or out of them into the text, as Zotero's style now has them. */
   convert(ids: string[], notes: number[]): void {
+    const who = this.host.tracking?.();
+    if (who) { this.convertTracked(ids, notes, who); return; }
     /** For each note, the citation taken out of it last: the next one goes after it, so they keep their order. */
     const lastOut = new Map<number, number>();
     ids.forEach((fid, i) => {
@@ -453,8 +529,8 @@ class DocStore implements ZoteroStore {
         const run = t.runs.find((r) => r.obj === id);
         if (!run) return;
         const noteId = nextObjectId(t);
-        this.host.change({ ...t, objects: { ...t.objects, [noteId]: { kind: 'note', ...(want === 2 ? { end: true } : {}), runs: [{ ...run, sup: undefined }] } } });
-        this.host.replaceObject(id, [{ ...run, obj: noteId, sup: true }]);
+        this.change({ ...t, objects: { ...t.objects, [noteId]: { kind: 'note', ...(want === 2 ? { end: true } : {}), runs: [{ ...run, sup: undefined }] } } });
+        this.replace(id, [{ ...run, obj: noteId, sup: true }]);
         return;
       }
       if (holder === undefined) return;
@@ -464,7 +540,7 @@ class DocStore implements ZoteroStore {
         // a footnote to an endnote, or back
         if (!!n.end !== (want === 2)) {
           const { end: _e, ...rest } = n;
-          this.host.change({ ...t, objects: { ...t.objects, [holder]: want === 2 ? { ...rest, end: true } : rest } });
+          this.change({ ...t, objects: { ...t.objects, [holder]: want === 2 ? { ...rest, end: true } : rest } });
         }
         return;
       }
@@ -475,17 +551,101 @@ class DocStore implements ZoteroStore {
       const rest = n.runs.filter((r) => r.obj !== id);
       const before = lastOut.get(holder), beforeRun = before === undefined ? undefined : t.runs.find((r) => r.obj === before);
       if (!rest.some((r) => r.obj !== undefined || r.text.trim())) {
-        if (beforeRun) { this.host.replaceObject(before!, [beforeRun, citeRun]); this.host.replaceObject(holder, []); }
-        else this.host.replaceObject(holder, [citeRun]);
+        if (beforeRun) { this.replace(before!, [beforeRun, citeRun]); this.replace(holder, []); }
+        else this.replace(holder, [citeRun]);
         const { [holder]: _n, ...objects } = this.t.objects;
-        this.host.change({ ...this.t, objects });
+        this.change({ ...this.t, objects });
         return;
       }
-      this.host.change({ ...t, objects: { ...t.objects, [holder]: { ...n, runs: rest } } });
+      this.change({ ...t, objects: { ...t.objects, [holder]: { ...n, runs: rest } } });
       lastOut.set(holder, id);
-      if (beforeRun) this.host.replaceObject(before!, [beforeRun, citeRun]);
-      else this.host.replaceObject(holder, [mark, citeRun]);
+      if (beforeRun) this.replace(before!, [beforeRun, citeRun]);
+      else this.replace(holder, [mark, citeRun]);
     });
+  }
+  /**
+   * The same with changes tracked, as one change (so a protected document takes all of it or none). The old
+   * place is struck through and keeps the citation it had, and the new one gets a citation of its own: Reject
+   * All gives the text back as it was, and Accept All leaves each citation once. A footnote made an endnote (or
+   * the other way) is moved so too. What is struck through stays, and what was put in with changes tracked stays
+   * its author's insertion.
+   */
+  private convertTracked(ids: string[], notes: number[], who: { author: string; date: string }): void {
+    const t = this.t;
+    /** The citations in the text or a note of it, not struck through, each with the note it is in. */
+    const places = new Map<number, number | undefined>();
+    for (const r of t.runs) {
+      if (r.obj === undefined || isDeleted(r)) continue;
+      const o = t.objects[r.obj];
+      if (o?.kind === 'cite') places.set(r.obj, undefined);
+      else if (o?.kind === 'note') for (const x of o.runs) if (x.obj !== undefined && !isDeleted(x) && t.objects[x.obj]?.kind === 'cite') places.set(x.obj, r.obj);
+    }
+    const into = new Map<number, number>(), out = new Map<number, Set<number>>(), kinds = new Set<number>();
+    ids.forEach((fid, i) => {
+      const id = this.moved.get(Number(fid)) ?? Number(fid), want = notes[i] ?? notes[0] ?? 0;
+      if (!places.has(id)) return;
+      const holder = places.get(id);
+      if (holder === undefined) { if (want > 0) into.set(id, want); return; }
+      if (!want) { out.set(holder, (out.get(holder) ?? new Set()).add(id)); return; }
+      const n = t.objects[holder];
+      if (n?.kind === 'note' && !!n.end !== (want === 2)) kinds.add(holder);
+    });
+    if (!into.size && !out.size && !kinds.size) return;
+    const objects = { ...t.objects };
+    let next = nextObjectId(t);
+    const copies = new Map<number, number>(), rest: number[] = [];
+    const copyOf = (id: number): number => { objects[next] = t.objects[id]; copies.set(id, next); return next++; };
+    const isInserted = (r: TextRun): boolean => parseRev(r.rev)?.kind === 'ins';
+    /** `put` in place of a run (or, with none, put in). */
+    const tracked = (was: TextRun | null, put: TextRun[]): TextRun[] => (was && isInserted(was) ? put.map((x) => ({ ...x, rev: was.rev }))
+      : trackedReplace({ runs: was ? [was] : [], paras: [{}] }, 0, was?.text.length ?? 0, put, undefined, who).t.runs);
+    const clean = (r: TextRun): TextRun => ({ ...r, rev: undefined, fmt: undefined });
+    const runs: TextRun[] = [], shifts: { at: number; by: number }[] = [];
+    let at = 0;
+    for (const r of t.runs) {
+      const got: TextRun[] = [];
+      const want = r.obj === undefined || isDeleted(r) ? undefined : into.get(r.obj), taken = r.obj === undefined || isDeleted(r) ? undefined : out.get(r.obj);
+      const n = taken || (r.obj !== undefined && !isDeleted(r) && kinds.has(r.obj)) ? t.objects[r.obj!] : undefined;
+      if (want) {
+        const id = copyOf(r.obj!), note = next++;
+        objects[note] = { kind: 'note', ...(want === 2 ? { end: true } : {}), runs: [{ ...clean(r), obj: id, sup: undefined }] };
+        pushAll(got, tracked(r, [{ ...clean(r), obj: note, sup: true }]));
+      } else if (n?.kind === 'note' && !taken) {
+        // (with changes in it still to be decided, and all it holds)
+        const held = n.runs.map((x): TextRun => {
+          if (x.obj === undefined) return x;
+          if (t.objects[x.obj]?.kind === 'cite' && !isDeleted(x)) return { ...x, obj: copyOf(x.obj) };
+          objects[next] = t.objects[x.obj];
+          rest.push(x.obj);
+          return { ...x, obj: next++ };
+        });
+        const { end, ...same } = n, note = next++;
+        objects[note] = { ...same, ...(end ? {} : { end: true }), runs: held };
+        pushAll(got, tracked(r, [{ ...clean(r), obj: note }]));
+      } else if (n?.kind === 'note') {
+        const cites = n.runs.filter((x) => x.obj !== undefined && !isDeleted(x) && taken!.has(x.obj)).map((x): TextRun => ({ ...clean(r), obj: copyOf(x.obj!), sup: undefined, ...(isInserted(x) ? { rev: x.rev } : {}) }));
+        // (the note's number goes too when nothing else is left in it)
+        const holds = n.runs.some((x) => !isDeleted(x) && (x.obj !== undefined ? !taken!.has(x.obj) : !!x.text.trim()));
+        if (holds) {
+          objects[r.obj!] = { ...n, runs: n.runs.flatMap((x) => (x.obj !== undefined && !isDeleted(x) && taken!.has(x.obj) ? tracked(x, []) : [x])) };
+          got.push(r);
+          pushAll(got, cites.flatMap((c) => (c.rev || isInserted(r) ? [{ ...c, rev: c.rev ?? r.rev }] : tracked(null, [c]))));
+        } else pushAll(got, tracked(r, cites.map(clean)));
+      } else got.push(r);
+      pushAll(runs, got);
+      at += r.text.length;
+      const by = rt.plainText(got).length - r.text.length;
+      if (by) shifts.push({ at, by });
+    }
+    // (one that was itself put in with changes tracked is gone from its old place, and so is what it held)
+    const left = new Set(fieldOrder({ runs, objects }));
+    for (const id of [...copies.keys(), ...out.keys(), ...kinds, ...rest]) if (!left.has(id)) delete objects[id];
+    const changed = { ...t, runs, objects };
+    this.host.change(changed, (x) => shifts.reduce((n, s) => (x >= s.at ? n + s.by : n), x));
+    // (a protected document can turn it away: Zotero stops there, not to set the text of a note style in the text)
+    if (!this.t.objects[[...copies.values()][0]]) throw new Error('This document is protected, so the citations could not be moved.');
+    const first = new Map([...this.moved].map(([was, now]) => [now, was]));
+    for (const [id, copy] of copies) this.moved.set(first.get(id) ?? id, copy);
   }
   choose(text: string, labels: string[]): Promise<number> { return this.host.choose(text, labels); }
   activate(): void { this.host.activate(); }
@@ -495,8 +655,8 @@ class DocStore implements ZoteroStore {
     const style = styleFromCsl(zoteroStyleOf(data) ?? '');
     // a new style moves every citation between superscript and the line as it has them (headers'
     // and footers' too, which Zotero doesn't list: those it lists it sets again itself, setText)
-    const raised = style && style !== t.citeStyle ? withCitesRaised(t, citeSuper(citeFormat(style, t.citeOptions ?? {}))) : t;
-    this.host.change({ ...raised, zoteroPrefs: data, citeManager: 'zotero', ...(style ? { citeStyle: style } : {}) });
+    const raised = style && style !== t.citeStyle ? withCitesRaised(t, citeSuper(citeFormat(style, t.citeOptions ?? {})), struckCites(t)) : t;
+    this.change({ ...raised, zoteroPrefs: data, citeManager: 'zotero', ...(style ? { citeStyle: style } : {}) });
   }
 
   setText(fieldId: string, html: string): void {
@@ -509,10 +669,10 @@ class DocStore implements ZoteroStore {
     if (o.kind !== 'cite') return;
     // (Zotero's text is current now: any order kept from a Word file's copy no longer applies)
     const live: CiteLive = { ...(o.live ?? {}), app: 'zotero', text: htmlText(html), for: refsKey(o.refs), all: undefined };
-    this.setObject(id, { ...o, live });
     // raised as Zotero's style has it (superscript numbers)
-    const sup = htmlSuper(html) || undefined;
-    if (!!objectRunOf(this.t, id)?.sup !== !!sup) this.host.change(mapObjectRuns(this.t, id, (r) => ({ ...r, sup })));
+    const sup = htmlSuper(html) || undefined, t = this.t;
+    const raised = !!objectRunOf(t, id)?.sup !== !!sup ? mapObjectRuns(t, id, (r) => rt.raisedRun(r, sup)) : t;
+    this.change({ ...raised, objects: { ...raised.objects, [id]: { ...o, live } } });
   }
 
   setCode(fieldId: string, code: string): void {
@@ -523,7 +683,7 @@ class DocStore implements ZoteroStore {
       // the bibliography Zotero is putting in: a block of its own
       this.setObject(id, { kind: 'bib', live: { code } });
       this.bibs.add(id);
-      if (objectRunOf(this.t, id)?.sup) this.host.change(mapObjectRuns(this.t, id, (r) => ({ ...r, sup: undefined })));
+      if (objectRunOf(this.t, id)?.sup) this.change(mapObjectRuns(this.t, id, (r) => ({ ...r, sup: undefined })));
       this.host.ownParagraph(id);
       return;
     }
@@ -538,7 +698,7 @@ class DocStore implements ZoteroStore {
       ...(changed ? { text: undefined, all: undefined } : {}),
       ...(Object.keys(got.items).length ? { items: got.items } : { items: undefined }),
     };
-    this.host.change({ ...t, references: got.list, objects: { ...t.objects, [id]: { kind: 'cite', refs: got.ids, live } } });
+    this.change({ ...t, references: got.list, objects: { ...t.objects, [id]: { kind: 'cite', refs: got.ids, live } } });
   }
 
   /** The citations' text and the bibliography as they were when Zotero began unlinking (each field unlinked takes a citation out of the document, which would renumber the rest and empty the bibliography). */
@@ -546,12 +706,14 @@ class DocStore implements ZoteroStore {
 
   unlink(fieldId: string): void {
     const { id, o } = this.field(fieldId);
+    // (one struck through goes with Accept, and comes back as it was with Reject)
+    if (struckCites(this.t).has(id)) return;
     const run = objectRunOf(this.t, id)!;
     const look = { ...run, obj: undefined };
     this.beforeUnlink ??= { cites: citationTexts(this.t), bib: bibliographies(this.t) };
     if (o.kind === 'cite') {
       const text = this.beforeUnlink.cites.get(id) ?? '';
-      this.host.replaceObject(id, text ? [{ ...look, text }] : []);
+      this.replace(id, text ? [{ ...look, text }] : []);
       return;
     }
     const entries = this.beforeUnlink.bib(id);
@@ -566,20 +728,40 @@ class DocStore implements ZoteroStore {
         });
       }
     });
-    this.host.replaceObject(id, runs);
+    this.replace(id, runs);
   }
 
-  /** At the end: the bibliographies' entries are for the references cited now. */
+  /**
+   * At the end: the bibliographies' entries are for the references cited now. So are the citations' numbers, where the
+   * document's own style gives the same ones: once what is cited changes (Accept or Reject, a citation deleted), they are
+   * worked out here until Zotero's Refresh.
+   */
   finish(): void {
-    if (!this.bibs.size) return;
-    const t = this.t;
+    if (this.t === this.start) return;
+    const listed = new Set(this.fields().map((f) => this.moved.get(Number(f.id)) ?? Number(f.id)));
+    // (which ones Zotero wasn't given, for the numbers here: they follow from it)
+    const { zoteroUnlisted: had, ...rest } = this.t;
+    const unlisted = [...new Set(fieldOrder(rest))].filter((id) => rest.objects[id]?.kind === 'cite' && !listed.has(id));
+    const objects = { ...rest.objects }, t: DocText = { ...rest, objects, ...(unlisted.length ? { zoteroUnlisted: unlisted } : {}) };
+    let changed = this.bibs.size > 0 || (had ?? []).join() !== unlisted.join();
     const key = citedKey(t);
-    const objects = { ...t.objects };
+    // (one with a page number or words of its own stays as Zotero wrote it)
+    const numbers = citationNumbers(t), format = formatOf(t), shown = citationTexts(t);
+    const numbered = [...new Set(fieldOrder(t))].flatMap((id) => {
+      const o = objects[id], was = shown.get(id);
+      return o?.kind === 'cite' && o.live?.app === 'zotero' && o.live.text !== undefined && o.refs.length && was && (isNumber(was) || (!listed.has(id) && !startsNumbered(was)))
+        ? [{ id, o, live: o.live, was, text: citeText(o.refs.map((r) => numbers.get(r)).filter((n): n is number => n !== undefined), format) }] : [];
+    });
+    // (one struck through that Zotero wasn't given has its number of before, or its text of another style: it gets today's number, as the others)
+    if (numbered.some(({ id }) => listed.has(id)) && numbered.every(({ id, was, text }) => was === text || !listed.has(id))) {
+      for (const { id, o, live, text } of numbered) if (live.all !== key || live.text !== text) { objects[id] = { ...o, live: { ...live, text, for: refsKey(o.refs), all: key } }; changed = true; }
+    }
+    if (!changed) return;
     for (const id of this.bibs) {
       const o = objects[id];
       if (o?.kind === 'bib' && o.live?.entries) objects[id] = { ...o, live: { ...o.live, for: key } };
     }
-    this.host.change({ ...t, objects });
+    this.host.change(t);
   }
 }
 
@@ -614,7 +796,7 @@ class Transaction {
       case 'Field.removeCode': s.unlink(id()); return null;
       case 'Field.getText': case 'Field.getCode': {
         const f = s.fields().find((x) => x.id === id());
-        if (!f) throw new Error(`The citation or bibliography ${id()} is no longer there.`);
+        if (!f) throw said`The citation or bibliography ${id()} is no longer there.`;
         return command === 'Field.getText' ? f.text : f.code;
       }
       default: throw new Error(`Chemweave can't do ${command} yet.`);

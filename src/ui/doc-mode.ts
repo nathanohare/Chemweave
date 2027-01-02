@@ -28,17 +28,20 @@ import { askAltText } from './accessibility-pane';
 import { keymap, chordOf, parseAction, type KeyContext } from '../editor/keymap';
 import { NOTHING_TO_COPY } from '../editor/can-run';
 import * as rt from '../richtext';
-import type { Move, TextEditing } from '../text/editing';
+import { charLooks, type Move, type TextEditing } from '../text/editing';
 import type { ObjectLook, TextLook } from '../format-painter';
 import { BRUSH, IBEAM } from '../editor/cursors';
 import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from '../text/layout';
 import { turnAbout, type Rect, type Vec } from '../geom';
 import { hasOwnText, htmlToRich, leftOutNote, markLeftOut, richToHtml, richToPlain, type LeftOutCounts } from '../text/html';
+import { pageOf } from '../text/html-classes';
 import { withoutCommentMarks } from '../document/comments';
 import { checkedOwn, type OwnBox, type OwnCopy } from '../document/own-clip';
 import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } from '../io/table-clip';
-import { afterTyping, finishTyped, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
-import { findIssues, type CharLook, type Issue } from '../text/chemtext';
+import { afterTyping, finishTyped, FORMAT_TYPE, leaveAsWritten, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
+import { findIssues, ISSUE_KINDS, type ChemCheckRules, type FixEdit, type Issue } from '../text/chemtext';
+import { documentSlips, formatRules, slipIgnored, slipTypeShown, SPELLING, type Slip } from '../warnings/text';
+import type { WarningPlace } from '../warnings/control';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
 import { BULLET_LIBRARY, LIST_SCHEMES, NO_LIST, carriedPara, cleanPara, fitParas, indentPatch, marksOf, numberedAsShown, numberedListRange, paraAt, paraCount, paraRange, parasToPaste, splitParagraphs } from '../text/paragraphs';
 import { DocView, ACTUAL, HIDE_SPACE_CURSOR, SHOW_SPACE_CURSOR, type Overlay } from './doc-view';
@@ -84,7 +87,7 @@ import { askStructureFromName } from './structure-from-name';
 import { chooseReferences } from './references-dialog';
 import { citeRefs } from '../document/live-cites';
 import { citeSuper, formatOf, refsAsHere, shownTextFor } from '../document/references';
-import { breakBeside, replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
+import { breakBeside, numbersLeft, replaceInCells, runZotero, type ZoteroCommand, type ZoteroHost, type ZoteroPost } from '../document/zotero-live';
 import { choose } from './keep-ui';
 import { croppedPixels, dataUrl, fromDataUrl, imageSize, turnedPixels, turnedSize } from '../render/images';
 import { fxSrcAsync, showsFx } from '../render/picture-fx';
@@ -331,6 +334,8 @@ const BLOCK_COMMANDS = /^(doc-(align-|justify$|bold$|italic$|underline$|strike$|
 const KEEPS_CELLS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'NumLock', 'ScrollLock', 'Fn', 'FnLock']);
 
 /** Commands that, in a table cell, work there too (others leave the cell first). */
+/** Said when changes were decided and some citations still show Zotero's numbers from before. */
+const REFRESH_NUMBERS = 'Some citation numbers from Zotero may be out of date. To update them, use References ▸ Zotero ▸ Refresh.';
 const CELL_COMMANDS = /^(table-|tbl-|insert-table$|insert-date$|insert-field$|doc-property$|insert-equation$|edit-equation$|insert-structure$|structure-from-name-doc$|name-to-structure$|insert-picture$|insert-object$|paste-object$|edit-figure$|compound-number$|cross-reference$|insert-citation$|zotero-cite$|insert-form-|mark-entry$|mark-citation$|spelling-grammar$|para-sort$)/;
 
 /**
@@ -607,6 +612,13 @@ export class DocumentMode {
   private dictGiven: ReadonlySet<string> | undefined;
   private prefsSig = '';
   private checkCache = new Map<string, { spell: [number, number][]; issues: Issue[] }>();
+
+  /** The words left as written, the dictionary or the checks changed: every tab's text is checked again. */
+  wordsChanged(): void {
+    this.checkCache.clear();
+    this.checked = null;
+    this.redraw();
+  }
   private checked: { t: DocText; spell: [number, number][]; issues: Issue[] } | null = null;
   private menu: HTMLDivElement | null = null;
   private finder: DocFind;
@@ -868,7 +880,7 @@ export class DocumentMode {
       checks: () => this.checksAll(),
       pickedText: () => (this.file ? this.wideText(this.file) : null),
       addWord: (w) => setTypingPrefs({ dictionary: [...typingPrefs.dictionary, w] }),
-      ignoreWord: (w) => { ignored.add(w.toLowerCase()); this.speller?.ignore(w); this.checkCache.clear(); this.checked = null; this.redraw(); },
+      ignoreWord: (w) => { leaveAsWritten(w); this.speller?.ignore(w); this.wordsChanged(); },
       show: (a, b) => {
         const f = this.file;
         if (!f || !this.pickPlace(flatText(f.t).placeOf(a, b))) return;
@@ -2253,7 +2265,7 @@ export class DocumentMode {
     const f = this.file!;
     const sp = this.speller;
     // the word lists are read the first time there is text to check, not when the app starts
-    if (!sp && typingPrefs.spelling && !this.spellerAsked) {
+    if (!sp && (this.wanted('list').spell || this.wanted('review').spell) && !this.spellerAsked) {
       this.spellerAsked = true;
       void loadSpeller().then((got) => {
         this.speller = got;
@@ -2270,9 +2282,8 @@ export class DocumentMode {
       this.checkCache.clear();
       this.checked = null;
     }
-    const wantSpell = typingPrefs.spelling;
-    const wantChem = typingPrefs.chemCheck !== false;
-    const sig = JSON.stringify([wantSpell, wantChem, typingPrefs.chemCheckRules]);
+    const style = f.t.drawingStyle, places = [this.wanted('list'), this.wanted('review')];
+    const sig = JSON.stringify([places, style.warningsOff, style.textIgnored]);
     if (sig !== this.prefsSig) {
       this.prefsSig = sig;
       this.checkCache.clear();
@@ -2285,10 +2296,16 @@ export class DocumentMode {
     return f.box ? this.checked : this.typedOut(this.checked, f.ed);
   }
 
+  /** What is looked for: the types underlined (`list`), or those Spelling & Grammar goes through (`review`), without what the document has turned off. */
+  private wanted(place: WarningPlace): { spell: boolean; rules: ChemCheckRules | null } {
+    const style = this.file!.t.drawingStyle;
+    return { spell: slipTypeShown(SPELLING, place, style), rules: formatRules(place, style) };
+  }
+
   /** The misspelled words and chemistry slips in a text, paragraph by paragraph (`all`: the document's own, whose paragraphs are the ones to keep). */
-  private checkText(all: TextRun[], keep = false): { spell: [number, number][]; issues: Issue[] } {
+  private checkText(all: TextRun[], keep = false, place: WarningPlace = 'list'): { spell: [number, number][]; issues: Issue[] } {
     const sp = this.speller;
-    const wantSpell = typingPrefs.spelling, wantChem = typingPrefs.chemCheck !== false;
+    const { spell: wantSpell, rules } = this.wanted(place), file = this.file!.t.drawingStyle;
     const leave = new Set([...ignored, ...typingPrefs.dictionary.map((w) => w.toLowerCase())]);
     const spell: [number, number][] = [];
     const issues: Issue[] = [];
@@ -2298,14 +2315,14 @@ export class DocumentMode {
       const text = runs.map((r) => r.text).join('');
       // (text tracked as deleted is not read: a word replaced is the new word alone, not "tehthe")
       const read = proofedRuns(runs, this.file?.ed.isAnchor);
-      const key = (wantSpell && sp ? 's' : '') + (wantChem ? 'c' : '') + JSON.stringify(read.runs.map((r) => [r.text, r.sub, r.sup, r.formula, r.italic]));
+      const key = (wantSpell && sp ? 's' : '') + (rules ? ISSUE_KINDS.map((k) => (rules[k] ? 1 : 0)).join('') : '') + JSON.stringify(read.runs.map((r) => [r.text, r.sub, r.sup, r.formula, r.italic]));
       let got = this.checkCache.get(key);
       if (!got) {
         const kept = read.runs.map((r) => r.text).join('');
-        const looks = runLooks(read.runs);
+        const looks = charLooks(read.runs);
         got = {
-          spell: wantSpell && sp ? sp.misspelled(kept, (i) => looks[i]?.pos === 'sup') : [],
-          issues: wantChem ? findIssues(kept, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, typingPrefs.chemCheckRules) : [],
+          spell: wantSpell && sp ? sp.misspelled(kept, (i) => looks[i]?.pos === 'sup').filter(([a, b]) => !slipIgnored(file, SPELLING, kept.slice(a, b))) : [],
+          issues: rules ? findIssues(kept, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, rules).filter((i) => !slipIgnored(file, FORMAT_TYPE[i.kind], kept.slice(i.start, i.end))) : [],
         };
         this.checkCache.set(key, got);
       }
@@ -2355,16 +2372,17 @@ export class DocumentMode {
     const lay = movedLayout(bl, at.x + BOX_PAD.x, boxTextTop(o, at, bl));
     if (!onText(lay, p.x, p.y)) return false;
     const off = offsetAt(lay, p.x, p.y), { spell, issues } = this.boxChecks(id), on = (a: number, b: number) => off >= a && off <= b;
-    return (typingPrefs.spelling && spell.some(([a, b]) => on(a, b))) || (typingPrefs.chemCheck !== false && issues.some((i) => on(i.start, i.end)));
+    return spell.some(([a, b]) => on(a, b)) || issues.some((i) => on(i.start, i.end));
   }
 
   /** The wavy underlines of the text, of the tables' cells, and of text boxes and notes. */
   private squiggles(f: DocFile): Pick<Overlay, 'squiggles' | 'cellSquiggles' | 'boxSquiggles'> {
     const squiggles: Overlay['squiggles'] = [], cellSquiggles: NonNullable<Overlay['cellSquiggles']> = [];
-    if (!typingPrefs.spelling && typingPrefs.chemCheck === false) return { squiggles };
+    const want = this.wanted('list');
+    if (!want.spell && !want.rules) return { squiggles };
     const marks = (ch: { spell: [number, number][]; issues: Issue[] }) => [
-      ...(typingPrefs.spelling ? ch.spell.map(([start, end]) => ({ start, end, color: SELECTION_SQUIGGLE })) : []),
-      ...(typingPrefs.chemCheck !== false ? ch.issues.map(({ start, end }) => ({ start, end, color: FORMATTING })) : []),
+      ...ch.spell.map(([start, end]) => ({ start, end, color: SELECTION_SQUIGGLE })),
+      ...ch.issues.map(({ start, end }) => ({ start, end, color: FORMATTING })),
     ];
     pushAll(squiggles, marks(this.checks()));
     for (const id of f.layout().tables.keys()) {
@@ -2389,10 +2407,18 @@ export class DocumentMode {
     const f = this.file!;
     this.checks();
     const flat = flatText(f.t);
-    if (!flat.cells) return this.checked ? { spell: this.checked.spell, issues: this.checked.issues } : { spell: [], issues: [] };
-    if (this.wholeChecked?.t !== f.t) this.wholeChecked = { t: f.t, ...this.checkText(flat.runs) };
+    if (!flat.cells && this.checked && JSON.stringify(this.wanted('list')) === JSON.stringify(this.wanted('review'))) return { spell: this.checked.spell, issues: this.checked.issues };
+    if (this.wholeChecked?.t !== f.t) this.wholeChecked = { t: f.t, ...this.checkText(flat.runs, false, 'review') };
     return this.wholeChecked;
   }
+
+  /** Every slip in the document's words and its tables' cells, for the Warnings list and Review Warnings (whatever is on, off or ignored). */
+  slips(): Slip[] {
+    const f = this.file;
+    return f ? documentSlips(f.t, flatText(f.t).runs, f.ed.isAnchor) : [];
+  }
+  goToSlip(x: Slip): void { this.proofing.goTo(x); }
+  fixSlip(x: Slip, edits: FixEdit[]): void { this.proofing.fixSlip(x, edits); }
 
   /** The checks without the word the caret is at the end of (it is still being typed). */
   private typedOut(checked: { spell: [number, number][]; issues: Issue[] }, ed: TextEditing): { spell: [number, number][]; issues: Issue[] } {
@@ -2427,7 +2453,7 @@ export class DocumentMode {
     if (issue) {
       // (a fix found in the text as it reads, over text tracked as deleted: the deletion stays)
       item(`${issue.message}: Change to ${issue.fixed}`, () => ed.fix(keepDeleted(ed.t.runs, issue.edits), 'fix'));
-      item('Leave as Written', () => { ignored.add(readsAs(ed.t.runs, issue.start, issue.end, ed.isAnchor).toLowerCase()); this.checkCache.clear(); this.checked = null; this.redraw(); });
+      item('Leave as Written', () => { leaveAsWritten(readsAs(ed.t.runs, issue.start, issue.end, ed.isAnchor)); this.wordsChanged(); });
     }
     if (word) {
       if (issue) line();
@@ -2439,7 +2465,7 @@ export class DocumentMode {
       if (!sugg.length) item('No Suggestions', null);
       line();
       item('Add to Dictionary', () => setTypingPrefs({ dictionary: [...typingPrefs.dictionary, text] }), 'Accept this word from now on (Edit ▸ Typing and Spelling lists your words)');
-      item('Ignore', () => { ignored.add(text.toLowerCase()); this.speller?.ignore(text); this.checkCache.clear(); this.checked = null; this.redraw(); }, 'Accept this word until Chemweave is closed');
+      item('Ignore', () => { leaveAsWritten(text); this.speller?.ignore(text); this.wordsChanged(); }, 'Accept this word until Chemweave is closed');
     }
     // a link here
     // (the one the character clicked is of: on the right half of a link's last character the nearest place in the text is the start of the link after it)
@@ -7774,13 +7800,18 @@ export class DocumentMode {
       this.host.flash('Zotero citing needs the desktop app. In the browser, use Insert Citation, or add Zotero references in the Reference Manager.', 8000);
       return;
     }
+    // (what can't be done here is said before Zotero's window opens; unlinking isn't tracked in notes and cells)
+    const p = f.t.protect;
+    if (p && p.edit !== 'trackedChanges') { this.host.flash(PROTECT_REFUSED[p.edit], 7000); return; }
+    if (p && command === 'removeCodes') { this.host.flash('Citations can\'t be unlinked while this document is protected. To remove protection, use Review ▸ Restrict Editing.', 7000); return; }
     if (this.zoteroRunning) { this.host.flash('Zotero is still working on this document (finish in Zotero\'s window first).'); return; }
     this.zoteroRunning = true;
     // (the command's changes are one step: each joins the step before only while that is still the
     // command's own, so typing done while Zotero waits keeps a step of its own)
     let step: object | undefined | false = false;
     const kind = (): string | null => (step !== false && f.ed.lastStep === step ? null : 'Zotero');
-    const did = <T>(fn: () => T): T => { const got = fn(); step = f.ed.lastStep; return got; };
+    // (a change the document's protection turned away leaves the step before, which can be the user's typing)
+    const did = <T>(fn: () => T): T => { const was = f.ed.lastStep, got = f.asZotero(fn); if (f.ed.lastStep !== was) step = f.ed.lastStep; return got; };
     // (a table cell typed into holds a copy of its text: it starts again from the text as Zotero left it)
     const again = () => {
       const now = f.box?.ed.collapsed ? f.box.ed.typingStyle() : null;
@@ -7794,7 +7825,8 @@ export class DocumentMode {
     const host: ZoteroHost = {
       docId,
       text: () => f.t,
-      change: (t) => did(() => { f.ed.update(t, kind()); again(); }),
+      change: (t, moved) => did(() => { f.ed.update(t, kind(), ...(moved ? [moved(f.ed.anchor), moved(f.ed.focus)] as const : [])); again(); }),
+      tracking: () => (f.t.track ? f.ed.track?.() ?? null : null),
       replaceObject: (id, runs) => {
         const i = at(id);
         if (i === undefined) { const t = replaceInCells(f.t, id, runs); if (t) did(() => { f.ed.update(t, kind()); again(); }); return; }
@@ -8156,8 +8188,10 @@ export class DocumentMode {
     if (!all.some((x) => x.start < end && x.end > start)) { this.goToChange(true); return; }
     if (this.decisionsLocked()) return;
     // the caret stays where the change was; what follows moved up by what was taken away
+    const was = f.t;
     ed.update(decide(ed.t, accept, start, end), accept ? 'Accept Change' : 'Reject Change', start, start);
     this.goToChange(true, start);
+    if (numbersLeft(was, f.t)) this.host.flash(REFRESH_NUMBERS, 8000);
   }
 
   /**
@@ -8179,8 +8213,11 @@ export class DocumentMode {
     if (this.decisionsLocked()) return;
     // text boxes and table cells too, so stop typing in one first (its text is about to change)
     if (f.box) this.stopBox();
+    const was = f.t;
     if (!f.ed.update(decideEverywhere(f.t, accept), accept ? 'Accept All Changes' : 'Reject All Changes', f.ed.start, f.ed.start)) return;
-    this.host.flash(`${accept ? 'Accepted' : 'Rejected'} ${n} change${n === 1 ? '' : 's'}.`);
+    const said = `${accept ? 'Accepted' : 'Rejected'} ${n} change${n === 1 ? '' : 's'}.`;
+    if (numbersLeft(was, f.t)) this.host.flash(`${said} ${REFRESH_NUMBERS}`, 8000);
+    else this.host.flash(said);
   }
 
   /** Select the next (or previous) change after the caret, starting again from the top at the end. */
@@ -9020,7 +9057,7 @@ export function leftOutOf(objects: Record<number, DocObject>, runs: TextRun[], /
 
 /** The tables of pasted HTML (not those inside another table), each as HTML of its own. */
 export function tablesIn(html: string): string[] {
-  const body = new DOMParser().parseFromString(html, 'text/html').body;
+  const body = pageOf(html).body;
   return [...body.querySelectorAll('table')].filter((t) => !t.parentElement?.closest('table')).map((t) => {
     // (in the styles of what it is in, the nearest ones, which its text has too)
     const styles: string[] = [];
@@ -9047,18 +9084,6 @@ export function tsvTable(text: string): ReturnType<typeof pastedTable> {
   const tabs = (l: string) => l.split('\t').length - 1;
   if (!tabs(lines[0]) || lines.some((l) => tabs(l) !== tabs(lines[0]))) return null;
   return pastedTable(null, text);
-}
-
-/** How each character of some runs looks (its position, formula style worked out, and italics). */
-function runLooks(runs: TextRun[]): CharLook[] {
-  const looks: CharLook[] = [], partsOf = rt.formulaReader(runs);
-  for (const [k, r] of runs.entries()) {
-    const italic = !!r.italic;
-    if (r.sub || r.sup) for (let i = 0; i < r.text.length; i++) looks.push({ pos: r.sub ? 'sub' : 'sup', italic });
-    else if (r.formula) for (const p of partsOf(k)) for (let i = 0; i < p.text.length; i++) looks.push({ pos: p.pos, italic, derived: true });
-    else for (let i = 0; i < r.text.length; i++) looks.push({ pos: 'base', italic });
-  }
-  return looks;
 }
 
 /**

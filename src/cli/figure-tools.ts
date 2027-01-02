@@ -22,6 +22,7 @@ import { installDom } from './engine';
 import { drawingObjects, compareDrawings, type CompareResult } from './compare';
 import { STEREO_PROPS, view, pngArgs, readInput, recordAt, recordNote, indexGiven, str, outFormat, formatNamed, wholeArg, type Content } from './tool-args';
 import { samplerCdxml, sections as samplerSections } from '../../scripts/samplers/cdxml-sampler';
+import { said } from '../error-text';
 
 type Args = Record<string, unknown>;
 
@@ -96,7 +97,7 @@ export async function saveTo(d: Drawing, output: string, format: OutFormat, o: S
   try {
     await writeNew(output, w.data, { overwrite: o.overwrite, inputs: o.inputs });
   } catch (e) {
-    throw e instanceof FileExists ? new Error(`${output} already exists. Pass "overwrite": true to replace it.`) : e;
+    throw e instanceof FileExists ? said`${output} already exists. Pass "overwrite": true to replace it.` : e;
   }
   return [...w.notes, ...extensionNote(output, format)];
 }
@@ -219,7 +220,7 @@ export async function writeSamplers(dir: string, o: { which: Sampler; split?: bo
     try {
       await writeNew(path, data, { overwrite: o.overwrite, inputs: [] });
     } catch (e) {
-      throw e instanceof FileExists ? new Error(`${path} already exists. Pass "overwrite": true to replace it.`) : e;
+      throw e instanceof FileExists ? said`${path} already exists. Pass "overwrite": true to replace it.` : e;
     }
     wrote.push(path);
   };
@@ -286,7 +287,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
   {
     name: 'add_figure',
     title: 'Add a figure object to a drawing',
-    description: `Add a figure object to a drawing (or a new one) and save it, made by the same code as the app's Insert commands, so it is the object the app makes (a TLC plate is a TLC plate, not loose shapes). Types: ${TYPES}. ${SETTINGS_HELP} Torsion charts and Newman projections use the MMFF94s+ force field (xTB needs the desktop app), and stop after a minute. The answer says the new object's kind and number (as describe_objects lists it), and shows a picture unless "preview" is false.`,
+    description: `Add a figure object to a drawing (or a new one) and save it, made by the same code as the app's Insert commands, so it is the object the app makes (a TLC plate is a TLC plate, not loose shapes). Types: ${TYPES}. ${SETTINGS_HELP} Torsion charts and Newman projections use the MMFF94s+ force field (the 3-D engine is in the app only), and stop after a minute. The answer says the new object's kind and number (as describe_objects lists it), and shows a picture unless "preview" is false.`,
     inputSchema: {
       type: 'object',
       properties: {

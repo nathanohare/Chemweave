@@ -1,4 +1,4 @@
-// A program given by its bare name ("xtb"), looked up in the folders of PATH and nowhere else, so that
+// A program given by its bare name ("hostname"), looked up in the folders of PATH and nowhere else, so that
 // what is started is always one full path. (Left to itself, Windows looks in other places first, such
 // as the running app's own folder.) Nothing here needs another crate, so its tests also run on their
 // own (rustc --test src/on_path.rs).

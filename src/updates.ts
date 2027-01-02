@@ -23,6 +23,13 @@ export interface Release {
   install(progress: (done: number | null) => void, closing?: () => Promise<void>): Promise<void>;
 }
 
+/** The new version is installed (from a Linux package), but the app could not close to start it. */
+export class InstalledNotRestarted extends Error {
+  constructor(why: string) {
+    super(`The new version is installed and starts the next time you open Chemweave. It couldn’t restart now: ${why}`);
+  }
+}
+
 /** Which builds to be offered (Edit ▸ Settings ▸ General). */
 export type UpdateChannel = 'stable' | 'latest';
 export const UPDATE_CHANNELS: { value: UpdateChannel; label: string }[] = [
@@ -74,6 +81,8 @@ export async function findRelease(channel: UpdateChannel = 'latest'): Promise<Re
   const { invoke } = await import('@tauri-apps/api/core');
   const { Update } = await import('@tauri-apps/plugin-updater');
   const inPlace = (await portableInfo())?.updatesInPlace ?? false;
+  // a copy installed from the .rpm or .deb (src-tauri/src/package_update.rs)
+  const asPackage = !inPlace && await invoke<boolean>('updates_as_package').catch(() => false);
   // the app's own check (src-tauri/src/lib.rs), which can read either channel; the updater's
   // JavaScript then downloads and installs what it found
   const found = await invoke<ConstructorParameters<typeof Update>[0] | null>('update_check', { channel, target: inPlace ? PORTABLE_TARGET : null });
@@ -84,8 +93,8 @@ export async function findRelease(channel: UpdateChannel = 'latest'): Promise<Re
     notes: (u.body ?? '').trim(),
     date: u.date,
     async install(progress, closing) {
-      if (inPlace) {
-        // the shell downloads the new app and checks it (with the progress showing, and the app
+      if (inPlace || asPackage) {
+        // the shell downloads the new app (or package) and checks it (with the progress showing, and the app
         // carrying on as it is if that fails), then, once the app has tidied up, swaps it for this
         // one and starts it
         const { Channel } = await import('@tauri-apps/api/core');
@@ -93,6 +102,19 @@ export async function findRelease(channel: UpdateChannel = 'latest'): Promise<Re
         onProgress.onmessage = (done) => progress(done < 0 ? null : done);
         await invoke('portable_download_update', { channel, onProgress });
         progress(1);
+        if (asPackage) {
+          // the system's package manager can replace the app while it runs, after asking for the
+          // password: so it goes first, and a password window that is closed changes nothing here
+          await invoke('portable_install_update');
+          try {
+            await closing?.();
+            const { relaunch } = await import('@tauri-apps/plugin-process');
+            await relaunch();
+          } catch (e) {
+            throw new InstalledNotRestarted(e instanceof Error ? e.message : String(e));
+          }
+          return;
+        }
         try {
           await closing?.();
         } catch (e) {

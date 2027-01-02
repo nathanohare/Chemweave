@@ -18,13 +18,15 @@ const KEYS = ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'size', 'f
 /** Subscript, superscript and formula style change where characters sit, so only one applies. */
 const POSITION: Toggle[] = ['sub', 'sup', 'formula'];
 
+/** Whether a style's value says anything (symbolFont false does: a sign kept in an ordinary font). */
+const isSet = (k: (typeof KEYS)[number], v: unknown): boolean => v !== undefined && v !== null && (v !== false || k === 'symbolFont');
+
 /** A style with nothing switched off or unset, so two styles compare simply. */
 export function cleanStyle(s: RunStyle): RunStyle {
   const o: Record<string, unknown> = {};
   for (const k of KEYS) {
     const v = s[k];
-    // (symbolFont false says something: a sign kept in an ordinary font)
-    if (v !== undefined && v !== null && (v !== false || k === 'symbolFont')) o[k] = v;
+    if (isSet(k, v)) o[k] = v;
   }
   return o as RunStyle;
 }
@@ -45,8 +47,11 @@ export function lookOnly(s: RunStyle): RunStyle {
 }
 
 export function sameStyle(a: RunStyle, b: RunStyle): boolean {
-  const x = cleanStyle(a), y = cleanStyle(b);
-  for (const k of KEYS) if (x[k] !== y[k]) return false;
+  // (as cleanStyle leaves them, without making the copies: this is asked for every two runs of a long text)
+  for (const k of KEYS) {
+    const x = a[k], y = b[k];
+    if (x !== y && (isSet(k, x) || isSet(k, y))) return false;
+  }
   return true;
 }
 
@@ -69,6 +74,11 @@ export function normalizeRuns(runs: TextRun[]): TextRun[] {
     for (const piece of r.text.split(/(\uFFFC)/)) if (piece) add(piece === '\uFFFC' ? { ...r, text: piece } : { ...plain, text: piece });
   }
   return out;
+}
+
+/** A run raised, or put back on the line, made as normalizeRuns makes one, so the same run is always written the same. */
+export function raisedRun(r: TextRun, sup: true | undefined): TextRun {
+  return { ...styleOf({ ...r, sup, sub: undefined }), text: r.text };
 }
 
 export const plainText = (runs: TextRun[]): string => runs.map((r) => r.text).join('');
@@ -675,6 +685,8 @@ export function changeCase(runs: TextRun[], start: number, end: number, mode: Ca
     while (k >= 0 && /[ \t"“'‘(\u00ad\u200b-\u200d\u2060\ufeff]/.test(text[k])) k--;
     return k < 0 || text[k] === '\n' || (/[.!?]/.test(text[k]) && k < i - 1);
   };
+  // (Greek letters that are no Greek word are symbols, λmax, α-pinene or αβ-unsaturated: as a word's first letter one stays as it is)
+  const symbol = (ch: string, i: number): boolean => /\p{Script=Greek}/u.test(ch) && /^(?:\p{Script=Greek}{0,3}[-\u2010\u2011\p{Script=Latin}\p{N}]|(?![\p{L}\p{M}\p{Cf}])(?!\s{1,3}\p{Script=Greek}))/u.test(text.slice(i + ch.length, i + ch.length + 8));
   let at = 0;
   const out: TextRun[] = [];
   for (const r of runs) {
@@ -691,11 +703,11 @@ export function changeCase(runs: TextRun[], start: number, end: number, mode: Ca
         case 'lower': t += caseChar(ch, false); break;
         case 'upper': t += caseChar(ch, true); break;
         case 'toggle': t += caseChar(ch, ch === ch.toLowerCase()); break;
-        case 'title': t += caseChar(ch, !inWord(here)); break;
+        case 'title': t += !inWord(here) && symbol(ch, here) ? ch : caseChar(ch, !inWord(here)); break;
         case 'sentence': {
           // the first letter of a sentence is a capital; the rest are as they were but lower case
           const first = isLetter(ch) && !inWord(here) && sentenceStart(here);
-          t += caseChar(ch, first);
+          t += first && symbol(ch, here) ? ch : caseChar(ch, first);
           break;
         }
       }

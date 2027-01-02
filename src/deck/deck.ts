@@ -20,6 +20,7 @@ import { scaleTableGeometry } from '../table';
 import { Doc, enhancedCenters, enhancedGroupsFor, sameData, type Atom, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyle, Contents, Shape, CellMargins, TableCell, TableData, applyBase, isWedge, inBoxDy, putInBox, type BoxText } from '../model';
 import { normDegrees, turnAbout } from '../geom';
 import { ANSWERS_STEP, DocStyle, keepAnswers, type PasteAnswers, ACS_1996, scaleOwnLabels, scaleOwnWidths } from '../style';
+import type { FileChoices } from '../warnings/control';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
 import { shapeOrder } from '../objects';
@@ -41,6 +42,7 @@ import { deckFormat, refLook, fitEntries, lineGap, mergeReferences, refArea, sli
 import { citeSuper, citeText, findDuplicate, type Reference } from '../document/references';
 import { MASTER_PAGE, masterPageDoc, layoutPageDoc, masterBase, masterBoxes, readMasterPage, readLayoutPage, withLayout, captionLook, pagePlaceholders } from './master-view';
 import { apart } from '../sheet/chart-box';
+import { nudgeOver } from '../chem/atom-place';
 
 /**
  * Settings of the deck as a whole that aren't part of its look: how the slide show runs (Set Up
@@ -142,7 +144,7 @@ export interface PlaceholderBox {
 /** The directions a PowerPoint box's text can run in, but for the usual one. */
 export const TEXT_VERTS: readonly string[] = ['vert', 'vert270', 'wordArtVert', 'eaVert', 'mongolianVert', 'wordArtVertRtl'];
 /** The direction text in a box with this one runs here: down, up, or (undefined) across, also for the stacked ones, which aren't drawn so here. */
-export const dirOf = (vert: string | null | undefined): Caption['dir'] => (vert === 'vert' || vert === 'eaVert' ? 'vert' : vert === 'vert270' ? 'vert270' : undefined);
+export const dirOf = (vert: string | null | undefined): Caption['dir'] => (vert === 'vert' || vert === 'eaVert' || vert === 'mongolianVert' ? 'vert' : vert === 'vert270' ? 'vert270' : undefined);
 /** How far text running this way is turned, in degrees. */
 export const quarterOf = (dir: Caption['dir']): number => (dir === 'vert' ? 90 : dir === 'vert270' ? -90 : 0);
 
@@ -965,17 +967,26 @@ export function frameFields(f: Frame, styles: Record<Placeholder, TextBase>): Pi
 /** A text box's own margins and alignment in its box, without where its text is. */
 const boxTextOf = (c: Caption): BoxText | undefined => c.inBox && (({ dy: _d, ...rest }) => rest)(c.inBox);
 
-/** Which way a placeholder's text runs in its new box: as its layout has it now, or, where it was given another direction than its layout's, its own (its box is then turned with it). */
-const wayIn = (c: Caption, was: string | undefined, now: string | undefined): string | undefined => (c.dir === dirOf(was) ? now : c.dir);
+/** Which way a placeholder's text runs in its new box: its own where its slide gave it one (ownDir), else as its layout has it now (its box is then rotated with it). */
+const wayIn = (c: Caption, now: string | undefined): string | undefined => (c.ownDir ? c.dir : now);
+
+/**
+ * The same in Slide Master view, where the boxes are a layout's own and have no `ownDir`: a layout's
+ * box follows the master's only where it ran the way the master's box did.
+ */
+const wayInMaster = (c: Caption, was: string | undefined, now: string | undefined): string | undefined => (c.dir === dirOf(was) ? now : c.dir);
 
 /** The frame a placeholder standing in `from` goes to, with what it was given on its slide: text lined up otherwise, and its own margins and alignment in the box. */
 function frameFor(c: Caption, from: Frame, to: Frame): Frame {
   const own = boxTextOf(c);
-  return { ...to, justify: c.justify === from.justify ? to.justify : c.justify, text: own && !sameData(own, from.text) ? own : to.text, vert: wayIn(c, from.vert, to.vert) };
+  return { ...to, justify: c.justify === from.justify ? to.justify : c.justify, text: own && !sameData(own, from.text) ? own : to.text, vert: wayIn(c, to.vert) };
 }
 
-/** The fields that take a placeholder out of the direction its old layout gave it, where the new one has text run across. */
-const straight = (c: Caption, was: string | undefined, now: string | undefined): Partial<Caption> => (c.dir && dirOf(was) === c.dir && !dirOf(now) ? { rot: undefined, dir: undefined } : {});
+/** The fields that take a placeholder out of the direction its old layout gave it, where the new one has text run across and its slide gave it none of its own. */
+const straight = (c: Caption, now: string | undefined): Partial<Caption> => (c.dir && !c.ownDir && !dirOf(now) ? { rot: undefined, dir: undefined } : {});
+
+/** The same for a layout's box following the master's, which has no `ownDir` to go by. */
+const straightMaster = (c: Caption, was: string | undefined, now: string | undefined): Partial<Caption> => (c.dir && dirOf(was) === c.dir && !dirOf(now) ? { rot: undefined, dir: undefined } : {});
 
 /** A placeholder put in a frame, as Doc.updateCaption takes it: only what isn't so already. */
 const newFields = (c: Caption, patch: Partial<Caption>): Partial<Caption> =>
@@ -1012,12 +1023,34 @@ function uprightRect(c: Caption, base: TextBase | undefined): { rect: Rect; mid:
   return { rect: turnedRect({ ...c, ...turnAbout(c, mid, -tilt), rot: quarterOf(c.dir) }, base), mid, tilt };
 }
 
-/** Left to right, then top to bottom (within half a point is one column). */
-const readingOrder = (a: { x: number; y: number }, b: { x: number; y: number }): number => (Math.abs(a.x - b.x) > 0.5 ? a.x - b.x : a.y - b.y);
+/** How far apart two boxes' left edges may be and still be one column. */
+const COLUMN = 0.5;
 
-/** Placeholders in reading order by the corners of their boxes: turned text doesn't start at the top left of its box. */
+/**
+ * Left to right, then top to bottom. Boxes whose left edges are within half a point of one another
+ * are one column, read top to bottom; the columns are read left to right. The columns are worked out
+ * for the whole set at once, because comparing two boxes at a time is not an order: with boxes a
+ * quarter of a point apart, a and b and b and c can each be one column while a and c are two, and
+ * then which of them came first decided where they all ended up. A column goes on while each box is
+ * within half a point of the one to its left, so a staircase of boxes is one column however far it
+ * goes; slides put their placeholders far enough apart for that not to matter.
+ */
+function inReadingOrder<T>(items: T[], at: (x: T) => { x: number; y: number }): T[] {
+  const byLeft = [...items].sort((a, b) => at(a).x - at(b).x);
+  const column = new Map<T, number>();
+  let n = -1, last = -Infinity;
+  for (const it of byLeft) {
+    // (one column goes on while each box is within half a point of the one to its left)
+    if (at(it).x - last > COLUMN) n++;
+    last = at(it).x;
+    column.set(it, n);
+  }
+  return [...items].sort((a, b) => column.get(a)! - column.get(b)! || at(a).y - at(b).y || at(a).x - at(b).x);
+}
+
+/** Placeholders in reading order by the corners of their boxes: rotated text doesn't start at the top left of its box. */
 export function byBox(cs: Caption[], styles: Doc['textStyles']): Caption[] {
-  return cs.map((c) => { const r = uprightRect(c, styles?.[c.ph!]).rect; return { c, x: r.x1, y: r.y1 }; }).sort(readingOrder).map(({ c }) => c);
+  return inReadingOrder(cs.map((c) => { const r = uprightRect(c, styles?.[c.ph!]).rect; return { c, x: r.x1, y: r.y1 }; }), (i) => i).map(({ c }) => c);
 }
 
 /** Where a placeholder's text starts when it goes `dy` farther down in its box, which may be turned. */
@@ -1181,7 +1214,7 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
     for (const a of [...d.atoms.values()]) {
       // (a 3-D place kept with it, and its depth, go with it as Scale takes them)
       const q = a.xyz && at(a.xyz[0], a.xyz[1]);
-      d.updateAtom(a.id, { ...at(a.x, a.y), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * k } : {}), ...scaleOwnLabels(a, k) });
+      d.updateAtom(a.id, { ...at(a.x, a.y), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * k } : {}), ...nudgeOver(a, (p) => at(p.x, p.y)), ...scaleOwnLabels(a, k) });
     }
     for (const b of [...d.bonds.values()]) d.updateBond(b.id, { s: (b.s ?? 1) * k, ...scaleOwnWidths(b, k), ...scaleOwnLabels(b, k) });
   }
@@ -1717,7 +1750,8 @@ function artAt(c: Contents, kx: number, ky: number): Contents {
  * look where they had the old one's. Ones moved by hand stay.
  */
 function followLayout(d: Doc, size: SlideSize, was: { master: Master; layout: LayoutId }, now: { master: Master; layout: LayoutId }): void {
-  const from = layoutFrames(was.layout, size, was.master).sort(readingOrder), to = layoutFrames(now.layout, size, now.master).sort(readingOrder);
+  const at = (f: Frame) => ({ x: f.x, y: f.y });
+  const from = inReadingOrder(layoutFrames(was.layout, size, was.master), at), to = inReadingOrder(layoutFrames(now.layout, size, now.master), at);
   const wasStyles = textStyles(was.master, was.layout), nowStyles = textStyles(now.master, now.layout);
   const close = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol;
   const used = new Set<Frame>();
@@ -1738,15 +1772,16 @@ function followLayout(d: Doc, size: SlideSize, was: { master: Master; layout: La
       const same = !!g && close(g.x, f.x, 0.01) && close(g.y, f.y, 0.01) && close(g.w, f.w, 0.01) && close(g.h, f.h, 0.01);
       // (the same box and text: exactly where it was)
       const alike = same && g.justify === f.justify && g.vert === f.vert && sameData(g.text, f.text) && wasStyles[ph].size === nowStyles[ph].size;
-      if (g && !alike && (exact || !same)) Object.assign(patch, straight(c, f.vert, g.vert), frameFields(frameFor(c, f, g), nowStyles));
+      if (g && !alike && (exact || !same)) Object.assign(patch, straight(c, g.vert), frameFields(frameFor(c, f, g), nowStyles));
     }
     const news = newFields(c, patch);
     if (Object.keys(news).length) d.updateCaption(c.id, news);
   }
 }
 
-// (the file's paste answers are no look: a change of them redraws nothing)
-const sameStyle = (a: DocStyle, b: DocStyle) => JSON.stringify({ ...a, name: '', pasteAnswers: undefined }) === JSON.stringify({ ...b, name: '', pasteAnswers: undefined });
+// (the file's paste answers and the warnings off in it are no look: a change of them redraws nothing)
+const NO_LOOK = { pasteAnswers: undefined, warningsOff: undefined, textIgnored: undefined };
+const sameStyle = (a: DocStyle, b: DocStyle) => JSON.stringify({ ...a, name: '', ...NO_LOOK }) === JSON.stringify({ ...b, name: '', ...NO_LOOK });
 
 /**
  * Slide Master view while it is open: the deck's own slides, place and history put aside, and
@@ -2740,8 +2775,8 @@ export class Deck {
     // order needn't be the reading order (Content with Caption lists its content, on the right, first).
     const stood = was?.layout === layout ? layoutFrames(layout, this.size, was.master) : frames;
     const places = stood.length === frames.length && stood.every((f, k) => f.ph === frames[k].ph) ? stood : frames;
-    const order = frames.map((_, k) => k);
-    if (!was || was.layout === layout) order.sort((a, b) => readingOrder(places[a], places[b]));
+    let order = frames.map((_, k) => k);
+    if (!was || was.layout === layout) order = inReadingOrder(order, (k) => places[k]);
     const filled = new Map<number, Caption>();
     for (const k of order) {
       const ph = frames[k].ph;
@@ -2755,10 +2790,8 @@ export class Deck {
     for (const [k, f] of frames.entries()) {
       const c = filled.get(k);
       const own = c && was ? boxTextOf(c) : undefined;
-      // (its text runs as the new layout has it, or, where the slide gave it another direction than the old one's, as it did)
-      const kin = c ? texts.filter((x) => x.ph === c.ph) : [], own0 = was?.layout === layout && places === stood && stood[k].ph === c?.ph ? stood[k] : undefined;
-      const from = c && (own0 ?? kin.find((x) => inFrame(c, x, oldStyles[x.ph])) ?? kin.find((x) => dirOf(x.vert) === c.dir) ?? kin[0]);
-      const vert = c && from ? wayIn(c, from.vert, f.vert) : c?.dir ?? f.vert;
+      // (its text runs as the new layout has it, or, where the slide gave it a direction of its own, as it did)
+      const vert = c ? wayIn(c, f.vert) : f.vert;
       const fields = { ...(c?.dir ? { rot: undefined, dir: undefined } : {}), ...frameFields({ ...f, vert, ...(own && !texts.some((x) => x.ph === c!.ph && sameData(x.text, own)) ? { text: own } : {}) }, styles) };
       if (c) {
         if (c.ph !== f.ph && isEmptyText(c)) { d.updateCaption(c.id, { ...fields, ...startFields(master, layout, f.ph) }); continue; }
@@ -2790,7 +2823,7 @@ export class Deck {
       if (k >= 0) {
         used.add(k);
         const f = to[k];
-        Object.assign(patch, straight(c, from[k].vert, f.vert), frameFields(frameFor(c, from[k], f), now));
+        Object.assign(patch, straight(c, f.vert), frameFields(frameFor(c, from[k], f), now));
         // (a box that hasn't moved: the text exactly where it was)
         if (sameData({ ...f, justify: '' }, { ...from[k], justify: '' }) && old[c.ph].size === now[c.ph].size) { delete patch.x; delete patch.y; delete patch.wrap; delete patch.boxH; delete patch.inBox; }
       } else if (!c.inBox) Object.assign(patch, lowered(c, ASCENT * ((now[c.ph].size ?? 18) - (old[c.ph].size ?? 18))));
@@ -3012,10 +3045,19 @@ export class Deck {
 
   /** The deck's own answers when a structure is pasted (Settings, or "don't ask again" in the window that asks), as one step. */
   setPasteAnswers(own: PasteAnswers | undefined): void {
+    this.setOwn(ANSWERS_STEP, { pasteAnswers: own });
+  }
+
+  /** What is kept of the person's choices about the deck's warnings, as one step. */
+  setWarningChoices(own: FileChoices, label: string): void {
+    this.setOwn(label, own);
+  }
+
+  private setOwn(label: string, own: Pick<DocStyle, 'pasteAnswers' | keyof FileChoices>): void {
     const put = (drawing: DocStyle) => { this.master = { ...this.master, drawing }; };
-    const before = this.master.drawing, after = keepAnswers(before, { ...before, pasteAnswers: own });
+    const before = this.master.drawing, after = keepAnswers(before, { ...before, ...own });
     put(after);
-    this.record(ANSWERS_STEP, () => put(before), () => put(after));
+    this.record(label, () => put(before), () => put(after));
   }
 
   /** Start a new deck with this master (your template for new decks). Not undoable. */
@@ -3392,7 +3434,9 @@ export class Deck {
             if (!sameBackground(bg, slideBackground(target, here(c.layout)))) motion.background = copyBackground(bg);
           }
           const styles = textStyles(from.master, c.layout);
-          for (const cap of [...d.captions.values()]) if (cap.ph) d.updateCaption(cap.id, { runs: applyBase(cap.runs, styles[cap.ph]) });
+          // (its own look: a placeholder that runs down or up keeps its direction, as one whose own
+          // slide gave it one does, rather than being straightened when this deck's master changes later)
+          for (const cap of [...d.captions.values()]) if (cap.ph) d.updateCaption(cap.id, { runs: applyBase(cap.runs, styles[cap.ph]), ...(cap.dir && !cap.ownDir ? { ownDir: true } : {}) });
           // and its template's shapes (a band behind a white title, say) in place of this deck's
           // (with a PowerPoint template's artwork, and what is drawn on its master and layout, behind those)
           const theirs = masterGraphics(from.size, from.master, c.layout, 0), behind = behindSlide(from.size, from.master, c.layout, !!motion.ownItems);
@@ -4110,7 +4154,7 @@ export class Deck {
             if (ob && nb) {
               const o = at(ob);
               if ((c.rot ?? 0) === quarterOf(c.dir) && Math.abs(r.x1 - o.x1) + Math.abs(r.y1 - o.y1) + Math.abs(r.x2 - o.x2) + Math.abs(r.y2 - o.y2) < 0.5) {
-                Object.assign(patch, straight(c, ob.vert, nb.vert), frameFields({ ...nf!, justify: c.justify, vert: wayIn(c, ob.vert, nb.vert) }, newBase));
+                Object.assign(patch, straightMaster(c, ob.vert, nb.vert), frameFields({ ...nf!, justify: c.justify, vert: wayInMaster(c, ob.vert, nb.vert) }, newBase));
                 delete patch.justify;
               }
             }

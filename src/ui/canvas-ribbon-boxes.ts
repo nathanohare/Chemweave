@@ -24,6 +24,7 @@ export function plainText(html: string): string {
 
 const CHEVRON = '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const POP_OUT = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3 5.5v7.5h7.5M7 2.5h6.5V9M13.5 2.5L7 9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const TEXT_TOO = (text: boolean): string => (text ? ', with those of the text' : '');
 export const WARN_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 2.5L22.5 21h-21z" fill="#f2b01e" stroke="#c98a00" stroke-width="1" stroke-linejoin="round"/><path d="M12 9v6" stroke="#3a2a00" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="18" r="1.25" fill="#3a2a00"/></svg>';
 
 /** A side panel section lent to a drop-down or a floating window, and given back. */
@@ -71,7 +72,8 @@ class DropBox {
     document.addEventListener('pointerdown', (e) => {
       if (this.pop.hidden) return;
       const at = e.target as Node;
-      if (!this.pop.contains(at) && !this.inside(at)) this.close();
+      // (nor for a menu opened from the list: its choices are the list's)
+      if (!this.pop.contains(at) && !this.inside(at) && !(at instanceof Element && at.closest('.context-menu'))) this.close();
     }, true);
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !this.pop.hidden && !keyForWindowOver(e, this.pop)) this.close(); });
     window.addEventListener('resize', () => { if (!this.pop.hidden) this.place(); });
@@ -238,24 +240,35 @@ export class WarningsBox extends DropBox {
   private file: FileProblems | null = null;
   private onCanvas = 0;
   private canvasAny = true;
+  private canvasText = false;
   /** Under the list outside the Canvas: how to see each problem marked. */
   private hint = '';
+  /** Draws that list (main.ts gives it, with what its buttons do). */
+  fileList: ((body: HTMLElement, hint: string) => void) | null = null;
+  /** There is text too. Its slips are listed and not counted: finding them needs the word lists, which are read when the list is opened. */
+  private text = false;
+  /** The list is about to show (main.ts has the word lists read). */
+  opening: () => void = () => {};
+  /** What is ignored or turned off where the box is now ("3 ignored, 2 types off"; main.ts gives it). */
+  hidden: (inFile: boolean) => string = () => '';
 
   constructor(section: HTMLElement) {
     super(section, 'cr-warnings', 'Warnings: problems found in the drawing. Click for the list');
     this.set(0);
   }
 
-  /** On the Canvas: how many problems the drawing has (the list is the side panel's Warnings), and whether it has anything to check. */
-  set(n: number, any = true): void {
+  /** On the Canvas: how many problems the drawing has (the list is the side panel's Warnings), whether it has anything to check, and whether that includes text. */
+  set(n: number, any = true, text = false): void {
     this.onCanvas = n;
     this.canvasAny = any;
+    this.canvasText = text;
     if (this.file) return;
+    this.text = text;
     const none = !any && !n;
     if (none) this.close();
     this.button.disabled = none;
     this.button.classList.toggle('none', none);
-    this.button.title = none ? 'Warnings: there are no structures in this drawing to check' : 'Warnings: problems found in the drawing. Click for the list';
+    this.button.title = none ? 'Warnings: there is nothing in this drawing to check' : `Warnings: problems found in the drawing. Click for the list${TEXT_TOO(text)}`;
     this.show(n);
   }
 
@@ -265,22 +278,28 @@ export class WarningsBox extends DropBox {
     // (the list open from the other kind is put away first: the Canvas's is the side panel's, lent)
     if (!!p !== !!this.file) this.close();
     this.file = p;
-    if (!p) { this.set(this.onCanvas, this.canvasAny); return; }
-    const none = !p.structures;
+    if (!p) { this.set(this.onCanvas, this.canvasAny, this.canvasText); return; }
+    const none = !p.drawings.length && !p.text && !p.any;
+    this.text = !!p.text;
     if (none) this.close();
     this.button.disabled = none;
     this.button.classList.toggle('none', none);
-    this.button.title = none ? 'Warnings: there are no structures in this file to check' : 'Warnings: problems found in the structures in this file. Click for the list';
+    this.button.title = none ? 'Warnings: there is nothing in this file to check' : `Warnings: problems found in the structures in this file. Click for the list${TEXT_TOO(this.text)}`;
     this.show(problemCount(p));
     if (!this.pop.hidden) this.fill();
   }
 
   private show(n: number): void {
+    const hidden = this.button.disabled ? '' : this.hidden(!!this.file);
+    const ok = this.text ? 'No structure problems' : hidden ? 'No problems listed' : 'No problems';
     this.button.classList.toggle('has', n > 0);
     this.button.innerHTML = n
       ? `${WARN_ICON}<span>${n} warning${n === 1 ? '' : 's'}</span><span class="cr-chev" aria-hidden="true">▾</span>`
-      : `<span class="cr-ok" aria-hidden="true">✓</span><span>No problems</span>`;
-    this.button.setAttribute('aria-label', n ? `${n} warning${n === 1 ? '' : 's'}: show the list` : this.button.disabled ? 'No problems: no structures to check' : 'No problems found');
+      : `<span class="cr-ok" aria-hidden="true">✓</span><span>${ok}</span>`;
+    // (a narrow row shows the ✓ alone: app.css, row-tight)
+    if (!n && !this.button.disabled) this.button.title = `Warnings: ${ok[0]!.toLowerCase()}${ok.slice(1)}. Click for the list${TEXT_TOO(this.text)}`;
+    if (hidden) this.button.title += ` (${hidden})`;
+    this.button.setAttribute('aria-label', n ? `${n} warning${n === 1 ? '' : 's'}: show the list` : this.button.disabled ? 'No problems: nothing to check' : this.text ? `No structure problems${hidden ? `, ${hidden}` : ''}: show the list, with those of the text` : hidden ? `No problems listed, ${hidden}: show the list` : 'No problems found');
   }
 
   protected override ownList(): boolean {
@@ -288,16 +307,18 @@ export class WarningsBox extends DropBox {
   }
 
   protected override beforeOpen(): void {
+    this.opening();
     if (this.file) this.fill();
     else this.pop.querySelector(':scope > .cr-file-warnings')?.remove();
   }
 
   /** The list outside the Canvas: each problem with where it is. */
   private fill(): void {
-    const p = this.file!;
-    const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-    const rows = p.problems.map((x) => `<li><span class="w-where">${esc(x.where)}</span><span>${x.count > 1 ? `<b class="w-count">${x.count}×</b> ` : ''}${esc(x.text)}</span></li>`).join('');
-    this.pop.innerHTML = `<section class="cr-file-warnings"><h2>Warnings</h2>${rows ? `<ul class="warn-list">${rows}</ul>` : '<p class="muted">No problems found.</p>'}`
-      + (this.hint ? `<p class="muted small">${esc(this.hint)}</p>` : '') + '</section>';
+    let body = this.pop.querySelector<HTMLElement>(':scope > .cr-file-warnings > div');
+    if (!body) {
+      this.pop.innerHTML = '<section class="cr-file-warnings"><h2>Warnings</h2><div></div></section>';
+      body = this.pop.querySelector<HTMLElement>('div')!;
+    }
+    this.fileList?.(body, this.hint);
   }
 }

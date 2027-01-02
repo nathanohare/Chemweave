@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { asDrawn } from '../src/chem/hybrid';
-import { NEAR_SCALE, readPi, redrawPi, shows, type PiPatch } from '../src/chem/pi-orbitals';
+import { pageAngle, NEAR_SCALE, readPi, redrawPi, shows, type PiPatch } from '../src/chem/pi-orbitals';
 import { lobeLength } from '../src/chem/lobe-3d';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -304,7 +304,106 @@ describe('lobes that face the viewer on a flat drawing', () => {
     right();
   });
 
-  it.each([true, false])('stand up the page on a level chain and a ring, and level across a chain that runs up it (flat: %s)', (flat) => {
+  /** Acetone with its C=O at this angle on the page (degrees up from the right): C, O, then the two CH₃. */
+  const acetone = (by: number, methyls = true) => {
+    const m = build(methyls ? [{}, { z: 8 }, {}, {}] : [{}, { z: 8 }], methyls ? [[0, 1, 2], [0, 2, 1], [0, 3, 1]] : [[0, 1, 2]]), L = m.doc.style.bondLength;
+    m.doc.edit('Place', () => m.atoms.forEach((id, i) => { const t = ((by + (i === 2 ? 120 : i === 3 ? -120 : 0)) * Math.PI) / 180; m.doc.updateAtom(id, i ? { x: 200 + L * Math.cos(t), y: 200 - L * Math.sin(t) } : { x: 200, y: 200 }); }));
+    return m;
+  };
+
+  /** How far each lobe is from its own system's bonds and from up the page, checked: never sideways, never along a bond. */
+  const slanted = (doc: Doc, atoms: number[], by: number, least = 29.9) => { for (const v of angles(doc, atoms)) { expect(v.page).toBeCloseTo(by, 1); expect(v.bond).toBeGreaterThan(least); } };
+
+  it('stand up the page on a ketone, as they do once it is tilted, and slanted off its C=O where that runs up the page, never sideways', () => {
+    for (const by of [0, 30, 60, -60, 120, 180]) {
+      const { doc, atoms } = acetone(by), two = atoms.slice(0, 2);
+      addPi(doc, two, { side: true });
+      const up = () => { for (const v of angles(doc, two)) expect(v.page, `${by}°`).toBeCloseTo(0, 1); };
+      up();
+      expect(pageAngle(doc, atoms[0])).toBe(0);
+      turn(doc, [1, 0, 0], 2);
+      up();
+    }
+    // (by the smallest step of 15° that is 30° from the bond)
+    for (const [by, slant] of [[90, 30], [-90, 30], [80, 30], [75, 15], [65, 15]]) {
+      const { doc, atoms } = acetone(by), two = atoms.slice(0, 2);
+      addPi(doc, two, { side: true });
+      slanted(doc, two, slant);
+      const p = pageAngle(doc, atoms[0]);
+      expect(Math.min(Math.abs(p), 360 - Math.abs(p))).toBeCloseTo(slant, 1);
+    }
+  });
+
+  it('are slanted off an upright C=O in a wider conjugated system too, and stand up the page on a ring', () => {
+    /** The angle from up the page of every lobe, once these orbitals are added, and of the p orbitals of two atoms. */
+    const page = (m: { doc: Doc; atoms: number[] }, i: number, j: number) => {
+      const p = [i, j].map((k) => Math.abs(pageAngle(m.doc, m.atoms[k])));
+      addPi(m.doc, m.atoms.slice(0, 2), { side: true });
+      return [...new Set([...angles(m.doc, m.atoms).map((v) => Math.round(v.page)), ...p.map((v) => Math.round(Math.min(v, 360 - v)))])];
+    };
+    /** These atoms at places given in bond lengths, up the page. */
+    const at = (m: ReturnType<typeof build>, places: [number, number][]) => { const L = m.doc.style.bondLength; m.doc.edit('Place', () => places.forEach(([x, y], i) => m.doc.updateAtom(m.atoms[i], { x: 200 + x * L, y: 200 - y * L }))); return m; };
+    // 3-buten-2-one, then divinyl ketone, with the C=O straight up
+    expect(page(at(build([{}, { z: 8 }, {}, {}, {}], [[0, 1, 2], [0, 2, 1], [0, 3, 1], [3, 4, 2]]), [[0, 0], [0, 1], [-0.87, -0.5], [0.87, -0.5], [1.73, 0]]), 0, 4)).toEqual([30]);
+    expect(page(at(build([{}, { z: 8 }, {}, {}, {}, {}], [[0, 1, 2], [0, 2, 1], [2, 5, 2], [0, 3, 1], [3, 4, 2]]), [[0, 0], [0, 1], [-0.87, -0.5], [0.87, -0.5], [1.73, 0], [-1.73, 0]]), 1, 5)).toEqual([30]);
+    // 3-methoxy-1,3,5-hexatriene's level chain with its O straight up: a single bond, up the page as without it
+    const ome = polyene(6), top = ome.doc.atoms.get(ome.atoms[3])!, L6 = ome.doc.style.bondLength, high = top.y < ome.doc.atoms.get(ome.atoms[2])!.y ? -1 : 1;
+    ome.doc.edit('Draw', () => { const o = ome.doc.addAtom(top.x, top.y + high * L6, 8); ome.doc.addBond(top.id, o.id, 1); ome.doc.addBond(o.id, ome.doc.addAtom(o.x + 0.87 * L6, o.y + high * 0.5 * L6, 6).id, 1); });
+    expect(page(ome, 0, 5)).toEqual([0]);
+    // benzene and phenol up the page; benzaldehyde with its C=O straight up off it
+    const ring: [number, number, 1 | 2][] = [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1]], six = Array.from({ length: 6 }, () => ({}));
+    expect(page(sixRing(), 0, 1)).toEqual([0]);
+    expect(page(build([...six, { z: 8 }], [...ring, [0, 6, 1]], 6), 0, 6)).toEqual([0]);
+    const cho = build([...six, {}, { z: 8 }], [...ring, [1, 6, 1], [6, 7, 2]], 6), c = cho.doc.atoms.get(cho.atoms[1])!, L = cho.doc.style.bondLength;
+    cho.doc.edit('Place', () => { cho.doc.updateAtom(cho.atoms[6], { x: c.x + 0.87 * L, y: c.y - 0.5 * L }); cho.doc.updateAtom(cho.atoms[7], { x: c.x + 0.87 * L, y: c.y - 1.5 * L }); });
+    expect(page(cho, 0, 7)).toEqual([30]);
+  });
+
+  it('that are sideways on a C=O drawn before its other bonds are slanted once the orbitals are changed; ones turned with the molecule stay', () => {
+    const { doc, atoms } = acetone(90, false), L = doc.style.bondLength;
+    addPi(doc, atoms, { side: true });
+    for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(90, 1);
+    redraw(doc, { near: true });
+    for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(90, 1);
+    doc.edit('Draw', () => { for (const dx of [-0.87, 0.87]) doc.addBond(atoms[0], doc.addAtom(200 + dx * L, 200 + L / 2, 6).id, 1); });
+    redraw(doc, { near: undefined });
+    slanted(doc, atoms, 30);
+
+    // a level ketone turned by 40° and grown into an enone
+    const k = acetone(0), two = k.atoms.slice(0, 2);
+    addPi(k.doc, two, { side: true });
+    const c = Math.cos((40 * Math.PI) / 180), n = Math.sin((40 * Math.PI) / 180);
+    k.doc.edit('Rotate', () => k.atoms.map((id) => k.doc.atoms.get(id)!).forEach((a) => k.doc.updateAtom(a.id, { x: 200 + (a.x - 200) * c - (a.y - 200) * n, y: 200 + (a.x - 200) * n + (a.y - 200) * c })));
+    k.doc.edit('Draw', () => { const m = k.doc.atoms.get(k.atoms[2])!; k.doc.addBond(m.id, k.doc.addAtom(m.x, m.y - L, 6).id, 2); });
+    expect(readPi(piParts(k.doc))!.atoms.length).toBe(4);
+    for (const v of angles(k.doc, two)) expect(v.page).toBeCloseTo(40, 0);
+  });
+
+  it('of a ketone stay turned with it through an edit beside it, and stand up again once View is changed and back', () => {
+    const { doc, atoms } = acetone(0), two = atoms.slice(0, 2);
+    addPi(doc, two, { side: true });
+    const c = Math.cos((40 * Math.PI) / 180), n = Math.sin((40 * Math.PI) / 180);
+    doc.edit('Rotate', () => atoms.map((id) => doc.atoms.get(id)!).forEach((a) => doc.updateAtom(a.id, { x: 200 + (a.x - 200) * c - (a.y - 200) * n, y: 200 + (a.x - 200) * n + (a.y - 200) * c })));
+    for (const v of angles(doc, two)) expect(v.page).toBeCloseTo(40, 0);
+    doc.edit('Draw', () => { const m = doc.atoms.get(atoms[2])!, c = doc.addAtom(m.x, m.y - doc.style.bondLength, 6); doc.addBond(m.id, c.id, 1); });
+    for (const v of angles(doc, two)) expect(v.page).toBeCloseTo(40, 0);
+    redraw(doc, { side: undefined });
+    redraw(doc, { side: true });
+    for (const v of angles(doc, two)) expect(v.page).toBeCloseTo(0, 1);
+  });
+
+  it('stay at right angles to a double or triple bond whose other bonds show no plane, or two', () => {
+    // propyne, then methylketene, each at an angle on the page
+    const yne = build([{}, {}, {}], [[0, 1, 3], [1, 2, 1]]);
+    yne.doc.edit('Move', () => yne.atoms.forEach((id, i) => yne.doc.updateAtom(id, { x: 200 + i * 7, y: 200 - i * 12 })));
+    addPi(yne.doc, yne.atoms.slice(0, 2), { side: true });
+    for (const v of angles(yne.doc, yne.atoms.slice(0, 2))) expect(v.bond).toBeCloseTo(90, 0);
+    const { doc, atoms } = build([{}, {}, { z: 8 }, {}], [[0, 1, 2], [1, 2, 2], [0, 3, 1]]);
+    doc.edit('Move', () => [[200, 200], [208, 188], [216, 176], [186, 200]].forEach(([x, y], i) => doc.updateAtom(atoms[i], { x, y })));
+    for (const id of atoms.slice(0, 3)) { const t = (pageAngle(doc, id) * Math.PI) / 180; expect(8 * Math.sin(t) + 12 * Math.cos(t)).toBeCloseTo(0, 2); }
+  });
+
+  it.each([true, false])('stand up the page on a level chain and a ring, and slanted off a chain that runs up it, never sideways (flat: %s)', (flat) => {
     const long = build(Array.from({ length: 6 }, () => ({})), [[0, 1, 2], [1, 2, 1], [2, 3, 2], [3, 4, 1], [4, 5, 2], [5, 0, 1]], 6);
     // (a ring much longer than it is wide is no chain)
     long.doc.edit('Move', () => { for (const id of long.atoms) { const a = long.doc.atoms.get(id)!; long.doc.updateAtom(id, { x: 200 + (a.x - 200) * 0.3 }); } });
@@ -315,14 +414,14 @@ describe('lobes that face the viewer on a flat drawing', () => {
     }
     for (const n of [4, 6]) for (const by of [85, 90, 95, -90]) {
       const { doc, atoms } = made(n, by, flat);
-      const level = () => { for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(90, 1); };
-      level();
+      // (a zigzag up the page: 30° off the bonds nearest to level; the angle from its two ends, checked here, is less exact)
+      slanted(doc, atoms, 60, 24.9);
       redraw(doc, { near: true });
-      level();
+      slanted(doc, atoms, 60, 24.9);
     }
   });
 
-  it('go with a double bond moved to the next bond, and stand level across an upright s-cis diene', () => {
+  it('go with a double bond moved to the next bond, and stand slanted off an upright s-cis diene, never sideways', () => {
     const { doc, atoms, bonds } = build([{}, {}, {}], [[0, 1, 2], [1, 2, 1]]);
     // (level, then straight up)
     doc.edit('Move', () => { [[200, 200], [214, 200], [214, 186]].forEach(([x, y], i) => doc.updateAtom(atoms[i], { x, y })); });
@@ -330,12 +429,14 @@ describe('lobes that face the viewer on a flat drawing', () => {
     for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(0, 1);
     doc.edit('Bonds', () => { doc.updateBond(bonds[0], { order: 1 }); doc.updateBond(bonds[1], { order: 2 }); });
     expect(readPi(piParts(doc))!.atoms).toEqual(atoms.slice(1));
-    for (const v of angles(doc, atoms)) expect(v.page).toBeCloseTo(90, 1);
+    for (const v of angles(doc, atoms.slice(1))) expect(v.page).toBeCloseTo(30, 1);
 
     const cis = polyene(4), L = cis.doc.style.bondLength, w = L * Math.cos(Math.PI / 6);
     cis.doc.edit('Move', () => { [[w, 0], [0, L / 2], [0, 1.5 * L], [w, 2 * L]].forEach(([x, y], i) => cis.doc.updateAtom(cis.atoms[i], { x: 200 + x, y: 200 + y })); });
     addPi(cis.doc, cis.atoms, { side: true });
-    for (const v of angles(cis.doc, cis.atoms)) expect(v.page).toBeCloseTo(90, 1);
+    const page = angles(cis.doc, cis.atoms)[0].page;
+    expect(page).toBeLessThan(60.1);
+    slanted(cis.doc, cis.atoms, page);
   });
 
   it('start again on the atoms a molecule has grown to, unless they were rotated', () => {
@@ -347,7 +448,8 @@ describe('lobes that face the viewer on a flat drawing', () => {
     expect(angles(upright.doc, upright.atoms)[0].page).toBeCloseTo(90, 0);
     grow(upright.doc, upright.atoms[1]);
     expect(piParts(upright.doc).filter(shows).length).toBeGreaterThan(8);
-    for (const v of angles(upright.doc, upright.atoms)) expect(v.page).toBeCloseTo(0, 1);
+    // (off its first double bond, which runs straight up the page)
+    for (const v of angles(upright.doc, upright.atoms)) expect(v.page).toBeCloseTo(30, 1);
     const turned = made(6, 0, true);
     const ed = editorOn(turned.doc);
     ed.sel = { atoms: new Set(turned.atoms), bonds: new Set(turned.doc.bonds.keys()), captions: new Set(), arrows: new Set(), shapes: new Set(piParts(turned.doc).map((x) => x.id)) };

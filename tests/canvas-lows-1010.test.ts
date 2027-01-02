@@ -686,7 +686,7 @@ describe('The Newman window stops only its own work', () => {
   const start = { reversed: false, kind: 'newman', source: 'stable', index: 0, turn: 0, method: 'mmff', mark: false, linked: false, ideal: true, wedges: true, rs: false, text: { auto: true } } as never;
   const open = async (list: () => Promise<unknown[]>) => {
     const stops: boolean[] = [];
-    const got = askNewman(start, { xtb: false, hasStereo: () => false, list: list as never, drawn: async () => conf as never, paint: () => {}, stop: (running: boolean) => { stops.push(running); } }, false);
+    const got = askNewman(start, { hasStereo: () => false, list: list as never, drawn: async () => conf as never, paint: () => {}, stop: (running: boolean) => { stops.push(running); } }, false);
     await tick();
     return { dlg: document.querySelector<HTMLDialogElement>('dialog.newman-dialog')!, stops, got };
   };

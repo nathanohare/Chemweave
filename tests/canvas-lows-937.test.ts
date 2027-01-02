@@ -426,11 +426,12 @@ describe('Settings that change how labels are drawn', () => {
   const PREF_STAND_INS = [
     'GROUP_ANSWERS', 'GROUP_CHOICES', 'PASTE_MODES', 'answersStyle', 'cleanAnswers', 'pasteQuestions', 'setFileAnswers',
     'ALKYL_LOOK_CHOICES', 'ARROW_GAP_MAX', 'STEREO_SIZE_MAX', 'STEREO_SIZE_MIN', 'showStereoLook', 'stereoLook', 'BOND_END_CHOICES', 'FOCAL_LOOKS', 'LENGTH_UNITS', 'alkylPrefs', 'arrowGap',
-    'arrowGaps', 'arrowRules', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'donorStereo', 'labelTips', 'linkLook', 'matchStructure', 'nearWarnings', 'parseAlkylLook', 'resonanceTips',
-    'refreshKeys', 'setFocalDefault', 'setNearWarnings', 'setWarnLook', 'showArrowProducts', 'showDonorStereo', 'showGroupTips', 'showHelicity',
+    'arrowGaps', 'arrowRules', 'autoArrowGap', 'axialStyle', 'chiralPrefs', 'donorStereo', 'labelTips', 'linkLook', 'matchStructure', 'parseAlkylLook', 'resonanceTips',
+    'refreshKeys', 'setFocalDefault', 'setWarnLook', 'showArrowProducts', 'showDonorStereo', 'showGroupTips', 'showHelicity',
     'storeSettings', 'straightenLinear'
   ];
   const APPLY_STAND_INS = [
+    'chairPrefs', 'chairPanel', 'view3dPrefs', 'viewer3d',
     'pasteQuestions',
     'withRenamedTools', 'RENAMED_TOOLS', 'setNudge', 'showStereoLook', 'wheelPref',
     'showInk',
@@ -441,7 +442,7 @@ describe('Settings that change how labels are drawn', () => {
     'modeStyles', 'ownNicknames', 'ownStyles', 'parseDocPins', 'placeSidePanel', 'placeTabs', 'placeTextBar',
     'placeTitleBar', 'quickBar', 'refreshAlignTips', 'refreshDistributeTips', 'refreshKeys', 'renderRecent', 'ribbonChosen', 'rulerPrefs',
     'setAnalysisPrefs', 'setAppTheme', 'setDensity', 'setFocalDefault', 'setIconLook', 'setIconSet', 'setMenusInFile',
-    'setMotion', 'setNearWarnings', 'setNewDocDesign', 'setOneColumnTools', 'setOrient', 'setPageLook', 'setPalettes',
+    'setMotion', 'setWarningSwitches', 'refreshWarnings', 'setNewDocDesign', 'setOneColumnTools', 'setOrient', 'setPageLook', 'setPalettes',
     'setPreferredStyle', 'setReviewAuthor', 'setRibbonCollapsed', 'setRibbonLook', 'setSchemePrefs', 'setShadows',
     'setShapesInk', 'setToolCells', 'setToolboxScale', 'setTouchMode', 'setTypingPrefs', 'setUiScale', 'setWarnLook',
     'contextBoxes', 'sheetMode', 'showAllRoles', 'showArrowProducts', 'showAssistantMenu', 'showChemPanes', 'showDark', 'showDevTools',
@@ -461,7 +462,7 @@ describe('Settings that change how labels are drawn', () => {
     const run = runWithStandIns<() => Promise<void>>(mainBody('async function drawingPreferences('), 'drawingPreferences', {
       doc, haptoLook, mapLookPrefs, MAP_LOOKS: looks, ask: async () => ({ ...answer }),
       renderer: { invalidate: () => { invalidated++; } }, editor: new Proxy({ requestScene: () => { scenes++; }, options: {}, focalLook: '', aids: {}, sel: { atoms: new Set() } } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
-      parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, chargePrefs: { clear: false, outside: false }, depthShadePrefs: { on: false }, chemText: {},
+      parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, chargePrefs: { clear: false, outside: false }, depthShadePrefs: { on: false }, bondRoomPrefs: { on: true }, piTiltPrefs: { on: true }, chemText: {},
     }, PREF_STAND_INS);
     // nothing changed: the tiles are left alone
     answer.haptoDeloc = 'false';
@@ -497,7 +498,7 @@ describe('Settings that change how labels are drawn', () => {
       doc: new Proxy({}, { get: (_t, k) => Reflect.get(doc, k, doc) as unknown, set: (_t, k, v) => Reflect.set(doc, k, v) }), haptoLook: { delocalized: false }, mapLookPrefs: { look: 'plain' }, MAP_LOOKS: looks,
       ask: async () => { if (another) doc = second; return { methyl: 'CH3', haptoDeloc: 'false', mapLook: 'plain' }; }, chooseMethylStyle: (...a: unknown[]) => { chosen.push(a); },
       renderer: { invalidate: () => {} }, editor: new Proxy({ options: { methylStyle: 'Me' }, focalLook: '', aids: {}, sel: { atoms: new Set() } } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
-      parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, chargePrefs: { clear: false, outside: false }, depthShadePrefs: { on: false }, chemText: {},
+      parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, chargePrefs: { clear: false, outside: false }, depthShadePrefs: { on: false }, bondRoomPrefs: { on: true }, piTiltPrefs: { on: true }, chemText: {},
     }, PREF_STAND_INS);
     await run();
     expect(chosen).toEqual([['CH3', another ? [] : undefined]]);
@@ -515,7 +516,7 @@ describe('Settings that change how labels are drawn', () => {
     const doc = new Doc();
     const mapLookPrefs = { look: 'plain', custom: {} };
     const run = runWithStandIns<(s: unknown) => void>(mainBody('function applySettings('), 'applySettings', {
-      doc, mapLookPrefs, structuredClone: (v: unknown) => v, JSON: { parse: () => ({}), stringify: () => '' }, editor: { options: {}, focalLook: '', aids: {} }, bondEndPrefs: { round: 1 }, chargePrefs: {}, depthShadePrefs: {}, focalPrefs: {},
+      doc, mapLookPrefs, structuredClone: (v: unknown) => v, JSON: { parse: () => ({}), stringify: () => '' }, editor: { options: {}, focalLook: '', aids: {} }, bondEndPrefs: { round: 1 }, chargePrefs: {}, depthShadePrefs: {}, bondRoomPrefs: { on: true }, piTiltPrefs: { on: true }, focalPrefs: {},
     }, APPLY_STAND_INS);
     doc.allDirty = false;
     // (every other setting is whatever the stand-in gives)

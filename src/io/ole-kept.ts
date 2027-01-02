@@ -3,6 +3,7 @@
 // that aren't read here, and the picture is ChemDraw's own, so a drawing of it here could only
 // come close.
 
+import { nudgeOver } from '../chem/atom-place';
 import { parseSvgText } from './xml';
 import { Doc, type Arrow, type Atom, type Caption, type Shape } from '../model';
 import type { Vec } from '../geom';
@@ -57,7 +58,7 @@ export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec): MergedId
       const q = map({ x: rest.xyz[0], y: rest.xyz[1] });
       rest.xyz = [q.x, q.y, rest.xyz[2]];
     }
-    ids.set(id, doc.addAtom(p.x, p.y, a.z, { ...rest, x: p.x, y: p.y }).id);
+    ids.set(id, doc.addAtom(p.x, p.y, a.z, { ...rest, x: p.x, y: p.y, ...nudgeOver(a, map) }).id);
   }
   for (const b of src.bonds.values()) {
     const a1 = ids.get(b.a1), a2 = ids.get(b.a2);

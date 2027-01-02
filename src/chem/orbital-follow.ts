@@ -7,18 +7,20 @@
 // pointed by hand; the others, and those, keep the direction they have on their atom. On a flat
 // drawing nothing here applies: a p orbital stands up the page, as it is drawn in books.
 
-import { outsideValence, type Atom, type Bond, type Doc, type Entity, type Shape } from '../model';
+import { outsideValence, type Atom, type Bond, type Doc, type Entity, type OrbitalTag, type Shape } from '../model';
 import { atomNormal, awayFromBonds, inPerspective, intoFrame, outOfFrame } from './atom-frame';
-import { angleOfDir, belongsOver, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
+import { angleOfDir, belongsOver, coversLabel, labelGap, offLabels, orbitalAtom, orbitalDepths, orbitalPartsOf, orbitalShapes, pinIn3d, readOrbital, shapeCentre, startNow, turnedOnPage, type OrbitalKind, type OrbitalSpec } from './orbitals';
 import { apply, type M3, type V3 } from './perspective';
 import { asHybrid } from './hybrid';
-import { atomsKey, clearNodes, isPiPart, keepPlace, pageAngle, refitPi, shows } from './pi-orbitals';
+import { atomsKey, clearCoefs, clearNodes, isMark, isPiPart, keepPlace, pageAngle, refitPi, seeThroughNow, shows, stackOf } from './pi-orbitals';
+import { inFrontOf, placeUnder } from './lobe-side';
 import { pinHeld, shapeAxis } from './pins';
 
 type Before = ReadonlyMap<string, Entity | null>;
 
 /** Draw every orbital the change touched (all of them, with no list of what it did) for the angle it is seen at now. */
 export function followOrbitals(doc: Doc, before?: Before): void {
+  looseMarks(doc);
   if (before) { keepObjects(doc, before); sigmaBonds(doc); }
   let of: ReturnType<typeof orbitalPartsOf> | null = null;
   const seen = new Set<number>(), todo: Shape[][] = [];
@@ -56,14 +58,14 @@ export function followOrbitals(doc: Doc, before?: Before): void {
       }
     } else refit(doc, parts, before, changed?.moved);
   }
-  if (before) { keepClear(doc); keepOver(doc); sigmaBonds(doc); }
+  if (before) { keepClear(doc); keepOver(doc); clearOthers(doc, before); sigmaBonds(doc); }
 }
 
 /** Draw the π bonds under the orbitals that ask for it (PiTag.sigma) as single bonds, and all others as they are. */
 export function sigmaBonds(doc: Doc): void {
   const on = new Map<number | string, Set<number>>(), want = new Set<number>(), visible = new Set<number | string>();
   for (const s of doc.shapes.values()) {
-    if (!s.orb?.pi?.sigma || !isPiPart(s) || s.pin?.on !== 'atom') continue;
+    if (!s.orb?.pi?.sigma || s.orb.pi.mark || !isPiPart(s) || s.pin?.on !== 'atom') continue;
     const key = s.orb.id ?? `g${s.grp ?? ''}`, atoms = on.get(key);
     // (a line of no width shows nothing, whatever its transparency, nor does the fill of a lobe that has none)
     if (shows(s) && !s.hidden && ((!!s.filled && (s.transparency ?? 0) < 1) || ((s.lineTransparency ?? 0) < 1 && s.lineWidth !== 0))) visible.add(key);
@@ -80,14 +82,37 @@ export function sigmaBonds(doc: Doc): void {
   for (const b of doc.bonds.values()) if (!!b.sigma !== want.has(b.id)) doc.updateBond(b.id, { sigma: want.has(b.id) || undefined });
 }
 
+/** The coefficients of an orbital that was dragged off its structure go with it: they come loose as its lobes do (chem/pins.ts), however near an atom they are. */
+function looseMarks(doc: Doc): void {
+  const marks: Shape[] = [], held = new Set<number>(), loose = new Set<number>();
+  for (const s of doc.shapes.values()) {
+    const id = s.orb?.id;
+    if (id === undefined || !isPiPart(s)) continue;
+    if (isMark(s)) { if (s.pin) marks.push(s); } else if (shows(s)) (s.pin ? held : loose).add(id);
+  }
+  // (with no lobe left at all, they were deleted: the numbers go too, see keepObjects)
+  for (const s of marks) if (loose.has(s.orb!.id!) && !held.has(s.orb!.id!)) doc.updateShape(s.id, { pin: undefined });
+}
+
+/** Move the coefficients that another orbital, put or drawn again in this change, came to lie over. */
+function clearOthers(doc: Doc, before: Before): void {
+  const touched = new Set<number | undefined>(), objects = new Map<number, Shape[]>();
+  for (const key of before.keys()) { const s = key[0] === 's' ? doc.shapes.get(Number(key.slice(1))) : undefined; if (s?.orb) touched.add(s.orb.id); }
+  if (!touched.size) return;
+  for (const s of doc.shapes.values()) { const id = s.orb?.id; if (id === undefined || !isPiPart(s)) continue; const l = objects.get(id); if (l) l.push(s); else objects.set(id, [s]); }
+  for (const [id, parts] of objects) if (touched.size > Number(touched.has(id)) && parts.some(isMark)) clearCoefs(doc, parts);
+}
+
 /** Put every lobe over its structure or behind it as it now belongs: the page rotated, or a label come, gone or moved. One that changes sides leaves the place in the stack it had. */
 function keepOver(doc: Doc): void {
   for (const s of [...doc.shapes.values()]) {
     if (!s.orb || s.pin?.on !== 'atom' || !doc.atoms.has(s.pin.ref[0]) || !shows(s)) continue;
     const over = belongsOver(doc, s, inPerspective(doc, s.pin.ref[0]));
-    if (over === undefined || over === !!s.orb.front) continue;
-    const { front: _, ...orb } = s.orb;
-    doc.updateShape(s.id, { orb: over ? { ...orb, front: true } : orb, stack: undefined });
+    if (over === undefined) continue;
+    const deep = inPerspective(doc, s.pin.ref[0]), veil = deep && over && !s.orb.pi?.center && coversLabel(doc, s.pin.ref[0], s);
+    if (over === !!s.orb.front && veil === !!s.orb.veil) continue;
+    const { front: _, veil: __, ...orb } = s.orb, now: OrbitalTag = { ...orb, ...(over ? { front: true } : {}), ...(veil ? { veil } : {}) };
+    doc.updateShape(s.id, { orb: now, ...(over === !!s.orb.front ? {} : { stack: undefined }), ...seeThroughNow(s, now) });
   }
 }
 
@@ -95,7 +120,7 @@ function keepOver(doc: Doc): void {
 function keepClear(doc: Doc): void {
   const gaps = new Map<number, ReturnType<typeof labelGap>>();
   for (const s of [...doc.shapes.values()]) {
-    if (s.kind !== 'geo' || s.orb?.gap === undefined || s.pin?.on !== 'atom' || !doc.atoms.has(s.pin.ref[0])) continue;
+    if (s.kind !== 'geo' || s.orb?.gap === undefined || s.orb.pi?.center || s.pin?.on !== 'atom' || !doc.atoms.has(s.pin.ref[0])) continue;
     const id = s.pin.ref[0], gap = gaps.get(id) ?? labelGap(doc, id), axis = shapeAxis(s)!;
     gaps.set(id, gap);
     const to = startNow(s, gap), by = to - s.orb.gap;
@@ -131,9 +156,9 @@ function keepObjects(doc: Doc, before: Before): void {
     if (mine.length && !still.some(shows)) continue;
     if (!left.some(shows)) { for (const s of left) doc.removeShape(s.id); continue; }
     for (const s of mine) doc.updateShape(s.id, { orb: undefined, ...(s.fill === 'shaded' ? { gradRadial: true } : {}) });
-    // (a blended surface drawn again, all its parts changed, has as many as it needs now: none was deleted)
+    // (a blended surface or the coefficients drawn again, all the object's parts changed, has as many as it needs now: none was deleted)
     const has = new Set(left.map((s) => s.orb!.part)), again = left.every((s) => before.has('s' + s.id));
-    for (const s of gone) if (!has.has(s.orb!.part) && !(again && s.orb!.pi!.sheet !== undefined)) { has.add(s.orb!.part); keepPlace(doc, s, left[0]); }
+    for (const s of gone) if (!has.has(s.orb!.part) && !(again && (s.orb!.pi!.sheet !== undefined || s.orb!.pi!.mark))) { has.add(s.orb!.part); keepPlace(doc, s, left[0]); }
   }
 }
 
@@ -151,7 +176,7 @@ export function axesToCarry(doc: Doc, pieces: readonly Iterable<number>[]): Held
   pieces.forEach((ids, k) => { for (const id of ids) pieceOf.set(id, k); });
   const of = orbitalPartsOf(doc);
   for (const s of doc.shapes.values()) {
-    if (!s.orb || s.orb.kind === 's' || s.pin?.on !== 'atom' || s.pin.ref.length > 2) continue;
+    if (!s.orb || s.orb.kind === 's' || s.orb.pi?.mark || s.pin?.on !== 'atom' || s.pin.ref.length > 2) continue;
     const mine = out[pieceOf.get(s.pin.ref[0]) ?? -1];
     if (!mine || mine.has(heldKey(s))) continue;
     // (a flat drawing's p orbital stands up the page for one square to it)
@@ -167,7 +192,7 @@ export function carryAxes(doc: Doc, turned: readonly { held: readonly HeldAxes[]
   const by = new Map(turned.flatMap(({ held, R }) => held.map((h) => [h.key, { h, R }] as const)));
   if (!by.size) return;
   for (const s of doc.shapes.values()) {
-    const got = s.orb && s.pin?.on === 'atom' ? by.get(heldKey(s)) : undefined;
+    const got = s.orb && !s.orb.pi?.mark && s.pin?.on === 'atom' ? by.get(heldKey(s)) : undefined;
     if (!got) continue;
     const { h, R } = got, dir3 = intoFrame(doc, s.pin!, apply(R, h.up)), right3 = h.right && intoFrame(doc, s.pin!, apply(R, h.right));
     if (dir3) doc.updateShape(s.id, { pin: { ...s.pin!, dir3, ...(right3 ? { right3 } : {}) } });
@@ -270,11 +295,13 @@ function upNow(doc: Doc, atom: number, pin: NonNullable<Shape['pin']>, spec: Orb
 /** Draw the parts again in place, each phase and look as it is: the shape drawn last takes the lobe nearest the reader. */
 function draw(doc: Doc, parts: Shape[], spec: OrbitalSpec, at: { x: number; y: number }): void {
   const depth = orbitalDepths(spec), atom = orbitalAtom(doc, parts), all = orbitalShapes(spec, at, parts[0].orb!.id, atom === undefined ? undefined : labelGap(doc, atom));
-  if (atom !== undefined) for (const s of all) s.orb = offLabels(doc, atom, s);
+  if (atom !== undefined) for (const s of all) s.orb = offLabels(doc, atom, s).orb;
   const byPart = new Map(parts.map((p) => [p.orb!.part, p]));
   // (a part deleted by hand stays deleted)
-  const order = [...all.keys()].filter((i) => byPart.has(i)).sort((a, b) => depth[a] - depth[b] || a - b);
-  const slots = [...parts].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.id - b.id);
+  const slots = [...parts].sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || a.id - b.id), base = atom !== undefined && slots.some((s) => s.stack !== undefined) ? placeUnder(doc.atoms.get(atom), stackOf(doc, atom)) : undefined;
+  // (those behind the structure in the places behind it, also one put on that side by hand)
+  const above = (i: number) => { const s = byPart.get(i)!; return base !== undefined && s.stack !== undefined && inFrontOf(s.stack, base, s.orb) ? 1 : 0; };
+  const order = [...all.keys()].filter((i) => byPart.has(i)).sort((a, b) => above(a) - above(b) || depth[a] - depth[b] || a - b);
   if (order.length !== slots.length) return;
   // (a lobe that comes to the other side of the structure leaves the place in the stack it had, as a file gives every object one)
   const restack = slots.some((s) => s.stack !== undefined) && parts.some((p) => !!p.orb!.front !== !!all[p.orb!.part]?.orb?.front);
@@ -284,7 +311,7 @@ function draw(doc: Doc, parts: Shape[], spec: OrbitalSpec, at: { x: number; y: n
     const c = shapeCentre(sh), held = was.pin && pinHeld(doc, was.pin, c, shapeAxis(sh)!);
     const geo = { kind: sh.kind, geo: sh.geo, x1: sh.x1, y1: sh.y1, x2: sh.x2, y2: sh.y2, rot: sh.rot, orb: sh.orb };
     const gone = Object.fromEntries(Object.keys(slot).filter((k) => !(k in rest) && !(k in geo) && !['id', 'z', 'stack', 'name'].includes(k)).map((k) => [k, undefined]));
-    doc.updateShape(slot.id, { ...gone, ...rest, ...geo, pin: held ? pinIn3d(doc, held, spec) : was.pin, ...(restack ? { stack: undefined } : {}) });
+    doc.updateShape(slot.id, { ...gone, ...rest, ...seeThroughNow(was, sh.orb!), ...geo, pin: held ? pinIn3d(doc, held, spec) : was.pin, ...(restack ? { stack: undefined } : {}) });
   });
 }
 
@@ -299,5 +326,5 @@ function turnedByHand(doc: Doc, parts: Shape[], spec: OrbitalSpec): void {
   const next = { ...spec, up: turnedOnPage(spec.up, by), ...(spec.right ? { right: turnedOnPage(spec.right, by) } : {}), fixed: true };
   const tags = orbitalShapes(next, { x: 0, y: 0 }, lobe.orb!.id);
   // (a part a file numbers past those this kind of orbital has stays as it is)
-  for (const p of parts) if (tags[p.orb!.part]) doc.updateShape(p.id, { orb: tags[p.orb!.part].orb, ...(p.pin ? { pin: pinIn3d(doc, p.pin, next) } : {}) });
+  for (const p of parts) if (tags[p.orb!.part]) doc.updateShape(p.id, { orb: { ...tags[p.orb!.part].orb!, ...(p.orb!.veil ? { veil: true } : {}), ...(p.orb!.gap !== undefined ? { gap: p.orb!.gap } : {}) }, ...(p.pin ? { pin: pinIn3d(doc, p.pin, next) } : {}) });
 }

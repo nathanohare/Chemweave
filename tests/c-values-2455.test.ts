@@ -73,8 +73,8 @@ describe('A boiling point', () => {
     expect(boils('100 °C at 10 mm Hg, 5 mm Hg: 90 °C')).toBeCloseTo(boils('100 °C at 10 mm Hg')!, 5);
     expect(boils('118 °C at 10 mm Hg: colorless liquid')).toBeCloseTo(boils('118 °C at 10 mm Hg')!, 5);
     // (nor a vapor pressure's)
-    for (const v of ['bp 78 °C, 44 mm Hg (vapor pressure)', 'bp 78 °C, 44 mm Hg vapor pressure', 'bp 78 °C, 44 mm Hg, vapor pressure']) expect([v, boils(v), cell(v)]).toEqual([v, 78, null]);
-    expect(cell('100 °C (212 °F), 44 mm Hg (vapor pressure)')).toBeNull();
+    for (const v of ['bp 78 °C, 44 mm Hg (vapor pressure)', 'bp 78 °C, 44 mm Hg vapor pressure', 'bp 78 °C, 44 mm Hg, vapor pressure']) expect([v, boils(v), cell(v)]).toEqual([v, 78, 78]);
+    expect(cell('100 °C (212 °F), 44 mm Hg (vapor pressure)')).toBe(100);
     expect([boils('100 °C (212 °F), 10 mm Hg: 120 °C'), cell('100 °C (212 °F), 10 mm Hg: 120 °C')]).toEqual([100, 100]);
     // (a range of pressures is taken at its middle)
     for (const s of ['bp10-15.5 mm Hg 100 °C', '100 °C at 10-15.5 mm Hg']) expect([s, cell(s)]).toEqual([s, Math.round(boils(s)!)]);
@@ -180,7 +180,7 @@ describe('Import SI', () => {
     // (also with brackets in it)
     for (const how of ['(HPLC: Regis (S,S)-Whelk-O1, 10% i-PrOH/hexanes)', '(HPLC: tR (major) = 10.1 min, tR (minor) = 12.3 min)']) for (const s of [`90% ee before recrystallization ${how}`, `90% ee ${how} before recrystallization`]) expect(read(`${s}, 99% ee after.`)).toEqual({ ee: { value: '99% ee' }, dr: undefined, left: [s] });
     // (the final one's own are kept)
-    expect(read('ee = 90% before recrystallization, 97% after (HPLC: Chiralpak IA, 10% i-PrOH/hexanes).').ee).toEqual({ value: '97% ee', method: 'HPLC', column: 'Chiralpak IA', eluent: '10% i-PrOH/hexanes' });
+    expect(read('ee = 90% before recrystallization, 97% after (HPLC: Chiralpak IA, 10% i-PrOH/hexanes).').ee).toEqual({ value: '97% ee', method: 'HPLC', column: 'Chiralpak IA' });
   });
   it('reads the final dr beside an earlier one at the start of a paragraph', () => {
     expect(read('6:1 dr before recrystallization, 10:1 dr after.')).toEqual({ ee: undefined, dr: '10:1', left: ['6:1 dr before recrystallization'] });

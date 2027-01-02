@@ -206,7 +206,7 @@ const DEBRIS_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
 /// parseLock): a trailing ";" and the white space after it go, there must be at least four
 /// comma-separated fields, and a user name (the second field when it is not empty, even if it
 /// is only spaces, else the first) or a computer name (the third) must be left once trimmed.
-/// Both sides share the cases in their tests (tests/native-fixes-xtb-lock.test.ts).
+/// Both sides share the cases in their tests (tests/native-fixes-lock.test.ts).
 fn names_a_holder(text: &str) -> bool {
     let is_space = |c: char| c.is_whitespace() || c == '\u{feff}';
     let t = text.trim_end_matches(is_space);
@@ -531,7 +531,7 @@ mod tests {
         assert!(!names_no_one(Ok(b"Researcher,Researcher,Example Lab,30.11.2026 10:00,x;".to_vec())));
     }
 
-    // The same cases are in tests/native-fixes-xtb-lock.test.ts, against parseLock.
+    // The same cases are in tests/native-fixes-lock.test.ts, against parseLock.
     #[test]
     fn the_holder_is_read_as_the_app_reads_it() {
         assert!(names_a_holder("Researcher,Researcher,Example Lab,30.11.2026 10:00,x;"));

@@ -7,6 +7,7 @@
 // A box set to Chemical also reads a group or atom written on its own (OH, CH3, NO2, CO2H, Cl)
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
+import type { Finding } from '../warnings/control';
 import { aquaIon, raisedCount, twoCompounds } from './loose-ligands';
 import { chargeDigitAt, oneAtomsCharge, plainSigns, severalAtoms, signLast } from './typed-charge';
 import { figureHeld, atomDrawn } from '../editor/frames';
@@ -341,8 +342,9 @@ const ELEMENT_NAMES: Record<string, string> = {
 const elementName = (s: string) => ELEMENT_NAMES[s] ?? s;
 const NOBLE_GASES = new Set(['He', 'Ne', 'Ar', 'Kr', 'Xe']);
 
-// Words written like formulas that are not ones: mechanisms, transition states, assay and cell names.
-const NOT_FORMULAS = /^(?:S[NE][12]'?|E[12]|TS\d*|IC\d+|EC\d+|LD\d+|ED\d+|CC\d+|PS[12]|OD\d+|SI\d*|NMR|HPLC|HRMS|ESI|MS|IR|UV|CD|NOE|COSY|HSQC|HMBC|NOESY|DFT|TLC|GC|LC|LCMS|EE|ER|DR|RT)$/i;
+// Words written like formulas that are not ones: mechanisms, transition states, assay and cell names, an alkylmagnesium with no halide, and every
+// name with Box in it, in brackets or not (tBu(Box), (iPr)2Box, Pybox), which is a ligand's and no boron compound's.
+const NOT_FORMULAS = /^(?:S[NE][12]'?|E[12]|TS\d*|IC\d+|EC\d+|LD\d+|ED\d+|CC\d+|PS[12]|OD\d+|SI\d*|NMR|HPLC|HRMS|ESI|MS|IR|UV|CD|NOE|COSY|HSQC|HMBC|NOESY|DFT|TLC|GC|LC|LCMS|EE|ER|DR|RT|(?:[nist]-?)?(?:Me|Et|Pr|Bu|Ph|Bn|Cy)Mg)$|box(?![a-z])/i;
 
 /** Whether a carbon with no hydrogens has two single bonds off any metal, one of them or both to nitrogen: an N-heterocyclic carbene's or a CAAC's. */
 function isCarbeneAt(g: MiniGraph, on: readonly { a: number; b: number; order: number }[], i: number): boolean {
@@ -435,7 +437,8 @@ function readFormula(body: string, written: number, complex = false): Species | 
   if (written && !NICKNAMES[body] && leadingMetal(body) !== null) body = countedInBrackets(body, 0, written);
   // (4-MeC6H4SO3H, its parts counted without the ring position written in it)
   const plain = withoutRingPlace(body);
-  if (NOT_FORMULAS.test(body) || !/^[A-Z(\[]/.test(plain)) return null;
+  // (an alkyl group's small letter starts one too, iPrMgCl, t-BuNH2, nBu3SnH)
+  if (NOT_FORMULAS.test(body) || !/^(?:[A-Z(\[]|(?:[nist]-?Bu|[ni]-?Pr)(?![a-z]))/.test(plain)) return null;
   // (a count of 0, or one written starting with 0, is no count: Na0Cl0 is not sodium chloride)
   if (/[A-Za-z)\]]0/.test(body)) return null;
   const toks = tokenize(plain);
@@ -758,8 +761,8 @@ function plainYlidene(text: string): string {
  */
 export function readSpecies(text: string, opts: ReadOptions = {}): Species | null {
   // (a trade name's ® or ™ says nothing about the compound: Oxone®)
-  // (a ketone with its double bond typed, Me2C=O: as Me2CO)
-  const own = plainYlidene(text.trim().replace(/[®™]$/, '')).replace(/^((?:H|D|Me|Et|Ph|[in]?Pr|[int]?Bu|Cy|Bn|Ar|\(C[HDF][3₃]\)|\(C6H5\))[2₂]C)=O$/, '$1O');
+  // (a ketone or a phosphine oxide with its double bond typed, Me2C=O or Ph3P=O: as Me2CO and Ph3PO)
+  const own = plainYlidene(text.trim().replace(/[®™]$/, '')).replace(/^((?:H|D|Me|Et|Ph|[in]?Pr|[int]?Bu|Cy|Bn|Ar|\(C[HDF][3₃]\)|\(C6H5\))[2₂]C)=O$/, '$1O').replace(/^((?:Ph|Me|Et|Cy|nBu|n-Bu|Bu)[3₃]P)=O$/, '$1O');
   // (its charge typed first, ⁻NO3)
   const read = signLast(own) ?? own;
   // (only its sign raised after the bracket's digit or one set apart, [S2]2⁻ and Fe(CN)6 3⁻: the same as [S2]2− and Fe(CN)6 3−)
@@ -852,7 +855,7 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   if (pieces.length > 1) {
     // (a hydrate's count is of the molecule after it: CuSO4·5H2O, bounded as a salt's ions are. Not a name's own number, 2,6-lutidine)
     const read = pieces.map((p, i) => {
-      const n = i ? /^\d+(?=[A-Z([])/.exec(p)?.[0] : undefined, one = readSpecies(n ? p.slice(n.length) : p, how);
+      const n = i ? /^\d+(?=[A-Z([]|[nist]-?(?:Bu|Pr))/.exec(p)?.[0] : undefined, one = readSpecies(n ? p.slice(n.length) : p, how);
       if (!n || !one) return one;
       const times = Number(n);
       if (n[0] === '0' || times > MAX_SALT_COUNT || one.charge || times * one.graph.atoms.length > MAX_LABEL_ATOMS) return null;
@@ -1087,23 +1090,27 @@ export function wrongSignEntry(text: string): SpeciesEntry | null {
  * The warning a text box gets: an ion without its charge or with one of the other sign, an
  * antiaromatic ring ion, or text set to Chemical that can't be read.
  */
-export function captionChemWarning(doc: Doc, c: Caption, m?: Measure): string | null {
+export const captionChemWarning = (doc: Doc, c: Caption, m?: Measure): string | null => captionChemFinding(doc, c, m)?.text ?? null;
+
+/** captionChemWarning's warning with its type. An ion with no charge written has one certain fix: its charge. */
+export function captionChemFinding(doc: Doc, c: Caption, m?: Measure): Finding | null {
   const r = captionReading(doc, c, m);
   const sp = r.species;
   if (sp?.expected !== undefined) {
     const what = sp.name ? sp.name[0].toUpperCase() + sp.name.slice(1) : sp.body;
     const has = sp.written ? `is written ${chargeSign(sp.written)}` : 'has no charge written';
-    return `Invalid valence: “${speciesText(sp.body)}” ${has}. ${what} carries a ${chargeSign(sp.expected)} charge: add it, or turn on Edit ▸ Settings ▸ Structure Drawing ▸ Add charges to counterions typed as text.`;
+    const text = `Invalid valence: “${speciesText(sp.body)}” ${has}. ${what} carries a ${chargeSign(sp.expected)} charge: add it, or turn on Edit ▸ Settings ▸ Structure Drawing ▸ Add charges to counterions typed as text.`;
+    return { type: 'structure.ion-charge', text, ...(sp.written ? {} : { fix: 'ion-charge' as const }) };
   }
-  if (sp?.caution) return `“${speciesText(sp.body, sp.written)}” is read as the ${sp.name ?? 'ion'}${sp.caution}.`;
+  if (sp?.caution) return { type: 'structure.ion-charge', text: `“${speciesText(sp.body, sp.written)}” is read as the ${sp.name ?? 'ion'}${sp.caution}.` };
   if (!r.species && r.why === 'unread') {
     const e = wrongSignEntry(chemText(c.runs));
     if (e) {
       const q = netCharge(entryGraph(e));
-      return `“${speciesText(splitCharge(chemText(c.runs).trim())!.body)}” is listed as ${q < 0 ? 'an anion' : 'a cation'} (${e.name}): check the charge.`;
+      return { type: 'structure.ion-charge', text: `“${speciesText(splitCharge(chemText(c.runs).trim())!.body)}” is listed as ${q < 0 ? 'an anion' : 'a cation'} (${e.name}): check the charge.` };
     }
   }
-  if (!r.species && r.forced && c.chem && r.why === 'unread') return `“${plainText(c.runs).trim()}” is set to Chemical but can't be read as chemistry, so it's excluded from the formula and mass.`;
+  if (!r.species && r.forced && c.chem && r.why === 'unread') return { type: 'structure.text-unread', text: `“${plainText(c.runs).trim()}” is set to Chemical but can't be read as chemistry, so it's excluded from the formula and mass.` };
   return null;
 }
 
@@ -1136,7 +1143,7 @@ export function readReagent(name: string): Species | null {
 }
 
 /** Words after a reagent that name no other one: how much there is of it, what it is kept under, and how the step is run. */
-const NO_REAGENT = /^(?:air|open flask|sealed tube|Ar|argon|N2|nitrogen|neat|dry|anhydrous|stir(?:ring|red)?|[µμ]w|MW|ice bath|buffer(?:ed)?|pH ?[=~≈<>]? ?\d+(?:\.\d+)?(?: buffer)?|quant\.?|cat\.?|excess|aq\.?|aqueous|sat\.?|saturated|conc\.?|dilute|\d+ (?:steps?|cycles?|times))$/i;
+export const NO_REAGENT = /^(?:air|open flask|sealed tube|Ar|argon|N2|nitrogen|neat|dry|anhydrous|stir(?:ring|red)?|[µμ]w|MW|ice bath|buffer(?:ed)?|pH ?[=~≈<>]? ?\d+(?:\.\d+)?(?: buffer)?|quant\.?(?: yield)?|cat\.?|excess|aq\.?|aqueous|sat\.?|saturated|conc\.?|dilute|\d+ (?:steps?|cycles?|times))$/i;
 
 /**
  * The species a text box over or under a reaction arrow names when the step's reagents are read

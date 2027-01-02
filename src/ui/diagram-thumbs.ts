@@ -23,6 +23,8 @@ export const DIAGRAM_THUMBS: Record<string, string> = {
   torsion: pic(`<path d="M9 5v38h65"/><path ${A} stroke-width="1.6" d="M11 12c4 0 6 26 10 26s6-14 10-14 6 14 10 14 6-26 10-26 6 26 10 26 6-12 10-12"/>`),
   // the front carbon's three bonds meeting in the middle, the back carbon's from the circle
   newman: pic(`<circle cx="40" cy="25" r="12"/><path ${A} stroke-width="1.6" d="M40 25V7M40 25l15.6 9M40 25l-15.6 9"/><path d="M50.4 19l7.8-4.5M29.6 19l-7.8-4.5M40 37v6"/>`),
+  // a chair with one axial bond (up) and one equatorial
+  chairs: pic(`<path d="M14 32l12-9 17 7 21-8-13 14-18-6z"/><path ${A} stroke-width="1.6" d="M26 23V7M64 22l9 5"/>`),
   // two atoms' levels joined to the molecule's in the middle
   mo: pic(`<path d="M8 30h12M60 30h12"/><path ${A} stroke-width="1.6" d="M32 40h16M32 14h16"/><path d="M20 30l12 10M48 40l12-10M20 30l12-16M48 14l12 16" stroke-dasharray="1.6 1.6" stroke-width="0.9"/>`),
   // five d orbitals as one level, split into three below and two above

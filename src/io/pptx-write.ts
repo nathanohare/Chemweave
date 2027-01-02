@@ -40,7 +40,7 @@ import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
 import { isFigureFrame } from '../editor/frames';
 import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, szOf, MediaFiles, structureAltText, isMadeAlt, bytesHash, sameBytes, runTextXml, MAX_COORD } from './ooxml';
-import { SLIDE_SIZE_TYPES, hasItems, boxFrame, type Frame } from '../deck/deck';
+import { SLIDE_SIZE_TYPES, TEXT_VERTS, hasItems, boxFrame, type Frame } from '../deck/deck';
 import { templateName } from '../deck/templates';
 import { masterBoxes } from '../deck/master-view';
 import { notesParagraphs, notesLookKey, type NotesLook } from '../deck/notes-look';
@@ -2388,8 +2388,11 @@ class Writer {
       ? this.paras({ id: 0, x: 0, y: 0, runs: s.text!.runs, paras: s.text!.paras, justify }, { size: textSize, font: doc.style.captionFont || 'Arial' }, textSize, this.measure, this.hlink, this.clr)
       : `<a:p><a:pPr algn="${algn}"/><a:endParaRPr ${lang} sz="${szOf(textSize)}" dirty="0"/></a:p>`;
     const anchor = s.textValign === 'top' ? 't' : s.textValign === 'bottom' ? 'b' : 'ctr';
-    const ins = def.prst ? 3.6 : 0;
-    const bodyPr = `<a:bodyPr wrap="square" lIns="${emu(ins)}" tIns="${emu(ins)}" rIns="${emu(ins)}" bIns="${emu(ins)}" rtlCol="0" anchor="${anchor}"><a:noAutofit/></a:bodyPr>`;
+    // (a coefficient of a π orbital is one short line in a box that just fits it: never wrapped)
+    const line = !!s.orb?.pi?.mark, ins = def.prst && !line ? 3.6 : 0;
+    // (the direction its text ran in the file it came from, written back: this program shows it across)
+    const dir = s.textDir && TEXT_VERTS.includes(s.textDir) ? ` vert="${s.textDir}"` : '';
+    const bodyPr = `<a:bodyPr${dir} wrap="${line ? 'none' : 'square'}" lIns="${emu(ins)}" tIns="${emu(ins)}" rIns="${emu(ins)}" bIns="${emu(ins)}" rtlCol="0" anchor="${anchor}"><a:noAutofit/></a:bodyPr>`;
     const { id: _, x1: _a, y1: _b, x2: _c, y2: _d, ...look } = s;
     if (look.picFill) look.picFill = { ...look.picFill, src: '' };
     const plain = s.text?.runs.map((r) => r.text).join('') ?? '';
@@ -2697,8 +2700,9 @@ class Writer {
       : c.fit === 'shrink' ? `<a:normAutofit${lay.fontScale && lay.fontScale < 1 ? ` fontScale="${Math.round(lay.fontScale * 100000)}"` : ''}/>`
       : '<a:spAutoFit/>';
     const cols = c.cols && c.cols > 1 && c.wrap !== undefined ? ` numCol="${Math.round(c.cols)}"${c.colGap !== undefined ? ` spcCol="${emu(c.colGap)}"` : ''}` : '';
-    // (a placeholder takes its layout's direction, and says so only where its own is another: 19.3.1.36 ph)
-    const vert = c.dir === dirOf(layoutVert) ? '' : ` vert="${c.dir ?? 'horz'}"`;
+    // (a placeholder takes its layout's direction, and says which way its text runs only where its slide gave it one
+    // of its own, ownDir: 19.3.1.36 ph. A file this program wrote then says so again when it is opened here.)
+    const vert = !c.ownDir && c.dir === dirOf(layoutVert) ? '' : ` vert="${c.dir ?? 'horz'}"`;
     const kept = c.ph && frame ? noShrink(frame.bodyPr) : frame?.bodyPr;
     // (in the frame it came with, whose direction may have been that of the layout it came with)
     const bodyPr = kept === undefined ? `<a:bodyPr wrap="${wrap}"${vert} ${boxAttrs(b, cols)}>${fit}</a:bodyPr>` : withVert(kept, c.dir, vert);

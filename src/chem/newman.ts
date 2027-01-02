@@ -279,6 +279,9 @@ function shapeKey(mol: NewmanMol, a: number, from: number, nb: { atom: number; o
   return el + (h ? 'H' + (h > 1 ? h : '') : '') + q + (kids.length ? '(' + kids.join(',') + ')' : '');
 }
 
+/** What group this is, whatever its label: the same text for the same atoms and bonds ('c' for phenyl, 'CH3', 'O(CH3)'). */
+export const groupKey = (mol: NewmanMol, a: number, from: number, nb = neighbours(mol)): string => (isPhenyl(mol, a, from, nb) ? 'c' : shapeKey(mol, a, from, nb));
+
 /** Common groups by their shape key: how they are written and their A-value (kcal/mol). */
 const KNOWN: Record<string, [string, number]> = {
   H: ['H', 0], F: ['F', 0.25], Cl: ['Cl', 0.43], Br: ['Br', 0.38], I: ['I', 0.43],
@@ -511,7 +514,8 @@ function condensed(mol: NewmanMol, a: number, from: number, nb: Neighbours, dept
     const o = oxo.rest, on = heavy(mol, o, nb, a);
     if (oxo.head === 'CO' && mol.atoms[o].z === 8 && !mol.atoms[o].charge && on.length === 1 && on[0].order === 1) { const t = go(on[0].atom, o); return t && 'CO2' + t; }
     const t = go(o, a);
-    return t && oxo.head + t;
+    // (a sulfinic acid is written S(=O)OH, as SO2H would be read back with its H on the sulfur, and a sulfonic acid SO3H)
+    return t && (t === 'OH' && oxo.head !== 'CO' ? (oxo.head === 'SO' ? 'S(=O)OH' : 'SO3H') : oxo.head + t);
   }
   const head = headText(mol, a, nb), kids = heavy(mol, a, nb, from);
   if (!kids.length) return head;
@@ -526,7 +530,9 @@ function condensed(mol: NewmanMol, a: number, from: number, nb: Neighbours, dept
   const count = new Map<string, number>();
   for (const t of texts as string[]) count.set(t, (count.get(t) ?? 0) + 1);
   const parts = [...count].sort(([t, n], [u, m]) => m - n || t.length - u.length || (t < u ? -1 : 1));
-  return head + parts.map(([t, n], i) => (n > 1 ? `${/^[A-Z][a-z]?$/.test(t) ? t : `(${t})`}${n}` : i === parts.length - 1 ? t : `(${t})`)).join('');
+  // (the charge of an atom with groups all alike stands after them, as PPh3+ is written)
+  const charge = parts.length === 1 ? chargeText(mol, a) : '', alike = charge && head.endsWith(charge);
+  return (alike ? head.slice(0, -charge.length) : head) + parts.map(([t, n], i) => (n > 1 ? `${/^[A-Z][a-z]?$/.test(t) ? t : `(${t})`}${n}` : i === parts.length - 1 ? t : `(${t})`)).join('') + (alike ? charge : '');
 }
 
 /** How a group is written on the projection: CH3, OH, Ph, CO2Me; a larger one by a condensed formula, R when even that is long. */
@@ -689,25 +695,42 @@ export interface NewmanConformer {
   unrelaxed?: true;
 }
 
+/** Whether pairs of groups, sorted by name and angle, each sit at the angle `at` to 15°: of the pairs with one name in any order round the circle. */
+function samePairs(pairs: { name: string; at: number }[], at: number[]): boolean {
+  const near = (x: number, y: number) => Math.abs(((x - y + 540) % 360) - 180) <= 15;
+  for (let from = 0; from < pairs.length;) { // bounded: past each name once
+    let to = from + 1;
+    while (to < pairs.length && pairs[to].name === pairs[from].name) to++; // bounded: by the list
+    const n = to - from, first = from;
+    // (sorted round the circle, 359° is last and 1° first: any turn of the order that fits)
+    if (!Array.from({ length: n }, (_, k) => k).some((k) => Array.from({ length: n }, (_, j) => j).every((j) => near(pairs[first + j].at, at[first + ((j + k) % n)])))) return false;
+    from = to;
+  }
+  return true;
+}
+
 /**
  * The model's conformers as they look down the bond `front`→`back`: conformers that differ only
  * away from the bond (a far-off rotamer) give the same picture and are kept once, lowest energy
  * first, their populations added. A picture is the same when every front–back pair of groups
- * (by label) sits at the same angle, to 30°, so a methyl turned by 120° is no new picture. A
+ * (by label) sits at the same angle, to 15° either way, so a methyl turned by 120° is no new picture. A
  * conformer's mirror image, or it with equivalent atoms swapped, can look different down the bond:
  * each form it was found in is looked at, with its part of the population.
  */
 export function newmanConformers(mol: NewmanMol, conformers: Conformer[], front: number, back: number, opts: { drawn?: (atom: number) => string | null } = {}): NewmanConformer[] {
-  const seen = new Map<string, NewmanConformer>();
+  // (by the labels of the pairs of groups, then compared by their angles)
+  const seen = new Map<string, { out: NewmanConformer; at: number[] }[]>();
   const order = conformers.map((c, i) => ({ c, i })).sort((p, q) => (p.c.energy ?? 0) - (q.c.energy ?? 0));
   for (const { c, i } of order.flatMap(({ c, i }) => everyForm([c]).map((f) => ({ c: f, i })))) {
     const view = newmanView(mol, c.xyz, front, back, opts);
-    const key = view.front.flatMap((f) => view.back.map((b) => `${f.label}|${b.label}|${Math.round(norm360(b.angle - f.angle) / 30) % 12}`)).sort().join(';');
-    const had = seen.get(key);
+    const pairs = view.front.flatMap((f) => view.back.map((b) => ({ name: `${f.label}|${b.label}`, at: norm360(b.angle - f.angle) }))).sort((p, q) => (p.name < q.name ? -1 : p.name > q.name ? 1 : p.at - q.at));
+    const key = pairs.map((p) => p.name).join(';'), like = seen.get(key) ?? [];
+    const had = like.find((x) => samePairs(pairs, x.at))?.out;
     if (had) { if (had.population !== undefined && c.population !== undefined) had.population += c.population; continue; }
-    seen.set(key, { view, energy: c.energy, ...(c.population !== undefined ? { population: c.population } : {}), index: i });
+    like.push({ out: { view, energy: c.energy, ...(c.population !== undefined ? { population: c.population } : {}), index: i }, at: pairs.map((p) => p.at) });
+    seen.set(key, like);
   }
-  const out = [...seen.values()];
+  const out = [...seen.values()].flat().map((x) => x.out).sort((p, q) => (p.energy ?? 0) - (q.energy ?? 0));
   const e0 = out.find((x) => x.energy !== null)?.energy ?? null;
   for (const x of out) x.energy = x.energy !== null && e0 !== null ? x.energy - e0 : null;
   return out;

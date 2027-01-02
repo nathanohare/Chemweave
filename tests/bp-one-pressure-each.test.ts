@@ -71,3 +71,19 @@ describe('A boiling point and its pressure', () => {
     expect(both('473.15 K at 10 mm Hg (200 °C)')).toEqual(at10(200));
   });
 });
+
+describe('a pressure that isn\'t the boiling point\'s', () => {
+  it('is left out where it is said to be a vapor pressure, whatever its unit', () => {
+    // (no source needed: made-up texts, read or not)
+    for (const t of ['100 °C (10 mm Hg vapor pressure)', '100 °C, 10 cm Hg (vapor pressure)']) expect(tempCell(t, 'bp')?.value, t).toBe(100);
+    // (a vapor density is none, and a vapor pressure with a value of its own leaves the boiling point's)
+    for (const t of ['vapor density 3.5', 'vapor pressure 0.1 mm Hg', 'vapor pressure: 0.1 mm Hg at 25 °C', 'vapor pressure is <0.1 mm Hg']) for (const both of [`100 °C, 10 mm Hg, ${t}`, `100 °C (10 mm Hg, ${t})`]) {
+      const want = readBoilingPoint(['100 °C at 10 mm Hg'])!;
+      expect(readBoilingPoint([both]), both).toMatchObject({ estimate: true });
+      expect(readBoilingPoint([both])!.c, both).toBeCloseTo(want.c, 5);
+      expect(tempCell(both, 'bp')?.value, both).toBe(Math.round(want.c));
+    }
+    for (const p of ['10 mm Hg', '10 cm Hg', '10 mTorr', '0.4 in. Hg', '10 microns', '10 to 12 mm Hg', '1.2x10^-3 mm Hg']) expect(readBoilingPoint([`100 °C, ${p} (vapor pressure)`]), p).toEqual({ c: 100, estimate: false });
+    expect(readBoilingPoint(['100 °C at 10 cm Hg'])?.estimate).toBe(true);
+  });
+});

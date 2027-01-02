@@ -51,7 +51,8 @@ Run on at least one KDE Plasma desktop under Wayland, and the GNOME one if there
 - [ ] **Files open in the app.** After installing the `.rpm` or `.deb`, the file manager offers
   Chemweave for `.cdxml`, `.mol` and `.chemsi`, and double-clicking one opens it. Chemweave is in
   the applications menu under Education. (#872)
-- [ ] **Update.** An installed copy of the previous version finds and installs this one.
+- [ ] **Update.** An installed copy of the previous version finds and installs this one: once from
+  the AppImage and once from the `.rpm` or `.deb` (the system asks for the password once).
 
 ## Graphics drivers
 
@@ -94,3 +95,6 @@ outside the repository. Here, only:
 
 - [ ] **Installer and portable copy.** The setup `.exe` installs without a SmartScreen warning, and
   the portable zip starts and updates.
+- [ ] **Update from the `.msi`.** A copy of the previous version installed from the `.msi` updates from
+  the app after one administrator prompt, asks nothing about uninstalling, and is still the only
+  Chemweave under Installed apps.

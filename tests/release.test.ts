@@ -27,6 +27,49 @@ describe('releases', () => {
     expect(m.platforms['linux-x86_64'].url).toMatch(/Chemweave_0\.1\.90_amd64\.AppImage$/);
   });
 
+  it('has a line for each kind of Linux package, naming that package', () => {
+    const files: { as: string; dir: string; signed?: boolean }[] = installers('0.1.90').linux.files;
+    const m = manifest('0.1.90', '', Object.fromEntries(files.map((f) => [f.as, f.dir.toUpperCase()])));
+    // (the updater asks for linux-x86_64-<kind of package> before linux-x86_64, and refuses another kind)
+    for (const f of files) {
+      expect(f.signed, f.dir).toBe(true);
+      expect(m.platforms[`linux-x86_64-${f.dir}`], f.dir).toEqual({ signature: f.dir.toUpperCase(), url: `https://github.com/nathanohare/Chemweave/releases/download/v0.1.90/${f.as}` });
+    }
+    expect(m.platforms['linux-x86_64'].signature).toBe('APPIMAGE');
+    expect(Object.keys(systemFeed(m, 'linux', null).platforms)).toHaveLength(4);
+  });
+
+  it('gives a copy installed from the Windows .msi the .msi, and the other copies the setup .exe', () => {
+    const [setup, msi]: { as: string; signed?: boolean }[] = installers('0.1.90').windows.files;
+    const m = manifest('0.1.90', '', { [setup.as]: 'SETUP', [msi.as]: 'MSI' });
+    const at = (name: string) => `https://github.com/nathanohare/Chemweave/releases/download/v0.1.90/${name}`;
+    expect(msi.signed).toBe(true);
+    // (the updater asks for windows-x86_64-msi first; without it, it got the setup .exe, which asks to uninstall that copy)
+    expect(m.platforms['windows-x86_64-msi']).toEqual({ signature: 'MSI', url: at('Chemweave_0.1.90_x64.msi') });
+    for (const k of ['windows-x86_64', 'windows-x86_64-nsis']) expect(m.platforms[k], k).toEqual({ signature: 'SETUP', url: at('Chemweave_0.1.90_x64-setup.exe') });
+    expect(systemFeed(m, 'windows', null).platforms['windows-x86_64-msi'].signature).toBe('MSI');
+  });
+
+  it('stops when one of a system’s installers came without its signature', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'release-'));
+    try {
+      const [appimage, , rpm] = installers('0.1.91').linux.files;
+      writeFileSync(join(dir, 'notes.txt'), 'Notes');
+      writeFileSync(join(dir, appimage.as), '');
+      writeFileSync(join(dir, `${appimage.as}.sig`), 'LINUX');
+      writeFileSync(join(dir, rpm.as), '');
+      const portable = installers('0.1.91').windows.portable.update;
+      writeFileSync(join(dir, portable), '');
+      const msi = installers('0.1.91').windows.files[1].as;
+      writeFileSync(join(dir, msi), '');
+      const run = spawnSync(process.execPath, ['scripts/release.mjs', 'manifest', '0.1.91', join(dir, 'notes.txt'), dir], { encoding: 'utf8' });
+      expect(run.status).toBe(1);
+      expect(run.stderr).toContain(rpm.as);
+      expect(run.stderr).toContain(portable);
+      expect(run.stderr).toContain(msi);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('points portable Windows copies at the bare app', () => {
     const all = installers('0.1.92');
     const m = manifest('0.1.92', '', { [all.windows.files[0].as]: 'WIN', [all.windows.portable.update]: 'PORTABLE' });

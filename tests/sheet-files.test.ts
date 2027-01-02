@@ -9,7 +9,7 @@ import { bookFromText, csvText, decodeText, decodeCsvText, detectFileOrigin, saf
 import { zipHas } from '../src/io/ooxml';
 import { cfHtml, fromCfHtml } from '../src/io/clipboard';
 import { generalFitting } from '../src/sheet/numfmt';
-import { Workbook } from '../src/sheet/workbook';
+import { makeStructure, Workbook } from '../src/sheet/workbook';
 import { ACS_1996 } from '../src/style';
 
 /** A V2000 molfile from atoms (symbol, x, y) and bonds (from, to, order), numbered from 1. */
@@ -170,6 +170,18 @@ describe('SD files', () => {
     expect(counts(back[0].molblock)).toBe('  3  2');
     expect(counts(back[1].molblock)).toBe('  4  3');
     expect(back[1].molblock).toMatch(/^\s+\d+\s+\d+\s+2\s/m);
+  });
+
+  it('saves a 3D record as it was after a warning on it is ignored, and not after its drawing changes', () => {
+    const flat = ETHANOL.split('\n'), z = flat.map((l, i) => (i === 4 ? l.replace('    0.0000 C', '    1.2345 C') : l)).join('\n');
+    expect(z).toContain('1.2345');
+    const { book } = readSdf(`${z}\n$$$$\n`, 'one'), s = book.sheet, cell = s.cell(1, 0)!, st = cell.structure!;
+    const saved = (atom: object) => {
+      s.setCell(1, 0, { ...cell, structure: makeStructure({ ...st.contents, atoms: st.contents.atoms.map((a, i) => (i ? a : { ...a, ...atom })) }, st.source) });
+      return parseSdf(sdfText(s, book.drawingStyle))[0].molblock;
+    };
+    expect(saved({ ignoreWarnings: true, ignored: { 'structure.too-many-bonds': 'x' } })).toBe(z);
+    expect(saved({ charge: 1 })).not.toContain('1.2345');
   });
 
   it('says how many structures it could not read', () => {

@@ -222,7 +222,6 @@ describe('an SI project file reloaded or closed while it is being saved', () => 
   const body = (fn: string) => { const at = main.indexOf(`async function ${fn}(`); return main.slice(at, main.indexOf('\n}\n', at)); };
   it('waits for the save before the working copy is read again or deleted', () => {
     const reload = body('reloadSiFile');
-    expect(body('siSavesDone')).toMatch(/while \(st\.saving\) await st\.saving/);
     // (once at the start, and again after the question, when an AutoSave may have started)
     const ask = reload.indexOf("askChoice('Reload Project'");
     expect(reload.indexOf('await settle()')).toBeGreaterThan(-1);
@@ -235,18 +234,18 @@ describe('an SI project file reloaded or closed while it is being saved', () => 
     const close = body('closeSiProject');
     // (what waits for the saves, and for sharing again, is in keep/saves.ts: tests/saves-si.test.ts)
     expect(reload).toContain('ws.saves.finish(ANSWER_MS, tab)');
-    expect(close.indexOf('await ws.saves.over(st.tab)')).toBeGreaterThan(-1);
-    expect(close.indexOf('await ws.saves.over(st.tab)')).toBeLessThan(close.indexOf('.discard(st.working)'));
+    expect(close.indexOf('await ws.saves.over(tab)')).toBeGreaterThan(-1);
+    expect(close.indexOf('await ws.saves.over(tab)')).toBeLessThan(close.indexOf('.discard(st.working)'));
   });
   it('closing waits for the saves before the project is let go, and Reload pauses AutoSave before it asks', () => {
     // a save still being written uses the lock and the journal: neither goes until it is done
     const close = body('closeSiProject');
-    const waited = close.indexOf('await ws.saves.over(st.tab)');
+    const waited = close.indexOf('await ws.saves.over(tab)');
     expect(waited).toBeGreaterThan(-1);
     expect(waited).toBeLessThan(close.indexOf('si.release()'));
     expect(waited).toBeLessThan(close.indexOf('.clear()'));
-    expect(close.indexOf('await siSavesDone(web)')).toBeGreaterThan(-1);
-    expect(close.indexOf('await siSavesDone(web)')).toBeLessThan(close.indexOf('si.release()'));
+    // (in the browser as on the desktop)
+    expect(close).toContain('const tab = st?.tab ?? web?.tab;');
     // no AutoSave starts while "drop the changes?" is up (it would save the changes being dropped)
     const reload = body('reloadSiFile');
     const paused = reload.indexOf('st.autoPaused = true');

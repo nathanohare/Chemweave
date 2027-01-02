@@ -47,7 +47,8 @@ async function compare(dir: string): Promise<void> {
     const got = allWarnings(p, c, report, facts).map((x) => ({ check: x.check, field: x.field, key: x.key, fp: x.fingerprint, legacy: x.legacy, message: x.message, dismissed: isDismissed(c, x) }));
     const expected = want.filter((x): x is GoldenWarning => 'check' in x).map((x) => ({
       ...x,
-      message: x.message.replace('left out of the SI', 'omitted from the SI'),
+      // (its reason to be dismissed is Ignore's now, on the warning itself)
+      message: x.message.replace('left out of the SI', 'omitted from the SI').replace(/ \(If the yield is based on [^)]*dismiss this warning\.\)/, ''),
     }));
     expect(got, c.id).toEqual(expected);
     const h = want.find((x) => 'hrms' in x) as { hrms: [number, number | null, number | null, string] } | undefined;
@@ -206,7 +207,7 @@ describe('masses', () => {
     expect(c13(5, 7)).toEqual([]);
     // (the same words as SI Assistant when the two ends are the same)
     expect(c13(7, 7)).toEqual(['¹³C NMR lists 6 signals; the structure has 7 symmetry-distinct carbons. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)']);
-    expect(c13(4, 5)).toEqual(['¹³C NMR lists 6 signals; the structure has 4 symmetry-distinct carbons, or 5 if its diastereotopic CH₃/CH₂ carbons each give their own signal. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)']);
+    expect(c13(4, 5)).toEqual(['¹³C NMR lists 6 signals; the structure has 4 symmetry-distinct carbons, or 5 if its paired carbons (diastereotopic, or on a double bond or an amide’s N) each give their own signal. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)']);
   });
   it('works the symmetry classes out quickly for a 1,200-atom chain (G4-08)', () => {
     const chain = (n: number) => ({
