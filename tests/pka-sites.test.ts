@@ -202,16 +202,22 @@ describe('values from a source of their own', () => {
   it('shows what was measured for the whole compound on its own line, and no site as measured', () => {
     // no source needed: made-up values
     const html = htmlFor('NCC(=O)O', { ...answer([['acid', [4], 'x', 2.1], ['base', [0], 'x', 9.5]]), compound: [{ name: 'Glycine', solvent: 'water', values: [2.25, 9.75], paper: 'A paper', approx: false }] });
-    expect(html).toContain('Measured for the compound</span><span class="pka-v">2.25, 9.75</span>');
-    expect(tipsIn(html).at(-1)).toMatch(/Glycine, in water: 2\.25, 9\.75\.\nA paper\n.*does not say which site/);
+    expect(html).toContain('Measured p<i>K</i><sub>a</sub> of the compound</span><span class="pka-v">2.25, 9.75</span>');
+    expect(tipsIn(html).find((t) => t.startsWith('Glycine'))).toMatch(/^Glycine, in water: 2\.25, 9\.75\.\nA paper\n.*does not say which site/);
     expect(shownIn(html).slice(0, 2)).toEqual(['2.1', '9.5']);
-    expect(htmlFor('NCC(=O)O', answer([['acid', [4], 'x', 2.1]]))).not.toContain('Measured for');
+    expect(htmlFor('NCC(=O)O', answer([['acid', [4], 'x', 2.1]]))).not.toContain('pka-whole');
+  });
+  it('gives a measured value’s own note behind the i', () => {
+    // no source needed: made-up values
+    const a = answer([['acid', [0], 'x', 6.35]]);
+    a.sites[0].from = { how: 'measured', name: 'Carbonic acid', paper: 'A paper', approx: false, note: 'Printed as H2CO3; Counts dissolved CO2' };
+    expect(tipsIn(htmlFor('OC(=O)O', a)).some((t) => /A paper\nCounts dissolved CO2/.test(t) && !/Printed/.test(t))).toBe(true);
   });
   it('says what is the neutral parent’s, and lists one source for it with the others behind the i', () => {
     // no source needed: made-up values
     const row = (values: number[], paper: string, parent = true) => ({ name: 'Carbonic acid', solvent: 'water' as const, values, paper, approx: false, note: 'Printed as X; a note', parent });
     const html = htmlFor('OC(=O)[O-]', { ...answer([]), compound: [row([6.4, 6.3, 3.6], 'One'), row([6.3, 10.3], 'Two')] });
-    expect(html).toContain('Measured for neutral carbonic acid</span><span class="pka-v">6.3, 10.3</span>');
+    expect(html).toContain('Measured p<i>K</i><sub>a</sub> of neutral carbonic acid</span><span class="pka-v">6.3, 10.3</span>');
     expect(tipsIn(html).at(-1)).toMatch(/6\.3, 10\.3\.\nTwo\na note\nAnother source: 6\.4, 6\.3, 3\.6\.\nOne\na note\nThis is the neutral compound/);
   });
   it('names a drawn anion’s own atom as the anion, and explains nothing by it', () => {
