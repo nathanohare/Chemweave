@@ -23,9 +23,6 @@ function strengthOf(p: ReagentPiece): Partial<StoichRow> {
   return p.purity !== undefined ? { purity: p.purity } : percent ? { percent } : {};
 }
 
-/** Whether a piece is a condition with a yield in brackets after it, "reflux (85%)": no reagent's strength. */
-const isYieldOfCondition = (text: string): boolean => /\(\s?[~≈<>≤≥]?\s?\d+(?:\.\d+)?\s?%\s?\)$/.test(text.trim()) && isCondition(text);
-
 /** A starting material's strength as its text says it, beside its name or after a comma ("NaOH (1 equiv), 50 wt%"). */
 function beside(pieces: readonly ReagentPiece[]): Partial<StoichRow> {
   // (a percentage in its name may be its yield, "1 (92%)")
@@ -81,24 +78,26 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
       // as stepMembers says)
       if (w.cap?.results) { const text = name.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).join(', '); if (text) conditions.push(text); continue; }
       // (a strength after the reagent it is of, "H2O2, 30% (aq.)", is no second one)
-      let named = false;
+      let named = false, isYieldSaid = false;
       const first = rows.length;
       // (a percentage or a concentration that no row took is asked about at the reagent before it, never dropped)
       const toConditions = (piece: ReagentPiece): void => {
         conditions.push(piece.name);
-        const row = rows.filter((x) => x.role === 'Reagent' && x.conc === undefined && x.purity === undefined).pop(), isAsked = (mayBeStrength(piece.name) && !isYieldOfCondition(piece.name)) || !!piece.percent || (piece.conc !== undefined && saysPercent(piece.name));
+        const row = rows.filter((x) => x.role === 'Reagent' && x.conc === undefined && x.purity === undefined).pop(), isAsked = mayBeStrength(piece.name) || !!piece.percent || (piece.conc !== undefined && saysPercent(piece.name));
         if (!row || !isAsked) return;
         row.percent ??= [piece.name, piece.percent, piece.conc && `${piece.conc} M`].filter(Boolean).join(', ');
         row.equiv ??= piece.equiv;
       };
-      // (a box that starts with brackets, "(30% aq., 5 equiv)" below "H2O2", goes on about the reagent before it; "(0.1 M)" alone may be the whole mixture's)
+      // (a box that starts with brackets, "(30% aq., 5 equiv)" below "H2O2", goes on about the reagent before it)
       const before = /^\([^()]*\)/.test(name) ? rows.filter((x) => x.role === 'Reagent').pop() : undefined;
       let pieces = reagentPieces(name);
       const joined = before ? reagentPieces(`${before.name} ${name}`) : [], on = joined.shift();
-      if (before && on?.name === before.name && (on.equiv !== undefined || on.percent || on.purity !== undefined)) {
+      if (before && on?.name === before.name && (on.equiv !== undefined || on.conc !== undefined || on.percent || on.purity !== undefined)) {
         pieces = joined;
         before.equiv ??= on.equiv;
+        // ("(4 M in dioxane)" with no equivalents may be the whole mixture's: asked about)
         if (on.equiv !== undefined) before.conc ??= on.conc;
+        else if (on.conc !== undefined) on.percent = /^\(([^()]*)\)/.exec(name)![1].trim();
         if (before.purity === undefined && !before.percent && before.conc === undefined) Object.assign(before, strengthOf({ ...on, name: '' }));
       }
       for (const piece of pieces) {
@@ -108,6 +107,9 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         const counted = w.cap?.chem === false ? null : ionWithCount(bare);
         // ("NaH (1.2 equiv), 60% in mineral oil", "H2O2, 30% (aq., 5 equiv)": the strength of a reagent before it, and no row of its own.
         // Which of several is not said, so each is asked about)
+        // (a purity after a yield is the product's, "85% yield, 98% purity")
+        if (isYieldSaid && /\b(?:purity|pure|assay)\b/i.test(piece.name) && saysPercent(piece.name) && piece.equiv === undefined) { conditions.push(piece.name); continue; }
+        isYieldSaid ||= isStepResult(piece.name) && !mayBeStrength(piece.name);
         const asked = named ? rows.slice(first) : rows.filter((x) => x.role === 'Reagent');
         if (asked.length && !counted && (isStrengthAlone(piece.name, piece.equiv !== undefined, asked.map((x) => x.name)) || strength(piece.name) === 'bare')) {
           for (const row of asked) if (row.purity === undefined && row.conc === undefined) row.percent ??= [piece.name, piece.percent].filter(Boolean).join(' ');

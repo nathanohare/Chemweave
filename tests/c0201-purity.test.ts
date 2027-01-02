@@ -91,10 +91,10 @@ describe('a reagent’s strength', () => {
     for (const t of ['HCl (2 equiv, 1 M)', 'HCl (1 M, 2 equiv)', 'HCl (2 equiv, 1 mol/l)']) expect(Number(table(await rows(t)).value(2, 10)), t).toBeCloseTo(2000, 6);
     expect((await boxes('H2O2', '(30% aq., 5 equiv)'))[0]).toMatchObject({ name: 'H2O2', equiv: 5, purity: 30 });
     expect((await boxes('NaOH', '(50 wt%, 5 equiv), THF')).map((x) => [x.name, x.equiv, x.percent])).toEqual([['NaOH', 5, '50 wt%'], ['THF', undefined, undefined]]);
-    expect((await boxes('NaH (2 equiv)', '(0.1 M)')).map((x) => [x.name, x.conc, x.percent])).toEqual([['NaH', undefined, undefined]]);
+    for (const t of ['(4 M in dioxane)', '(2 M)']) { const r = await boxes('HCl (2 equiv)', t); expect([r.length, r[0].percent, table(r).value(2, 6)], t).toEqual([1, t.slice(1, -1), '']); }
     // (after a solvent it is the mixture's: the reagent keeps its mass)
     expect((await rows('NaH (2 equiv), THF, 0.1 M, 12 h')).map((x) => [x.name, x.percent])).toEqual([['NaH', undefined], ['THF', '0.1 M'], ['0.1 M, 12 h', undefined]]);
-    for (const t of ['reflux (85%)', 'rt (85%)', 'overnight (85 %)']) expect((await rows(`NaH (2 equiv), ${t}`))[0].percent, t).toBeUndefined();
+    for (const t of ['reflux (85%)', 'rt (85%)', 'overnight (85 %)', 'reflux (85% yield)', 'microwave (80% isolated)', 'sealed tube (85%)', '0 °C to rt (82% yield)', 'reflux (85%, 92% ee)', '85% (white solid)', '85% (colorless oil)', '85% (single diastereomer)', '82% yield (white powder)', '85% yield, 98% purity', '85%, 97% pure']) expect((await rows(`NaH (2 equiv), ${t}`))[0].percent, t).toBeUndefined();
   });
   it('is asked for once the weight of a row that couldn’t be read is typed', async () => {
     const sh = table([{ role: 'Reagent', name: 'H2O2 (30%)', equiv: 2, percent: '30%' }]);

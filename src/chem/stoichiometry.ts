@@ -69,12 +69,8 @@ export const isConcentrationAlone = (text: string): boolean => {
 };
 /** Whether a text beside a reagent, or in its name ("conc. HCl"), says a strength in any words. */
 export const saysStrength = (text: string): boolean => saysPercent(text) || WORD_STRENGTH.test(text) || CONCENTRATION.test(text);
-/** The words of a yield, an ee or a conversion; with any other word a percentage may be a reagent's strength. */
-const RESULT_WORDS = new Set('yield isolated nmr gc hplc lcms brsm conv conversion over for in steps step two three four five six one a single pot flow ee de er dr rr quant crude combined total overall e z s r d rsm sm recovered recovery α β endo exo syn anti cis trans major minor isomer isomers only mixture average of runs run after recrystallization scale gram lc ms h1 batch'.split(' '));
-/** A temperature, a time, an amount or a nucleus beside a yield: "12 h (85%)", "85% (1.2 g)", "95% (1H NMR)". */
-const BESIDE_RESULT = /[−–-]?\d+(?:[.,]\d+)?\s?(?:°\s?[CF]|[º˚]\s?C|℃|K|h|hrs?|hours?|min|mins|s|d|days?|[mµμk]?g|[mµμ]?mol|atm|bar|W|nm)(?![A-Za-z\d])|\b(?:1|13)[HC]\b|¹H|¹³C|\br\.?t\b/g;
-/** Whether a piece that names no reagent says a percentage that may be the strength of the one before it, "60% (disp. in mineral oil)": "85% (2 steps)" and "96% ee" don't. */
-export const mayBeStrength = (text: string): boolean => saysPercent(text) && (DENSITY.test(text) || (text.replace(BESIDE_RESULT, ' ').match(/[\p{L}\d]*\p{L}[\p{L}\d]*/gu) ?? []).some((w) => !RESULT_WORDS.has(w.toLowerCase())));
+/** Whether a piece that names no reagent says a percentage that is the strength of the one before it, "60% (disp. in mineral oil)", "37% (d=1.19)": any without such a word, "85% (2 steps)" or "85% (white solid)", is a yield. */
+export const mayBeStrength = (text: string): boolean => saysPercent(text) && (WORD_STRENGTH.test(text) || DENSITY.test(text));
 /** What a strength is said with beside its number, and which of these words make a percentage one: "85% in EtOH" or "85% in one pot" is a yield. */
 const STRENGTH_SAID = new Set('ca c approx approximately about as a an of by in the wt w v mass weight vol volume oil mineral paraffin disp dispersion stabilized suspension solution soln aq aqueous water h2o assay purity pure conc concentrated commercial'.split(' '));
 const MAKES_STRENGTH = /^(?:wt|w|mass|weight|oil|disp|dispersion|suspension|solution|soln|aq|aqueous|water|h2o|assay|purity|pure|conc|concentrated)$/;
@@ -213,9 +209,10 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
     // (brackets alone, on the next line or after a comma, are about the one before them: "H2O2" and then "(30% aq., 5 equiv)")
     const before = out[out.length - 1];
     if (!t && before) {
-      // (a concentration alone there, "(0.1 M)", may be the whole mixture's)
       if (piece.equiv !== undefined) { before.equiv ??= piece.equiv; before.conc ??= piece.conc; }
       if (piece.percent && before.purity === undefined) before.percent ??= piece.percent;
+      // ("(4 M in dioxane)": whose it is isn't said, so the last reagent is asked about)
+      if (piece.conc !== undefined && piece.equiv === undefined && before.conc === undefined && before.purity === undefined) before.percent ??= amounts![1].trim();
     }
     if (t) out.push(piece);
   }
