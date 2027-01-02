@@ -442,6 +442,18 @@ describe('pKa values of a drawn molecule', () => {
     }
   });
 
+  it('flags a row no second measurement confirms, and still shows it', () => {
+    // threonine's 2.63, 10.43 (Dawson et al., Data for Biochemical Research, 1959): listed for the
+    // compound with its source and a note that it is uncertain, drawn neutral or as a salt
+    for (const smi of ['CC(O)C(N)C(=O)O', 'C[C@@H](O)[C@H]([NH3+])C(=O)O.[Cl-]']) {
+      const c = answer(smi).compound.find((x) => x.name === 'Threonine' && x.solvent === 'water');
+      expect(c?.values, smi).toEqual([2.63, 10.43]);
+      expect(c?.note, smi).toMatch(/^Uncertain/);
+    }
+    // the Knowledge Base's row carries the same note
+    expect(PKA_VALUES.find((v) => v.name === 'Threonine' && v.pka === '2.63, 10.43')?.notes).toMatch(/Uncertain/);
+  });
+
   it('never calls a charged atom and an uncharged one alike', () => {
     for (const smi of ['OC([O-])=O', '[O-]C(=O)C(=O)O', 'CC(=O)[O-].c1cc[nH+]cc1', '[NH3+]CC([O-])=O']) {
       const m = RDKit.get_mol(smi), atoms = JSON.parse(m.get_json()).molecules[0].atoms; m.delete();
