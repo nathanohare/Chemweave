@@ -209,8 +209,8 @@ function kinetics(): Workbook {
   wb.build(() => {
     const sh = wb.sheets[0];
     heads(sh, 0, ['Time (min)', '[A] (M)', 'ln[A]'], [80, 80, 80], 0, 15);
-    // (a concentration of 0, all of A gone, has no logarithm and is left out of the fit)
-    for (let r = 1; r <= 15; r++) sh.setInput(r, 2, `=IF(AND(ISNUMBER(B${r + 1}),B${r + 1}>0),LN(B${r + 1}),"")`);
+    // (a concentration of 0, all of A gone, has no logarithm and is left out of the fit; one that is no number, "0.320 mol/L", is an error here and in k)
+    for (let r = 1; r <= 15; r++) sh.setInput(r, 2, `=IF(OR(B${r + 1}="",B${r + 1}=0),"",LN(B${r + 1}))`);
     // concentrations to three places (0.335 M), times whole minutes
     sh.patchStyle({ r1: 1, c1: 1, r2: 15, c2: 2 }, { numFmt: '0.000' });
     const at = 17;

@@ -19,6 +19,14 @@ describe('spreadsheet templates', () => {
     expect(Number(sh.value(17, 1))).toBeCloseTo(0.0401, 3);
     expect(Number(sh.value(18, 1))).toBeCloseTo(17.3, 1);
   });
+  it('show an error, and give no rate constant, where a concentration is no number', () => {
+    // (left out without a word, it would change k and R²)
+    for (const t of ['0.320 mol/L', '3.20E−1', 'n.d.']) {
+      const sh = fill('kinetics', [[1, 1, t]]);
+      expect(sh.value(1, 1), t).toBe(t);
+      for (const [r, c] of [[1, 2], [17, 1], [18, 1], [19, 1]]) expect(String(sh.display?.(r, c) ?? JSON.stringify(sh.value(r, c))), `${t} ${r}`).toMatch(/#/);
+    }
+  });
   it('say that a stock is too dilute, in place of a negative volume of solvent', () => {
     expect(fill('stock-solution', [[14, 1, '0.1'], [15, 1, '2.5'], [16, 1, '10']]).value(18, 1)).toBe('The stock is too dilute');
     // 0.1 M × 10 mL ÷ 2.5 M = 0.4 mL of stock, 9.6 mL of solvent
