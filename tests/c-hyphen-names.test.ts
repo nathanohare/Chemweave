@@ -1,0 +1,20 @@
+// Where chemical names and words of chemistry break at the end of a line. (no source needed: no chemistry values)
+import { describe, expect, it } from 'vitest';
+import { hyphenPoints } from '../src/text/hyphenate';
+
+const shown = (w: string) => Array.from(w).map((c, i) => (hyphenPoints(w).includes(i) ? `-${c}` : c)).join('');
+
+describe('hyphenation of chemical names', () => {
+  it('breaks a name between its parts only', () => {
+    for (const w of ['cyclo-hexane', 'Cyclo-hexanone', 'tri-phenyl-phosphine', 'hexa-methyl-di-silazide', 'phenyl-acetylene', 'di-iso-propyl-ethyl-amine', 'tetra-hydro-furan',
+      'tri-fluoro-methane-sulfonate', 'hydro-chloride', 'toluene-sulfonyl', 'phenyl-alanine', 'regio-selec-tiv-ity', 'intra-molec-u-lar', 'photo-cata-lyst']) {
+      expect(shown(w.replaceAll('-', ''))).toBe(w);
+    }
+  });
+  it('leaves other words to the patterns', () => {
+    // (the breaks of these words in Liang's own list, as before)
+    expect(shown('chromatography')).toBe('chro-matog-ra-phy');
+    for (const w of ['monopoly', 'decade', 'decode', 'electrode', 'photography', 'interest', 'dimension', 'hydrogen', 'isolated']) expect(shown(w)).not.toMatch(/mono-|deca-|electro-|photo-|^i-|-.$/);
+    expect(hyphenPoints('phenyl')).toEqual([]);
+  });
+});
