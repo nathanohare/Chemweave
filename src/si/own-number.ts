@@ -11,7 +11,7 @@ function afterGives(text: string): string | null {
 }
 const UNIT = /^\s?(?:°|%|[×x]\s?\d|(?:[mµμnk]?(?:mol|g|L|M)|[mµμnck]?m|[mk]?[VWJ]|[kM]?Hz|hr?s?|hours?|min(?:utes?|s)?|s|d|days?|K|N|Å|eq(?:uiv(?:alents?)?)?|ppm|[mk]?bar|atm|psi|wt|vol|drops?|portions?|times|steps?|parts?)(?![\p{L}\p{N}]))/u;
 /** Words whose number is their own: "Scheme 1", "Step 2", "General Procedure 2". */
-const OTHER_NUMBER = /\b(?:schemes?|fig(?:ure)?s?\.?|tables?|charts?|steps?|methods?|entr(?:y|ies)|notes?|ref(?:erence)?s?\.?|procedures?|gp|sections?|pages?|parts?|eq(?:uation)?s?\.?|routes?|conditions?|fractions?|layers?|flasks?|vials?|solutions?|batch(?:es)?|crops?|mixtures?)\s*\(?$/i;
+const OTHER_NUMBER = /\b(?:schemes?|fig(?:ure)?s?\.?|tables?|charts?|steps?|methods?|entr(?:y|ies)|notes?|ref(?:erence)?s?\.?|procedures?|gp|sections?|pages?|parts?|eq(?:uation)?s?\.?|routes?|conditions?|fractions?|layers?|flasks?|vials?|solutions?|batch(?:es)?|crops?|mixtures?|ph)\s*\(?$/i;
 const STEREO_BEFORE = /(?:^|[\s(])(?:rac|rel|ent|epi|cis|trans|dl|\(±\)|\([^()\s]{1,12}\))-$/i;
 /** "2a", "Int-4b": written as nothing but an ID, unless the letter is a unit ("2h", "5g"). */
 const WRITTEN_AS_ID = /^(?:\d+(?![dghms]$)[a-z]{1,2}[′'″‴]*|[A-Za-z]{2,}-?\d+[A-Za-z]{0,3}[′'″‴]*)$/;
@@ -35,6 +35,8 @@ export function isOwnNumber(markup: string, at: number, cid: string): boolean {
   if (/^(?:[\p{L}\p{N}′'\]]|[.,:/\-‐‑–−][\p{L}\p{N}])/u.test(a) || UNIT.test(a) || OTHER_NUMBER.test(b)) return false;
   if (/\*\*\(?$/.test(before) && /^\)?\*\*/.test(after)) return true;
   if (WRITTEN_AS_ID.test(cid)) return true;
+  // ("Steps 1 and 2 were performed")
+  if (/\d[a-z]?(?:,|,?\s(?:and|or|to))\s$/.test(b)) return false;
   // (what stands before the number's own "rac-" or "(S)-")
   const lead = b.replace(STEREO_BEFORE, (m) => /^[\s(]?/.exec(m)![0]), given = afterGives(lead);
   if ((NAMED_SO.test(lead) || (given !== null && GIVEN.test(given))) && AFTER_PRODUCT.test(a)) return true;

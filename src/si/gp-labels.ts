@@ -2,11 +2,11 @@
 // and in a sentence that cites it. A label is read whole or not at all, never cut at its point or hyphen ("A-1" is not A).
 
 /**
- * Capitals, numbers and Roman numerals ("IIa"); a small letter alone too, but "a" and "i" only at the end of a phrase or before "was" ("general
+ * Capitals, numbers and Roman numerals ("IIa"); a small letter alone too, but "a" and "i" only at the end of a phrase or before "was" or "with" ("general
  * procedure a solution of"). A number before a unit is an amount ("the general procedure, 2 mmol"), and "C–H" and "N-Alkylation" are a title's words.
  * Then a prime, or a part after a point or a hyphen, "A1.1", "A-1"; also "A–D", several procedures, which is so not taken for A.
  */
-const LABEL = /^(?![CHNOPS][‐‑–−-]\p{L})(?:[IVX]{1,4}[a-d]?|[A-Z]{1,2}\d{1,2}[a-z]?|[A-Z]{1,2}|[b-hj-z](?!\.\p{L})|[ai](?=\*{0,3}\)?\s?(?:[,.;:)]|$|(?:was|were)\b))|[1-9]\d?(?:[A-Za-z]|(?!\s?(?:[%°]|(?:[mµμn]?mol|[mµμk]?g|[mµμ]?L|M|eq|equiv|wt|h|hrs?|hours?|min|minutes|days?)(?![\p{L}\p{N}])))))(?:[.‐‑‒–−-]\d{1,2}[a-z]?|[‐‑‒–−-](?:[IVX]{1,4}|[A-Za-z])){0,2}[′'’]?(?![\p{L}\p{N}]|[.‐‑‒–−-]\p{N}|_\{)/u;
+const LABEL = /^(?![CHNOPS][‐‑–−-]\p{L}(?!\p{L})|[NOS][‐‑–−-]\p{L})(?:[IVX]{1,4}[a-d]?|[A-Z]{1,2}\d{1,2}[a-z]?|[A-Z]{1,2}|[b-hj-z](?!\.\p{L})|[ai](?=\*{0,3}\)?\s?(?:[,.;:)]|$|(?:was|were|using|with|from|for|to|in|on|at|by|and)\b))|[1-9]\d?(?:[A-Za-z]|(?!\s?(?:[%°]|(?:[mµμn]?mol|[mµμk]?g|[mµμ]?L|M|eq|equiv|wt|h|hrs?|hours?|min|minutes|days?)(?![\p{L}\p{N}])))))(?:[.‐‑‒–−-]\d{1,2}[a-z]?|[‐‑‒–−-](?:[IVX]{1,4}|[A-Za-z])){0,2}[′'’]?(?![\p{L}\p{N}]|[.‐‑‒–−-]\p{N}|_\{)/u;
 /** A number with a letter in parentheses, "Typical procedure (2a)", is a compound's. */
 const COMPOUND_ID = /^\d+[a-z]$/;
 
@@ -64,7 +64,7 @@ const CITATION = /(general\s+(?:experimental\s+)?procedure)(s?)(?!\p{L})/giu, GP
 /** What can stand between the name and its label: bold or italic ends or starts, a space, a hyphen. */
 const BETWEEN = /^(\*{0,3}\s*(?:[‐‑–-]\s*)?)(\*{0,3})/;
 const LITERATURE_BEFORE = /\b(?:reported|published|literature|known)\s(?:\p{L}+\s)?\**$/iu;
-const LITERATURE_AFTER = /^\**\s?(?:of\s\p{Lu}\p{Ll}+|(?:previously\s)?(?:reported|published|described|developed)\s(?:by|in\s(?:the\s)?literature|previously))/u;
+const LITERATURE_AFTER = /^\**\s?(?:(?:of|by|(?:reported|published|described|developed)\sby)\s(?!Sections?\b|Schemes?\b|Tables?\b|Figures?\b|Parts?\b|Steps?\b|Methods?\b|General\b)\p{Lu}\p{Ll}+|(?:previously\s)?(?:reported|published|described)\sin\s(?:the\s)?literature|(?:reported|published)\spreviously|previously\s(?:reported|published))/u;
 
 /** Where a sentence (markup) names a general procedure. A raised or lowered number after it is a reference's, no label. */
 export function gpCitations(markup: string): GpCitation[] {
@@ -81,14 +81,16 @@ export function gpCitations(markup: string): GpCitation[] {
     if (glued && !found) continue;
     // ("the general procedure (2)": a reference's or a compound's number, unless it is written as a name, "General Procedure (2)")
     const label = found && !(found.inParens && /^\d/.test(found.label) && /^g[a-z\s]+$/.test(s.name)) ? found.label : '';
-    let end = s.end, marks = '';
+    let end = s.end, marks = '', name = label;
     if (label) {
       end += between[0].length + found!.end;
+      // (the quotation mark that closes ‘General Procedure A’ is no prime)
+      if (/[’']$/.test(label) && /[‘']/.test(markup[s.at - 1] ?? '')) { name = label.slice(0, -1); end--; }
       // (the name's own marks end before the label, "**General Procedure** **A**", or open it, "GP**A**")
       const ofName = between[1].match(/\*+/)?.[0] ?? '', opened = between[2] || ofName;
       if (opened && markup.startsWith(opened, end)) { end += opened.length; marks = between[2] ? ofName : ''; } else marks = ofName + between[2];
     }
-    out.push({ label, index: s.at, end, glued, marks,
+    out.push({ label: name, index: s.at, end, glued, marks,
       literature: LITERATURE_AFTER.test(markup.slice(end, end + 80)) || (!label && (/^\**\^\{/.test(after) || LITERATURE_BEFORE.test(markup.slice(Math.max(0, s.at - 40), s.at)))) });
   }
   return out;

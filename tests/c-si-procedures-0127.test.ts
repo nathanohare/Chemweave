@@ -110,9 +110,9 @@ describe('a general procedure’s label and the numbers in its sentence', () => 
     const part = (n: string, heading: string) => [heading, BODY, `**Toluene (${n})**`, 'General Procedure A was followed.', DATA];
     for (const heading of ['**General Procedure A: Oxidation**', 'General Procedure A: Oxidation', `**General Procedure A.** ${BODY}`]) expect(linked(...part('1', '**General Procedure A: Reduction**'), ...part('2', heading)).gps.length, heading).toBe(2);
   });
-  it('a heading in any form starts a procedure', () => {
-    for (const heading of ['*General Procedure B, reduction of nitroarenes*', 'General procedure B, Suzuki coupling.', 'General Procedure B) reduction of nitroarenes', 'General Procedure B using Pd/C', 'General procedure B with Pd/C: To a flask was added it.', '**General Procedure B** nitroarene (1.0 equiv) and Pd/C were stirred in MeOH.', '**General Procedure B**, reduction', 'General Procedure B – Yields of amides', '**General Procedure B: Reaction of in situ produced acid chlorides**', '**General Procedure (GP-B) for amides**']) {
-      const plan = linked('**General Procedure A**', BODY, '**Toluene (1)**', 'GP A was followed.', DATA, heading, BODY, '**Ethylbenzene (2)**', 'Prepared by GP-B from aniline.', DATA);
+  it('a heading in any form starts a procedure, also after a compound without data', () => {
+    for (const data of [DATA, 'The spectra matched those of a commercial sample.']) for (const heading of ['**General Procedure B** is a modification of a known method: the nitroarene is added.', '*General Procedure B, reduction of nitroarenes*', 'General procedure B, Suzuki coupling.', 'General Procedure B) reduction of nitroarenes', 'General Procedure B using Pd/C', 'General procedure B with Pd/C: To a flask was added it.', '**General Procedure B** nitroarene (1.0 equiv) and Pd/C were stirred in MeOH.', '**General Procedure B**, reduction', 'General Procedure B – Yields of amides', '**General Procedure B: Reaction of in situ produced acid chlorides**', '**General Procedure (GP-B) for amides**']) {
+      const plan = linked('**General Procedure A**', BODY, '**Toluene (1)**', 'GP A was followed.', data, heading, BODY, '**Ethylbenzene (2)**', 'Prepared by GP-B from aniline.', DATA);
       expect([plan.gps.map((g) => g.label), plan.compounds[1].gp_key], heading).toEqual([['A', 'B'], plan.gps[1]?.key]);
       expect(plan.warnings.filter((w) => /no procedure with that label/.test(w)), heading).toEqual([]);
     }

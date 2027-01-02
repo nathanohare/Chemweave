@@ -10,7 +10,7 @@ describe('the label of a general procedure', () => {
     for (const l of LABELS) for (const [before, after] of [[' ', ''], [' ', ': Amide coupling'], [' ', '. Amide coupling'], [' ', ' for amides'], [' ', ' – Amides'], ['-', ':']]) expect(labelAtStart(before + l + after)?.label, before + l + after).toBe(l);
     for (const l of LABELS.filter((x) => !/^\d+[a-z]$/.test(x))) expect(labelAtStart(` (${l}): Amides`)?.label, l).toBe(l);
     for (const t of [' (2a)', ' Amide coupling', ' (0.5 mmol scale)', ' 2 mmol scale', ' In a vial', ' N-Alkylation', ' C–H activation', ' – Pd-catalyzed hydrogenation', ' a solution', ' A12345', ' (A']) expect(labelAtStart(t)?.label ?? '', t).toBe('');
-    expect(labelAtStart(' A-Suzuki coupling')?.label).toBe('A');
+    expect([' A-Suzuki coupling', ' C–Reduction', ' a using EDC'].map((t) => labelAtStart(t)?.label)).toEqual(['A', 'C', 'a']);
     expect([' (GP1) for amides', ' GP1: Amides', ' (GP-B)'].map((t) => labelAtStart(t)?.label)).toEqual(['1', '1', 'B']);
   });
   it('is the same one in every way a sentence writes it, and never another', () => {
@@ -29,14 +29,14 @@ describe('the label of a general procedure', () => {
     for (const t of ['by GPC.', 'by GPS', 'the PGP A', 'the procedure A']) expect(gpCitations(t).filter((c) => c.label && !c.glued), t).toEqual([]);
   });
   it('leaves the formatting marks around it in pairs', () => {
-    for (const [t, want] of [['General Procedure **A** from', '{GP} from'], ['**General Procedure A** from', '**{GP}** from'], ['*General Procedure* **A** from', '*{GP}* from'], ['**General Procedure** A from', '**{GP}** from'], ['General Procedure (**A**) from', '{GP} from'], ['the general procedure (GP-A) from', 'the {GP} from']]) {
+    for (const [t, want] of [['General Procedure **A** from', '{GP} from'], ['**General Procedure A** from', '**{GP}** from'], ['*General Procedure* **A** from', '*{GP}* from'], ['**General Procedure** A from', '**{GP}** from'], ['General Procedure (**A**) from', '{GP} from'], ['the general procedure (GP-A) from', 'the {GP} from'], ['‘General Procedure A’ from', '‘{GP}’ from']]) {
       const [c, ...more] = gpCitations(t);
       expect([c.label, more, `${t.slice(0, c.index)}{GP}${c.marks}${t.slice(c.end)}`], t).toEqual(['A', [], want]);
     }
   });
   it('is a paper’s procedure where the text says so', () => {
     for (const t of ['a reported general procedure', 'the literature general procedure', 'the general procedure^{2}', 'the general procedure of Smith', 'the general procedure reported by Smith', 'General Procedure A of Smith', 'General Procedure A reported by Smith']) expect(gpCitations(t)[0].literature, t).toBe(true);
-    for (const t of ['the general procedure.^{2}', 'the general procedure', 'the general procedure described above', 'the general procedure from aniline', 'the general procedure from Aniline', 'the general procedure reported above', 'General Procedure A^{2}']) expect(gpCitations(t)[0].literature, t).toBe(false);
+    for (const t of ['the general procedure.^{2}', 'the general procedure', 'the general procedure described above', 'the general procedure from aniline', 'the general procedure from Aniline', 'the general procedure reported above', 'the general procedure described previously', 'General Procedure A of Section 2', 'General Procedure A described by Scheme 3', 'General Procedure A^{2}']) expect(gpCitations(t)[0].literature, t).toBe(false);
   });
 });
 
@@ -52,8 +52,8 @@ describe('a compound’s number', () => {
     for (const t of ['from it, «2a» was made', 'amide «2a» (20 mg)', 'to give («2a»)']) expect(own(t.replace(/[«»]/g, ''), '2a'), t).toBe(t);
   });
   it('is nothing but a number elsewhere', () => {
-    for (const t of ['(1.0 mmol)', '1 mmol scale', 'with 1 mmol bromide', '1 equiv', 'for 1 h', 'at 1 atm', '1-bromobutane', '1,2-dichloroethane', '1:1 hexanes', '1/1', 'THF (1 mL)', '^{1}H NMR', 'as reported.^{1}', 'CH_{1}', 'General Procedure 1 gave it', 'General Procedure **1** gave it', 'Step 1', 'Scheme 1', '(1)', 'aniline (1) in THF', 'to give 1 g of it', 'gave 1.5 g', 'gave 1 mmol', '10% and 11', 'stirred 1 day', 'from 1', 'Fraction 1 was isolated', 'obtained after 1 (one) run', 'gave 1 fraction']) expect(own(t, '1'), t).toBe(t);
-    for (const t of ['2-methylbiphenyl', 'to give 2-methylbiphenyl', 'gave 2,4-dinitrophenol', '(2 × 10 mL)', 'the 2 layers']) expect(own(t, '2'), t).toBe(t);
+    for (const t of ['(1.0 mmol)', '1 mmol scale', 'with 1 mmol bromide', '1 equiv', 'for 1 h', 'at 1 atm', '1-bromobutane', '1,2-dichloroethane', '1:1 hexanes', '1/1', 'THF (1 mL)', '^{1}H NMR', 'as reported.^{1}', 'CH_{1}', 'General Procedure 1 gave it', 'General Procedure **1** gave it', 'Step 1', 'Scheme 1', '(1)', 'aniline (1) in THF', 'to give 1 g of it', 'gave 1.5 g', 'gave 1 mmol', '10% and 11', 'stirred 1 day', 'from 1', 'Fraction 1 was isolated', 'to give pH 1 and', 'obtained after 1 (one) run', 'gave 1 fraction']) expect(own(t, '1'), t).toBe(t);
+    for (const t of ['2-methylbiphenyl', 'to give 2-methylbiphenyl', 'gave 2,4-dinitrophenol', '(2 × 10 mL)', 'the 2 layers', 'Steps 1 and 2 were performed', 'fractions 1, 2 were combined', 'General Procedures 1 and 2 were followed']) expect(own(t, '2'), t).toBe(t);
     for (const [t, cid] of [['was obtained after 3h.', '3h'], ['stirred for 2h', '2h'], ['5g of silica', '5g'], ['Scheme 2a', '2a'], ['2a-c', '2a'], ['12a', '2a'], ['1H NMR', '1H']]) expect(own(t, cid), t).toBe(t);
   });
   it('that looks like a time or a mass follows where its role is clear', () => {
