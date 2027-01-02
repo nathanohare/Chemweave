@@ -668,18 +668,22 @@ export function chemRuns(text: string): { text: string; sub?: boolean; sup?: boo
     // sign, which is no bond: a hyphen there may be a bond or a dash (C12F25-, INT23-), and a dash
     // in front makes the sign one too (−C6H4−, a linker). An ion whose digits may be its charge
     // instead (NO31−, VO2+) is left as it was written, as Raise Charge Digits leaves it)
+    const betweenReagents = (sign: number): boolean => {
+      const next = /^\s+(\S+)/.exec(t.slice(sign + 1, sign + 200))?.[1];
+      return t[sign] === '+' && next !== undefined && !/^(?:[+→⇌]|[-=]{1,3}>)$|[-−–]$/.test(next);
+    };
     for (const w of t.matchAll(/\S+/g)) {
       const word = w[0], at = w.index!, sign = at + word.length - 1, head = word.slice(0, -1);
       if (!/[+−]$/.test(word) || /^[-−–]/.test(word) || up.has(sign) || leftAsTyped(word).has(word.length - 1)) continue;
       if (!/[A-Za-z)\]]$/.test(head) && !digits.has(sign - 1)) continue;
       // (a plus with another word after it may stand between two reagents, "K2CO3+ MeI": only one whose partner is an ion too,
       // "NH4+ NO3−", or that has a plus or an arrow of its own after it, "Na+ + Cl−", is surely a charge)
-      const next = /^\s+(\S+)/.exec(t.slice(sign + 1))?.[1];
-      if (word.endsWith('+') && next !== undefined && !/^(?:[+→⇌]|[-=]{1,3}>)$|[-−–]$/.test(next)) continue;
+      if (betweenReagents(sign)) continue;
       if (formulaPart(head, true)) up.add(sign);
     }
-    // (an ion whose digits may be its count or its charge, VO2+ or NO31−, keeps them as they were typed, as converted ink does)
-    for (const { start, end } of ionsAsTyped(t)) for (let i = start; i < end; i++) { digits.delete(i); up.delete(i); }
+    // (an ion whose digits may be its count or its charge, VO2+ or NO31−, keeps them as they were typed, as converted ink does; not a
+    // reagent with a plus and the next one after it, "OsO4+ NMO", whose digits can only be its count)
+    for (const { start, end } of ionsAsTyped(t)) if (!betweenReagents(end - 1)) for (let i = start; i < end; i++) { digits.delete(i); up.delete(i); }
     // (the 2 of (SO4)2-, 2(SO4)2- and (SO4)2-(aq) may be its charge: as it was typed)
     for (const m of t.matchAll(/(?:^|[^A-Za-z0-9)\]])\d{0,3}\((?:[A-Z][a-z]?\d*){2,}\)\d[+\-−](?![A-Za-z0-9[]|\([A-Z])/g)) digits.delete(m.index! + m[0].length - 2);
     const pos = (i: number) => (up.has(i) ? 'sup' : digits.has(i) ? 'sub' : undefined);

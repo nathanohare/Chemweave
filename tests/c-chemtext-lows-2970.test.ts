@@ -110,6 +110,7 @@ describe('the charge of a projection’s label (#2970)', () => {
     expect([shown('C12F25-'), shown('INT23-'), shown('NO31−'), shown('VO2+')]).toEqual(['C_12F_25-', 'INT23-', 'NO31−', 'VO2+']);
     // (a plus with another word after it may stand between two reagents; with an anion after it, it is a charge)
     expect([shown('K2CO3+ MeI'), shown('NH3+ HCl')]).toEqual(['K_2CO_3+ MeI', 'NH_3+ HCl']);
+    expect([shown('OsO4+ NMO'), shown('CrO3+ H2SO4'), shown('I2+ PPh3')]).toEqual(['OsO_4+ NMO', 'CrO_3+ H_2SO_4', 'I_2+ PPh_3']);
     expect([shown('NH4+ NO3\u2212'), shown('Na+ + Cl\u2212')]).toEqual(['NH_4^+ NO_3^\u2212', 'Na^+ + Cl^\u2212']);
     // (a dash in front makes the sign at the end one too: a linker drawn in a scheme)
     expect(shown('−C6H4−')).toBe('−C_6H_4−');
