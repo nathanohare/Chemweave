@@ -314,7 +314,7 @@ export function byMechanism(doc: Doc, A: MScene, B: MScene, m: NodeMap, named: R
   const sum = (sc: MScene, k: string) => Math.round(near(sc, k).reduce((n, v) => n + orderOf(sc, k, v), 0));
   const cost = (p: NodeMap) => [A.bonds.size + B.bonds.size - 2 * matchBonds(A, B, p).size, [...p].filter(([a, b]) => sum(A, a) !== sum(B, b)).length];
   /** `p` with the partners of pairs of atoms exchanged, or `p` where that changes more. */
-  const exchange2 = (p: NodeMap, pairs: [string, string][]): NodeMap => {
+  const swapPartners = (p: NodeMap, pairs: [string, string][]): NodeMap => {
     if (pairs.flat().some((k) => named.has(k) || !p.has(k))) return p;
     const next = new Map(p);
     for (const [x, y] of pairs) { next.set(x, p.get(y)!); next.set(y, p.get(x)!); }
@@ -335,7 +335,7 @@ export function byMechanism(doc: Doc, A: MScene, B: MScene, m: NodeMap, named: R
         if (c2 === x || c3 === c1 || z(c2) !== 6 || z(c3) !== 6 || orderOf(A, c1, c2) !== 1 || orderOf(A, c2, c3) !== 2) continue;
         // (the atom joined in place of x: next to it, or beyond one that has a multiple bond)
         const to = [...made.get(c1) ?? []].some((y) => near(A, x).some((v) => v === y || (v !== c1 && unsaturated(v) && near(A, v).includes(y))));
-        if (to) m = exchange2(m, [[c1, c3]]);
+        if (to) m = swapPartners(m, [[c1, c3]]);
       }
     }
   }
@@ -350,7 +350,7 @@ export function byMechanism(doc: Doc, A: MScene, B: MScene, m: NodeMap, named: R
         // (what hangs on the two goes along, atom by atom: the rest of cyclohexanone's ring, the methyl groups of 2-butanone)
         const pairs: [string, string][] = [[p, q]], seen = new Set([p, q]);
         for (let n = 0; n < pairs.length && n < MIRROR_LIMIT; n++) {
-          const next = exchange2(m, pairs);
+          const next = swapPartners(m, pairs);
           if (next !== m) return next;
           const [u, v] = pairs[n].map((k) => near(A, k).filter((w) => !seen.has(w) && !cut.has(w + '|' + k)));
           for (const w of u) { const mate = v.find((k) => !seen.has(k) && k !== w && z(k) === z(w)); if (mate && !seen.has(w)) { pairs.push([w, mate]); seen.add(w).add(mate); } }
