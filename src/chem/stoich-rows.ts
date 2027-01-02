@@ -11,16 +11,22 @@
 import type { Atom, Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
 import { chargedWithRepeats, chargeWithRepeats, chemText, ionCharge, ionWithCount, NO_REAGENT, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
-import { isCondition, isStepResult, isStrengthAlone, reagentPieces, saysPercent, strength, type ReagentPiece, type StoichRow } from './stoichiometry';
+import { isCondition, isStepResult, isStrengthAlone, reagentPieces, saysStrength, strength, type ReagentPiece, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { isPolymer } from './polymer-smiles';
 import { REPEAT_COUNT_MAX, visibleRepeatGroups, withoutIons } from './polymer';
 import { hasWildcard } from './formula';
 
-/** A reagent's strength as its row keeps it: read, or a percentage beside it or in its name ("H2O2 (30%)") that the table asks about. */
+/** A reagent's strength as its row keeps it: read, or one beside it or in its name ("H2O2 (30%)", "conc. HCl") that the table asks about. */
 function strengthOf(p: ReagentPiece): Partial<StoichRow> {
-  const percent = p.percent ?? (saysPercent(p.name) ? p.name : undefined);
+  const percent = p.percent ?? (p.conc === undefined && saysStrength(p.name) ? p.name : undefined);
   return p.purity !== undefined ? { purity: p.purity } : percent ? { percent } : {};
+}
+
+/** A starting material's strength as its text says it, beside its name or after a comma ("NaOH (1 equiv), 50 wt%"). */
+function beside(pieces: readonly ReagentPiece[]): Partial<StoichRow> {
+  const own = strengthOf({ ...pieces[0], name: '' }), after = pieces.slice(1).find((p) => isStrengthAlone(p.name, p.equiv !== undefined));
+  return after && own.purity === undefined && pieces[0].conc === undefined ? { percent: after.name, ...own } : own;
 }
 
 /** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
@@ -60,27 +66,22 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
       if (w.cap?.results) { const text = name.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean).join(', '); if (text) conditions.push(text); continue; }
       // (a strength after the reagent it is of, "H2O2, 30% (aq.)", is no second one)
       let named = false;
+      const first = rows.length;
       for (const piece of reagentPieces(name)) {
         // (what follows a phase is about that species: "H2 (g) at 1 atm" is hydrogen, not a pressure)
         const bare = withoutPhase(piece.name);
         // ("2 Cl−" is two equivalents of chloride, and "2 K+" two of potassium, no temperature)
         const counted = w.cap?.chem === false ? null : ionWithCount(bare);
-        if ((!counted && isCondition(bare)) || isStepResult(piece.name) || (named && !counted && strength(piece.name) === 'bare')) {
+        // ("NaH (1.2 equiv), 60% in mineral oil", "H2O2, 30% (aq., 5 equiv)": the strength of a reagent before it, and no row of its own.
+        // Which of several is not said, so each is asked about)
+        if (named && !counted && (isStrengthAlone(piece.name, piece.equiv !== undefined) || strength(piece.name) === 'bare')) {
+          for (const row of rows.slice(first)) if (row.purity === undefined && row.conc === undefined) row.percent ??= [piece.name, piece.percent].filter(Boolean).join(' ');
+          rows[rows.length - 1].equiv ??= piece.equiv;
           conditions.push(piece.name);
-          // ("H2O2 (5 equiv), 30% (aq.)": the strength of the reagent before it)
-          const before = rows[rows.length - 1];
-          if (named && before?.role === 'Reagent' && before.purity === undefined && strength(piece.name) === 'bare') before.percent ??= piece.name;
           continue;
         }
+        if ((!counted && isCondition(bare)) || isStepResult(piece.name)) { conditions.push(piece.name); continue; }
         const sp = w.cap?.chem === false ? null : readReagent(piece.name) ?? counted?.ion;
-        // ("NaH (1.2 equiv), 60% in mineral oil": the strength of the reagent before it, and no row of its own)
-        const last = rows[rows.length - 1];
-        if (!sp && named && last?.role === 'Reagent' && isStrengthAlone(piece.name)) {
-          if (last.purity === undefined) last.percent ??= piece.name;
-          last.equiv ??= piece.equiv;
-          conditions.push(piece.name);
-          continue;
-        }
         // (nor is "MW", "sealed tube" or "quant." a reagent; N2, which may be one, is)
         if (!sp && piece.equiv === undefined && piece.conc === undefined && NO_REAGENT.test(piece.name.replace(/ ?\([^()]*\)$/, ''))) { conditions.push(piece.name); continue; }
         named = true;
@@ -119,7 +120,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     // (read as the step's members are, a list number left off: "1. Oxone")
     const pieces = reagentPieces(name), one = pieces.length === 1 ? pieces[0].name : name;
     const equivNote = w.cap && w.cap.chem !== false ? readReagent(one)?.equivNote : undefined;
-    read({ role: w.role, name, ...(equivNote ? { equivNote } : {}), ...(w.role !== 'Product' && pieces.length === 1 ? strengthOf({ ...pieces[0], name: '' }) : {}) }, drawnOutMolfile(doc, w.atoms, { species: w.species }), w.atoms);
+    read({ role: w.role, name, ...(equivNote ? { equivNote } : {}), ...(w.role !== 'Product' && pieces.length ? beside(pieces) : {}) }, drawnOutMolfile(doc, w.atoms, { species: w.species }), w.atoms);
   }
   if (conditions.length) rows.push({ role: 'Conditions', name: conditions.join(', ') });
   const res = mols.length ? await analyze(mols).catch(() => null) : null;

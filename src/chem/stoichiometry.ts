@@ -33,7 +33,7 @@ export interface StoichRow {
   conc?: number;
   /** Its strength written with it, as "NaH (60% in mineral oil, 1.2 equiv)" (% by mass). */
   purity?: number;
-  /** A percentage written with it that isn't read as a strength, as typed ("50 wt%"): the row has no mass until its purity is typed. */
+  /** A strength written with it that isn't read, as typed ("50 wt%", "conc."): the row has no mass until its purity is typed. */
   percent?: string;
   /** Drawn with an R group or an element list: several compounds, so no formula or weight of its own. */
   generic?: boolean;
@@ -56,17 +56,28 @@ export interface ReagentPiece { name: string; equiv?: number; conc?: number; pur
 
 /** Whether a text says a percentage other than a loading or an ee, "60% in oil", "50 wt%" (not "5 mol%", "98% ee"): it may be the reagent's strength. */
 export const saysPercent = (text: string): boolean => /[%％﹪‰]|percent|per cent|\bpct\b/i.test(text.replace(/\b([ed])\.\s?e\b\.?/gi, '$1e').replace(/mol(?:ar|e)?\.?[\s-]?(?:%|percent)|%\s?(?:ee|de)(?![A-Za-z])|\b(?:ee|de)\s?[:=]?\s?[<>≥≤~]?\s?\d+(?:\.\d+)?\s?%/gi, ''));
-/** A strength said without a percentage, alone in its place of the brackets: "aq.", "conc.", "50 wt", "50 g/100 mL". */
-const WORD_STRENGTH = /^(?:aq|aqueous|conc|concentrated|dil|dilute|sat|saturated|fuming)\b\.?|\bwt\b|\bw\/[wv]\b|\d\s?m?g\s?\/\s?\d*\s?m?L\b/i;
-/** A piece that is only the strength of the reagent before it: "60% in mineral oil", "(30% aq.)", "50 wt%"; not "50% aq. EtOH", nor "60%", which may be a yield. */
-export const isStrengthAlone = (text: string): boolean => {
-  const m = /^\(?(aq\.?\s)?[\d.,–-]{1,12}\s?(wt\.?\s?|w\/[wv]\s?)?%\s?([^%()]{0,40})\)?$/i.exec(plainDigits(oneSpace(text).trim())), rest = m?.[3].trim() ?? '';
-  return !!m && (rest ? /^(?:(?:wt|w\/[wv]|aq|aqueous|solution|soln|dispersion|suspension|in (?:mineral |paraffin )?oil|in (?:water|H2O))\b\.? ?){1,4}$/i.test(rest) : !!(m[1] || m[2]));
+/** Strength wording without a percentage: "aq.", "conc.", "50 wt", "50 g/100 mL", "dispersion in oil". */
+const WORD_STRENGTH = /\b(?:aq|aqueous|conc|concentrated|dil|dilute|sat|satd|saturated|fuming|wt|w\/[wv]|dispersion|suspension|solution|soln|in (?:mineral |paraffin )?oil|mineral oil)\b|\d\s?m?g\s?\/\s?\d*\s?m?L\b/i;
+/** Whether a text beside a reagent, or in its name ("conc. HCl"), says a strength in any words. */
+export const saysStrength = (text: string): boolean => saysPercent(text) || WORD_STRENGTH.test(text);
+/**
+ * A piece that is only the strength of the reagent before it: "60% in mineral oil", "(30% aq.)", "50 wt%", "25 wt% in MeOH", "60% (mineral oil)",
+ * "conc."; not "50% aq. EtOH", nor "85%" or "85% (2 steps)", which are a yield. Where a count of equivalents came with it, "60% (in oil, 1.2 equiv)",
+ * it is no yield (`hasAmount`).
+ */
+export const isStrengthAlone = (text: string, hasAmount = false): boolean => {
+  const t = plainDigits(oneSpace(text).trim()).replace(/^\(([^()]*)\)$/, '$1');
+  const m = /^(aq\.?\s)?[<>≥≤~]?\s?[\d.,–-]{1,12}\s?(wt\.?\s?|w\/[wv]\s?)?%\s?([^%]{0,60})$/i.exec(t), rest = m?.[3].trim() ?? '';
+  if (!m) return /^(?:(?:aq|aqueous|conc|concentrated|dil|dilute|sat|satd|saturated|fuming)\.?|(?:dispersion|suspension|solution|soln\.?)(?: in [^,;]{1,40})?|(?:in )?(?:mineral|paraffin) oil)$/i.test(t);
+  if (!rest) return hasAmount || !!(m[1] || m[2]);
+  // (brackets that say how the step went: "85% (2 steps)", "85% (isolated)", "85% (95:5 er)")
+  if (rest.startsWith('(')) return hasAmount || WORD_STRENGTH.test(rest) || /^\(in (?:water|H2O)\b/i.test(rest);
+  return /^(?:(?:wt|w\/[wv]|aq|aqueous|solution|soln|dispersion|suspension)\b\.? ?){0,4}(?:in (?!(?:\d|two|three|four|five|six)\b)[^,;()]{1,40})?$/i.test(rest);
 };
-/** The only forms of a strength that are read, "60% in mineral oil" and, beside a reagent sold so, "30% aq.": of any other ("25% water", "30% w/v") the person is asked. */
+/** The only forms of a strength that are read, "60% in mineral oil" for NaH and KH and "30% aq." for the strengths H2O2 and HCl are sold at: of any other the person is asked ("28% aq." of NH4OH is its NH3). */
 function plainStrength(text: string, name: string): number | undefined {
-  const m = /^(\d{2}(?:\.\d+)?)\s?(?:wt\.?\s?)?%\s(?:((?:dispersion\s)?in\s(?:mineral\s)?oil)|aq\.?)$/i.exec(text);
-  return m && (m[2] ? /^(?:NaH|KH)$/ : SOLD_AS_STRENGTH).test(plainDigits(name)) ? Number(m[1]) : undefined;
+  const m = /^(\d{2}(?:\.\d+)?)\s?(?:wt\.?\s?)?%\s(?:((?:dispersion\s)?in\s(?:mineral\s)?oil)|aq\.?)$/i.exec(text), of = plainDigits(name);
+  return m && (m[2] ? /^(?:NaH|KH)$/.test(of) : /^(?:H2O2 (?:30|35|50)|HCl 3[5-8])$/.test(`${of} ${m[1]}`)) ? Number(m[1]) : undefined;
 }
 /** A formula with its lowered digits on the line, as a caption over an arrow gives them: H₂O₂ as H2O2. */
 const plainDigits = (text: string): string => text.replace(/[₀-₉]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x2050));
@@ -177,7 +188,7 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
         // (the brackets go from the name, so a percentage in them that no one reads must be said: without it the mass is the pure compound's)
         const left = unread.map((x) => x.replace(/\u0001/g, ',').trim()).filter(Boolean), strong = left.length === 1 ? plainStrength(left[0], t) : undefined;
         if (strong !== undefined) piece.purity = strong;
-        else { const said = left.filter((x) => saysPercent(x) || WORD_STRENGTH.test(x)); if (said.length) piece.percent = said.join(', '); }
+        else { const said = left.filter((x) => saysPercent(x) || (piece.conc === undefined && saysStrength(x))); if (said.length) piece.percent = said.join(', '); }
       }
     }
     piece.name = t;
@@ -274,13 +285,13 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
       sh.setInput(y, 1, r.role);
       if (r.formula) sh.setInput(y, 2, valueInput(r.formula));
       if (r.conc) sh.setInput(y, 9, String(r.conc));
-      // (a percentage that isn't read as the strength: no mass, rather than the pure compound's, until a purity is typed)
-      const isAsked = !!r.percent && r.purity === undefined;
+      // (a strength that isn't read: no mass, rather than the pure compound's, until a purity is typed; nor where "55 wt%" is typed over one that was read)
+      const isAsked = !!r.percent && r.purity === undefined, isDiluted = isAsked || r.purity !== undefined;
       if (r.purity !== undefined) sh.setInput(y, 7, String(r.purity));
-      if (isAsked) sh.setNote(y, 7, { kind: 'note', author: '', date: '', text: `The drawing says “${r.percent}”. Type the purity here as a number, in % by mass (100 if that is no purity). The mass stays empty until then.`, noAuthorLine: true });
+      if (isAsked) sh.setNote(y, 7, { kind: 'note', author: '', date: '', text: `The drawing says “${r.percent}”. Type the purity here in % by mass, as 60 or 60% (0.6 is read as 60% too; 100 if that is no purity). The mass stays empty until then.`, noAuthorLine: true });
       if (r.equivNote) sh.setNote(y, 4, { kind: 'note', author: '', date: '', text: r.equivNote, noAuthorLine: true });
       const overPurity = `IF(OR(H${n}="",NOT(ISNUMBER(H${n}))),F${n}*D${n},IF(H${n}<=0,F${n}*D${n},IF(H${n}<=1,F${n}*D${n}/H${n},F${n}*D${n}*100/H${n})))`;
-      const mass = isAsked ? `IF(NOT(ISNUMBER(H${n})),"",IF(H${n}<=0,"",${overPurity}))` : overPurity;
+      const mass = isDiluted ? `IF(NOT(ISNUMBER(H${n})),"",IF(H${n}<=0,"",${overPurity}))` : overPurity;
       const solution = `IF(ISNUMBER(J${n}),J${n}>0,FALSE)`;
       // (a density of 0 or text, or a mass that is text, leaves the volume empty, not #DIV/0! or #VALUE!)
       const volume = `IF(${solution},1000*F${n}/J${n},IF(NOT(AND(ISNUMBER(I${n}),ISNUMBER(G${n}))),"",IF(I${n}<=0,"",G${n}/I${n})))`;
