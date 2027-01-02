@@ -52,13 +52,13 @@ export function yieldRows(n: number, conditions = false): { conditions: number; 
 }
 
 /** One thing named in a reagent text box: its name, with any amount written beside it. */
-/** `text` is the piece as typed, its amounts included. */
-export interface ReagentPiece { name: string; text?: string; equiv?: number; conc?: number; purity?: number; percent?: string }
+/** `text` is the piece as typed, its amounts included; `others` what stood in the brackets beside an amount and was read as nothing. */
+export interface ReagentPiece { name: string; text?: string; equiv?: number; conc?: number; purity?: number; percent?: string; others?: string[] }
 
 /** Whether a text says a percentage other than a loading or an ee, "60% in oil", "50 wt%" (not "5 mol%", "98% ee", "99% D"): it may be the reagent's strength. */
 export const saysPercent = (text: string): boolean => /[%％﹪‰]|percent|per cent|\bpct\b/i.test(text.replace(/\b([ed])\.\s?e\b\.?/gi, '$1e').replace(/[\d.]+\s?(?:at(?:om)?\.?\s?)?%\s?(?:D|T|[23]H|1[1348][CNO]|[¹²³][³⁴⁵⁸]?[CNOH])(?![A-Za-z\d=-])/g, '').replace(/mol(?:ar|e)?\.?[\s-]?(?:%|percent)|%\s?(?:ee|de)(?![A-Za-z])|\b(?:ee|de)\s?[:=]?\s?[<>≥≤~]?\s?\d+(?:\.\d+)?\s?%/gi, ''));
-/** Strength wording without a percentage: "aq.", "conc.", "50 wt", "50 g/100 mL", "dispersion in oil". */
-const WORD_STRENGTH = /\b(?:aq|aqueous|conc|concentrated|dil|dilute|sat|satd|saturated|fuming|wt|w\/[wv]|dispersion|disp|suspension|solution|soln|molar|in (?:mineral |paraffin )?oil|mineral oil)\b|\d\s?(?:m?g\s?\/\s?\d*\s?m?L|vol(?:s|umes)?)\b/i;
+/** Strength wording without a percentage: "aq.", "conc.", "50 wt", "50 g/100 mL", "dispersion in oil"; "concd in vacuo" and "diluted with Et2O" are steps. */
+const WORD_STRENGTH = /\b(?:aq|aqueous|(?:concd?|concentrated)(?!\.?\s(?:in vacuo|under|to dryness|by))|dil|diluted?(?!\s(?:with|to|by))|sat|satd|saturated|fuming|wt|w\/[wv]|dispersion|disp|suspension|solution|soln|molar|in oil|(?:mineral|paraffin) oil)\b|\d\s?(?:m?g\s?\/\s?\d*\s?m?L|vol(?:s|umes)?)\b/i;
 /** A concentration, "500 mM", "7 N", "1.6 mol L⁻¹", "500 mg/mL": not the N of Et3N or Bu4N⁺. */
 const CONCENTRATION = /(?:^|[^A-Za-z\d.])\d+(?:[.,]\d+)?\s?(?:[mµμ]?M(?![A-Za-z])|N(?![A-Za-z\d])|(?:m?mol(?:es)?|[mµμ]?g)\s?(?:\/\s?|per\s|[·.]?\s?)\d{0,4}\s?(?:m?[Ll](?![A-Za-z]|-[a-z])|[cd]m|lit))/;
 /** A piece that is only a concentration, "500 mM", "2 M in THF": of the reagent or the solvent just before it. */
@@ -76,7 +76,7 @@ const ORDINARY: RegExp[] = [
   /[−–+±-]?[.,]?\d[\d.,]*\s?(?:[°º˚o]\s?[CF]?|℃|[CK])(?![A-Za-z\d])/g,
   /[−–+±-]?[.,]?\d[\d.,]*\s?(?:h|hrs?|hours?|min|mins|minutes?|s|secs?|seconds?|d|days?|weeks?)(?![A-Za-z\d])/g,
   /[−–+±-]?[.,]?\d[\d.,]*\s?(?:atm|[mk]?bar|psig?|[kM]?Pa|[Tt]orr|mm\s?Hg|nm|[mk]?W|[mk]?V|[mµμ]?A(?:[\s/]\s?cm(?:2|²|[−-]2))?|[kM]?Hz|rpm|F(?:\/mol)?|LEDs?)(?![A-Za-z\d])/g,
-  /[−–+±-]?[.,]?\d[\d.,]*\s?(?:mol(?:ar|e)?\s?%|equiv(?:alents?|s)?\b|eq\b|(?:[mµμn]?mol|[mµμk]?g|[mµμ]?[Ll]|drops?|vol(?:ume)?s)(?![A-Za-z\d%]|\s?[/·]|\s?[µμmkdc]?[Lg][⁻−-]))/g,
+  /[−–+±-]?[.,]?\d[\d.,]*\s?(?:mol(?:ar|e)?\s?%|equiv(?:alents?|s)?\b|eq\b|(?:[mµμn]?mol|[mµμk]?g|[mµμ]?[Ll]|drops?|vol(?:ume)?s)(?![A-Za-z\d%]|\s?[/·]|\s(?:per\s[\d.,]*\s?[mk]?[gL]|in\s[\d.,]*\s?[mk]?g)\b|\s?[µμmkdc]?[Lg][⁻−-]))/g,
   /\d+(?:[.,]\d+)?(?:\s?[:/]\s?\d+(?:[.,]\d+)?)+(?:\s?v\/v(?:\/v)?|\s?(?:[der]\.?\s?r\.?|E\s?[/:]\s?Z|Z\s?[/:]\s?E)(?![A-Za-z]))?(?!\s?[A-Za-zµμ%])/g,
   /(?:yield|ee|de|conv(?:ersion|\.)?|brsm)\s?[:=]?\s?[<>≥≤~≈]?\s?[−–+±-]?[.,]?\d[\d.,]*\s?%/gi,
   /[−–+±-]?[.,]?\d[\d.,]*\s?(?:at(?:om)?\.?\s?)?%\s?(?:(?:[A-Za-z]{2,12} )?yield|ee|de|isolated|combined|brsm|conv(?:ersion|\.)?|D|T|(?:2|3)H|1[1358][CNO])(?![A-Za-z\d])/g,
@@ -104,7 +104,7 @@ export const saysBareStrength = (text: string): boolean => WORD_STRENGTH.test(te
 /** What stands after a text's strength, or before it: a compound ("1 M HCl", "AcOH (aq.)"), nothing ("conc. (ice bath)"), or a word that may be one ("37% formaldehyde"). */
 export function afterStrength(text: string): 'named' | 'none' | 'maybe' {
   // redos-ok: cut at 120 characters
-  const all = oneSpace(text).trim().slice(0, 120), rest = all.replace(/^\(?(?:(?:(?:conc|concentrated|dil|dilute|sat|satd|saturated|fuming|glacial|aq|aqueous|solution|soln)\.?(?=[\s),;(]|$)|[<>≥≤~≈]?\d*[.,]?\d+(?:\s?[–-]\s?\d+)?\s?(?:wt\.?\s?)?(?:%|[mµμ]?M\b|N\b))[\s),;]*){1,4}/i, '').replace(/^\(/, '');
+  const all = oneSpace(text).trim().slice(0, 120), rest = all.replace(/^\(?(?:(?:(?:concd?|concentrated|dil|diluted?|sat|satd|saturated|fuming|glacial|aq|aqueous|solution|soln)\.?(?=[\s),;(]|$)|[<>≥≤~≈]?\d*[.,]?\d+(?:\s?[–-]\s?\d+)?\s?(?:wt\.?\s?)?(?:%|[mµμ]?M\b|N\b))[\s),;]*){1,4}/i, '').replace(/^\(/, '');
   const first = /^[^\s(,;]+/.exec(rest)?.[0] ?? '';
   // (a word written as a sentence starts, "Added as an aq. solution", is no sure name; "Amberlyst 15 (50 wt%)" and "10 mM Tris" are)
   const isName = /[A-Z]/.test(first) && (rest !== all || !/^[A-Z][a-z]{3,}$/.test(first) || (/\)$/.test(all) && !saysStrength(all.replace(/\([^()]*\)$/, ''))));
@@ -113,10 +113,15 @@ export function afterStrength(text: string): 'named' | 'none' | 'maybe' {
 /** Whether a piece starts with such a number and then names nothing but its solution: "25% solution in MeOH", "4 M in 1,4-dioxane", "(500 mM)", "500 g/kg"; not "1 M HCl" or "10% Pd/C". */
 export const isNumberAlone = (text: string): boolean => text.length < 120 && hasOddNumber(text)
   // redos-ok: under 120 characters
-  && /^\(?\s?(?:[<>≥≤~≈]|ca\.?|about|approx\.?)?\s?\d*[.,]?\d+(?:\s?[–-]\s?\d+(?:[.,]\d+)?)?\s?(?:%|(?:[A-Z]|[a-zµμ][A-Za-zµμ]{0,3})(?:\s?\/\s?\d*\s?[A-Za-zµμ]{1,3}|\s[A-Za-z]{1,2}[⁻−-][¹³13])?)?(?:\)?$|\s(?:in|solution|soln\.?|by|at|of the|dispersion|suspension|purity|pure|assay)(?![A-Za-z])|\s?\()/.test(oneSpace(text).trim());
+  && /^\(?\s?(?:[<>≥≤~≈]|ca\.?|about|approx\.?)?\s?\d*[.,]?\d+(?:\s?[–-]\s?\d+(?:[.,]\d+)?)?\s?(?:%|(?:[A-Z]|[a-zµμ][A-Za-zµμ]{0,3})(?:\s?\/\s?\d*\s?[A-Za-zµμ]{1,3}|\s[A-Za-z]{1,2}[⁻−-][¹³13])?)?(?:\)?$|\s(?:in|per|solution|soln\.?|by|at|of the|dispersion|suspension|purity|pure|assay)(?![A-Za-z])|\s?\()/.test(oneSpace(text).trim());
+/** Words beside an amount that are about the reagent's role, its form or how it is added, and never its strength. */
+const NO_STRENGTH = new Set('cat catalytic catalyst precatalyst photocatalyst cocatalyst organocatalyst ligand base acid additive oxidant reductant nucleophile electrophile initiator activator promoter scavenger reagent substrate excess slight large limiting each total dry dried anhydrous distilled redistilled fresh freshly prepared recrystallized sublimed purified activated degassed sparged flame oven finely ground crushed powdered powder granular pellets beads solid liquid gas balloon neat racemic rac dropwise portionwise portions batches batchwise slow slowly addition added syringe pump via one single two three portion over at to for then first last second rt reflux overnight minutes hours and heat microwave mw sealed tube vial light dark blue led leds under ar argon n2 nitrogen air inert atmosphere atm room ambient temp temperature with stirring anhyd pre co pc pd several supporting electrolyte terminal sacrificial reducing oxidizing agent lewis brønsted bronsted based on turnings dust foil wire glacial chiral external internal standard'.split(' '));
+/** Whether a text beside an amount is known to be no strength: only such words, a step's ordinary numbers and a compound's label ("freshly distilled", "at 0 °C", "L1", "R = Me"). */
+export const isPlainNote = (text: string): boolean => text.includes('=')
+  || (withoutOrdinary(text).replace(/\bin (?= {0,3}(?:$|\w{0,5} ?(?:portions?|batches)\b))/gi, '').toLowerCase().match(/[a-zα-ω]+\d*/g) ?? []).every((w) => w.length === 1 || /^[a-zα-ω]\d+$/.test(w) || NO_STRENGTH.has(w));
 /** What a strength is said with beside its number, and which of these words make a percentage one: "85% in EtOH" or "85% in one pot" is a yield. */
-const STRENGTH_SAID = new Set('ca c approx approximately about as a an of by in the wt w v mass weight vol volume oil mineral paraffin disp dispersion stabilized suspension solution soln aq aqueous water h2o assay purity pure conc concentrated commercial'.split(' '));
-const MAKES_STRENGTH = /^(?:wt|w|mass|weight|oil|disp|dispersion|suspension|solution|soln|aq|aqueous|water|h2o|assay|purity|pure|conc|concentrated)$/;
+const STRENGTH_SAID = new Set('ca c approx approximately about as a an of by in the wt w v mass weight vol volume oil mineral paraffin disp dispersion stabilized suspension solution soln aq aqueous water h2o assay purity pure conc concd concentrated dil dilute diluted sat satd saturated commercial'.split(' '));
+const MAKES_STRENGTH = /^(?:wt|w|mass|weight|oil|disp|dispersion|suspension|solution|soln|aq|aqueous|water|h2o|assay|purity|pure|concd?|concentrated|sat|satd|saturated)$/;
 /**
  * A piece that is only the strength of the reagent before it: "60% in mineral oil", "(30% aq.)", "as a 60% dispersion in oil", "25 wt% in MeOH",
  * "60% (mineral oil)", "60% NaH in oil" after NaH (`before`), "conc."; not "50% aq. EtOH", nor "85%" or "85% (2 steps)", which are a yield.
@@ -124,7 +129,7 @@ const MAKES_STRENGTH = /^(?:wt|w|mass|weight|oil|disp|dispersion|suspension|solu
  */
 export const isStrengthAlone = (text: string, hasAmount = false, before: readonly string[] = []): boolean => {
   const t = plainDigits(oneSpace(text).trim()).replace(/^\(([^()]*)\)$/, '$1');
-  if (!/\d\s?[a-z./]{0,6}\s?%/i.test(t)) return /^(?:(?:aq|aqueous|conc|concentrated|dil|dilute|sat|satd|saturated|fuming)\.?|(?:dispersion|suspension|solution|soln\.?)(?: in [^,;]{1,40})?|(?:in )?(?:mineral|paraffin) oil)$/i.test(t);
+  if (!/\d\s?[a-z./]{0,6}\s?%/i.test(t)) return /^(?:(?:aq|aqueous|concd?|concentrated|dil|diluted?|sat|satd|saturated|fuming)\.?|(?:dispersion|suspension|solution|soln\.?)(?: in [^,;]{1,40})?|(?:in )?(?:mineral|paraffin) oil)$/i.test(t);
   const known = new Set(before.map((x) => plainDigits(x).toLowerCase()));
   // ("25 wt% in MeOH" is a solution; "85% in MeOH" may be a yield)
   const said = /\bwt\b|\bw\/[wv]\b|\baq\b/i.test(t) ? t.replace(/\sin [A-Za-z][^\s,;()]{0,40}\)?$/, '') : t;
@@ -231,7 +236,7 @@ export function reagentPieces(textIn: string, withBrackets = false): ReagentPiec
       const unread: string[] = [];
       // (a decimal comma, "1,5 equiv", is one number; "1,500 equiv" may be either and is left as written, its
       // comma kept from the split as \u0001; any other comma parts two amounts, "2 M,1.5 equiv")
-      for (const bit of amounts[1].replace(/(\d),(\d{1,2})(?!\d)/g, '$1.$2').replace(/(\d),(?=\d)/g, '$1\u0001').split(/[;,]/)) {
+      for (const bit of amounts[1].replace(/(\d),(\d{1,2})(?![\d-])/g, '$1.$2').replace(/(\d),(?=\d)/g, '$1\u0001').split(/[;,]/)) {
         const eq = /^\s*(\d*\.?\d+)\s*(?:(?:mol(?:ar|e)?\s+)?equiv(?:alent)?s?|eq)\.?\s*$/i.exec(bit);
         const pc = /^\s*(\d*\.?\d+)\s*mol\s*%\s*$/i.exec(bit);
         const molar = /^\s*(\d*\.?\d+)\s*(?:M|mol\s?\/\s?[Ll])\b/.exec(bit);
@@ -245,7 +250,7 @@ export function reagentPieces(textIn: string, withBrackets = false): ReagentPiec
         // (the brackets go from the name, so a percentage in them that no one reads must be said: without it the mass is the pure compound's)
         const left = unread.map((x) => x.replace(/\u0001/g, ',').trim()).filter(Boolean), strong = left.length === 1 ? plainStrength(left[0], t) : undefined;
         if (strong !== undefined) piece.purity = strong;
-        else { const said = left.filter((x) => saysPercent(x) || (piece.conc === undefined && saysStrength(x)) || hasOddNumber(x)); if (said.length) piece.percent = said.join(', '); }
+        else { const said = left.filter((x) => saysPercent(x) || (piece.conc === undefined && saysStrength(x)) || hasOddNumber(x)); if (said.length) piece.percent = said.join(', '); else if (left.length) piece.others = left; }
       }
     }
     // (an amount with no brackets, before the name or after it: "5 mol% Pd2(dba)3", "1.2 equiv of NaH", "K2CO3 2 equiv")
@@ -288,7 +293,7 @@ export function isCondition(text: string): boolean {
 /** What a solution's strength says in brackets with no compound named: "30% (aq.)", "37% (w/w)", "35% (in water)", "30% (w/w, aq.)"; not "(aq. workup)". */
 const STRENGTH_WORDS = /^(?:(?:aq\.?|aqueous|(?:w|wt|v|vol|m)\.?\/(?:w|wt|v|vol|m)\.?|wt\.?%?|by (?:weight|mass|volume)|in (?:water|H2O)|solution|soln\.?)(?:[,;] ?| |$)){1,4}$/i;
 /** Compounds used as solutions of a strength, or that one with "aq." or "conc." before or after it; any other in brackets is what a yield was got with. */
-const SOLD_AS_STRENGTH = /^(?:(?:aq\.?|aqueous|conc\.?|concentrated|dilute|fuming) ?)?(?:HCl|HBr|HI|HF|H2SO4|HNO3|H3PO4|HClO4|HBF4|H2O2|NH3|NH4OH|NaOH|KOH|NaOCl|NaClO|HCHO|CH2O|N2H4|TBHP|(?:t-?|tert-)BuOOH|oleum|(?:sulfuric|hydrochloric|hydrobromic|nitric|phosphoric|perchloric|hydrofluoric) acid|hydrogen peroxide|ammonia|formaldehyde|formalin|bleach|sodium hydroxide|sodium hypochlorite)(?: \(?aq\.?)?$/i;
+const SOLD_AS_STRENGTH = /^(?:(?:aq\.?|aqueous|concd?\.?|concentrated|diluted?|fuming) ?)?(?:HCl|HBr|HI|HF|H2SO4|HNO3|H3PO4|HClO4|HBF4|H2O2|NH3|NH4OH|NaOH|KOH|NaOCl|NaClO|HCHO|CH2O|N2H4|TBHP|(?:t-?|tert-)BuOOH|oleum|(?:sulfuric|hydrochloric|hydrobromic|nitric|phosphoric|perchloric|hydrofluoric) acid|hydrogen peroxide|ammonia|formaldehyde|formalin|bleach|sodium hydroxide|sodium hypochlorite)(?: \(?aq\.?)?$/i;
 
 /**
  * Whether a piece of reagent text is a strength and no yield, "98% (H2SO4)": with the compound it is of named
