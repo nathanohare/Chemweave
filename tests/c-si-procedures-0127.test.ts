@@ -7,6 +7,7 @@ import { applyPlan } from '../src/si/si-import-apply';
 import { MemoryFolder } from '../src/si/folder';
 import { JournalFolder } from '../src/si/journal';
 import { SiProject } from '../src/si/project';
+import { fillSentence } from '../src/si/procedures';
 import * as Rd from '../src/si/si-import-read';
 
 const para = (markup: string): Rd.Para => ({ ...Rd.newPara(Rd.mergeRuns(parseMarkup(markup)[0]?.runs ?? [])) });
@@ -53,5 +54,60 @@ describe('a general procedure cited by a compound', () => {
     expect((await applyPlan(p, plan('1'), 'a.docx', { sectionName: 'One' })).notes.join()).not.toContain('still says');
     const { notes } = await applyPlan(p, plan('2'), 'b.docx', { sectionName: 'Two' });
     expect(notes).toContainEqual(expect.stringMatching(/^The text of 2 still says General Procedure A, which is now General Procedure B: change it there\.$/));
+  });
+});
+
+describe('a general procedure’s label and the numbers in its sentence', () => {
+  const plain = (c: I.ImportedCompound, plan: I.ImportPlan, number: string): string => {
+    const gp = plan.gps.find((g) => g.key === c.gp_key)!, y = c.values.yield?.percent, s = c.values.scale;
+    const auto = { gp: [{ text: gp.name }], product: [{ text: number }], ...(y ? { yield: [{ text: `${y}%` }] } : {}), ...(s ? { scale: [{ text: `${s.value} ${s.unit}` }] } : {}) };
+    return fillSentence(gp.sentence, c.gp_values, auto as never).map((r) => r.text).join('');
+  };
+  it('renumbering a compound changes its number and no amount, time or name', () => {
+    const cases: [string, (n: string) => string][] = [
+      ['1', (n) => `General Procedure A was followed with the bromide (1.0 mmol) at 25 °C for 1 h to give **${n}**.`],
+      ['1', (n) => `Following General Procedure A with 1 mmol bromide to give ${n} as a white solid.`],
+      ['2', (n) => `General Procedure A with 2-bromotoluene (2 equiv) and water (2 × 5 mL) to give 2-methylbiphenyl (${n}).`],
+      ['2', () => 'General Procedure A was followed to give 2-methylbiphenyl as an oil.'],
+      ['1', () => 'General Procedure A was followed on a 1 mmol scale.^{1}'],
+    ];
+    for (const [id, text] of cases) {
+      const plan = linked('**General Procedure A**', BODY, `**Toluene (${id})**`, text(id), DATA), [c] = plan.compounds;
+      expect([plain(c, plan, id), plain(c, plan, '97')], text(id)).toEqual([id, '97'].map((n) => text(n).replace(/\*\*|\^\{|\}/g, '')));
+    }
+  });
+  it('the same for a sentence that several compounds share', () => {
+    const text = (n: string, k: string) => `General Procedure A was followed on a ${k} mmol scale to give **${n}**.`;
+    const plan = linked('**General Procedure A**', BODY, '**Toluene (1)**', text('1', '1'), DATA, '**Ethylbenzene (2)**', text('2', '2'), DATA);
+    expect(plan.compounds.map((c) => plain(c, plan, '97'))).toEqual([text('97', '1'), text('97', '2')].map((t) => t.replace(/\*\*/g, '')));
+  });
+  it('a label is read whole, and a compound is linked to that procedure only', () => {
+    const labels = ['A', 'A1', 'A-1', 'A1.1', '2', '2b', '2.1', 'II', 'IIa'];
+    for (const cited of labels) {
+      const plan = linked(...labels.flatMap((l) => [`**General Procedure ${l}**`, BODY]), '**Toluene (7)**', `General Procedure ${cited} was followed.`, DATA);
+      expect([plan.gps.map((g) => g.label), plan.gps.find((g) => g.key === plan.compounds[0].gp_key)?.label], cited).toEqual([labels, cited]);
+    }
+    const plan = linked('**General Procedure A**', BODY, '**Toluene (7)**', 'General Procedure A-1 was followed.', DATA);
+    expect([plan.compounds[0].gp_key, plan.compounds[0].procedure]).toEqual(['', 'General Procedure A-1 was followed.']);
+    expect(plan.warnings).toContainEqual(expect.stringMatching(/^7 cites General Procedure A-1, but no procedure with that label was found/));
+  });
+  it('a procedure with no label gets none that a compound cites', () => {
+    const plan = linked('**General Procedure for Amides**', BODY, '**General Procedure for Esters**', BODY, '**Toluene (7)**', 'General Procedure A was followed.', DATA);
+    expect([plan.gps.map((g) => g.label), plan.compounds[0].gp_key]).toEqual([['B', 'C'], '']);
+  });
+  it('a reference’s number after “procedure” is no label', () => {
+    for (const text of ['Prepared by the general procedure^{2} from aniline.', 'Prepared by the general procedure (2) from aniline.']) {
+      expect(linked('**General Procedure 1**', BODY, '**General Procedure 2**', BODY, '**Toluene (7)**', text, DATA).compounds[0].gp_key, text).toBe('');
+    }
+  });
+  it('a compound’s first sentence about a procedure is no new procedure', () => {
+    for (const text of ['General Procedure A (0.5 mmol scale) gave it.', 'General Procedure A gave 2-methylbiphenyl.', 'General Procedure A, 24 h.', 'General Procedure A.', 'General Procedure A from aniline (93 mg, 1.0 mmol).', '**General Procedure A** was followed with aniline.', '**General Procedure A**: aniline (93 mg) was used.']) {
+      const plan = linked('**General Procedure A**', BODY, '**Toluene (7)**', text, DATA);
+      expect([plan.gps.length, plan.compounds[0].gp_key, plan.compounds[0].values.yield?.percent], text).toEqual([1, plan.gps[0].key, '50']);
+    }
+  });
+  it('a second part’s procedures of the same names are still procedures', () => {
+    const part = (n: string) => ['**General Procedure A: Reduction**', BODY, `**Toluene (${n})**`, 'General Procedure A was followed.', DATA];
+    expect(linked(...part('1'), ...part('2')).gps.length).toBe(2);
   });
 });

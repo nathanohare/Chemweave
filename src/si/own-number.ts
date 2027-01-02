@@ -1,0 +1,37 @@
+// Where a compound's own procedure text says its number or its yield: Import SI makes only these follow the compound.
+// The same digits elsewhere are an amount, a time, a locant or a reference ("1.0 mmol", "2-methylbiphenyl"). A place
+// without a clear role stays as printed: that is always right, until the compound is renumbered.
+
+/** "to give", "gave", "afforded", "yielding": what stands after it is the product. */
+const GIVES = '\\b(?:g(?:ive[sn]?|ave|iving)|(?:afford|yield|furnish|deliver|obtain)(?:s|ed|ing)?|provid(?:e[sd]?|ing)|produc(?:e[sd]?|ing))\\b';
+const UNIT = /^\s?(?:°|%|[×x]\s?\d|(?:[mµμnk]?(?:mol|g|L|M)|[mµμnck]?m|[mk]?[VWJ]|[kM]?Hz|hr?s?|hours?|min(?:utes?|s)?|s|d|days?|K|N|Å|eq(?:uiv(?:alents?)?)?|ppm|[mk]?bar|atm|psi|wt|vol|drops?|portions?|times|steps?|parts?)(?![\p{L}\p{N}]))/u;
+/** Words whose number is their own: "Scheme 1", "Step 2", "General Procedure 2". */
+const OTHER_NUMBER = /\b(?:schemes?|fig(?:ure)?s?\.?|tables?|charts?|steps?|methods?|entr(?:y|ies)|notes?|ref(?:erence)?s?\.?|procedures?|gp|sections?|pages?|parts?|eq(?:uation)?s?\.?|routes?|conditions?)\s*\(?$/i;
+const STEREO_BEFORE = /(?:^|[\s(])(?:rac|rel|ent|epi|cis|trans|dl|\(±\)|\([^()\s]{1,12}\))-$/i;
+/** "2a", "Int-4b": written as nothing but an ID, unless the letter is a unit ("2h", "5g"). */
+const WRITTEN_AS_ID = /^(?:\d+(?![dghms]$)[a-z]{1,2}[′'″‴]*|[A-Za-z]{2,}-?\d+[A-Za-z]{0,3}[′'″‴]*)$/;
+/** "gave 1", "to give the title compound 1", "yielding amide 1"; "compound 1"; "the synthesis of 1". */
+const PRODUCT_BEFORE = new RegExp(`(?:${GIVES}\\s+(?:(?:the|pure|crude|desired|corresponding|title)\\s+)*(?:\\p{L}[\\p{L}-]*\\s+)?|\\b(?:compound|product)\\s+|\\b(?:synthesis|preparation)\\s+of\\s+)\\(?$`, 'iu');
+const AFTER_PRODUCT = /^\)?\s*(?:$|[,;(]|\.(?!\d)|(?:as|in|and|from|by|was|were|with)\b)/;
+/** "to give 4-methylbiphenyl (1)"; "4-Methylbiphenyl (1) was prepared". */
+const NAMED_PRODUCT = new RegExp(`${GIVES}[^.;]*[\\p{L}\\p{N})\\]]\\s?\\($`, 'iu'), NAMED_SUBJECT = /^[^.;]*\p{L}[^.;]*\s?\($/u;
+const IS_MADE = /^\)?\s+(?:was|were)\b/;
+
+/** Whether the compound's number at `at` in `markup` stands there for the compound itself. */
+export function isOwnNumber(markup: string, at: number, cid: string): boolean {
+  // (as much as a sentence's part has: each number of a long text is looked at once)
+  const from = Math.max(0, at - 400), before = markup.slice(from, at), after = markup.slice(at + cid.length, at + cid.length + 80);
+  if (/[\^_]\{[^{}]*$/.test(before)) return false;
+  const b = before.replace(/\*+/g, ''), a = after.replace(/\*+/g, '');
+  if (/[\p{L}\p{N}.\-‐‑–−/:_'′,[]$/u.test(b) && !STEREO_BEFORE.test(b)) return false;
+  if (/^(?:[\p{L}\p{N}′'\]]|[.,:/\-‐‑–−][\p{L}\p{N}])/u.test(a) || UNIT.test(a) || OTHER_NUMBER.test(b)) return false;
+  if (/\*\*\(?$/.test(before) && /^\)?\*\*/.test(after)) return true;
+  if (WRITTEN_AS_ID.test(cid)) return true;
+  if (PRODUCT_BEFORE.test(b) && AFTER_PRODUCT.test(a)) return true;
+  if (b.endsWith('(') && a.startsWith(')')) return NAMED_PRODUCT.test(b) || (!from && NAMED_SUBJECT.test(b) && IS_MADE.test(a));
+  return !from && !b.trim() && IS_MADE.test(a);
+}
+
+const GAVE_BEFORE = new RegExp(GIVES, 'iu');
+/** Whether the percentage that ends before `after` is said as the yield: "88% yield", "gave **2a** (20 mg, 88%)"; not "88% ee", "88% conv." or "88% EtOAc". */
+export const isOwnYield = (before: string, after: string): boolean => /^\s*(?:\p{L}+\s+)?yield/u.test(after) || (/^\s*(?:$|[),;]|\.(?!\d)|(?:as|over)\b)/.test(after) && (GAVE_BEFORE.test(before) || /\byield\b[^.;]{0,15}$/i.test(before)));
