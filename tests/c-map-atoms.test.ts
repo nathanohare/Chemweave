@@ -420,6 +420,11 @@ describe('Map Atoms on metatheses of more than one pair of C=C bonds, or with on
     expect(mapped(['CC=CCOC(C)=O', 'OCC=Cc1ccccc1'], ['CC(=O)OCC=Cc1ccccc1', 'CC=CCO'], true)).toEqual({ made: 'C3–O2', broken: 'C3–O2', unmatched: 0 });
   }));
 
+  it('opens an epoxide with an alcohol as before where each has a C=C', arial(() => {
+    // Clayden, Greeves and Warren: the chapter on nucleophilic substitution at saturated carbon: the alcohol keeps its own C–O bond, and a base opens the epoxide at its less substituted carbon
+    expect(mapped(['C=CCC1CO1', 'OCC=C'], ['C=CCC(O)COCC=C'], true)).toEqual({ made: 'C2–O2', broken: 'C2–O2', unmatched: 0 });
+  }));
+
   it('leaves the Cope rearrangement, its ring form and the vinylcyclopropane rearrangement as they were', arial(() => {
     // Clayden, Greeves and Warren: Sigmatropic and electrocyclic reactions; Hudlicky and Reed, Angew. Chem. Int. Ed. 2010, 49, 4864
     expect(mapped(['C=CC(C)C(C)C=C'], ['CC=CCCC=CC'], true)).toEqual({ made: 'C2–C2', broken: 'C3–C3', unmatched: 0 });

@@ -1,3 +1,3 @@
-Fixed: Canvas: Map Atoms and Animate Reaction turn the allyl group round in a Claisen, Overman, Carroll or [2,3] Wittig rearrangement, such as allyl phenyl ether to 2-allylphenol; before, the carbon that leaves the O was joined again.
+Fixed: Canvas: Map Atoms and Animate Reaction join the far end of the allyl group in a Claisen, Overman, Carroll or [2,3] Wittig rearrangement, such as allyl phenyl ether to 2-allylphenol; before, the carbon that leaves the O was joined again.
 Fixed: Canvas: Map Atoms and Animate Reaction move the group beside the C=O in the Wolff rearrangement; before, the oxygen of the C=O went to the next carbon.
 Fixed: Canvas: Map Atoms and Animate Reaction put the nitrogen on the carbon of the C=O in the Fischer indole synthesis of cyclohexanone, cyclopentanone or 2-butanone; before, it was on the carbon beside it.
