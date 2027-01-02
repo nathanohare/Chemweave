@@ -291,6 +291,28 @@ export function svgWithDrawing(svg: string, cdxml: string, box: string): string 
   return svg.slice(0, at) + meta + svg.slice(at);
 }
 
+/**
+ * The same SVG with the drawing taken out again: what a picture that no longer stands for the
+ * drawing is saved as, so that opening that file again doesn't read the old structure back.
+ */
+export function svgWithoutDrawing(svg: Uint8Array): Uint8Array | null {
+  if (svg.length > MOST_UNPACKED) return null;
+  const text = new TextDecoder().decode(svg);
+  if (!text.includes(SVG_NS)) return null;
+  try {
+    const dom = parseSvgText(text);
+    const el = dom.getElementsByTagNameNS(SVG_NS, 'drawing')[0];
+    if (!el) return null;
+    const meta = el.parentElement;
+    el.remove();
+    // (the metadata element it rode in, where it held nothing else)
+    if (meta && meta.localName === 'metadata' && !meta.children.length && !meta.textContent?.trim()) meta.remove();
+    return new TextEncoder().encode(new XMLSerializer().serializeToString(dom));
+  } catch {
+    return null;
+  }
+}
+
 /** The drawing inside a structure's SVG saved here, if any. */
 export function drawingInSvg(svg: Uint8Array): { cdxml: string; box: string } | null {
   if (svg.length > MOST_UNPACKED) return null;

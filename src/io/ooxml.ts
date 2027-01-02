@@ -19,6 +19,23 @@ export const fromEmuOr = (v: string | number | null | undefined, dflt = 0): numb
 /** The largest coordinate or length (ST_Coordinate's and ST_PositiveCoordinate's limit, ECMA-376 Part 1, 20.1.10.16 and 20.1.10.42): past it a number is not a length. */
 export const MAX_COORD = 27273042316900;
 
+/**
+ * The largest left margin or first-line indent PowerPoint reads for a paragraph: 51,206,400 EMU, 56
+ * inches (ECMA-376 Part 1, 20.1.10.72 ST_TextMargin, which starts at 0, and 20.1.10.70 ST_TextIndent,
+ * which runs from minus that to it).
+ */
+export const MAX_TEXT_MARGIN = 51206400;
+/** A paragraph's left margin in EMU, within ST_TextMargin; 0 for a length that is no number. */
+export const marginEmu = (pt: number): number => Math.min(MAX_TEXT_MARGIN, Math.max(0, emu(pt) || 0));
+/** A paragraph's first-line indent in EMU, within ST_TextIndent; 0 for a length that is no number. */
+export const indentEmu = (pt: number): number => Math.min(MAX_TEXT_MARGIN, Math.max(-MAX_TEXT_MARGIN, emu(pt) || 0));
+/**
+ * How solid a color is, in hundredths of a percent, as `a:alpha` takes it: 0 to 100,000
+ * (ECMA-376 Part 1, 20.1.2.3.1 alpha, whose value is a ST_PositiveFixedPercentage, 20.1.10.45).
+ * `a:alphaModFix`'s amt (20.1.8.6) is a ST_PositivePercentage, which has no top, so this is within it.
+ */
+export const alphaPct = (solid: number): number => Math.min(100000, Math.max(0, Math.round(solid * 100000) || 0));
+
 /** EMU per unit of a universal measure (ECMA-376 Part 1, 22.9.2.15 ST_UniversalMeasure). */
 const PER_UNIT: Record<string, number> = { mm: 36000, cm: 360000, in: 914400, pt: 12700, pc: 152400, pi: 152400 };
 

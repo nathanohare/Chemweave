@@ -27,6 +27,9 @@ import { dragPress } from './drag-press';
 import { windowOpened } from './window-open';
 import { keepAboveFoot } from './float-box';
 
+/** How long the engine is left alone before the rows it couldn't read are asked about again, when it has read none of them since. */
+const UNREAD_AGAIN = 30_000;
+
 /** A structure picture in a table cell, in pixels. */
 const PIC = 48;
 /** A series' parent compound on its group heading, in pixels. */
@@ -380,7 +383,7 @@ export class KnowledgeBaseWindow {
     this.wrap.addEventListener('scroll', () => { const w = this.wrap; if (w.scrollTop + w.clientHeight > w.scrollHeight - 600) this.moreRows?.(); }, { passive: true });
     // the sources sit behind a button by the row count (UI rule 2): a card, since they are links
     this.sources = el('div', { className: 'info-pop kb-sources', hidden: true });
-    this.sourcesBtn = button('Sources', 'Where this table\'s values come from', () => { this.sources.hidden = !this.sources.hidden; this.sourcesBtn.setAttribute('aria-expanded', String(!this.sources.hidden)); });
+    this.sourcesBtn = button('Sources', 'Where this table\'s values come from', () => { this.sources.hidden = !this.sources.hidden; if (!this.sources.hidden) this.fitSources(); this.sourcesBtn.setAttribute('aria-expanded', String(!this.sources.hidden)); });
     this.sourcesBtn.classList.add('kb-sources-btn');
     this.sourcesBtn.setAttribute('aria-expanded', 'false');
     d.addEventListener('pointerdown', (e) => { if (!this.sources.hidden && !(e.target as Element).closest('.kb-sources, .kb-sources-btn')) { this.sources.hidden = true; this.sourcesBtn.setAttribute('aria-expanded', 'false'); } });
@@ -408,7 +411,10 @@ export class KnowledgeBaseWindow {
           button('Copy Table', 'Copy the rows showing, to paste into a sheet, a document table, Word or Excel', () => void this.copy()))),
     );
     addCloseX(d, d.querySelector<HTMLElement>('.refs-head')!);
-    d.addEventListener('close', () => { this.hideStructurePop(); window.removeEventListener('blur', hidePop); this.closeDraw(true); d.remove(); this.d = null; });
+    // (the card's room changes with the window: it is measured again while it stands open)
+    const refit = () => { if (!this.sources.hidden) this.fitSources(); };
+    window.addEventListener('resize', refit);
+    d.addEventListener('close', () => { this.hideStructurePop(); window.removeEventListener('blur', hidePop); window.removeEventListener('resize', refit); this.closeDraw(true); d.remove(); this.d = null; });
     document.body.append(d);
     this.showList();
     this.showTable();
@@ -417,6 +423,18 @@ export class KnowledgeBaseWindow {
     windowOpened(d);
     this.search.focus();
     if (query) this.searchChanged();
+  }
+
+  /**
+   * The Sources card opens upward from its button, so in a short window its first lines would stand above the
+   * window itself, where nothing can scroll to them. It is given the room there is between the window's top and
+   * the button, and scrolls inside that.
+   */
+  private fitSources(): void {
+    this.sources.style.maxHeight = '';
+    if (!this.d) return;
+    const room = Math.round(this.sourcesBtn.getBoundingClientRect().top - this.d.getBoundingClientRect().top - 12);
+    if (room > 0) this.sources.style.maxHeight = `${room}px`;
   }
 
   close(): void { this.d?.close(); }
@@ -668,17 +686,36 @@ export class KnowledgeBaseWindow {
   /** The pass that works out every row's canonical SMILES (one at a time, shared by every search that wants it). */
   private canonPass: Promise<void> | null = null;
 
+  /** When the rows the engine couldn't read were last asked about again. */
+  private askedUnread = 0;
+
+  /** Whether the last pass read a row it had failed on before: the engine is answering again, so the rest are worth asking about at the next search. */
+  private unreadCameBack = true;
+
   private canonicalRows(): Promise<void> {
     // (cleared after it is stored: a pass with nothing to do ends at once, and must not stay stored for the tables imported later)
-    // (one that couldn't be read is tried again at the next search: the engine may only have been starting again)
-    // (and what the searches found without it is searched for again)
-    if (!this.canonPass) for (const [s, c] of this.canon) if (c === null) { this.canon.delete(s); this.matchMemo.clear(); }
+    // (one that couldn't be read is tried again: the engine may only have been starting again)
+    // (but not before every search: with many rows it can't read, that is a question for each of them, one at a time, before the search shows anything.
+    //  They are asked about again when the engine has just read one of them, and otherwise once in a while)
+    const again = this.unreadCameBack || Date.now() - this.askedUnread >= UNREAD_AGAIN;
+    const unread = new Set<string>();
+    if (!this.canonPass && again) {
+      // (and what the searches found without them is searched for again)
+      for (const [s, c] of this.canon) if (c === null) { unread.add(s); this.canon.delete(s); this.matchMemo.clear(); }
+      if (unread.size) { this.askedUnread = Date.now(); this.unreadCameBack = false; }
+    }
     this.canonPass ??= (async () => {
       // (again until nothing is left: a table imported while the pass runs is taken in too)
       for (;;) {
         const todo = [...new Set(this.tables.flatMap((t) => t.rows.map((r) => r.smiles)).filter((s): s is string => typeof s === 'string' && !this.canon.has(s)))];
         if (!todo.length) break;
-        for (const s of todo) if (!this.canon.has(s)) this.canon.set(s, await this.host.canonical(s));
+        for (const s of todo) {
+          if (this.canon.has(s)) continue;
+          const c = await this.host.canonical(s);
+          this.canon.set(s, c);
+          // (one it failed on before read now: it is answering again, so the rest are asked about at the next search)
+          if (c !== null && unread.has(s)) this.unreadCameBack = true;
+        }
       }
     })().finally(() => { this.canonPass = null; });
     return this.canonPass;

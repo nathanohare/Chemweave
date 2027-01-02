@@ -802,7 +802,9 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         if (h !== undefined || hidden) {
           const tail = !holds && rn > 1000 && (r + rn >= MAX_ROWS || row === rowEls[rowEls.length - 1]);
           // (empty rows a filter hid to the foot of the sheet are left showing: the filter isn't kept, and Show Hidden Rows has no such setting to clear)
-          if (tail && hidden && vis !== 'filter') s.fileRowHeight = { pt: 15, zero: true };
+          // (`shownTo`: the last row before that hidden tail, so the rows shown above it, empty ones
+          // too, are listed again when the sheet is saved as .xlsx and don't come back hidden; to as many as an .xls file has)
+          if (tail && hidden && vis !== 'filter') s.fileRowHeight = { pt: 15, zero: true, ...(r > 0 && r <= 65_536 ? { shownTo: r - 1 } : {}) };
           // (empty rows' heights and hiding count against the budget too, a row each: run after
           // run of them in a small file would each set a million rows)
           let n = holds ? copies : tail ? Math.min(rn, 1000) : rn;
