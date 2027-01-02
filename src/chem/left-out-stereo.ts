@@ -85,7 +85,10 @@ function givesPair(m: Mol, metal: number, i: number): boolean {
  */
 function pseudohalide(m: Mol, metal: number, i: number): boolean {
   const on = m.nbrs[i].filter((n) => n.to !== metal), far = on.length === 1 ? m.nbrs[on[0].to].filter((n) => n.to !== i) : [];
-  if (far.length !== 1 || m.nbrs[far[0].to].length !== 1) return false;
+  // (the far end carries nothing, or another metal it bridges to: a thiocyanate's S on a second metal
+  // still takes one electron from this one, as the N-bound end of a lone one does)
+  if (far.length !== 1 || m.nbrs[far[0].to].some((n) => n.to !== on[0].to && !isMetal(m.atoms[n.to].z))) return false;
+  if (m.nbrs[far[0].to].length > 2) return false;
   const mid = m.atoms[on[0].to].z, end = m.atoms[far[0].to].z;
   if (!(mid === 7 && end === 7) && !(mid === 6 && [8, 16, 34].includes(end))) return false;
   const { charge } = m.atoms[i];
@@ -221,10 +224,17 @@ function oneByChelates(m: Mol, i: number, marks: readonly string[]): boolean {
   if (!pairs.length) return false;
   const [ring] = pairs, others = near.map(({ to }) => to).filter((to) => !ring.includes(to)), alike = (atoms: number[]) => atoms.every((k) => marks[k] === marks[atoms[0]]);
   if (near.length === 4) return !(new Set(pairs.flat()).size === 2 * pairs.length && !alike(ring) && !alike(others));
-  return pairs.length === 1 && alike(ring) && alike(others);
+  // (six with one chelate ring and four ligands alike leave one isomer whether the ring's two donors are
+  // alike or not: the ring must lie across two neighboring places, and every other place holds the same
+  // ligand, so [Co(gly)(NH3)4]²⁺ has one form as [Co(en)(NH3)4]³⁺ has)
+  return pairs.length === 1 && alike(others);
 }
 
-/** Are two donors of a metal joined to each other by a chain of up to four atoms, a chelate ring of up to seven? */
+/**
+ * Are two donors of a metal joined to each other by a chain of up to four atoms, a chelate ring of up to
+ * seven? A chain through another metal counts: a bridging one holds its two donors side by side as a
+ * chelate ring does, and a ligand's own backbone may hold a metal, as a ferrocene diphosphine's does.
+ */
 function joinedOffMetal(m: Mol, metal: number, from: number, to: number): boolean {
   const seen = new Set([metal, from]);
   let at = [from];

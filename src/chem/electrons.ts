@@ -2056,9 +2056,13 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     }
     // a carbonyl carbon or an N-heterocyclic carbene gives a lone pair
     const carbonyl = a.z === 6 && all.some((b) => b.order === 3 && metalCarbonyl(doc, doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!) !== null);
-    // (and an isocyanide's, drawn as usual without its charges, M–C≡N–R)
+    // (and an isocyanide's, drawn as usual without its charges, M–C≡N–R: read as a carbonyl is)
     const isocyanide = !carbonyl && a.z === 6 && doc.neighbors(id).some((n) => metalIsocyanide(doc, n) === a && holdsGroup(doc, n));
     if (carbonyl || isocyanide || nhcCarbon(doc, a, plain) || fischerCarbon(doc, a, plain)) {
+      // (one bridging two metals has a pair to give them, not a pair each, so each metal counts one
+      // electron of it; the same holds for one drawn with a label or a double bond, and the count
+      // for a bridge over three metals or more, and what the breakdown should then show, is asked of
+      // the maintainer on the issue. Left as it is drawn meanwhile)
       for (const b of plain) add(metalOf(b), { name: carbonyl ? 'CO' : isocyanide ? 'CNR' : nhcCarbon(doc, a, plain) ? 'NHC' : 'carbene', l: 1, x: 0, z: 0 });
       continue;
     }

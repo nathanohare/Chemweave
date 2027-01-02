@@ -7,7 +7,7 @@ import { titleCut } from '../io/sd-text';
 import { labelIsotopeAtom, labelMarksGoTo } from './label-own-marks';
 import { attachCode } from './attach-codes';
 import { Doc, isOxideBond, oxideStart, isMetalAtom, isWedge, joinValence, labelChargeOnRing, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, usedStereoGroups, type Atom, type Bond, type EnhancedStereo, type Shape } from '../model';
-import { metalCarbonyl } from './hapto';
+import { metalCarbonyl, metalIsocyanide } from './hapto';
 import { haptoKekule, lineLigands } from './hapto-kekule';
 import { oniumSite, GROUP_13, SYMBOLS, elementNumber, hasImplicitH, hypervalentAnionMax, implicitHydrogens, statedH, isMetal, metalAfterRing, maxValence, negativeChargeSite, negativeChargeSites, tablePosition, valenceOfBonds } from './elements';
 import { laterJoinValence, chargedMetal, metalEnds } from './later-joins';
@@ -1291,7 +1291,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const ofAnion = new Set<number>();
   // (a file shows the drawing as drawn: none of these charges and dative bonds for the engine)
   if (!files) for (const id of ids) {
-    const c = metalCarbonyl(doc, doc.atoms.get(id)!);
+    const a = doc.atoms.get(id)!;
+    const c = metalCarbonyl(doc, a, inSet) ?? metalIsocyanide(doc, a, inSet);
     if (!c || !inSet.has(c.id)) continue;
     charged.set(id, 1);
     charged.set(c.id, -1);

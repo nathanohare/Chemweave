@@ -380,29 +380,42 @@ export function joinHapto(doc: Doc, metal: number, atoms: readonly number[]): vo
 }
 
 /**
- * The carbon of a carbonyl ligand (M–C≡O) whose oxygen this is, or null. Drawn without the
- * formal charges (M–C⁻≡O⁺ in full), as usual, so the oxygen's third bond is no mistake.
+ * The carbon of a carbonyl or isocyanide ligand drawn with plain atoms, M–C≡O or M–C≡N–R, given the atom
+ * at its far end: both go to the chemistry engine as M←C⁻≡O⁺ and M←C⁻≡N⁺–R, which is how they are
+ * written (as drawn, the oxygen of the first is refused by every reader, and the nitrogen of the second
+ * has four bonds, which no neutral nitrogen has). Null for anything else: a cyanide M–C≡N, whose nitrogen
+ * carries nothing, is read as it is drawn, and so is one whose nitrogen holds a hydrogen bond or is given
+ * a pair by what is beside it.
+ * `carries`: how many more bonds the far atom has, none for a carbonyl and one, to a carbon, for an
+ * isocyanide.
  */
-export function metalCarbonyl(doc: Doc, a: Atom): Atom | null {
-  if (a.z !== 8 || a.label || a.charge) return null;
-  const bonds = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!);
-  if (bonds.length !== 1 || bonds[0].order !== 3) return null;
-  const c = doc.atoms.get(bonds[0].a1 === a.id ? bonds[0].a2 : bonds[0].a1);
+function metalTriple(doc: Doc, a: Atom, end: number, carries: number, inSet?: ReadonlySet<number>): Atom | null {
+  // (a label holds what the atom carries: the "NMe" of M–C≡NMe is drawn with the triple bond alone)
+  const byLabel = !!a.label;
+  if (a.charge || (byLabel ? !carries || firstElement(a, 3) !== end : a.z !== end)) return null;
+  // (what is written: a ligand is read from the atoms that go with it, so a selection that leaves the
+  // R of M–C≡N–R out is a cyanide as it is drawn, not an isocyanide with its R missing. The metal
+  // itself may be left out: the ligand copied alone is still that ligand, charges and all)
+  const all = (doc.adj.get(a.id) ?? []).map((id) => doc.bonds.get(id)!).filter((b) => !inSet || inSet.has(b.a1 === a.id ? b.a2 : b.a1));
+  const plain = all.filter((b) => b.display !== 'hydrogen' && b.display !== 'dative' && !outsideValence(b));
+  if (all.length !== plain.length || plain.length !== (byLabel ? 1 : 1 + carries)) return null;
+  const triple = plain.find((b) => b.order === 3);
+  if (!triple || plain.some((b) => b !== triple && b.order !== 1)) return null;
+  const far = plain.filter((b) => b !== triple).map((b) => doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1));
+  if (far.some((x) => !x || x.z !== 6 || isMetalAtom(x))) return null;
+  const c = doc.atoms.get(triple.a1 === a.id ? triple.a2 : triple.a1);
   if (!c || c.z !== 6 || c.label || c.charge) return null;
   return (doc.adj.get(c.id) ?? []).some((id) => { const b = doc.bonds.get(id)!; return isMetalAtom(doc.atoms.get(b.a1 === c.id ? b.a2 : b.a1)); }) ? c : null;
 }
 
-/**
- * The carbon of an isocyanide ligand drawn without its charges on a metal (M–C≡N–R) whose nitrogen this is, or null:
- * the usual way to draw one, though its N then has four bonds.
- */
-export function metalIsocyanide(doc: Doc, a: Atom): Atom | null {
-  if (a.charge || (!a.label && a.z !== 7)) return null;
-  for (const id of doc.adj.get(a.id) ?? []) {
-    const b = doc.bonds.get(id)!, c = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1);
-    if (b.order === 3 && c?.z === 6 && !c.label && !c.charge && doc.neighbors(c.id).some((m) => isMetalAtom(m))) return firstElement(a, 3) === 7 ? c : null;
-  }
-  return null;
+/** The carbon of a carbonyl ligand drawn M–C≡O, given its oxygen (metalTriple). `inSet`: the atoms written, where only some are. */
+export function metalCarbonyl(doc: Doc, a: Atom, inSet?: ReadonlySet<number>): Atom | null {
+  return metalTriple(doc, a, 8, 0, inSet);
+}
+
+/** The carbon of an isocyanide ligand drawn M–C≡N–R, given its nitrogen, its R in a label or drawn (metalTriple). `inSet`: the atoms written, where only some are. */
+export function metalIsocyanide(doc: Doc, a: Atom, inSet?: ReadonlySet<number>): Atom | null {
+  return metalTriple(doc, a, 7, 1, inSet);
 }
 
 /** The element an atom joins its bonds (`ext` of them) by, its label's first atom where it has one: an atom read from a file is a carbon by its number whatever its label is. */

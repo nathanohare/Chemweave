@@ -1,0 +1,4 @@
+Fixed: Canvas: an isocyanide drawn with plain atoms, such as Fe–C≡N–CH₃, is read as the ligand it is, so the Analysis panel, SMILES, Electron Count and 3-D Model have it. A carbonyl drawn the same way was read already.
+Fixed: Canvas: a thiocyanate bridging end to end to a second metal still counts as a ligand that takes one electron, so cis and trans forms of a square planar complex with one are told apart.
+Fixed: Spreadsheet: a complex with six ligands, one chelate ring and four ligands alike, such as [Co(gly)(NH₃)₄]²⁺, is one compound however it is drawn, whether or not the ring's two donors are alike. Remove Duplicates, Number Compounds and the library kept two.
+Fixed: Canvas: Copy as SMILES, the Analysis panel and 3-D Model read part of a drawing as it is drawn, so M–C≡N with the group on its nitrogen left out of the selection is the cyanide it is, not an isocyanide with its group missing.
