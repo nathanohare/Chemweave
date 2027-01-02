@@ -7,7 +7,7 @@ import data from './templates.json';
 import conformerData from './conformers.json';
 import metalData from './metal-templates.json';
 import ligandData from './ligand-library.json';
-import { Doc, enhancedGroupsFor, isMetalAtom, outsideValence, radicalElectrons, type Atom, type BondDisplay, type EnhancedStereo } from '../model';
+import { Doc, enhancedGroupsFor, isMetalAtom, outsideValence, radicalElectrons, type Atom, type Bond, type BondDisplay, type EnhancedStereo } from '../model';
 import { mirrorRule, possibleStereocentres, turnedHDot } from './stereo';
 import { atomDrawn, atomPickable } from '../editor/frames';
 import { Vec, add, sub, mul, dot, norm, dist, angleOf, DEG } from '../geom';
@@ -18,7 +18,7 @@ import { bondHapto } from './hapto';
 import { atomLabelGraph } from './labels';
 import { inRing } from './engine-guard';
 import { labelBridge, shownTurned } from './diatomic-bridge';
-import { keepLabelEnds } from './label-ends';
+import { endOfBond, keepLabelEnds } from './label-ends';
 
 /**
  * x, y, element, then charge and a text label (such as CH2OH) when there is one, then the atom's
@@ -153,6 +153,8 @@ export interface Template {
    * NH2CH2CH2): the bond's index, then the character at its first and its second atom (0: the first).
    */
   joins?: [number, number, number][];
+  /** Which end of a label between two bonds a bond is at (Bond.beginEnd and endEnd): the bond's index, then what its first and its second atom's end says ('': nothing). */
+  ends?: [number, string, string][];
 }
 
 export type TemplateHapto = [number, number[], BondDisplay?];
@@ -204,6 +206,7 @@ export function parseOwnTemplates(raw: unknown, unread: unknown[] = []): Templat
   const out: Template[] = [];
   // (each template's bonds that meet a later character of a label, by its place in `out`)
   const joinsOf = new Map<number, [number, number, number][]>();
+  const endsOf = new Map<number, [number, string, string][]>();
   for (const was of raw as Partial<Template>[]) {
     // (a bond with no look of its own may be written with a null one)
     const t = was && Array.isArray(was.bonds) ? { ...was, bonds: was.bonds.map((b) => (Array.isArray(b) && b[3] === null ? b.slice(0, 3) as TemplateBond : b)) } : was;
@@ -221,6 +224,9 @@ export function parseOwnTemplates(raw: unknown, unread: unknown[] = []): Templat
     const n0 = (v: unknown, atom: number) => Number.isInteger(v) && (v as number) >= 0 && ((v as number) === 0 || (v as number) < (typeof t.atoms![atom][4] === 'string' ? t.atoms![atom][4]!.length : 0));
     const joins = Array.isArray(t.joins) ? t.joins.filter((j) => Array.isArray(j) && Number.isInteger(j[0]) && !!t.bonds![j[0]] && n0(j[1], t.bonds![j[0]][0]) && n0(j[2], t.bonds![j[0]][1])) : [];
     if (joins.length) joinsOf.set(out.length, joins);
+    const e0 = (v: unknown, atom: number) => v === '' || v === `L:${t.atoms![atom][4]}` || v === `R:${t.atoms![atom][4]}`;
+    const ends = Array.isArray(t.ends) ? t.ends.filter((j) => Array.isArray(j) && Number.isInteger(j[0]) && !!t.bonds![j[0]] && e0(j[1], t.bonds![j[0]][0]) && e0(j[2], t.bonds![j[0]][1])) : [];
+    if (ends.length) endsOf.set(out.length, ends);
     const hapto = Array.isArray(t.hapto) ? t.hapto.filter((h) => Array.isArray(h) && idx(h[0]) && Array.isArray(h[1]) && h[1].length >= 2 && h[1].every(idx)) : [];
     // (a variable attachment: its group's atom, outside the ring; the atoms it may be on, each once and
     // all in the ring; the ring, each atom once; and a bond display the drawing knows, or none)
@@ -248,6 +254,7 @@ export function parseOwnTemplates(raw: unknown, unread: unknown[] = []): Templat
     out.push({ id: t.id, name: t.name, group: 'own', atoms: t.atoms, bonds: t.bonds, attach, ...(fuse ? { fuse } : {}), ...(t.join === 'bond' ? { join: 'bond' as const } : {}), ...(hapto.length ? { hapto } : {}), ...(variable.length ? { variable } : {}), ...(circle.length ? { circle } : {}), ...(plain.length ? { plain } : {}) });
   }
   for (const [k, joins] of joinsOf) out[k].joins = joins;
+  for (const [k, ends] of endsOf) out[k].ends = ends;
   return out;
 }
 
@@ -327,6 +334,9 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
   for (let k = 1; k < atoms.length; k++) {
     if (degrees[k] < degrees[attach] || (degrees[k] === degrees[attach] && atoms[k][0] < atoms[attach][0])) attach = k;
   }
+  // (a group picked out of a drawing joins where its one bond to the rest was: the C of CONH, and not the methyl past it)
+  const cut = [...doc.bonds.values()].filter((b) => index.has(b.a1) !== index.has(b.a2) && !['hydrogen', 'ionic'].includes(b.display));
+  if (cut.length === 1) attach = index.get(cut[0].a1) ?? index.get(cut[0].a2)!;
   // (a ring of the atoms saved, not one of the drawing they are only a part of)
   const ringBond = bonds.find((b) => doc.ringThroughBond(b.id, undefined, (e) => index.has(e.a1) && index.has(e.a2)) !== null);
   const out: Template = { id, name, group: 'own', atoms, bonds: tb, attach };
@@ -345,6 +355,10 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
   else out.join = 'bond';
   const joins = bonds.flatMap((b, k): [number, number, number][] => (b.beginAttach || b.endAttach ? [[k, b.beginAttach ?? 0, b.endAttach ?? 0]] : []));
   if (joins.length) out.joins = joins;
+  // (each label's ends as they are read in the drawing, which the template may have only one bond of)
+  const endAt = (id: number, b: Bond) => { const a = doc.atoms.get(id)!; return (a.label && endOfBond(doc, a, b.id)) || ''; };
+  const ends = bonds.flatMap((b, k): [number, string, string][] => { const [p, q] = [endAt(b.a1, b), endAt(b.a2, b)]; return p || q ? [[k, p, q]] : []; });
+  if (ends.length) out.ends = ends;
   return out;
 }
 
@@ -691,6 +705,11 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     if (!b || !added.includes(b.id)) continue;
     const own = { ...(begin && !shared.has(ids[i]) ? { beginAttach: begin } : {}), ...(end && !shared.has(ids[j]) ? { endAttach: end } : {}) };
     if (Object.keys(own).length) doc.updateBond(b.id, own);
+  }
+  for (const [k, begin, end] of t.ends ?? []) {
+    const [i, j] = t.bonds[k], b = doc.bondBetween(ids[i], ids[j]);
+    if (!b || !added.includes(b.id)) continue;
+    doc.updateBond(b.id, { ...(begin && !shared.has(ids[i]) ? { beginEnd: begin } : {}), ...(end && !shared.has(ids[j]) ? { endEnd: end } : {}) });
   }
   for (const [m, members, display] of t.hapto ?? []) bondHapto(doc, ids[m], members.map((i) => ids[i]), display ?? 'solid');
   // (a point numbered in the template is made once, for all its groups)

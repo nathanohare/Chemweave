@@ -11,12 +11,13 @@ import { drawingOfMany, structures } from '../src/cli/ops';
 import { Editor } from '../src/editor/editor';
 import { mirrorX, snapshot, transform } from '../src/editor/arrange';
 import { Doc, type Atom, type Contents } from '../src/model';
-import { placeTemplate, templateFromAtoms } from '../src/chem/templates';
+import { parseOwnTemplates, placeTemplate, templateFromAtoms } from '../src/chem/templates';
 import { endLetters, groupText, labelBridge, leftOnPage } from '../src/chem/diatomic-bridge';
+import { atomWarnings } from '../src/chem/warnings';
 import { arrowStart } from '../src/chem/label-sides';
 import { mergeAtom } from '../src/chem/join';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
-import { copiedDrawing, insertDrawing, ownDrawing } from '../src/io/clipboard';
+import { cdxmlDrawing, copiedDrawing, insertDrawing, pastedElementListNote, ownDrawing } from '../src/io/clipboard';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
@@ -531,6 +532,19 @@ describe('a label between two bonds, saved and opened again', () => {
     }
   });
 
+  it('keeps a styled label of an older file, and says nothing of it once saved, as the drawing style is changed', async () => {
+    for (const label of ['CH(OH)CH2', 'C(O)NH', 'CONH']) for (const styled of [false, true]) {
+      const { doc, id } = await made(label);
+      runLeft(doc, id, styled ? { labelMarks: '/'.padEnd(label.length, '.') } : {});
+      const was = await inchi(doc), file = readCdxml(earlier(doc, label, styled ? 2 : 96)).doc, opened = await inchi(file);
+      if (label !== 'CONH') expect(opened, label).toBe(was);
+      file.edit('Style', () => file.setStyle({ ...file.style, labelSize: 14 }));
+      const again = readCdxml(writeCdxml(file));
+      expect(await inchi(again.doc), `${label} ${styled}`).toBe(opened);
+      expect(again.stats.notes ?? [], `${label} ${styled}`).toEqual([]);
+    }
+  });
+
   it('opens a styled label at the end of a chain that an earlier version saved as typed, as it was shown', async () => {
     for (const label of ['OC(O)Me', 'CO2Me', 'C(O)OMe', 'NHC(O)Me']) {
       const { doc } = await drawingOfMany([{ text: 'CCC', kind: 'smiles' }]), id = [...doc.atoms.values()].sort((p, q) => q.x - p.x)[0].id;
@@ -952,23 +966,128 @@ describe('a label whose bonds or spelling change', () => {
     }
   });
 
-  it('is the same again once one side of it is erased and drawn anew', async () => {
-    for (const label of ['CO2', 'CONH', 'OCH2', 'NHCO']) for (const side of [0, 1]) for (const state of ['drawn', 'flipped', 'opened', 'saved']) {
-      const first = await made(label, 'CCCCC');
+  // What is left of CCC–label–CF once one side is erased. no source needed: the same structures written out, hydrogens in place of the bond (an ester without its
+  // acyl carbon's group is a formate, IUPAC Blue Book 2013, P-65.6.3.2.1)
+  const LEFT: [label: string, leftErased: string, rightErased: string][] = [
+    ['CO2', 'O=COCF', 'CCCC(=O)O'], ['O2C', 'OC(=O)CF', 'CCCOC=O'], ['CONH', 'O=CNCF', 'CCCC(=O)N'], ['HNOC', 'NC(=O)CF', 'CCCNC=O'], ['OCH2', 'OCCF', 'CCCOC'],
+    ['SO2NH', 'O=[SH](=O)NCF', 'CCCS(=O)(=O)N'], ['COCH2', 'O=CCCF', 'CCCC(=O)C'], ['CH=N', 'C=NCF', 'CCCC=N'], ['CH=CHO', 'C=COCF', 'CCCC=CO'], ['CH2CH2', 'CCCF', 'CCCCC'],
+  ];
+  /** The label with its chain on the left and CH2F on the right. */
+  const between = (label: string) => made(label);
+  const byX = (doc: Doc, id: number) => doc.neighbors(id).sort((p, q) => p.x - q.x);
+  const only = async (smiles: string) => inchi((await drawingOfMany([{ text: smiles, kind: 'smiles' }])).doc);
+  const piece = async (doc: Doc, id: number) => { const ids = doc.fragmentOf(id); return inchi(copiedDrawing(doc, { ...allOf(doc), atoms: new Set(ids), bonds: new Set([...doc.bonds.values()].filter((b) => ids.has(b.a1)).map((b) => b.id)) })); };
+
+  it('is what is left of the molecule once one side of it is erased, drawn out where its text would say another', async () => {
+    for (const [label, ...left] of LEFT) for (const side of [0, 1]) for (const turned of [false, true]) for (const opened of [false, true]) for (const what of ['atom', 'bond']) {
+      const first = await between(label), at = (doc: Doc, id: number) => byX(doc, id)[turned ? 1 - side : side];
+      if (turned) editorOf(first.doc).flip('h');
+      const { doc, id } = opened ? reopened(first.doc) : first, name = `${label} ${side} ${turned} ${opened} ${what}`, was = await inchi(doc), text = doc.atoms.get(id)!.label, far = at(doc, id);
+      step(doc, () => { if (what === 'atom') doc.removeAtom(far.id); else doc.removeBond(doc.bondBetween(id, far.id)!.id); });
+      const want = await only(left[side]);
+      // (an enol's double bond, turned round so that its text starts at the O: the label says neither E nor Z, and atoms drawn would, so it warns)
+      if (label === 'CH=CHO' && side && turned) { expect(atomWarnings(doc, doc.atoms.get(id)!).join(), name).toContain('lost the bond'); continue; }
+      expect(await piece(doc, id), name).toBe(want);
+      // (in every program, this one's released versions too, which know nothing of its ends)
+      const file = writeCdxml(doc).replace(/<objecttag[^>]*Name="Chem Illustrator label ends"[^>]*\/>/g, '');
+      expect((await inchi(readCdxml(file).doc)).split('\n'), `${name} saved`).toContain(want);
+      // (nothing on anything else)
+      const all = [...doc.atoms.values()];
+      for (const p of all) for (const q of all) if (p.id < q.id) expect(Math.hypot(p.x - q.x, p.y - q.y), name).toBeGreaterThan(0.4 * doc.style.bondLength);
+      doc.undo();
+      expect(await inchi(doc), `${name} undone`).toBe(was);
+      expect(doc.atoms.get(id)!.label, name).toBe(text);
+    }
+  }, 120_000);
+
+  it('has its mass number on the same atom once drawn out', async () => {
+    for (const [label, smiles] of [['CO2', 'O=[13CH]OCF'], ['CONH', 'O=[13CH]NCF'], ['OCH2', '[18OH]CCF']]) for (const opened of [false, true]) {
+      const first = await between(label);
+      step(first.doc, () => first.doc.updateAtom(first.id, label === 'OCH2' ? { z: 8, isotope: 18 } : { isotope: 13 }));
+      const { doc, id } = opened ? reopened(first.doc) : first;
+      step(doc, () => doc.removeAtom(byX(doc, id)[0].id));
+      expect(await piece(doc, id), `${label} ${opened}`).toBe(await only(smiles));
+    }
+  });
+
+  it('is the same again once the side at its last atom is erased and drawn anew', async () => {
+    for (const label of ['CO2', 'CONH', 'OCH2', 'NHCO']) for (const state of ['drawn', 'flipped', 'opened', 'saved']) {
+      const first = await between(label);
       if (state === 'flipped') editorOf(first.doc).flip('h');
       let { doc, id } = state === 'opened' ? reopened(first.doc) : first;
-      const was = await inchi(doc), out = doc.neighbors(id)[side], more = doc.neighbors(out.id).filter((n) => n.id !== id).map((n) => n.id), at = { x: out.x, y: out.y };
-      step(doc, () => doc.removeAtom(out.id));
-      if (state === 'saved') {
-        // (the far carbon left over finds its place again by where it is)
-        const far = doc.atoms.get(more[0])!, d = readCdxml(writeCdxml(doc)).doc;
-        id = [...d.atoms.values()].find((a) => a.label)!.id;
-        const near = [...d.atoms.values()].sort((p, q) => Math.hypot(p.x - far.x, p.y - far.y) - Math.hypot(q.x - far.x, q.y - far.y))[0];
-        more[0] = near.id; doc = d;
-      }
-      step(doc, () => { const c = doc.addAtom(at.x, at.y, 6); doc.addBond(c.id, id, 1); doc.addBond(c.id, more[0], 1); });
-      expect(await inchi(doc), `${label} ${side} ${state}`).toBe(was);
+      const was = await inchi(doc), out = byX(doc, id)[state === 'flipped' ? 0 : 1], f = [...doc.atoms.values()].find((a) => a.z === 9)!, at = { x: out.x, y: out.y }, on = { x: f.x, y: f.y };
+      step(doc, () => { doc.removeAtom(out.id); doc.removeAtom(f.id); });
+      expect(doc.atoms.get(id)!.label, label).toBe(label);
+      if (state === 'saved') ({ doc, id } = reopened(doc));
+      step(doc, () => { const c = doc.addAtom(at.x, at.y, 6), x = doc.addAtom(on.x, on.y, 9); doc.addBond(c.id, id, 1); doc.addBond(c.id, x.id, 1); });
+      expect(await inchi(doc), `${label} ${state}`).toBe(was);
     }
+  });
+
+  it('warns of one that lost a side and can\'t be drawn out, until it is typed again', async () => {
+    for (const label of ['CD2O', 'NPhCO']) for (const side of [0, 1]) {
+      const { doc, id } = await between(label), says = () => atomWarnings(doc, doc.atoms.get(id)!).join(' ');
+      expect(says(), label).not.toContain('lost the bond');
+      step(doc, () => doc.removeAtom(byX(doc, id)[side].id));
+      if (side) { expect(says(), label).not.toContain('lost the bond'); continue; }
+      expect(says(), label).toContain('lost the bond');
+      const again = reopened(doc);
+      expect(atomWarnings(again.doc, again.doc.atoms.get(again.id)!).join(' '), `${label} opened`).toContain('lost the bond');
+      step(doc, () => doc.updateAtom(id, { label: 'OMe' }));
+      expect(says(), label).not.toContain('lost the bond');
+    }
+  });
+
+  it('is copied with one side as what it is there, from a drawing just opened too', async () => {
+    for (const [label, ...left] of LEFT) for (const side of [0, 1]) for (const opened of [false, true]) {
+      const first = await between(label), { doc, id } = opened ? reopened(first.doc) : first, gone = doc.bondBetween(id, byX(doc, id)[side].id)!, sel = allOf(doc), was = await inchi(doc);
+      const ids = new Set([id]);
+      // bounded: each atom is put in once
+      for (const x of ids) for (const b of doc.adj.get(x)!) if (b !== gone.id) { const y = doc.bonds.get(b)!; ids.add(y.a1).add(y.a2); }
+      const copy = copiedDrawing(doc, { ...sel, atoms: ids, bonds: new Set([...sel.bonds].filter((b) => b !== gone.id && ids.has(doc.bonds.get(b)!.a1))) });
+      expect(await inchi(copy), `${label} ${side} ${opened}`).toBe(await only(left[side]));
+      expect(await inchi(doc), label).toBe(was);
+    }
+  });
+
+  it('joins where it did in the drawing a template was made from, and the right way round', async () => {
+    for (const label of ['CONH', 'CO2', 'O2C', 'OCH2']) for (const side of [0, 1]) for (const saved of [false, true]) for (const angle of [0, Math.PI / 2, Math.PI]) {
+      // (the group and the methyl past it, put in place of the one on its other side)
+      const { doc } = await drawingOfMany([{ text: 'CCC', kind: 'smiles' }]), ids = [...doc.atoms.keys()], id = ids[1];
+      step(doc, () => doc.updateAtom(id, { label }));
+      const was = await inchi(doc), kept = byX(doc, id)[side];
+      let t = templateFromAtoms(doc, [id, kept.id], 'Example', 'own-9')!;
+      if (saved) [t] = parseOwnTemplates(JSON.parse(JSON.stringify([t])));
+      const page = new Doc();
+      let on = 0;
+      step(page, () => { on = page.addAtom(0, 0, 6).id; });
+      step(page, () => placeTemplate(page, t, { origin: { x: 30 * Math.cos(angle), y: 30 * Math.sin(angle) }, scale: 14.4, angle, mirror: false }, { bondFrom: on }));
+      expect(await inchi(page), `${label} ${side} ${saved} ${angle}`).toBe(was);
+    }
+  });
+
+  it('keeps an isotope a file has inside it that its text doesn\'t say', async () => {
+    for (const label of ['CONH', 'CO2', 'SO2NH']) for (const turn of ['nudge', 'flip']) {
+      const { doc } = await between(label), file = writeCdxml(doc), marked = file.replace(/(<fragment[^>]*>(?:(?!<fragment)[\s\S])*?<n [^>]*Element="8")/, '$1 Isotope="18"');
+      expect(marked).not.toBe(file);
+      const d = readCdxml(marked).doc;
+      if (turn === 'flip') editorOf(d).flip('h'); else step(d, () => { for (const a of [...d.atoms.values()]) d.updateAtom(a.id, { x: a.x + 3 }); });
+      const now = writeCdxml(d);
+      expect(now, `${label} ${turn}`).toContain('Isotope="18"');
+      expect(readCdxml(now).stats.notes ?? [], `${label} ${turn}`).toEqual([]);
+    }
+  });
+
+  it('says on a paste too that the atoms inside it don\'t match its text', async () => {
+    const { doc } = await between('CONH'), file = writeCdxml(doc);
+    // (the two bonds of the label in each other's place inside it)
+    const inner = /<fragment[^>]*>((?:(?!<fragment)[\s\S])*?)<\/fragment>/g, m = [...file.matchAll(inner)].find((x) => x[1].includes('ExternalConnectionPoint'))!;
+    const points = [...m[1].matchAll(/<n id="(\d+)"[^>]*ExternalConnectionPoint/g)].map((x) => x[1]), [p, q] = points;
+    const other = m[0].replace(/(<b [^>]*)/g, (b) => b.replace(/"(\d+)"/g, (x, k) => (k === p ? `"${q}"` : k === q ? `"${p}"` : x)));
+    expect(other).not.toBe(m[0]);
+    const pasted = cdxmlDrawing(file.replace(m[0], other));
+    expect(pastedElementListNote(pasted)).toContain('“CONH”');
+    expect(pastedElementListNote(cdxmlDrawing(file))).toBe('');
   });
 
   it('reads the page where an earlier version moved the neighbors and kept what the file said of its ends', async () => {

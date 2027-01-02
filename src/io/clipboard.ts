@@ -30,6 +30,7 @@ import { withoutBook, type ChartBox } from '../sheet/chart-box';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
 import { keptAbbreviationNote, lostStereoAbbreviationNote, readCdxml, stereoAbbreviationNote } from './cdxml';
+import { factNotes } from './chemdraw-notes';
 import { xmlChars } from './xml';
 import { writeCdxml } from './cdxml-write';
 import { cdxmlToCdx, cdxToCdxml } from './cdx';
@@ -533,6 +534,8 @@ export function cdxmlDrawing(text: string): Doc {
     ...(r.stats.stereoAbbreviations ?? []).map((k) => stereoAbbreviationNote(k)),
     ...(r.stats.lostStereoAbbreviations ?? []).map((k) => lostStereoAbbreviationNote(k)),
     ...(r.stats.keptAbbreviations ?? []).map((k) => keptAbbreviationNote(k)),
+    // (labels whose ends the file leaves in doubt)
+    ...factNotes({ turnedNow: r.stats.told?.turnedNow, unsureLabels: r.stats.told?.unsureLabels }, 'objects'),
   ];
   if (notes.length) abbreviationNotesOf.set(r.doc, notes);
   return r.doc;

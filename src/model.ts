@@ -8,7 +8,7 @@ import { Vec, Rect, boundSweep, turnedCorners } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, boxOf, gluePoint, paintedBox, ELBOW_STUB, turnsIn } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
-import { keepLabelEnds } from './chem/label-ends';
+import { drawOutCutLabels, keepLabelEnds } from './chem/label-ends';
 import { forgetGoneAtoms } from './chem/gone-atoms';
 import { sigmaBonds } from './chem/orbital-follow';
 import { SYMBOLS, nickelBeside } from './chem/elements';
@@ -2776,6 +2776,8 @@ export class Doc {
       // arrow ends, lone pairs and charges stuck to atoms that moved go with them
       // a label between two bonds whose bonds changed sides is shown turned round (before what is stuck to it follows)
       if (tx.before.size) keepLabelEnds(this, tx.before);
+      // (and one left with a bond at one end only is drawn out, where its text would say another molecule)
+      if (tx.before.size) drawOutCutLabels(this, tx.before);
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before), tx.label);
       // what still names an atom the change took away (a frame, a label, a reaction step) lets go of it
@@ -2868,6 +2870,8 @@ export class Doc {
       fn();
       // a label between two bonds whose bonds changed sides is shown turned round (before what is stuck to it follows)
       if (tx.before.size) keepLabelEnds(this, tx.before);
+      // (and one left with a bond at one end only is drawn out, where its text would say another molecule)
+      if (tx.before.size) drawOutCutLabels(this, tx.before);
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before), tx.label);
       if (tx.before.size) { const changed = forgetGoneAtoms(this, tx.before); if (changed.size && this.afterForget) this.afterForget(changed); }

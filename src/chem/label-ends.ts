@@ -7,6 +7,7 @@ import { Doc, isWedge, type Atom, type Bond } from '../model';
 import { endBonds, endLetters, groupText, labelBridge, leftAsSaid, leftOnPage, saidAndShown, type LabelBridge } from './diatomic-bridge';
 import { atomLabelGraph, type MiniGraph } from './labels';
 import { arrowStart } from './label-sides';
+import { cutSaysOther, drawOutCut } from './expand-bridge';
 
 /** Whether a label's first atom has something of its own beside the text, which would go to another atom with the label typed from its other end. */
 const onFirst = (a: Atom): boolean => !!a.isotope || a.mapNo !== undefined || !!a.ownNumber || !!a.atomNumber || !!a.enhStereo;
@@ -211,6 +212,37 @@ export function keepLabelEnds(doc: Doc, before: ReadonlyMap<string, unknown>, of
     say(doc, now, first, other(first));
     if (left !== page) turnRound(doc, now, left, other(left));
   }
+}
+
+/**
+ * Draw out each label near what the step changed that has only one of its two bonds left, where its text would now say another molecule (drawOutCut): an ester's
+ * CO2 with its acyl side erased. Call inside the step, after keepLabelEnds.
+ */
+export function drawOutCutLabels(doc: Doc, before: ReadonlyMap<string, unknown>): void {
+  const look = new Set<number>();
+  for (const [key, was] of before) {
+    if (key[0] === 'a') look.add(Number(key.slice(1)));
+    else if (key[0] === 'b') for (const b of [was as Bond | null, doc.bonds.get(Number(key.slice(1)))]) if (b) look.add(b.a1).add(b.a2);
+  }
+  for (const id of look) drawOutIfCut(doc, id);
+}
+
+/** The end of its text that the only bond of a label is at, where that was said while it had two. */
+function cutAt(doc: Doc, id: number): 'L' | 'R' | undefined {
+  const a = doc.atoms.get(id), [b, more] = a?.label ? bondsOf(doc, id) : [], said = a && b && !more && b.order === 1 ? (b.a1 === id ? b.beginEnd : b.endEnd) : undefined;
+  return said && said.slice(2) === a!.label ? said[0] as 'L' | 'R' : undefined;
+}
+
+/** The same for one label: the atoms it became, none for any other. */
+export function drawOutIfCut(doc: Doc, id: number): number[] {
+  const end = cutAt(doc, id);
+  return end ? drawOutCut(doc, id, end) : [];
+}
+
+/** Whether a label that lost one of its two bonds says another molecule than it is, and couldn't be drawn out: one with an isotope or a ring in it. */
+export function cutMisread(doc: Doc, a: Atom): boolean {
+  const end = cutAt(doc, a.id);
+  return !!end && cutSaysOther(doc, a, end);
 }
 
 /** Read a label's ends as the page shows it running by its bonds, for one typed again, CONH over a CONH shown as HNOC. Call inside the step. */

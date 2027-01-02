@@ -35,6 +35,7 @@ import { readPageTag } from '../page-grid';
 import { cleanIgnoredText, cleanTypesOff, readIgnored } from '../warnings/control';
 import { cleanAnswers, DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, holdsMetal, implicitHydrogens, isMetalLabel, SYMBOLS } from '../chem/elements';
+import { sayLabelEnds } from '../chem/label-ends';
 import { insideOther, insideSays, sayFileEnds, pointNodes, turnedLate, turnedRound } from './label-turn';
 import { addFileNicknames, atomLabelGraph, fileLabelZ, labelGraph, smilesHasStereo, hydronium, labelBonds, labelDir, labelLook, labelSpec, loneHydrogenFirst } from '../chem/labels';
 import { signIsTheTexts } from '../chem/label-own-marks';
@@ -2262,6 +2263,8 @@ function innerCharges(frag: Element): [number, number, boolean][] {
       }
     }
     for (const [id, ends] of fileEnds) sayFileEnds(doc, id, ends);
+    // (and every other label between two bonds as it is read here, so that no copy, erase or move reads it again)
+    for (const a of doc.atoms.values()) if (a.label) sayLabelEnds(doc, a.id);
     for (const { atom, inner } of pendingLabels) if (inner && atom.label && doc.atoms.has(atom.id) && insideOther(doc, atom, inner.el, pointOrder(atom, inner))) unsureLabels.add(atom.label);
     // (an object from a CDX file of a kind not known here, wherever it is: once, with what it holds of its own kind)
     // (one walk over the file with what each element is in, not a climb from each of them: a crafted file nests thousands)

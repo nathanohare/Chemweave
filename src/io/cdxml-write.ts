@@ -1137,6 +1137,9 @@ class CdxmlWriter {
       if (!this.turnLabel(n, t, a)) this.placeLabel(t, a);
       // (its group's tag names the text it goes with)
       else if (a.group) this.atomGroup(n, a);
+      // (and its text can now be written turned, which the file is to say, with the atoms inside joined as it reads)
+      this.joinLabel(n, a);
+      this.directionTag(n, a);
     }
     return done;
   }

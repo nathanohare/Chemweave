@@ -17,6 +17,7 @@ import { electronsOf } from './atom-electrons';
 import { pairCount } from './lone-pairs';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
 import { chargedBridge, labelBridge } from './diatomic-bridge';
+import { cutMisread } from './label-ends';
 import { NICKNAMES, isMetalIonBeside, acylHead, atomLabelGraph, chargedDiatomic, unreadIon, bracketsUnbalanced, isGenericLabel, isocyanideLabel, labelDonates, labelGraph, labelJoinAt, givesFromCarbon, labelDoubt, type LabelDoubt, labelOverValent, linkRetyped, noPairWithBond, saltAnionAt, tokenize, type OverValent } from './labels';
 import { hapticReading } from './molfile';
 import { labelMarksGoTo } from './label-own-marks';
@@ -346,6 +347,7 @@ export function atomFindings(doc: Doc, given: Atom, /** How many lone pairs are 
     else if (!a.group && chargedDiatomic(a.label, ext, a.charge)) { /* nothing to say */ }
     // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)
     else if (chargedBridge(doc, a)) add('structure.label-unsure', `The charge on “${a.label}” can't be placed, because it is bonded to two atoms, so its formula may be wrong. Draw its two atoms, with the charge on one of them.`);
+    else if (cutMisread(doc, a)) add('structure.label-unsure', `“${given.label}” lost the bond at one of its ends, and the one it has left is not at the first atom of its text, so its formula may be wrong. Draw it out as atoms.`);
     else if (labelBridge(doc, a)) { if (labelBridge(doc, a)!.gives !== undefined) add('structure.label-unsure', `This N2 is read as part of a neutral ligand, ${n2Ligand(doc, a)}, that gives the metal a lone pair. Draw its two atoms if you mean another form.`); if (arrowUnsaid(doc, a)) add('structure.label-unsure', whichAtom(doc, a)); }
     else if (!atomLabelGraph(a, ext) || (!a.group && unreadIon(a.label, ext, a.charge))) add('structure.label-unread', `“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
     else {

@@ -21,6 +21,7 @@ import { flagEachPart, flagOwners } from '../chem/chiral-flag';
 import { hydrogensOfHeld, repeatBracketsOf } from '../chem/move-structure';
 import { hydrogensReadBy } from '../chem/ring-views';
 import { labelBridge } from '../chem/diatomic-bridge';
+import { drawOutIfCut, endOfBond } from '../chem/label-ends';
 import { configurationShown } from '../chem/shown-configuration';
 
 /**
@@ -178,7 +179,12 @@ export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<S
     }
     for (const id of bonds) {
       const b = doc.bonds.get(id);
-      if (b && out.atoms.has(b.a1) && out.atoms.has(b.a2)) { out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b)); seen(id); }
+      if (!b || !out.atoms.has(b.a1) || !out.atoms.has(b.a2)) continue;
+      // (a label copied with one of its two bonds: which end of it that one is at, as it reads in the whole drawing)
+      const cut = (x: number) => { const a = doc.atoms.get(x)!; return a.label && (doc.adj.get(x) ?? []).some((y) => !bonds.has(y)) ? endOfBond(doc, a, id) : undefined; };
+      const beginEnd = cut(b.a1), endEnd = cut(b.a2);
+      out.addBond(b.a1, b.a2, b.order, b.display, { ...structuredClone(b), ...(beginEnd ? { beginEnd } : {}), ...(endEnd ? { endEnd } : {}) });
+      seen(id);
     }
     // (a label between two bonds runs as it is drawn, without a hydrogen bond it ran by: the other way round CONH is NHCO)
     for (const [id, just] of turnedAsDrawn(doc, out, atoms)) if (labelBridge(out, out.atoms.get(id))) out.updateAtom(id, { just });
@@ -249,6 +255,9 @@ export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<S
     sigmaBonds(out);
   });
   out.reserveIds(maxId);
+  // (one that its text would now say another molecule for is drawn out; its new atoms have ids the drawing has none of)
+  const cut = [...atoms].filter((id) => out.atoms.get(id)?.label && out.degree(id) === 1 && doc.degree(id) > 1);
+  if (cut.length) { out.reserveIds(doc.idMark - 1); out.bulk(() => { for (const id of cut) drawOutIfCut(out, id); }); }
   // ChemDraw objects kept but not shown (bracketed groups, chemical properties) go with the things
   // they name: the CDXML writer points them at what is copied. A copy of part of the drawing takes
   // only those naming something copied (ids stay the same in the copy), or, naming nothing, the ones of a

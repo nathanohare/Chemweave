@@ -80,6 +80,25 @@ function readFrom(atoms: readonly { z: number; iso?: number }[], bonds: readonly
   return out.join('|');
 }
 
+/**
+ * Whether what a file has at a bond (`has`, readFrom) is what the label says there. A mass number the file has on an atom that the label gives none is no
+ * difference: the text can't say it, so the file's atom is the one to keep.
+ */
+function isSaid(has: string | undefined, says: string): boolean {
+  if (has === says) return true;
+  const layers = (x: string) => x.split('|').map((l) => l.split(',')), plain = (e: string) => e.replace(/:\d+(>?)$/, ':0$1'), p = has === undefined ? [] : layers(has), q = layers(says);
+  return p.length === q.length && p.every((own, k) => {
+    const left = [...own];
+    // (those with a mass number first, each to the same)
+    for (const e of [...q[k]].sort((u, v) => Number(plain(u) === u) - Number(plain(v) === v))) {
+      const at = plain(e) === e ? left.findIndex((x) => plain(x) === e) : left.indexOf(e);
+      if (at < 0) return false;
+      left.splice(at, 1);
+    }
+    return !left.length;
+  });
+}
+
 /** A label's dative bonds, each starting from one of its atoms. */
 const givenOf = (doc: Doc, a: Atom): Bond[] => (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b.display === 'dative' && b.a1 === a.id);
 
@@ -142,7 +161,7 @@ export function joinInner(doc: Doc, a: Atom, inner: Element, bonds: readonly num
   const ends = endsRead(doc, a), given = new Set(givenOf(doc, a).map((b) => b.id)), points = ends && pointsOf(inner, bonds.map((bid) => given.has(bid)));
   if (!ends || points?.length !== bonds.length) return false;
   const [[first, atFirst], [later, atLater]] = [...ends], p = points[bonds.indexOf(first)], q = points[bonds.indexOf(later)];
-  if (!p || !q || atFirst === atLater || p.meets !== atLater || q.meets !== atFirst) return false;
+  if (!p || !q || (isSaid(p.meets, atFirst) && isSaid(q.meets, atLater)) || !isSaid(p.meets, atLater) || !isSaid(q.meets, atFirst)) return false;
   const to = p.line.getAttribute(p.side)!;
   p.line.setAttribute(p.side, q.line.getAttribute(q.side)!);
   q.line.setAttribute(q.side, to);
@@ -164,7 +183,7 @@ export function insideSays(doc: Doc, a: Atom, inner: Element, turned: MarkedLabe
   // (a text that is no group, HN(O)C, fits nothing)
   // (nor does any where a point is missing for a metal, whose mark the other atoms are then without)
   const plain = (x?: string) => (points && points.size < order.length ? x?.replaceAll('>', '') : x);
-  const fits = (ends: Map<number, string> | null) => !!ends && !!points && [...ends].every(([bid, meets]) => points.get(bid) === plain(meets));
+  const fits = (ends: Map<number, string> | null) => !!ends && !!points && [...ends].every(([bid, meets]) => isSaid(points.get(bid), plain(meets)!));
   const differ = !written || !other || [...written].some(([bid, meets]) => other.get(bid) !== meets), [p, q] = [fits(written), fits(other)];
   return { differ, neither: !p && !q, ...(p !== q ? { way: p ? 'written' as const : 'turned' as const } : {}) };
 }
@@ -193,8 +212,7 @@ function wayOf(doc: Doc, id: number, bid: number): number {
 export function endForFile(doc: Doc, id: number, bid: number): string | undefined {
   const a = doc.atoms.get(id);
   const end = a && pageUnsure(doc, a) ? endOfBond(doc, a, bid) : undefined;
-  // (one with one bond is read from its first atom, and another put on it goes to the other end)
-  return end && (end[0] === 'R' || doc.degree(id) > 1) ? `${wayOf(doc, id, bid)} ${end}` : undefined;
+  return end && `${wayOf(doc, id, bid)} ${end}`;
 }
 
 /** Say on its bonds the ends a file gives for a label's (`ends`, by the bond), where the page doesn't tell them, and they are of the label as it is and its bonds go as they did. */
@@ -214,7 +232,7 @@ export function insideOther(doc: Doc, a: Atom, inner: Element, order: readonly n
   const [[first, u], [later, v]] = [...ends];
   // (one that reads the same both ways but for a metal on it, NHNH, is the same label either way)
   const plain = (x: string) => x.replaceAll('>', '');
-  return plain(u) !== plain(v) && points.get(first) === v && points.get(later) === u;
+  return plain(u) !== plain(v) && !(isSaid(points.get(first), u) && isSaid(points.get(later), v)) && isSaid(points.get(first), v) && isSaid(points.get(later), u);
 }
 
 /** Whether the atoms a file has inside a label between two bonds are joined to its bonds, a metal's too, as the label is read now. */
@@ -222,5 +240,5 @@ export function insideFits(doc: Doc, a: Atom, inner: Element, order: readonly nu
   const ends = endsRead(doc, a);
   if (!ends) return true;
   const points = pointNodes(inner).length === order.length ? pointsFor(doc, a, inner, order) : null;
-  return !!points && [...ends].every(([bid, meets]) => points.get(bid) === meets);
+  return !!points && [...ends].every(([bid, meets]) => isSaid(points.get(bid), meets));
 }
