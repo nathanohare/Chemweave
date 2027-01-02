@@ -1,4 +1,4 @@
-// The Newman Projection window's xtb runs (one for each conformer, or each angle of a scan): the
+// The Newman Projection window's 3-D engine runs (one for each conformer, or each angle of a scan): the
 // choice they are for can be left for another while they go on, and the window can close.
 
 /** One calculation (many runs one after another): whether it is still waited for. */
