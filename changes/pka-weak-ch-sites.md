@@ -1,0 +1,3 @@
+Added: Analysis: a new Weak Acids list under the pKa sites shows C–H and N–H acids the rules give no value for, such as a ketone's CH₃, indene's CH₂ or an amide's N–H, as a range or a rough value from the simplest compound of their kind (named in the tooltip). DMSO values are labeled and never converted, and a note says how many sites were not estimated.
+Under the hood: Analysis: a detailed pKa estimate gives every site its likely range, its solvent, whether it is a strong acid, the known compound it starts from, the features behind it, and the sites left out, for the pKa explanations to use.
+Fixed: Analysis: a diol's farther OH now gets its own pKa, and a drawn protonated alcohol is counted as not estimated instead of getting the alcohol's value.

@@ -1,0 +1,4 @@
+Changed: Analysis: the pKa estimate for an oxime now counts a carbonyl or a pyridinium ring on the oxime carbon, so pralidoxime comes out near its measured 8.0 instead of 10.7, and an aryl ketoxime such as acetophenone oxime sits a little above an aryl aldoxime.
+Changed: Analysis: the pKa estimate for a pyridone-type N–H now counts the other ring nitrogens and the groups on the ring, so 2-hydroxypyrazine comes out near its measured 8.2 instead of 11.6, and 4-pyridone gets an estimate too.
+Changed: Analysis: the pKa estimate for a phosphonic acid now counts the group on phosphorus, so chloromethylphosphonic acid comes out near its measured 1.4 instead of 2.4, and a nitrophenylphosphonic acid near 1.1.
+Added: Analysis: the pKa estimate gives the ring N of an unfused pyrimidinone a value as a base, about 2, or about 4.4 with an amino group beside it as in cytosine, where it gave none before.

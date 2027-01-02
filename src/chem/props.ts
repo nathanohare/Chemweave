@@ -8,7 +8,9 @@ import { SYMBOLS } from './elements';
 import { leftOutStereo } from './left-out-stereo';
 import { cxForEngine } from './reaction-io';
 import { joback, esolLogS, vapourPressure, fishtine, henryConstant, oneCompound, jobackTb, type JobackResult } from './analysis';
-import { estimatePka, type PkaSite } from './pka';
+import { estimatePka, type PkaSite, type PkaExtras } from './pka';
+import { detailedFrom, type PkaResult } from './pka-estimate';
+import { explainAllSites, type ExplainedSite } from './pka-sites';
 import type { MolProps } from '../sheet/properties';
 
 /**
@@ -207,8 +209,13 @@ export interface PanelProps {
   /** Estimated vapour pressure at 25 °C (Pa) and Henry's law constant (Pa·m³/mol); null without a boiling point. */
   vp: number | null;
   henry: number | null;
-  /** Estimated acidic and basic sites. */
-  pka: PkaSite[];
+  /** Estimated acidic and basic sites, the most acidic and the most basic first, with the reasons for their order. */
+  pka: ExplainedSite[];
+  /** How many atoms RDKit counts in the structure: the numbering the sites and their reasons use. */
+  atoms?: number;
+  /** Every site with its range and solvent, the weak C–H and N–H the rules give no number for, and
+   *  the sites left out. */
+  pkaDetail?: PkaResult;
   /** Estimated density as a liquid or solid, g/mL (Girolami); null when it can't be estimated. */
   density: number | null;
   /** The structure has a wildcard (*) or other atom of no known element: no ion, isotope pattern or elemental analysis. */
@@ -259,11 +266,21 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   const logS = one ? esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) : null;
   const tb = jobackTb(jb);
   const vp = tb === null ? null : vapourPressure(tb, fishtine(jb.groups), jb.tm);
-  let pka: PkaSite[];
+  let pka: ExplainedSite[];
+  let pkaDetail: PkaResult | undefined;
+  const extras: PkaExtras = { weakCH: [], candidates: [] };
+  let rules: ReturnType<typeof estimatePka> = [];
   try {
-    pka = estimatePka(json);
+    rules = estimatePka(json, extras);
+    pka = explainAllSites(RDKit, json, () => mol.get_smiles() as string, rules);
   } catch {
     pka = [];
+  }
+  // (apart, so a failure in the detail never blanks the values above)
+  try {
+    pkaDetail = detailedFrom(rules, extras);
+  } catch {
+    pkaDetail = undefined;
   }
   let density: number | null = null;
   try {
@@ -276,7 +293,8 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
     ...(hasUnknownAtoms(parsedJson) ? { unknownAtoms: true } : {}),
     counts, weights, clogp: one ? d.CrippenClogP : null, mr: one ? d.CrippenMR : null, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA,
     rotb: d.NumRotatableBonds, heavy: d.NumHeavyAtoms, fsp3: d.FractionCSP3, joback: jb,
-    logS, vp, henry: vp === null || logS === null ? null : henryConstant(vp, logS), pka,
+    logS, vp, henry: vp === null || logS === null ? null : henryConstant(vp, logS), pka, atoms: parsedJson.molecules[0].atoms.length,
+    ...(pkaDetail ? { pkaDetail } : {}),
   };
 }
 
