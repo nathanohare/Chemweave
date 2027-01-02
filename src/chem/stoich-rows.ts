@@ -26,10 +26,11 @@ function strengthOf(p: ReagentPiece): Partial<StoichRow> {
 }
 
 /** A starting material's strength as its text says it, beside its name or after a comma ("NaOH (1 equiv), 50 wt%"). */
-function beside(pieces: readonly ReagentPiece[]): Partial<StoichRow> {
+function beside(pieces: readonly ReagentPiece[], role: string): Partial<StoichRow> {
   // (a percentage in its name may be its yield, "1 (92%)")
   const own = strengthOf({ ...pieces[0], name: saysPercent(pieces[0].name) ? '' : pieces[0].name }), after = pieces.slice(1).find((p) => isStrengthAlone(p.name, p.equiv !== undefined, [pieces[0].name]) || (isStepResult(p.name) && hasOddNumber(p.name)));
-  return after && own.purity === undefined && pieces[0].conc === undefined ? { percent: after.name, ...own } : own;
+  const unknown = after || own.percent ? undefined : unknownBeside(pieces[0], role);
+  return unknown ? { percent: unknown } : after && own.purity === undefined && pieces[0].conc === undefined ? { percent: after.name, ...own } : own;
 }
 
 /** Words that say how much of a reagent there is, or in what form: one in brackets after them is what they are about. */
@@ -58,21 +59,23 @@ const isAmountAlone = (text: string): boolean => /\d/.test(text) && !/[^\s.]/.te
 const isStrengthSaid = (text: string): boolean => saysStrength(text) || hasOddNumber(text);
 
 /** Whether a name is a solvent that reagents are sold or made up in. */
-const isSolutionSolvent = (name: string): boolean => isReactionSolvent(name) || /^(?:Et2O|(?:diethyl )?ether|H2O|water|brine|DCM|CH2Cl2|CHCl3|IPA|(?:iso)?propanol|butanol|[a-z-]*(?:pentane|hexane|heptane|octane)s?)$/i.test(name.trim().replace(/₂/g, '2'));
-/**
- * Whether a text is a strength and the one solvent it is in, "in Et2O (3 M)", "25 wt%/MeOH", "solution in THF (1 M)": of a reagent written elsewhere.
- * "aq. MeOH", "95% EtOH" and "5% MeOH in DCM" are solvents.
- */
-function isSolutionAlone(text: string): boolean {
-  const t = text.slice(0, 120);
-  if (!isStrengthSaid(t) || !(/(?:^|[\s(])(?:in|from|solution|soln|dissolved)(?=[\s.,;)]|$)/i.test(t) || /%\s?\//.test(t))) return false;
-  const words = t.split(/[\s/,;()]+/).filter((w) => /[A-Za-z]{2}/.test(w) && !/^(?:\d.*|wt\.?%?|vol\.?|m[MLg]|mol|kg|an?|the|as|in|from|of|stock|solution|soln\.?|dissolved|aq\.?)$/i.test(w));
-  return words.length > 0 && words.every(isSolutionSolvent) && (words.length === 1 || /^\(?in\s/i.test(t));
+const isSolutionSolvent = (name: string): boolean => isReactionSolvent(name) || /^(?:Et2O|(?:diethyl )?ether|H2O|water|brine|DCM|CH2Cl2|CHCl3|IPA|(?:n-|[12]-|iso)?propanol|butanol|[a-z-]*(?:pentane|hexane|heptane|octane)s?)$/i.test(name.trim().replace(/₂/g, '2'));
+/** Whether a text names only solvents once its numbers and the words a solution is said with are off: "in Et2O (3 M)", "25 wt%/MeOH", "solution in THF". */
+function namesSolventsOnly(text: string, isOne = false): boolean {
+  const t = text.slice(0, 120).replace(/[–−-]?\d+(?:[.,]\d+)?(?: ?[–-] ?\d+(?:[.,]\d+)?)? ?(?:(?:wt\.? ?)?%|° ?C|[mµμ]?M(?![A-Za-z])|N(?![A-Za-z\d])|mol ?\/ ?L|(?:h|min)(?![A-Za-z]))/g, ' ')
+    .replace(/[();]|,(?!\d)/g, ' ');
+  const names = t.split('/').map((x) => x.split(/\s+/).filter((w) => w && !/^(?:wt|an?|the|as|at|in|from|of|under|ar|argon|n2|nitrogen|atmosphere|added|over|dropwise|stock|solution|soln\.?|dissolved|aq\.?|w|v)$/i.test(w)).join(' ')).filter(Boolean);
+  return names.length > 0 && (!isOne || names.length === 1) && names.every(isSolutionSolvent);
 }
-/** What a reagent's brackets say beside its amount that is not known to be no strength: "in hexanes", "technical"; not "cat.", "dropwise" or another name of it. */
-const unknownBeside = (p: ReagentPiece): string | undefined => {
+/** Whether a text is a strength and the one solvent it is in, of a reagent written elsewhere. "aq. MeOH", "95% EtOH" and "5% MeOH in DCM" are solvents. */
+const isSolutionAlone = (text: string): boolean => isStrengthSaid(text) && (/(?:^|[\s(])(?:in|from|solution|soln|dissolved)(?=[\s.,;)]|$)/i.test(text) || /%\s?\//.test(text)) && namesSolventsOnly(text, !/^\(?in\s/i.test(text));
+/**
+ * What a reagent's brackets say beside its amount that is not known to be no strength: "in hexanes", "technical"; not "cat.", "dropwise" or another name of it.
+ * Of a starting material only a solvent or an oil is one: its brackets often hold words of the writer's own.
+ */
+const unknownBeside = (p: ReagentPiece, role: string): string | undefined => {
   if (p.conc !== undefined || p.purity !== undefined || p.percent) return undefined;
-  return p.others?.filter((x) => isSolutionSolvent(x) || (!isPlainNote(x) && !readReagent(x))).join(', ') || undefined;
+  return p.others?.filter((x) => namesSolventsOnly(x) || /^(?:in )?oil$/i.test(x) || (role !== 'Starting material' && !isPlainNote(x) && !readReagent(x))).join(', ') || undefined;
 };
 
 /**
@@ -158,7 +161,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         isYieldSaid = false;
         isAfterSolvent = piece.name.replace(/\([^()]*\)$/, '').split('/').every(isReactionSolvent);
         const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}), ...strengthOf(piece) };
-        const unknown = row.percent ? undefined : unknownBeside(piece);
+        const unknown = row.percent ? undefined : unknownBeside(piece, 'Reagent');
         if (unknown) row.percent = unknown;
         if (!sp) { rows.push(row); continue; }
         if (counted && row.equiv === undefined) row.equiv = counted.n;
@@ -197,7 +200,7 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
     if (apart && w.role !== 'Starting material' && w.role !== 'Product') loose.push(apart);
     const one = pieces.length === 1 ? pieces[0].name : name;
     const equivNote = w.cap && w.cap.chem !== false ? readReagent(one)?.equivNote : undefined;
-    read({ role: w.role, name, ...(equivNote ? { equivNote } : {}), ...(w.role !== 'Product' && pieces.length ? { ...(apart ? { percent: apart } : {}), ...beside(pieces) } : {}) }, drawnOutMolfile(doc, w.atoms, { species: w.species }), w.atoms);
+    read({ role: w.role, name, ...(equivNote ? { equivNote } : {}), ...(w.role !== 'Product' && pieces.length ? { ...(apart ? { percent: apart } : {}), ...beside(pieces, w.role) } : {}) }, drawnOutMolfile(doc, w.atoms, { species: w.species }), w.atoms);
   }
   if (loose.length) for (const row of rows) if (row.role === 'Reagent' && row.conc === undefined && row.purity === undefined) row.percent ??= loose.join(', ');
   // (at an arrow with no reagent, "30% (aq.)" stands for one)
