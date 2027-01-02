@@ -82,6 +82,19 @@ export function sayLabelEnds(doc: Doc, id: number): void {
   say(doc, a, left, left === e.left ? e.right : e.left);
 }
 
+/**
+ * Say so too for a label whose right end is known by the character its bond there is drawn to, the last (a Molfile's group). Where the page has that bond on
+ * the other side, as once flipped, the bond lets go of the character, which would cross the text, and the text is shown turned round. Call inside the step.
+ */
+export function endsOfCharacter(doc: Doc, id: number): void {
+  const a = doc.atoms.get(id), e = a?.label ? endsOf(doc, id) : null, drawn = e ? [e.left, e.right].filter((bid) => charOf(doc.bonds.get(bid)!, id) !== undefined) : [];
+  if (!a || !e || drawn.length !== 1 || drawn[0] !== e.right || charOf(doc.bonds.get(e.right)!, id) !== a.label!.length - 1) return;
+  const at = (ch: number | undefined) => doc.updateBond(e.right, doc.bonds.get(e.right)!.a1 === id ? { beginAttach: ch } : { endAttach: ch });
+  at(undefined);
+  say(doc, a, e.left, e.right);
+  if (leftOnPage(doc, a) !== e.left) turnRound(doc, a, e.left, e.right); else at(a.label!.length - 1);
+}
+
 /** Whether a bond of a label says which end of it it is at. */
 const saysEnds = (doc: Doc, a: Atom): boolean => bondsOf(doc, a.id).some((b) => (b.a1 === a.id ? b.beginEnd : b.endEnd));
 
@@ -200,6 +213,7 @@ export function keepLabelEnds(doc: Doc, before: ReadonlyMap<string, unknown>, of
     const kept = was?.label === now.label, old = (bid: number) => before.get(`b${bid}`) as Bond | null | undefined;
     // (a bond drawn to another character says itself which end it is at)
     const byHand = kept && bondsOf(doc, id).some((b) => { const o = old(b.id), ch = charOf(b, id); return !!o && ch !== undefined && ch !== charOf(o, id); });
+    if (kept && !byHand) { endsOfCharacter(doc, id); if (doc.atoms.get(id) !== now) continue; }
     const page = leftOnPage(doc, now), other = (bid: number) => { const e = endsOf(doc, id)!; return bid === e.left ? e.right : e.left; };
     if (byHand && page !== undefined) say(doc, now, page, other(page));
     else if (kept && !saysEnds(doc, now)) {
