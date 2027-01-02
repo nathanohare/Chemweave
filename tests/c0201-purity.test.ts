@@ -156,6 +156,14 @@ describe('a reagent’s strength', () => {
     for (const texts of [['H2O2', '(30% aq., 5 equiv)'], ['(30% aq., 5 equiv)', 'H2O2'], ['1) H2O2', '(30% aq., 5 equiv)'], ['1. H2O2', '(30% aq., 5 equiv)'], ['(i) H2O2', '(30% aq., 5 equiv)']]) expect((await step(texts)).map((x) => [x.name.slice(-4), x.equiv, x.purity, x.percent]), texts.join()).toEqual([['H2O2', undefined, undefined, '(30% aq., 5 equiv)']]);
     expect((await step(['NaOH', 'H2O2 (5 equiv)', '(50% aq., 2 equiv)'])).map((x) => [x.name, x.equiv, x.percent]).sort()).toEqual([['H2O2', 5, '(50% aq., 2 equiv)'], ['NaOH', undefined, '(50% aq., 2 equiv)']]);
     for (const [texts, said] of [[['NaOH (2 equiv)', '25% solution in MeOH'], '25% solution in MeOH'], [['HCl', '(37%, 2 equiv)'], '(37%, 2 equiv)'], [['HCl (2 equiv)', '(500 mM)'], '(500 mM)']] as [string[], string][]) expect((await step(texts))[0].percent, texts.join()).toBe(said);
+    // (on a second line, or in a box of its own, in brackets with the equivalents or after them: never the pure compound's mass, and no row called "1 equiv")
+    for (const said of ['(50 wt%, 1 equiv)', '1 equiv (1 M)', '1 equivalent (60%)', '(50 wt%, 2 mmol)', '50 wt%, 2 equiv', '2 equiv, 30% aq.', '37%, 1 equiv']) for (const texts of [[`NaOH\n${said}`], ['NaOH', said], [`${said}\nNaOH`]]) {
+      const r = await step(texts);
+      expect(r.map((x) => x.name.includes('NaOH')), texts.join()).toEqual([true]);
+      expect(r[0].percent, texts.join()).toBeTruthy();
+      expect(table(r).value(2, 6), texts.join()).toBe('');
+    }
+    for (const texts of [['NaOH\n(2 equiv)'], ['NaOH\n2 equiv'], ['NaOH', '85% (1.2 g)']]) expect((await step(texts)).map((x) => [x.name.slice(0, 4), x.percent]), texts.join()).toEqual([['NaOH', undefined]]);
     // (a reagent drawn over the arrow, as a structure or a label; its own box's equivalents aren't its)
     for (const label of ['', 'H2O2']) {
       expect((await step(['(30% aq., 5 equiv)'], label)).map((x) => [x.equiv, x.percent]), label).toEqual([[undefined, '(30% aq., 5 equiv)']]);
