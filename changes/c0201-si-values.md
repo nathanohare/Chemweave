@@ -1,3 +1,1 @@
-Fixed: SI Project: Import SI takes an amount for the Reaction scale only where the text calls it the scale ("on a 0.50 mmol scale") or names it as the only amount, after "from". The boxes stay empty otherwise, and the import says so. Before, each compound of a general procedure could get the amount of K2CO3.
 Fixed: SI Project: Import SI no longer reads the eluent's ratio as the er: "The enantiomeric excess was determined by HPLC (n-hexane/i-PrOH = 90:10)" used to give "90:10 er". A starting material's ee, or one of two values around a recrystallization, is listed, not saved.
-Fixed: SI Project: Import SI keeps a compound's steps in order where a raised reference number and a bold compound number stand between two sentences.

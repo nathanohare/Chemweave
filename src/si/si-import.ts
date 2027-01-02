@@ -2944,18 +2944,12 @@ export function commonPrefix(values: string[]): string {
 /** A name for a blank of the template, and whether it is one the program fills. */
 function blankName(before: string, after: string, vals: string[], comps: ImportedCompound[], used: Set<string>): [string, boolean] {
   const stripped = vals.map((v) => strip(v.replace(/\*\*/g, '')));
-  // ("on a 1.0 mmol scale" and "on a 2.0 mmol scale": only the number differs)
-  if (AMOUNT_UNIT.test(after) && !used.has('scale') && isScale(before, after.replace(AMOUNT_UNIT, '')) && stripped.every((s) => amountPoints(s) && /^\d+(?:[.,]\d+)?$/.test(s))) return ['scale', true];
-  if (!AMOUNT_UNIT.test(after) && stripped.every((s, i) => s === comps[i].cid)) return ['product', true];
+  if (stripped.every((s, i) => s === comps[i].cid)) return ['product', true];
   const yields = comps.map((c) => String(c.values.yield?.percent ?? ''));
-  let isAmount = false;
   if ((stripped.every((s, i) => yields[i] && (s === `${yields[i]}%` || s === yields[i])) && stripped.every((s) => s.endsWith('%')))
     || (stripped.every((s, i) => yields[i] && s === yields[i]) && after.startsWith('%'))) return ['yield', true];
-  if (stripped.every((s) => fullmatch(rx('\\d+(?:[.,]\\d+)?(?:-|\\s*)(?:mmol|µmol|μmol|mol)'), s) && amountPoints(s.split(/[\s-]|(?=[mµμ])/)[0]))) {
-    if (!used.has('scale') && isScale(before, after)) return ['scale', true];
-    isAmount = true;
-  }
-  let base = isAmount ? 'amount' : 'value';
+  if (stripped.every((s) => fullmatch(rx('\\d+(?:[.,]\\d+)?\\s*(?:mmol|µmol|μmol|mol)'), s) && amountPoints(s.split(/\s|(?=[mµμ])/)[0]))) return ['scale', true];
+  let base = 'value';
   if (stripped.every((s) => fullmatch(rx(ID), s)) && (stripped.some((s) => /[a-z]/.test(s)) || search(rx('(?:\\(|\\*\\*)\\s*$'), before))) {
     base = used.has('starting material') ? 'starting material ID' : 'ID';
   } else if (search(rx('\\bfrom\\s*\\(?\\s*$'), before)) base = 'starting material';
@@ -2969,28 +2963,7 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'
 /** Said of compounds that cite a procedure after other sentences: its own would stand first, and turn the order of the steps round. */
 const CITED_LATER = (name: string, ids: string): string => `${ids} ${ids.includes(',') ? 'cite' : 'cites'} ${name} after other sentences: the text is kept as printed and not linked to it.`;
 /** A reference's raised number between a full stop and the next sentence. */
-const AFTER_REFERENCE = /\.\s?\^\{[^{}]{1,40}\}\s+(?=[A-Z]|\*\*)/;
-const GIVES = /\b(?:(?:to|which|and)\s(?:give|gave|afford|provide|yield|furnish|deliver|obtain)|(?:giv|afford|provid|yield|furnish|deliver)ing|gave|afforded|provided|yielded|furnished|obtained|isolated)/;
-/** The amounts in mol, mmol or µmol a sentence names before its product: not "5 mol%", "0.1 mol/L" or "0.2 mmol mL−1"; an "L-alanine" after one is no liter. */
-const startingAmounts = (text: string): RegExpMatchArray[] => [...text.slice(0, GIVES.exec(text)?.index ?? text.length).matchAll(/(\d+(?:[.,]\d+)?)[\s-]?([mµμ]?)mol(?![A-Za-z%/]|[\s-]?%|\s?\/|\sper\s|[\s·∙⋅•.]{0,2}[mµμ]?(?:L|g|dm)\s?(?:\^\{|<sup>)?[-−–⁻]\s?[1¹3³](?![,\d-])|\s[mµμ]?L(?:[\s).,;]|$))/g)];
-/** The unit after an amount whose number alone differs between the compounds. */
-const AMOUNT_UNIT = /^[\s-]?(mmol|[µμ]mol)(?![A-Za-z%/])/;
-const SCALE_WORD = /^[\s-](?:reaction\s)?scale\b(?!\srun)/;
-/** Whether an amount between two texts is called the scale: "on a 0.50 mmol scale", "on a scale of 0.50 mmol"; not in brackets with a yield, "(78% on a 5.0 mmol scale)", nor "instead of the 5 mmol scale". */
-const isScale = (before: string, after: string): boolean => {
-  const open = before.lastIndexOf('('), inside = open > before.lastIndexOf(')') ? before.slice(open) : '';
-  return !/%|\byields?\b/.test(inside) && !/(?:[\d}]\s?%(?:\s(?:[a-z]{1,12}\s)?yield)?|\byield)\s(?:on|at|in)\s(?:an?\s)?$/.test(before) && (/\bscale(?:\sof|:)\s?$/.test(before) || (SCALE_WORD.test(after) && (/(?:\b(?:on|at|in)\s(?:an?\s)?|[(,:]\s?)$/.test(before) || !before.trim())));
-};
-/** "Prepared … from benzoic acid (61.0 mg, 0.50 mmol).": the one material a compound is made from, and nothing after it, so its amount is the scale too. */
-const FROM_ONE = /\sfrom\s(?:(?!\s(?:and|with|using|in|or|by|via|plus|from)\s|,\s)[^;:])*\((?:[^()%]*,\s)?\d+(?:[.,]\d+)?\s?[mµμ]mol\)\.?$/;
-/** Whether FROM_ONE is the only amount of a sentence, of any reagent and in any unit. */
-const isFromOne = (text: string): boolean => {
-  const m = FROM_ONE.exec(text), at = m ? text.lastIndexOf('(') : -1;
-  // ("with the ylide prepared from …" is another reagent's)
-  return !!m && !/\b(?:with|using|generated|derived|obtained)\b/.test(text.slice(0, m.index)) && !/\b(?:equiv|eq)\b/.test(text) && !/\d\s?(?:[mµμ]?(?:mol|L|g)\b|M\b|%)/.test(text.slice(0, at));
-};
-/** The amount before "scale" is the reaction scale, "on a 0.50 mmol scale"; any other amount is some reagent's, and which one's the words don't settle. */
-const SCALE_UNSAID = (name: string): string => `The compounds made by ${name} have amounts in mmol, but none is called the scale: their Reaction scale boxes stay empty. Type them in.`;
+const AFTER_REFERENCE = /\.\s?\^\{[^{}]{1,40}\}\s+(?=[A-Z])/;
 const TOO_DIFFERENT = (name: string): string => `The compounds made by ${name} cite it in sentences too different to share one compound sentence: they keep their own text and are not linked to it.`;
 
 /** Find each compound's sentence citing a general procedure, work out the GP's compound sentence from them, and link the compounds whose sentence fits it. */
@@ -3043,18 +3016,14 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
     const names: string[] = [];
     const used = new Set<string>();
     let out = '';
-    let blank = 0, scaleAt = -1;
+    let blank = 0;
     for (let k = 0; k < pieces.length; k++) {
       const piece = pieces[k];
       if (piece === null) {
-        const before = out;
+        const before = k ? pieces[k - 1] || '' : '';
         const after = k + 1 < pieces.length ? pieces[k + 1] || '' : '';
         const vals = values.map((v) => v[blank]);
-        let [name] = blankName(before, after, vals, comps, used);
-        // ("a 0.2-mmol scale" is printed as it is written, and its number still goes to the box)
-        if (name === 'scale' && (after.startsWith('-') || vals.some((v) => /\d(?:-|[mµμ])/.test(v)))) { for (let n = 1; n === 1 || used.has(name); n++) name = n === 1 ? 'amount' : `amount ${n}`; scaleAt = names.length; } // bounded: one more than the blanks
-        const unit = name === 'scale' || scaleAt === names.length ? AMOUNT_UNIT.exec(after) : null;
-        if (unit) { pieces[k + 1] = after.slice(unit[0].length); for (const v of values) v[names.length] += unit[0]; }
+        const [name] = blankName(before, after, vals, comps, used);
         if (name === 'yield' && after.startsWith('%')) pieces[k + 1] = after.slice(1);   // ({yield} gives "88%")
         used.add(name);
         names.push(name);
@@ -3064,16 +3033,14 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
     }
     // Blanks the program can't name make a sentence nobody can read: with more than three, no link.
     if (names.filter((x) => x.startsWith('value')).length > 3) { plan.warnings.push(TOO_DIFFERENT(gp.name)); continue; }
-    // The amount every compound's sentence calls the scale: {scale}, with each compound's Reaction scale field filled.
+    // The same amount in every compound's sentence is the reaction scale: {scale}, with each compound's Reaction scale field filled.
     let commonScale: [string, string] | null = null;
-    if (!names.includes('scale') && scaleAt < 0) {
-      const amounts = startingAmounts(out).filter((m) => m[2] && !/[\p{L}\p{N}_.{]$/u.test(out.slice(0, m.index!))).map((m) => ({ index: m.index!, end: m.index! + m[0].length, value: m[1], unit: `${m[2]}mol` }));
-      const said = amounts.filter((m) => isScale(out.slice(0, m.index), out.slice(m.end)));
-      const one = said.length === 1 ? said[0] : amounts.length === 1 && texts.every(isFromOne) ? amounts[0] : null;
-      if (one && amountPoints(one.value)) {
-        commonScale = [amountPoints(one.value), one.unit];
-        if (/^\d+(?:\.\d+)?\s[mµ]?mol$/.test(out.slice(one.index, one.end))) out = `${out.slice(0, one.index)}{scale}${out.slice(one.end)}`;
-      } else if (!said.length && texts.some((t) => startingAmounts(t).length) && comps.some((c) => !('scale' in c.values))) plan.warnings.push(SCALE_UNSAID(gp.name));
+    if (!names.includes('scale')) {
+      const amounts = [...finditer(rx('(\\d+(?:[.,]\\d+)?)\\s*(mmol|µmol|μmol)\\b', '', notFollowing(/[\p{L}\p{N}_.{]/u)), out)];
+      if (amounts.length === 1 && amountPoints(amounts[0].group(1)!)) {
+        commonScale = [amountPoints(amounts[0].group(1)!), amounts[0].group(2)!];
+        out = sub(rx('\\d+(?:[.,]\\d+)?\\s*(?:mmol|µmol|μmol)\\b', '', notFollowing(/[\p{L}\p{N}_.{]/u)), () => '{scale}', out, 1);
+      }
     }
     gp.sentence = gpPlaceholder(out, gp);
     for (const c of comps) if (commonScale && !('scale' in c.values)) c.values.scale = { value: commonScale[0], unit: commonScale[1].replaceAll('μ', 'µ') };
@@ -3082,10 +3049,10 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
       names.forEach((name, j) => {
         const v = values[i][j];
         if (name === 'product' || name === 'yield') return;
-        if (name === 'scale' || j === scaleAt) {
-          const sm = fullmatch(rx('(\\d+(?:[.,]\\d+)?)(?:-|\\s*)(\\S+)'), strip(v));
+        if (name === 'scale') {
+          const sm = fullmatch(rx('(\\d+(?:[.,]\\d+)?)\\s*(\\S+)'), strip(v));
           if (sm && !('scale' in c.values)) c.values.scale = { value: amountPoints(sm.group(1)!), unit: sm.group(2)!.replaceAll('μ', 'µ') };
-          if (j !== scaleAt) return;
+          return;
         }
         own[name] = strip(v);
       });
