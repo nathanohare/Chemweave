@@ -328,6 +328,13 @@ async function settles(p: Promise<unknown>, ms: number): Promise<boolean> {
   try { return await Promise.race([p.then(() => true, () => true), late]); } finally { clearTimeout(timer); }
 }
 
+/**
+ * What an item holds, apart from when it was changed, the name its PDF was copied under, and the
+ * files listed with a compound (a merge puts both copies' files together): whether two copies are
+ * the same change.
+ */
+const contentOf = (x: { id: string; modified: number; pdf?: string }): string => JSON.stringify({ ...x, modified: 0, pdf: '', files: [] });
+
 /** When each reference, compound and collection of a library was last changed, by id. */
 const stampsOf = (lib: LibraryData): Map<string, number> =>
   new Map([...lib.references, ...lib.compounds, ...lib.collections].map((x) => [x.id, x.modified]));
@@ -359,7 +366,7 @@ export class Library {
    * drops it. (A save, which merges with the same file this copy was read from, keeps to
    * `changed`: there the stamps share a history.)
    */
-  private changedHere = new Map<string, number>();
+  private changedHere = new Map<string, { at: number; was: string }>();
   /** While the library is being moved, the ids of `changedHere` as it began, and those changed while it ran. */
   private changedInMove: Set<string> | null = null;
   private failedAt = -Infinity;
@@ -498,7 +505,7 @@ export class Library {
       const names = (list: string[]): string => `${list.slice(0, 3).map((t) => `“${t.length > 60 ? `${t.slice(0, 59)}…` : t}”`).join(', ')}${list.length > 3 ? ` and ${list.length - 3} more` : ''}`;
       const note = [
         unread && `Its file in the old place could not be read any more (${unread.replace(/\.$/, '')}), so what was last read from it, with the changes made here since, was moved.`,
-        kept.length > 0 && `${kept.length === 1 ? 'One reference or compound you changed here was' : `${kept.length} references and compounds you changed here were`} kept over ${kept.length === 1 ? 'a copy' : 'copies'} in the new folder dated later than now, which only a computer whose clock is ahead can write: ${names(kept)}. The PDFs that were there are still in the folder.`,
+        kept.length > 0 && `${kept.length === 1 ? 'One reference or compound you changed here was' : `${kept.length} references and compounds you changed here were`} kept over ${kept.length === 1 ? 'a copy' : 'copies'} in the new folder dated later than now, which only a computer whose clock is ahead can write: ${names(kept)}. Any PDF that was there is still in the folder, beside the one moved with your copy.`,
         missing.length > 0 && `${missing.length === 1 ? 'The PDF of one reference was' : `The PDFs of ${missing.length} references were`} already missing from the old place, so ${missing.length === 1 ? 'it was' : 'they were'} not moved: ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ` and ${missing.length - 5} more` : ''}.`,
       ].filter(Boolean).join(' ');
       try { await remember(); } catch (e) {
@@ -574,22 +581,29 @@ export class Library {
 
   /** The move itself. Gives why the library's file at the old place couldn't be read any more, or '', and the PDFs that were gone from there. */
   private async moveNow(place: LibraryPlace): Promise<{ unread: string; missing: string[]; kept: string[] }> {
-    // (only what this copy still holds as it wrote it: an item replaced since by another computer's
-    // is that computer's now, whatever was changed here before)
-    const stamps = stampsOf(this.data);
-    for (const [id, at] of this.changedHere) if (stamps.has(id) && stamps.get(id) !== at) this.changedHere.delete(id);
-    // (a live set: what is changed here while the move runs goes with it)
-    const changed = this.changedInMove = new Set(this.changedHere.keys());
+    // (a live set: what is changed here while the move runs goes with it. The move fills it in once it
+    // has read the old place again, since what a colleague wrote there is theirs, not a change of ours)
+    const changed = this.changedInMove = new Set<string>();
     try { return await this.moveIn(place, changed); } finally { this.changedInMove = null; }
   }
 
-  private async moveIn(place: LibraryPlace, inMove: ReadonlySet<string>): Promise<{ unread: string; missing: string[]; kept: string[] }> {
+  /** Only what this copy still holds as it wrote it: an item replaced since by another computer's is that computer's now. */
+  private ourChanges(): Set<string> {
+    const mine = new Map([...this.data.references, ...this.data.compounds, ...this.data.collections].map((x) => [x.id, contentOf(x)] as const));
+    for (const [id, x] of this.changedHere) if (mine.has(id) && mine.get(id) !== x.was) this.changedHere.delete(id);
+    return new Set(this.changedHere.keys());
+  }
+
+  private async moveIn(place: LibraryPlace, inMove: Set<string>): Promise<{ unread: string; missing: string[]; kept: string[] }> {
     await this.flush();
     // (it is read again first, in its turn after any save: what another computer wrote since goes with it. One
     // that couldn't be read, moved as it is, would be an empty one, merged into the new place, and the one that
     // couldn't be read left behind. One read before, whose file was damaged since, can be moved: what was read
     // of it is here, and the person is told that this is what was moved)
     await (this.saving = this.saving.then(() => this.reload()));
+    // (told only now, with the old place read again: a copy a colleague wrote there has taken the
+    // place of ours, and it is theirs, so the move must not carry it as a change made here)
+    for (const id of this.ourChanges()) inMove.add(id);
     if (this.readWhy) {
       if (!this.wasRead) throw new Error(`Your library was not moved, because it could not be read where it is kept now (${this.readWhy.replace(/\.$/, '')}). It is still kept there.`);
     }
@@ -625,23 +639,21 @@ export class Library {
     // (candidates: those the merge really kept are named to the person once it has run, since the
     // copy there can change again while the PDFs are copied, or be deleted, and then win after all)
     const keptIf: { id: string; name: string; mine: string }[] = [];
-    // (what our copy holds, apart from when it was changed and the name its PDF is copied under)
-    const body = (x: { id: string; modified: number; pdf?: string }): string => JSON.stringify({ ...x, modified: 0, pdf: '' });
     const kept: string[] = [];
     const clockAhead = (id: string, t: number | undefined): boolean => inMove.has(id) && t !== undefined && datedAhead(t, now);
     for (const r of this.data.references) {
       // (one deleted there counts as older than a change made here since: the merge brings it back, so it shows this PDF;
       // one the place has no record of, whether its mark expired, the place holds PDFs of its own or its list can't be read, is kept the same way: the maintainer)
       const t = theirs.get(r.id) ?? their?.deleted[r.id];
-      // (the person is told which of theirs were kept where the date in the new place decided it)
-      if (t !== undefined && clockAhead(r.id, t) && r.modified <= t) keptIf.push({ id: r.id, name: r.title.trim() || r.doi || r.id, mine: body(r) });
+      // (the person is told which of the changes made here were kept where the date in the new place decided it)
+      if (t !== undefined && clockAhead(r.id, t) && r.modified <= t) keptIf.push({ id: r.id, name: r.title.trim() || r.doi || r.id, mine: contentOf(r) });
       if (isAttachmentName(r.pdf) && (t === undefined || r.modified > t || clockAhead(r.id, t))) newerHere.add(r.pdf);
       else if (isAttachmentName(r.pdf) && theirs.has(r.id) && (r.modified === t || theirRefs.get(r.id)!.pdf?.toLowerCase() === r.pdf.toLowerCase())) sameAge.add(r.pdf);
     }
     // (and the compounds kept the same way, by their number or name)
     for (const c of this.data.compounds) {
       const t = (their?.compounds ?? []).find((x) => x.id === c.id)?.modified ?? their?.deleted[c.id];
-      if (t !== undefined && clockAhead(c.id, t) && c.modified <= t) keptIf.push({ id: c.id, name: c.label.trim() || c.name?.trim() || c.id, mine: body(c) });
+      if (t !== undefined && clockAhead(c.id, t) && c.modified <= t) keptIf.push({ id: c.id, name: c.label.trim() || c.name?.trim() || c.id, mine: contentOf(c) });
     }
     // (a PDF written beside one that differs, by the name it was first kept under: the moved reference shows it)
     const renamed = new Map<string, string>();
@@ -719,7 +731,7 @@ export class Library {
         const { merged } = await writeMerged(place, asMoved(mine), false, new Set(inMove), now, stampsSeen(their));
         // (named only where this computer's copy did win: one deleted or changed again at the folder
         // while the PDFs were copied is that computer's, and nothing is said of it here)
-        const won = new Map([...merged.references, ...merged.compounds].map((x) => [x.id, body(x)] as const));
+        const won = new Map([...merged.references, ...merged.compounds].map((x) => [x.id, contentOf(x)] as const));
         for (const k of keptIf) if (won.get(k.id) === k.mine) kept.push(k.name);
         this.place = place;
         this.problem = '';
@@ -759,7 +771,8 @@ export class Library {
     const was = this.data;
     this.data = stampedAfter(was, next);
     const stampOf = stampsOf(this.data);
-    for (const id of changedIds(was, this.data)) { this.changed.add(id); this.changedHere.set(id, stampOf.get(id) ?? Infinity); this.changedInMove?.add(id); }
+    const hold = new Map([...this.data.references, ...this.data.compounds, ...this.data.collections].map((x) => [x.id, contentOf(x)] as const));
+    for (const id of changedIds(was, this.data)) { this.changed.add(id); this.changedHere.set(id, { at: stampOf.get(id) ?? Infinity, was: hold.get(id) ?? '' }); this.changedInMove?.add(id); }
     this.tell();
     this.later();
   }
@@ -771,12 +784,10 @@ export class Library {
    */
   private restamped(was: LibraryData): void {
     if (!this.changedHere.size || was === this.data) return;
-    const same = (a: { id: string; modified: number }, b: { id: string; modified: number }): boolean =>
-      JSON.stringify({ ...a, modified: 0 }) === JSON.stringify({ ...b, modified: 0 });
-    const before = new Map([...was.references, ...was.compounds, ...was.collections].map((x) => [x.id, x] as const));
     for (const x of [...this.data.references, ...this.data.compounds, ...this.data.collections]) {
-      const had = before.get(x.id), at = this.changedHere.get(x.id);
-      if (at !== undefined && at !== x.modified && had && same(had, x)) this.changedHere.set(x.id, x.modified);
+      const ours = this.changedHere.get(x.id);
+      // (still the change made here, only stamped later by the merge: remember the stamp it now carries)
+      if (ours && ours.at !== x.modified && ours.was === contentOf(x)) this.changedHere.set(x.id, { ...ours, at: x.modified });
     }
   }
 

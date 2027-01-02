@@ -79,7 +79,7 @@ describe('moving the library to a folder that holds one', () => {
   });
 });
 
-describe('a PDF that grew in the other place (the guards of that fix)', () => {
+describe('a PDF that grew in the other place', () => {
   it('shows the longer PDF when the library is moved back to where it was', async () => {
     const now = Date.now();
     const a = place('a', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Mine', now - HOUR, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'a paper' });
@@ -116,28 +116,29 @@ describe('a PDF that grew in the other place (the guards of that fix)', () => {
 });
 
 describe('the clock while the move runs', () => {
-  it('writes the PDFs and the library by one reading of it, however long the copying takes', async () => {
+
+  it('does not carry a colleague’s copy from the old place as a change of ours', async () => {
     const real = Date.now, start = real();
     let clock = start;
     Date.now = () => clock;
     try {
-      const here = place('here', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Mine', start - HOUR, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'mine' });
+      const here = place('here', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Mine', start - HOUR)] } as LibraryData));
       const lib = new Library(here, 0);
       await lib.load();
       lib.change((l) => ({ ...l, references: l.references.map((r) => ({ ...r, title: 'Mine, changed', modified: Date.now() })) }));
       await lib.saveNow();
       await lib.flush();
-      // (the copy there is dated half a minute ahead, and copying the PDFs takes a minute)
-      const there = place('there', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, clock ahead', start + 30_000, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'theirs' });
-      const write = there.writeFile.bind(there);
-      (there as { writeFile: (n: string, d: Uint8Array) => Promise<void> }).writeFile = async (n: string, d: Uint8Array) => { clock += 60_000; return write(n, d); };
+      // (half an hour later a colleague saves over it in the old place, and this computer has not read that yet)
+      clock = start + 30 * 60_000;
+      here.text = libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, in the old place', start + 15 * 60_000)] } as LibraryData);
+      // (the new folder holds a third computer's copy, dated ahead of this clock)
+      const there = place('there', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, clock ahead', start + 2 * HOUR)] } as LibraryData));
       const note = await lib.moveTo(there);
       await lib.flush();
-      expect(shown(there)).toEqual([['Mine, changed', 'r-1-2.pdf']]);
-      // (and nothing is left in the folder with no reference showing it)
-      expect(held(there)).toEqual([['r-1-2.pdf', 'mine'], ['r-1.pdf', 'theirs']]);
-      expect(note).toContain('kept over a copy in the new folder dated later than now');
-      expect(note).toContain('Mine, changed');
+      // (the colleague's copy took the place of ours, so neither copy is a change made here, and the
+      // one dated ahead is not written over)
+      expect(shown(there).map((x) => x[0])).toEqual(['Theirs, clock ahead']);
+      expect(note).not.toContain('kept over');
     } finally { Date.now = real; }
   });
 
@@ -191,6 +192,22 @@ describe('a compound changed here', () => {
     expect(lib.data.compounds.map((c) => c.label)).toEqual(['1b']);
     expect(note).toContain('One reference or compound you changed here was kept');
     expect(note).toContain('1b');
+  });
+
+  it('names a compound kept this way even where the copy there lists another file', async () => {
+    const now = Date.now();
+    const cpd = (id: string, label: string, modified: number, files: string[] = []) => ({ id, label, name: 'A compound', smiles: 'CCO', files, added: 1, modified });
+    const here = place('here', libraryText({ ...emptyLibrary(), compounds: [cpd('c-1', '1a', now - HOUR, ['here.sdf'])] } as unknown as LibraryData));
+    const lib = new Library(here, 0);
+    await lib.load();
+    lib.change((l) => ({ ...l, compounds: l.compounds.map((c) => ({ ...c, label: '1b', modified: Date.now() })) }));
+    await lib.saveNow();
+    await lib.flush();
+    // (the copy in the new folder is dated ahead and lists a file of its own, which the merge adds to ours)
+    const there = place('there', libraryText({ ...emptyLibrary(), compounds: [cpd('c-1', '9z', now + HOUR, ['there.sdf'])] } as unknown as LibraryData));
+    const note = await lib.moveTo(there);
+    expect(lib.data.compounds.map((c) => c.label)).toEqual(['1b']);
+    expect(note).toContain('One reference or compound you changed here was kept');
   });
 });
 
@@ -267,8 +284,8 @@ describe('a change made in the other place while this computer is busy', () => {
   });
 });
 
-describe('the guards the reviews of that rule asked for', () => {
-  it('does not write a change made at the folder during the move over, when something was changed here meanwhile', async () => {
+describe('a change at the folder against a change here, in the other places the rule is used', () => {
+  it('keeps a change made at the folder during the move, even when something was changed here meanwhile', async () => {
     const real = Date.now, start = real();
     let clock = start;
     Date.now = () => clock;
@@ -376,7 +393,7 @@ describe('the guards the reviews of that rule asked for', () => {
     } finally { Date.now = real; }
   });
 
-  it('keeps a change written at the folder between this computer\u2019s write and its read back', async () => {
+  it('keeps a change written at the folder between this computer’s write and its read back', async () => {
     const real = Date.now, start = real();
     let clock = start;
     Date.now = () => clock;

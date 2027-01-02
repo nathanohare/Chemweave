@@ -586,9 +586,9 @@ export const datedAhead = (at: number, now: number): boolean => at > now;
 /**
  * The library here with the items `changed` in it since the last save stamped later than in the copy `there`, where that copy's time
  * is still to come: the computer that wrote it has its clock ahead, so its time says nothing about which change was the last.
- * `seenAt`: the stamps that copy had when this save or move first read it. An item whose stamp has
- * changed since was written while this computer was copying its PDFs or saving, so it is a change
- * made just now by someone at that folder, and it is kept whatever its date says.
+ * `seenAt`: the stamps that copy had when this save or move first read it. An item whose stamp is
+ * not the one it had then, or that was not there at all, was written while this computer was copying
+ * its PDFs or saving: it is a change made just now at that folder, and it is kept whatever its date says.
  */
 export function stampedPast(mine: LibraryData, there: LibraryData, changed: ReadonlySet<string>, now = Date.now(), seenAt?: ReadonlyMap<string, number>): LibraryData {
   if (!changed.size) return mine;
