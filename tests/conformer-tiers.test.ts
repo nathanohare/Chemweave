@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
 // The 3-D Model window's conformer tiers: Search Conformers (many starting points, duplicates
-// dropped, populations), Refine with xTB (re-ranked by xtb's energies) and Gaussian/ORCA input.
+// dropped, populations) and Gaussian/ORCA input.
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { Resources } from 'openchemlib';
 import { buildModel, searchModel, type Model3d } from '../src/chem/model3d-build';
 import { fittedRmsd, withPopulations } from '../src/chem/conformer-rank';
-import { refineWithXtb, readXyz, KCAL_PER_HARTREE, type XtbRunner } from '../src/chem/xtb';
 import { chargeAndMultiplicity, gaussianInput, orcaInput, xyzFile, type QmOptions } from '../src/chem/qm-input';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -84,26 +83,6 @@ const water: Model3d = {
   conformers: [{ xyz: [0, 0, 0, 0.96, 0, 0, -0.24, -0.93, 0], energy: 10 }, { xyz: [0, 0, 0, 0.97, 0, 0, -0.25, -0.94, 0.01], energy: 11 }],
 };
 
-describe('xTB refining', () => {
-  it('reads xtb\'s XYZ back in the model\'s frame', () => {
-    const back = readXyz(xyzFile(water, 0), water)!;
-    back.forEach((v, i) => expect(v).toBeCloseTo(water.conformers[0].xyz[i], 6));
-    expect(readXyz('2\n\nO 0 0 0\nH 1 0 0\n', water)).toBeNull();
-  });
-
-  it('runs xtb on the lowest conformers and ranks them again by its energies', async () => {
-    const jobs: { charge: number; uhf: number; solvent: string | null; opt: boolean }[] = [];
-    // the second conformer comes out lower in xTB
-    const run: XtbRunner = async (job) => { jobs.push(job); return { xyz: job.xyz, energy: jobs.length === 1 ? -5.07 : -5.071 }; };
-    const r = await refineWithXtb(water, { exe: 'xtb', solvent: 'water', opt: true, count: 5 }, run);
-    expect(jobs).toHaveLength(2);
-    expect(jobs[0]).toMatchObject({ charge: 0, uhf: 0, solvent: 'water', opt: true });
-    expect(r.method).toBe('GFN2-xTB (ALPB water)');
-    expect(r.conformers[0].energy).toBeCloseTo(-5.071 * KCAL_PER_HARTREE, 6);
-    expect(r.conformers[0].xyz[3]).toBeCloseTo(0.97, 6);
-    expect(r.conformers.reduce((s, c) => s + c.population!, 0)).toBeCloseTo(1, 6);
-  });
-});
 
 describe('Gaussian and ORCA input', () => {
   const o: QmOptions = { program: 'orca', method: 'B3LYP D3BJ def2-SVP', job: 'opt freq', solvent: '', charge: 0, multiplicity: 1, cores: 4, memory: 8, title: 'water' };

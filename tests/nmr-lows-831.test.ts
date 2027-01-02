@@ -25,7 +25,6 @@ import { hasStereoisomers } from '../src/chem/nmr/measured';
 import { namerGraph } from '../src/chem/namer-graph';
 import { methodFor, QM_METHODS } from '../src/chem/qm-input';
 import { gaussianTheory, orcaTheory } from '../src/chem/qm-output';
-import { refineWithXtb, type XtbOptions, type XtbRunner } from '../src/chem/xtb';
 import type { Model3d } from '../src/chem/model3d-build';
 
 const later = (name: string) => import(/* @vite-ignore */ '../src/' + name);
@@ -354,25 +353,6 @@ describe('QM input and output', () => {
   });
 });
 
-// ---------------------------------------------------------------- 3-D Model
-
-describe('3-D Model', () => {
-  // three carbons, no H (made-up geometry and energy): 18 electrons, so a lowest multiplicity of 1
-  const c3 = (): Model3d => ({
-    atoms: [{ z: 6, charge: 0 }, { z: 6, charge: 0 }, { z: 6, charge: 0 }],
-    bonds: [{ a: 0, b: 1, order: 1, aromatic: false }, { a: 1, b: 2, order: 1, aromatic: false }],
-    conformers: [{ xyz: [0, 0, 0, 1.5, 0, 0, 2.0, 1.4, 0], energy: 1 }],
-  });
-  it('xTB Refine runs at the multiplicity chosen (uhf = multiplicity − 1)', async () => {
-    const uhf: number[] = [];
-    const run: XtbRunner = async (job) => { uhf.push(job.uhf); return { xyz: '3\n\nC 0 0 0\nC 1.5 0 0\nC 2.0 1.4 0\n', energy: -10 }; };
-    const base: XtbOptions = { exe: 'xtb', solvent: '', opt: false, count: 1 };
-    await refineWithXtb(c3(), { ...base, multiplicity: 3 }, run);
-    await refineWithXtb(c3(), base, run);
-    expect(uhf).toEqual([2, 0]);
-  });
-});
-
 // ---------------------------------------------------------------- Review fixes
 
 describe('Check NMR Data multiplicities and solvents', () => {
@@ -524,28 +504,3 @@ describe('Imines and QM labels', () => {
   });
 });
 
-describe('xTB Refine multiplicity', () => {
-  // three carbons, no H (made-up geometry): 18 electrons, so the lowest multiplicity is 1
-  const c3 = (): Model3d => ({
-    atoms: [{ z: 6, charge: 0 }, { z: 6, charge: 0 }, { z: 6, charge: 0 }],
-    bonds: [{ a: 0, b: 1, order: 1, aromatic: false }, { a: 1, b: 2, order: 1, aromatic: false }],
-    conformers: [{ xyz: [0, 0, 0, 1.5, 0, 0, 2.0, 1.4, 0], energy: 1 }],
-  });
-  it('a multiplicity that is not a whole number of 1 or more, or does not fit the electron count, is not run', async () => {
-    const { xtbMultiplicity } = await later('chem/xtb');
-    expect(xtbMultiplicity(c3(), '')).toEqual({ multiplicity: 1 });
-    expect(xtbMultiplicity(c3(), '3')).toEqual({ multiplicity: 3 });
-    for (const bad of ['0', '-1', '1.5', 'two', '2', '4', '21']) expect(xtbMultiplicity(c3(), bad)).toHaveProperty('error');
-    // an odd number of electrons (a CH3 radical, 9): 2 or 4, not 1 or 3
-    const ch3: Model3d = { ...c3(), atoms: [{ z: 6, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }] };
-    expect(xtbMultiplicity(ch3, '')).toEqual({ multiplicity: 2 });
-    expect(xtbMultiplicity(ch3, '4')).toEqual({ multiplicity: 4 });
-    expect(xtbMultiplicity(ch3, '1')).toHaveProperty('error');
-  });
-  it('a multiplicity other than the lowest is named in the refined model\'s method', async () => {
-    const run: XtbRunner = async () => ({ xyz: '3\n\nC 0 0 0\nC 1.5 0 0\nC 2.0 1.4 0\n', energy: -10 });
-    const base: XtbOptions = { exe: 'xtb', solvent: '', opt: false, count: 1 };
-    expect((await refineWithXtb(c3(), { ...base, multiplicity: 3 }, run)).method).toMatch(/multiplicity 3/);
-    expect((await refineWithXtb(c3(), base, run)).method).not.toMatch(/multiplicity/);
-  });
-});

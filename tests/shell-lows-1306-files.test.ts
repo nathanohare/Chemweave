@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // App shell, desktop and settings lows (batch 1306): what a document linked to an SI project sees
-// change, the structure reader closed while it starts, xtb
+// change, the structure reader closed while it starts,
 // runs nobody waits for, cells pasted from another window, and the sample torsion chart. The
 // folders, library, clipboard and worker here are built in the test.
 
@@ -126,57 +126,6 @@ describe('The structure reader ▸ closed while it is starting', () => {
   });
 });
 
-describe('Newman Projection ▸ xtb runs for a method left for another', () => {
-  it('start no more, go on when it is chosen again, and end with the window', async () => {
-    const { WantedRuns } = await fresh<typeof import('../src/chem/wanted-runs')>('../src/chem/wanted-runs');
-    const { xtbScanEnergies } = await import('../src/chem/xtb');
-    const shapes = { atoms: [{ z: 1 }, { z: 1 }], bonds: [], conformers: [1, 2, 3].map(() => ({ xyz: [0, 0, 0, 0.74, 0, 0], energy: 0 })) } as never;
-    const runs = new WantedRuns();
-    let ran = 0;
-    const energies = (at: (n: number) => void) => xtbScanEnergies(shapes, ['a', 'b', 'c'], { exe: 'xtb', solvent: '' } as never, async () => { at(++ran); return { xyz: '', energy: -1 }; }, runs.run('xtb').stopped);
-    runs.want('xtb');
-    await expect(energies(() => runs.want('mmff'))).rejects.toThrow('stopped');
-    expect(ran).toBe(1);
-    ran = 0;
-    runs.want('xtb');
-    expect(await energies((n) => { if (n === 1) { runs.want('mmff'); runs.want('xtb'); } })).toHaveLength(3);
-    ran = 0;
-    await expect(energies(() => runs.end())).rejects.toThrow('stopped');
-    expect(ran).toBe(1);
-  });
-
-  it('left partway and chosen again: the part worked out is never kept as the whole', async () => {
-    const { KeptRuns, WantedRuns } = await fresh<typeof import('../src/chem/wanted-runs')>('../src/chem/wanted-runs');
-    const { refineWithXtb } = await import('../src/chem/xtb');
-    // dihydrogen, three conformers
-    const m = { atoms: [{ z: 1, charge: 0 }, { z: 1, charge: 0 }], bonds: [], conformers: [1, 2, 3].map(() => ({ xyz: [0, 0, 0, 0.74, 0, 0], energy: 0 })) } as never;
-    const runs = new WantedRuns(), kept = new KeptRuns<{ conformers: unknown[] }>();
-    let ran = 0, at = (_n: number) => {}, held = () => {};
-    const list = () => {
-      runs.want('xtb');
-      return kept.get('xtb', () => runs.run('xtb'), async (stopped) => {
-        const got = await refineWithXtb(m, { exe: 'xtb', solvent: '', opt: false, count: 3 }, async () => { at(++ran); return { xyz: '', energy: -1 }; }, undefined, stopped);
-        // (as the module that compares the shapes is awaited, the choice can be gone back to)
-        await new Promise<void>((ok) => { held = ok; });
-        return got;
-      });
-    };
-    at = (n) => { if (n === 1) runs.want('mmff'); };
-    const first = list().then(() => 'kept', (e: Error) => e.message);
-    await tick();
-    expect(ran).toBe(1);
-    const letFirst = held;
-    const again = list();
-    letFirst();
-    expect(await first).toBe('stopped');
-    await tick();
-    held();
-    expect((await again).conformers).toHaveLength(3);
-    // whole, it is kept, whatever is chosen meanwhile
-    runs.want('mmff');
-    expect(list()).toBe(again);
-  });
-});
 
 describe('Spreadsheet ▸ cells pasted from another window', () => {
   const block = () => {
@@ -207,14 +156,12 @@ describe('Spreadsheet ▸ cells pasted from another window', () => {
 });
 
 describe('Newman and Torsion Settings ▸ the sample butane chart', () => {
-  it('its curve passes through the energies written under it, for either method', async () => {
+  it('its curve passes through the energies written under it', async () => {
     const { sampleButane } = await fresh<typeof import('../src/chem/torsion-sample')>('../src/chem/torsion-sample');
     const at = (p: Profile, phi: number) => p.a.reduce((e, a, i) => e + a * Math.cos((i + 1) * phi * Math.PI / 180), p.a0);
-    for (const xtb of [false, true]) {
-      const { profile, extrema } = sampleButane(xtb);
-      expect(extrema).toHaveLength(6);
-      for (const x of extrema) expect(at(profile, x.phi), `${xtb} ${x.phi}`).toBeCloseTo(x.energy, 6);
-    }
+    const { profile, extrema } = sampleButane();
+    expect(extrema).toHaveLength(6);
+    for (const x of extrema) expect(at(profile, x.phi), `${x.phi}`).toBeCloseTo(x.energy, 6);
   });
 });
 
