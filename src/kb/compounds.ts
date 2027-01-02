@@ -6,7 +6,7 @@ import data from './compounds-data.json';
 import type { Cell, KbSource, KbTable } from './tables';
 import { unitAfterNumber, otherQuantity } from '../chem/bench';
 import { ESTIMATE_NOTE, GAUGE_AFTER, OF_VAPOR, boilingAtOneAtm, carriedToOneAtm, onePressureEach, nearestNormal, nearNormal, pressureAtStart, pressureBefore, withoutLengths } from '../chem/boiling-point';
-import { AGAINST_GAS, distillsWith, HEATING_RATE, WITH_STEAM, withoutVaporLines, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, closedCup, WITH_DENIED, deniedAt, losesWaterAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees, joinedMinus, pressureUnits } from '../chem/source-values';
+import { AGAINST_GAS, distillsWith, HEATING_RATE, WITH_STEAM, withoutVaporLines, SAME_IN_BRACKETS, SLASH_REMARK, TOLERANCE, anotherDensity, changeAt, type Change, closedCup, WITH_DENIED, deniedAt, losesWaterAt, startsValue, densityText, PER_AMOUNT, hasPowerOfTen, inPowerOfTen, isBulk, isGasDensity, num, ownFlash, ownPart, ownPressure, saysItBreaksDown, saysItSublimes, qualifier, readVaporPressure, toCelsius, waterBoils, solutionDensity, waterVapor, withoutSolutions, gasAlone, gasInUnit, meltsNot, plainDegrees, joinedMinus, pressureUnits } from '../chem/source-values';
 import { oneSpace } from '../text/space-runs';
 
 export { BP_ENTROPY_SLOPE, ESTIMATE_NOTE, boilingAtOneAtm } from '../chem/boiling-point';
@@ -76,8 +76,9 @@ export function sig(n: number): string {
  * number; a range or a value with < > ~ as short text), and the source's whole text when it says
  * more than that (a pressure, "decomposes", a test method, a value in °F), shown behind an "i".
  * `estimate`: a boiling point worked out at 1 atm from one measured at a lower pressure.
+ * `change`: what the compound does at this temperature where its source says it sublimes, decomposes or explodes there.
  */
-export interface ValueNote { value: Cell; note: string | null; estimate?: boolean }
+export interface ValueNote { value: Cell; note: string | null; estimate?: boolean; change?: Change }
 
 /**
  * A number or range, then a temperature unit (°C, °F, deg C, K) or none. A number may have
@@ -193,15 +194,26 @@ const isCondition = (t: string, at: number, end: number, unit: string, boiling =
  * lower pressure is worked out at 1 atm (`boilingAtOneAtm`) and marked as an estimate. A flash
  * point measured in a closed cup is taken before an open-cup one.
  */
+/**
+ * A triple point is never where the compound boils, and the pressure written with it is the triple point's own, far from
+ * the 1 atm a boiling point is read at: a clause that is nothing but a triple point goes out of the boiling point and out
+ * of its note, which would otherwise name a pressure that belongs to no value shown ("Sublimes at 3642 °C; triple point
+ * (graphite-liquid-gas), 4492 °C at a pressure of 101.325 kPa"). A melting point keeps it, since for a solid melting
+ * under its own vapor the triple point IS the melting point to a fraction of a degree, and sources list it in that
+ * column ("−56.558 °C (triple point)" is carbon dioxide's melting point).
+ */
+const withoutTriplePoint = (text: string): string => text.replace(/(?:^|;) ?(?:the )?triple[ -]point\b[^;]*/gi, '').split(';').filter((part) => part.trim()).join(';').trim();
+
 export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' = 'mp'): ValueNote | null {
   const boiling = kind === 'bp';
   if (!text) return null;
-  const t = text.replace(/\s+/g, ' ').trim();
+  const whole = boiling ? withoutTriplePoint(text) : text;
+  const t = whole.replace(/\s+/g, ' ').trim();
   if (!t) return null;
   // the text as read: tolerances out ("326 +/- 4 °C" is 326), "ca.78" as "ca 78"
-  const plain = plainDegrees(boiling ? withoutVaporLines(text).replace(/\s+/g, ' ').trim() : t), own = kind === 'flash' ? ownFlash(plain) : withoutSolutions(plain);
+  const plain = plainDegrees(boiling ? withoutVaporLines(whole).replace(/\s+/g, ' ').trim() : t), own = kind === 'flash' ? ownFlash(plain) : withoutSolutions(plain);
   const near = own.replace(TOLERANCE, '').replace(/\bca\.(?=\d)/gi, 'ca '), spelled = boiling ? pressureUnits(joinedMinus(near)) : near, p = boiling ? onePressureEach(spelled) : near;
-  type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; /** The pressure of a range's second temperature. */ mmHgEnd: number | null; closed: boolean; unread: boolean; breaks: boolean; melts: boolean; changes: boolean };
+  type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; /** The pressure of a range's second temperature. */ mmHgEnd: number | null; closed: boolean; unread: boolean; breaks: boolean; melts: boolean; changes: boolean; /** What it does there, where the source says it sublimes or decomposes. */ how: Change | null };
   const hits: Hit[] = [];
   // (the end of the last temperature that is no melting point: water lost, a glass transition)
   let notMelting = 0, notMeltingAt = NaN, notMeltingUnit = '';
@@ -255,7 +267,9 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     // one or the last ";"; outside review of #1078)
     const own = boiling ? ownPart(seg.split(/(?:^|[^A-Za-z]|\bP)vapou?r\b/i)[0], unit || 'C', toCelsius(m[1], unit || 'C')) : '';
     const unread = boiling && pr === null && ((again && last.unread) || lead !== null || PRESSURE_UNREAD.test(withoutLengths(own)) || VACUUM_BEFORE.test(since));
-    hits.push({ at, end: normal ? end + said + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, mmHgEnd: prEnd !== null && carriedToOneAtm(prEnd) ? prEnd : pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread, breaks: pr === null && boiling && (!/boil|distil|\bb\.? ?p\b/i.test(since) || !!changeAt(since, '')?.only) && !!changeAt(since, p.slice(end, end + 160).replace(again ? /^\)/ : /^$/, '')), melts: ((!hits.length && !notMelting) || (startsValue(since, p.slice(end, end + 80)) && /;[^;]*$/.test(p.slice(Math.max(0, at - 40), at))) || /melt|\bm\.? ?p\b|fusion/i.test(since)) && !/\bwhich melts/i.test(since) && !changeAt(since, '')?.only && changeAt('', p.slice(end, end + 80))?.how !== 'sublimes', changes: !!changeAt(since, p.slice(end, end + 80)) });
+    hits.push({ at, end: normal ? end + said + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, mmHgEnd: prEnd !== null && carriedToOneAtm(prEnd) ? prEnd : pr?.mmHg ?? null, closed: kind === 'flash' && closedCup(ownPart(seg.replace(SAME_IN_BRACKETS, ' '), unit || 'C', toCelsius(m[1], unit || 'C')), since), unread, breaks: pr === null && boiling && (!/boil|distil|\bb\.? ?p\b/i.test(since) || !!changeAt(since, '')?.only) && !!changeAt(since, p.slice(end, end + 160).replace(again ? /^\)/ : /^$/, '')), melts: ((!hits.length && !notMelting) || (startsValue(since, p.slice(end, end + 80)) && /;[^;]*$/.test(p.slice(Math.max(0, at - 40), at))) || /melt|\bm\.? ?p\b|fusion/i.test(since)) && !/\bwhich melts/i.test(since) && !changeAt(since, '')?.only && changeAt('', p.slice(end, end + 80))?.how !== 'sublimes', changes: !!changeAt(since, p.slice(end, end + 80)),
+      // (said before it, straight after it, or after its pressure: "599 °F at 760 mmHg (sublimes)")
+      how: (changeAt(since, p.slice(end, end + 160)) ?? (after ? changeAt('', p.slice(end + said + after.length, end + said + after.length + 160)) : null))?.how ?? null });
   }
   if (!hits.length) return { value: null, note: noteText(t) };
   // at normal pressure first, then one with no pressure given, then the one at the pressure nearest it
@@ -272,7 +286,8 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
       : hits.find((x) => x.melts) ?? (notMelting ? hits.find((x) => x.changes) : hits[0])!;
   if (!h) return { value: null, note: noteText(t) };
   if (h.unread) return { value: null, note: noteText(t) };
-  // the qualifier goes with the reading, even when the source's own °C is taken below
+  // the qualifier goes with the reading, even when the source's own °C is taken below, and so does what it does there
+  const first = h;
   const q = qualifier(p.slice(0, h.at));
   // "77 °F (25 °C)", "98 °F, 37 °C", "588 K (315 °C)": the source's own °C is taken rather than worked out
   if (h.unit === 'F' || h.unit === 'K') {
@@ -321,7 +336,8 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   // a value worked out from °F or K, or a source that says more: its own text behind the "i"
   const converted = own !== t || p !== spelled || (h.unit === 'F' || h.unit === 'K') || t !== p && /±|\+\s*\/|\+\s*or/i.test(t);
   const note = converted || (b !== null && range === null) || saysMore(p, h.at, h.end, { flash: kind === 'flash', sameC: a }) ? noteText(t) : null;
-  return { value, note };
+  const change = h.how ?? first.how;
+  return { value, note, ...(change && kind !== 'flash' ? { change } : {}) };
 }
 
 /** A density's label, or nothing, before what it was measured at: "Specific gravity (", "Density at ". */
@@ -484,7 +500,7 @@ export function constantsRow(r: CompoundRecord): Record<string, Cell> {
     cid: r.cid, name: r.name, formula: r.formula, mw: r.mw === null ? null : Number(r.mw.toFixed(2)),
     mp: mp?.value ?? null, bp: bp?.value ?? null, density: density?.value ?? null, flash: flash?.value ?? null,
     mpNote: mp?.note ?? null, bpNote: bp?.note ?? null, densityNote: density?.note ?? null, flashNote: flash?.note ?? null,
-    bpEstimate: bp?.estimate ? 1 : null,
+    bpEstimate: bp?.estimate ? 1 : null, mpChange: mp?.change ?? null, bpChange: bp?.value != null ? bp.change ?? null : null,
     vp: vr === null ? null : gas ? 'gas' : vr.q + sig(vr.mmHg), vpAt: vpAt === null ? null : Math.round(vpAt), smiles: r.smiles, sources: src || null, ...(r.also ? { also: r.also } : {}),
   };
 }
@@ -498,8 +514,8 @@ export const PHYSICAL_CONSTANTS: KbTable = {
     { key: 'name', label: 'Compound' },
     { key: 'formula', label: 'Formula' },
     { key: 'mw', label: 'MW (g/mol)', numeric: true },
-    { key: 'mp', label: 'mp (°C)', numeric: true, note: 'mpNote' },
-    { key: 'bp', label: 'bp (°C)', numeric: true, note: 'bpNote', estimate: 'bpEstimate' },
+    { key: 'mp', label: 'mp (°C)', numeric: true, note: 'mpNote', change: 'mpChange' },
+    { key: 'bp', label: 'bp (°C)', numeric: true, note: 'bpNote', estimate: 'bpEstimate', change: 'bpChange' },
     { key: 'density', label: 'Density (g/mL)', numeric: true, note: 'densityNote' },
     { key: 'flash', label: 'Flash point (°C)', numeric: true, note: 'flashNote' },
     { key: 'vp', label: 'VP (mmHg)', numeric: true, info: 'Vapor pressure, at the temperature in the next column, as the source gives it (empty: the source doesn\'t say; most are near 25 °C). A value given only as a limit keeps its < or >; gas: more than 760 mmHg.' },

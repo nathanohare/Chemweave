@@ -2670,7 +2670,7 @@ dialog.kb-window { position: fixed; inset: max(56px, var(--dlg-top, 0px)) 0 auto
 .kb-tab.personal > span:first-child::after { content: ' (yours)'; color: var(--muted); font-weight: 400; }
 .kb-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .kb-sources-at { position: relative; }
-.kb-sources { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 4; width: max-content; max-width: min(70vw, 560px); margin: 0; font-size: var(--fs-sm); line-height: 1.5; white-space: normal; }
+.kb-sources { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 4; width: max-content; max-width: min(70vw, 560px); margin: 0; font-size: var(--fs-sm); line-height: 1.5; white-space: normal; overflow-y: auto; overscroll-behavior: contain; }
 .kb-sources[hidden] { display: none; }
 .kb-foot { align-items: center; gap: 6px 12px; }
 .kb-compact-box { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); white-space: nowrap; }
