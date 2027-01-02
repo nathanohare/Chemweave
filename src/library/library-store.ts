@@ -252,11 +252,14 @@ export function writePlaceChoice(store: KeepStore, c: PlaceChoice): Promise<void
  * library as written, and its text. `overBlank`: a file with nothing in it is taken for none and
  * written over (the person said so); otherwise it stops the save.
  */
-async function writeMerged(place: LibraryPlace, mine: LibraryData, overBlank = false, changed: ReadonlySet<string> = new Set(), clock = Date.now(), seenAt?: ReadonlyMap<string, number>): Promise<{ merged: LibraryData; text: string }> {
+async function writeMerged(place: LibraryPlace, mine: LibraryData, overBlank = false, changed: ReadonlySet<string> = new Set(), clockAt?: number, seenAt?: ReadonlyMap<string, number>): Promise<{ merged: LibraryData; text: string }> {
   // what is there now; if it can't be read (a cloud folder not synced, a file half written),
   // nothing is written over it: the changes wait here, and are saved with the next change
   const read = () => place.read().catch((e: unknown) => { if (overBlank && e instanceof BlankLibraryError) return null; throw e; });
   let text = await read();
+  // (the clock is read once this save has the file, never before: reading it can take long on a
+  // folder that is synced or far away, and a change saved there meanwhile is not a date still to come)
+  const clock = clockAt ?? Date.now();
   // (the stamps the file had when this save first read it: one that changes while this save runs was
   // written by someone at that folder just now, and the merge keeps it, clock ahead or not)
   const seen = seenAt ?? stampsSeen(text ? parseLibrary(text) : null);
@@ -437,7 +440,9 @@ export class Library {
       try {
         const there = await this.readThere();
         // (with what was changed here while it was read)
+        const was = this.data;
         this.data = !this.wasTouched ? there : mergeLibraries(there, stampedPast(this.data, there, this.changed));
+        this.restamped(was);
         if (!this.unsaved) this.problem = '';
       } catch (e) {
         this.loading = null;
@@ -456,7 +461,9 @@ export class Library {
     await this.load();
     try {
       const there = await this.readThere();
+      const was = this.data;
       this.data = mergeLibraries(there, stampedPast(this.data, there, this.changed));
+      this.restamped(was);
       if (!this.unsaved) this.problem = '';
     } catch (e) {
       if (!this.unsaved) this.problem = `Your library could not be read: ${e instanceof Error ? e.message : String(e)}`;
@@ -615,6 +622,11 @@ export class Library {
     // The clock is read once, so that the PDFs and the library are written by the one reading of it,
     // however long copying the PDFs takes)
     const now = Date.now();
+    // (candidates: those the merge really kept are named to the person once it has run, since the
+    // copy there can change again while the PDFs are copied, or be deleted, and then win after all)
+    const keptIf: { id: string; name: string; mine: string }[] = [];
+    // (what our copy holds, apart from when it was changed and the name its PDF is copied under)
+    const body = (x: { id: string; modified: number; pdf?: string }): string => JSON.stringify({ ...x, modified: 0, pdf: '' });
     const kept: string[] = [];
     const clockAhead = (id: string, t: number | undefined): boolean => inMove.has(id) && t !== undefined && datedAhead(t, now);
     for (const r of this.data.references) {
@@ -622,14 +634,14 @@ export class Library {
       // one the place has no record of, whether its mark expired, the place holds PDFs of its own or its list can't be read, is kept the same way: the maintainer)
       const t = theirs.get(r.id) ?? their?.deleted[r.id];
       // (the person is told which of theirs were kept where the date in the new place decided it)
-      if (t !== undefined && clockAhead(r.id, t) && r.modified <= t) kept.push(r.title.trim() || r.doi || r.id);
+      if (t !== undefined && clockAhead(r.id, t) && r.modified <= t) keptIf.push({ id: r.id, name: r.title.trim() || r.doi || r.id, mine: body(r) });
       if (isAttachmentName(r.pdf) && (t === undefined || r.modified > t || clockAhead(r.id, t))) newerHere.add(r.pdf);
       else if (isAttachmentName(r.pdf) && theirs.has(r.id) && (r.modified === t || theirRefs.get(r.id)!.pdf?.toLowerCase() === r.pdf.toLowerCase())) sameAge.add(r.pdf);
     }
     // (and the compounds kept the same way, by their number or name)
     for (const c of this.data.compounds) {
       const t = (their?.compounds ?? []).find((x) => x.id === c.id)?.modified ?? their?.deleted[c.id];
-      if (t !== undefined && clockAhead(c.id, t) && c.modified <= t) kept.push(c.label.trim() || c.name?.trim() || c.id);
+      if (t !== undefined && clockAhead(c.id, t) && c.modified <= t) keptIf.push({ id: c.id, name: c.label.trim() || c.name?.trim() || c.id, mine: body(c) });
     }
     // (a PDF written beside one that differs, by the name it was first kept under: the moved reference shows it)
     const renamed = new Map<string, string>();
@@ -705,13 +717,19 @@ export class Library {
         const mine = this.data;
         unread = this.readWhy;
         const { merged } = await writeMerged(place, asMoved(mine), false, new Set(inMove), now, stampsSeen(their));
+        // (named only where this computer's copy did win: one deleted or changed again at the folder
+        // while the PDFs were copied is that computer's, and nothing is said of it here)
+        const won = new Map([...merged.references, ...merged.compounds].map((x) => [x.id, body(x)] as const));
+        for (const k of keptIf) if (won.get(k.id) === k.mine) kept.push(k.name);
         this.place = place;
         this.problem = '';
         this.unsaved = false;
         this.wasRead = true;
         this.readWhy = '';
         // (changes made while it was written, whose own save waits its turn, go there with it)
-        this.data = this.data === mine ? merged : mergeLibraries(stampedPast(asMoved(this.data), merged, inMove), merged);
+        const was = this.data;
+        this.data = this.data === mine ? merged : mergeLibraries(stampedPast(asMoved(this.data), merged, inMove, now, stampsSeen(their)), merged);
+        this.restamped(was);
       } catch (e) {
         why = e instanceof Error ? e.message : String(e);
       }
@@ -746,6 +764,22 @@ export class Library {
     this.later();
   }
 
+  /**
+   * After a merge wrote one of our changes past a stamp still to come, our copy carries the new
+   * stamp: `changedHere` is told, or the next move would take the item for one replaced from
+   * elsewhere and let a date still to come win over the change made here.
+   */
+  private restamped(was: LibraryData): void {
+    if (!this.changedHere.size || was === this.data) return;
+    const same = (a: { id: string; modified: number }, b: { id: string; modified: number }): boolean =>
+      JSON.stringify({ ...a, modified: 0 }) === JSON.stringify({ ...b, modified: 0 });
+    const before = new Map([...was.references, ...was.compounds, ...was.collections].map((x) => [x.id, x] as const));
+    for (const x of [...this.data.references, ...this.data.compounds, ...this.data.collections]) {
+      const had = before.get(x.id), at = this.changedHere.get(x.id);
+      if (at !== undefined && at !== x.modified && had && same(had, x)) this.changedHere.set(x.id, x.modified);
+    }
+  }
+
   private later(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => { this.timer = null; void this.saveNow(); }, this.delayMs);
@@ -765,7 +799,9 @@ export class Library {
         const came = text !== libraryText(pruneDeleted(mine));
         // a change made while the file was written stays (its own save, queued by change(), writes it), also over one stamped
         // by a computer whose clock is ahead
+        const was = this.data;
         this.data = this.data === mine ? merged : mergeLibraries(stampedPast(this.data, merged, this.changed), merged);
+        this.restamped(was);
         const hadProblem = this.problem !== '';
         this.problem = '';
         this.unsaved = false;

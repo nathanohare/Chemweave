@@ -266,3 +266,136 @@ describe('a change made in the other place while this computer is busy', () => {
     } finally { Date.now = real; }
   });
 });
+
+describe('the guards the reviews of that rule asked for', () => {
+  it('does not write a change made at the folder during the move over, when something was changed here meanwhile', async () => {
+    const real = Date.now, start = real();
+    let clock = start;
+    Date.now = () => clock;
+    try {
+      const here = place('here', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Mine', start - HOUR, 'r-1.pdf'), ref('r-2', 'Other', start - HOUR)] } as LibraryData), { 'r-1.pdf': 'mine' });
+      const lib = new Library(here, 0);
+      await lib.load();
+      lib.change((l) => ({ ...l, references: l.references.map((r) => (r.id === 'r-1' ? { ...r, title: 'Mine, changed', modified: Date.now() } : r)) }));
+      await lib.saveNow();
+      await lib.flush();
+      const there = place('there', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, before', start - HOUR, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'theirs' });
+      // (the colleague changes r-1 there while this computer copies the PDF, so the move keeps theirs)
+      const writeFile = there.writeFile.bind(there);
+      (there as { writeFile: (n: string, d: Uint8Array) => Promise<void> }).writeFile = async (n: string, d: Uint8Array) => {
+        clock += 60_000;
+        // (that computer's clock is an hour ahead, so its change is still dated after this one's clock)
+        there.text = libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, while copying', start + HOUR, 'r-1.pdf')] } as LibraryData);
+        return writeFile(n, d);
+      };
+      // (and something unrelated is changed here while the library itself is written there)
+      const write = there.write.bind(there);
+      let once = false;
+      (there as { write: (t: string) => Promise<void> }).write = async (t: string) => {
+        if (!once) { once = true; lib.change((l) => ({ ...l, references: [...l.references, ref('r-3', 'Added while writing', Date.now())] })); }
+        return write(t);
+      };
+      await lib.moveTo(there);
+      await lib.flush();
+      await lib.saveNow();
+      await lib.flush();
+      expect(shown(there).map((x) => x[0]).sort()).toEqual(['Added while writing', 'Other', 'Theirs, while copying']);
+    } finally { Date.now = real; }
+  });
+
+  it('keeps a change saved at the folder while this computer was still reading it', async () => {
+    const real = Date.now, start = real();
+    let clock = start;
+    Date.now = () => clock;
+    try {
+      const here = place('here', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Mine', start - HOUR)] } as LibraryData));
+      const lib = new Library(here, 0);
+      await lib.load();
+      lib.change((l) => ({ ...l, references: l.references.map((r) => ({ ...r, title: 'Mine, changed', modified: Date.now() })) }));
+      // (the save's first read takes ten seconds, and a colleague whose clock is right saves during it)
+      const read = here.read.bind(here);
+      let first = true;
+      (here as { read: () => Promise<string | null> }).read = async () => {
+        if (first) {
+          first = false;
+          here.text = libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, saved meanwhile', start + 5_000)] } as LibraryData);
+          clock += 10_000;
+        }
+        return read();
+      };
+      await lib.saveNow();
+      await lib.flush();
+      expect(shown(here)).toEqual([['Theirs, saved meanwhile', undefined]]);
+    } finally { Date.now = real; }
+  });
+
+  it('names in its message only what the move really kept', async () => {
+    const real = Date.now, start = real();
+    let clock = start;
+    Date.now = () => clock;
+    try {
+      const here = place('here', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Mine', start - HOUR, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'mine' });
+      const lib = new Library(here, 0);
+      await lib.load();
+      lib.change((l) => ({ ...l, references: l.references.map((r) => ({ ...r, title: 'Mine, changed', modified: Date.now() })) }));
+      await lib.saveNow();
+      await lib.flush();
+      // (the copy there is dated ahead, so ours would be kept; but it is changed again while the PDF is copied)
+      const there = place('there', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, clock ahead', start + HOUR, 'r-1.pdf')] } as LibraryData), { 'r-1.pdf': 'theirs' });
+      const write = there.writeFile.bind(there);
+      (there as { writeFile: (n: string, d: Uint8Array) => Promise<void> }).writeFile = async (n: string, d: Uint8Array) => {
+        there.text = libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, changed again', start + HOUR + 1_000, 'r-1.pdf')] } as LibraryData);
+        return write(n, d);
+      };
+      const note = await lib.moveTo(there);
+      await lib.flush();
+      expect(shown(there).map((x) => x[0])).toEqual(['Theirs, changed again']);
+      expect(note).not.toContain('kept over');
+    } finally { Date.now = real; }
+  });
+
+  it('still counts a change as ours after a merge gave it a later stamp', async () => {
+    const real = Date.now, start = real();
+    let clock = start;
+    Date.now = () => clock;
+    try {
+      const here = place('here', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Mine', start - HOUR)] } as LibraryData));
+      const lib = new Library(here, 0);
+      await lib.load();
+      lib.change((l) => ({ ...l, references: l.references.map((r) => ({ ...r, title: 'Mine, changed', modified: Date.now() })) }));
+      // (a copy dated an hour ahead is in the same place: the save writes ours past it, which gives ours that later stamp)
+      here.text = libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, clock ahead', start + HOUR)] } as LibraryData);
+      await lib.saveNow();
+      await lib.flush();
+      expect(shown(here).map((x) => x[0])).toEqual(['Mine, changed']);
+      // (and moving to a folder whose copy is dated further ahead still keeps the change made here)
+      const there = place('there', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, further ahead', start + 2 * HOUR)] } as LibraryData));
+      await lib.moveTo(there);
+      await lib.flush();
+      expect(shown(there).map((x) => x[0])).toEqual(['Mine, changed']);
+    } finally { Date.now = real; }
+  });
+
+  it('keeps a change written at the folder between this computer\u2019s write and its read back', async () => {
+    const real = Date.now, start = real();
+    let clock = start;
+    Date.now = () => clock;
+    try {
+      const here = place('here', libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Mine', start - HOUR)] } as LibraryData));
+      const lib = new Library(here, 0);
+      await lib.load();
+      lib.change((l) => ({ ...l, references: l.references.map((r) => ({ ...r, title: 'Mine, changed', modified: Date.now() })) }));
+      // (the colleague, whose clock is an hour ahead, writes just after this computer did: the read
+      // back finds it, and it must not be written past either)
+      const write = here.write.bind(here);
+      let once = false;
+      (here as { write: (t: string) => Promise<void> }).write = async (t: string) => {
+        await write(t);
+        if (!once) { once = true; here.text = libraryText({ ...emptyLibrary(), references: [ref('r-1', 'Theirs, right after', start + HOUR)] } as LibraryData); }
+      };
+      await lib.saveNow();
+      await lib.flush();
+      expect(shown(here).map((x) => x[0])).toEqual(['Theirs, right after']);
+    } finally { Date.now = real; }
+  });
+});
