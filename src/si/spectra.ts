@@ -6,7 +6,7 @@
 //
 // No interface code here, so it can be tested directly.
 
-import { NUCLEI, SPECTRUM_TYPES, partText } from './fields';
+import { elementNucleus, NUCLEI, SPECTRUM_TYPES, partText } from './fields';
 import { SYMBOLS } from '../chem/elements';
 import { fieldKeys, valuesOf, type Json, type SiCompound, type SiSection } from './project';
 import { parseMarkup } from './markup';
@@ -305,27 +305,35 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
   return strong.length ? order(strong) : order(hits.filter((h) => h.weak));
 }
 
-/** The nuclei a file name says the other way round or by the element: "C13", "C-13", "carbon", "C NMR", "CNMR". */
-const SAID = new Map<string, string>([['H', '1H'], ['C', '13C'], ['F', '19F'], ['P', '31P'], ['B', '11B'], ['proton', '1H'], ['carbon', '13C'], ['fluorine', '19F'], ['phosphorus', '31P'], ['boron', '11B'], ['dept', '13C']]);
+/** A file name's compound number and what parts it from the word after it: "3a_", "S12 ", "ABC-2-45_". */
+const AFTER_NUMBER = String.raw`(?:^|[\s_-])S?\d{1,4}[a-z]{0,2}['′]?[\s_-]{1,3}`;
+const SAID_LAST = new RegExp(`${AFTER_NUMBER}([A-Za-z]{1,10})-?(\\d{0,3})$`);
+const LETTER_NMR = new RegExp(`${AFTER_NUMBER}([A-Z][a-z]?)[\\s_-]NMR(?![A-Za-z])`);
+const WORD_NMR = /(?:^|[\s_-])([A-Za-z]{1,10})(?:[\s_-]?(\d{1,3}))?([\s_-]?)NMR(?![A-Za-z])/i;
+const MEASURED_LAST = new RegExp(`${AFTER_NUMBER}(?:(?:LC|GC|ESI|EI|MALDI)[\\s_-]?)?(?:MS|UV(?:[\\s_-]?vis)?|DSC|TGA|P?XRD|EPR)$`, 'i');
+const MASS_SPECTRUM = /(?:^|[^A-Za-z])(?:HR|LR)[\s_-]?(?:ESI|EI|FAB)?[\s_-]?MS(?![A-Za-z])/i;
+/** A file's name without its folder and extension, no longer than one can be. */
+const stemOf = (name: string): string => name.replace(/^.*[\\/]/, '').replace(FILE_EXT, '').slice(0, 255);
 
 /**
- * The nucleus of a spectrum whose file name doesn't write it mass first ("3a_13C", nucleiInFileName), '' for none:
- * "3a_C13", "3a_Si-29", "C13 NMR 3a", "3a_CNMR", "3a C-NMR", "3a_carbon", "3a_DEPT135" (a 13C experiment). In capitals,
- * and with "NMR" after it where it could be a compound's own number: at the name's start ("C13.pdf") or after one of its
- * words ("SI_C13"), and always for B11 and H1, which are a plate's wells too.
+ * The nucleus of a spectrum whose file name doesn't write it mass first ("3a_13C", nucleiInFileName), '' for none. Only
+ * where it can hardly be anything else: with NMR after it ("C13 NMR 3a", "3a_CNMR", "3a carbon NMR"; a letter apart,
+ * "3a C NMR", only after a number, as "isomer B NMR" is an isomer's), or as the last word after a compound's number
+ * ("3a_C13", "3a_carbon"; not "col2_F19", a fraction, nor "3a_H2"), or DEPT, a 13C experiment.
  */
 export function nucleusSaid(name: string): string {
-  const stem = name.replace(/^.*[\\/]/, '').replace(FILE_EXT, '').slice(0, 255);
-  for (const m of stem.matchAll(/(?:^|[^A-Za-z0-9])([A-Z][a-z]?)-?(\d{1,3})(?![A-Za-z0-9])([\s_-]?NMR(?![A-Za-z]))?/gi)) {
-    const nucleus = `${m[2]}${m[1]}`;
-    if (!(NUCLEI as readonly string[]).includes(nucleus) || (!m[3] && (nucleus === '11B' || nucleus === '1H' || nucleus === '2H' || !/\d/.test(stem.slice(0, m.index))))) continue;
-    return nucleus;
-  }
-  // (one letter only right before NMR, and no compound's letter: "3c NMR", "3C NMR")
-  const letter = /(?:^|[^A-Za-z0-9])([HCFPB])[\s_-]?NMR(?![A-Za-z])/.exec(stem);
-  if (letter) return SAID.get(letter[1])!;
-  const word = /(?:^|[^A-Za-z])(proton|carbon|fluorine|phosphorus|boron|dept)(?=[^A-Za-z]|nmr|$)/i.exec(stem);
-  return word ? SAID.get(word[1].toLowerCase())! : '';
+  const stem = stemOf(name), nmr = WORD_NMR.exec(stem), letter = LETTER_NMR.exec(stem), last = SAID_LAST.exec(stem);
+  // (a symbol without its mass number, run on into NMR, "CNMR", or a whole word)
+  if (nmr && (nmr[2] || !nmr[3] || nmr[1].length > 2)) { const n = elementNucleus(nmr[1], nmr[2]); if (n) return n; }
+  if (letter && elementNucleus(letter[1]).endsWith(letter[1])) return elementNucleus(letter[1]);
+  if (last && last[2] !== '2' && (last[2] || last[1].length > 2)) { const n = elementNucleus(last[1], last[2]); if (n) return n; }
+  return /(?:^|[^A-Za-z])DEPT-?Q?(?![A-Za-z])/i.test(stem) ? '13C' : '';
+}
+
+/** Whether a file is named as a mass spectrum or another measurement that is no NMR spectrum: "3a_HRMS", "3a_UV-vis"; not "3a_after_UV", nor someone's initials. */
+export function otherMeasurement(name: string): boolean {
+  const stem = stemOf(name);
+  return MASS_SPECTRUM.test(stem) || MEASURED_LAST.test(stem);
 }
 
 const isNucleus = (t: string): boolean => (NUCLEI as readonly string[]).includes(t) || /^\d+[A-Z][a-z]?$/.test(t);

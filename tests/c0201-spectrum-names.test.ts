@@ -12,14 +12,16 @@ const guesses = (list: Record<string, string>) => { for (const [name, want] of O
 
 describe('the type a spectrum file gets from its name', () => {
   it('reads a nucleus with its mass number after it, or named by its element', () => {
-    guesses({ '3a_C13.pdf': '13C', '3a-C-13.pdf': '13C', '3a F19.pdf': '19F', '3a_P31.pdf': '31P', 'C13 NMR 3a.pdf': '13C', '3a_B11 NMR.pdf': '11B', '3a_Si29.pdf': 'Other NMR',
-      '3a CNMR.pdf': '13C', '3a_C-NMR.pdf': '13C', '3a_F NMR.pdf': '19F', '3a HNMR.pdf': '1H', '3a_carbon.pdf': '13C', '3a carbon NMR.pdf': '13C', '3a_phosphorus.pdf': '31P', '3a_DEPT135.pdf': '13C' });
+    guesses({ '3a_C13.pdf': '13C', '3a-C-13.pdf': '13C', '3a F19.pdf': '19F', 'ABC-2-45_P31.pdf': '31P', 'C13 NMR 3a.pdf': '13C', '3a_C13NMR.pdf': '13C', '3a_B11 NMR.pdf': '11B', '3a_Si29.pdf': 'Other NMR', '3a_tin NMR.pdf': 'Other NMR',
+      '3a CNMR.pdf': '13C', '3a_cnmr.pdf': '13C', '3a_C-NMR.pdf': '13C', '3a_F NMR.pdf': '19F', '3a HNMR.pdf': '1H', '3a_carbon.pdf': '13C', '3a carbon NMR.pdf': '13C', 'S12_phosphorus.pdf': '31P', '3a_DEPT135.pdf': '13C', '3a_DEPTQ.pdf': '13C' });
     expect(nmrNucleus({ type: 'Other NMR', file: '3a_Si29.pdf' })).toBe('29Si');
   });
   it('takes no mass spectrum or other measurement for a proton spectrum', () => {
-    guesses({ '3a_HRMS.pdf': 'Other', '3a_LC-MS.pdf': 'Other', '3a_LCMS.pdf': 'Other', '3a_MS.pdf': 'Other', '3a_UV-vis.pdf': 'Other', '3a_FTIR.pdf': 'IR' });
+    guesses({ '3a_HRMS.pdf': 'Other', 'HRMS_3a.pdf': 'Other', '3a_HRESIMS.pdf': 'Other', '3a_LC-MS.pdf': 'Other', '3a_LCMS.pdf': 'Other', '3a_MS.PDF': 'Other', '3a_UV-vis.pdf': 'Other', '3a_FTIR.pdf': 'IR' });
   });
-  it('leaves compounds’ numbers, wells and formulas as they were', () => {
-    guesses({ 'C13.pdf': '1H', 'SI_C13.pdf': '1H', 'plate2_B11.pdf': '1H', '3c NMR.pdf': '1H', '3C NMR.pdf': '1H', 'C13H10O 3a.pdf': '1H', '3a_carbonate.pdf': '1H', 'MS-1-45.pdf': '1H', 'MS-1-45_13C.pdf': '13C', '3a_1H_C13.pdf': '1H', '3a spectrum.pdf': '1H', '3a_proton.pdf': '1H', '3a_HSQC.pdf': '2D NMR' });
+  it('leaves what may be a compound’s letter, a fraction, a reagent, a treatment or initials as it was', () => {
+    for (const name of ['C13.pdf', 'SI_C13.pdf', 'plate2_B11.pdf', 'col2_F19.pdf', '3a_F19-23.pdf', '3a_F19_column.pdf', '3c NMR.pdf', '3C NMR.pdf', 'isomer B NMR.pdf', 'Compound_C_NMR.pdf', 'Vitamin C NMR.pdf', 'SI_NMR_3a.pdf', 'NMR_3a.pdf', '3a_NMR.pdf', '3a_H2.pdf', '3a_D2.pdf',
+      'C13H10O 3a.pdf', '3a_carbonate.pdf', '3a_boron_enolate.pdf', 'boron_ester_3a_proton.pdf', '3a_Pd_on_carbon_proton.pdf', '3a_activated_carbon.pdf', '3a_after_UV.pdf', '3a_LCMS_purified.pdf', 'MS-1-45.pdf', 'jdoe_MS.pdf', 'EPR-1-45.pdf', '3a_1H_C13.pdf', '3a spectrum.pdf', '3a_proton.pdf']) expect(guessSpectrum(name), name).toBe('1H');
+    guesses({ 'MS-1-45_13C.pdf': '13C', '3a_HSQC.pdf': '2D NMR' });
   });
 });
