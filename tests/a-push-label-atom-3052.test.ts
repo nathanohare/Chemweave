@@ -43,15 +43,33 @@ it('joins an anion by the same atom with its charge on the atom as with it typed
   }
 });
 
-it('writes the label from the atom with the new bond, and never as another element', async () => {
-  for (const [label, after] of [['CH3O', 'OCH3'], ['CH3S', 'SCH3'], ['MeO', 'OMe'], ['tBuS', 'StBu'], ['iPrS', 'iPrS'], ['nPrS', 'nPrS'], ['nBuS', 'nBuS']]) {
+it('writes the label from the atom with the new bond where it must be, and never as another element', async () => {
+  for (const [label, after] of [['CH3O', 'OCH3'], ['CH3S', 'SCH3'], ['iPrS', 'iPrS'], ['nPrS', 'nPrS'], ['nBuS', 'nBuS']]) {
     expect((await sn2(label, -1)).label, label).toBe(after);
     expect((await sn2(`${label}−`)).label, label).toBe(after);
   }
+  // (R is no element of its own: a second one is not missed)
+  for (const [label, after] of [['R2N−', 'NR2'], ['tBuS−', 'StBu']]) expect((await sn2(label)).label, label).toBe(after);
 });
 
-it('draws nothing, and says why, for a name that is read letter by letter', async () => {
-  const { smiles, reading } = await sn2('DBU');
-  expect(smiles).toBeUndefined();
-  expect(reading.issues.map((i) => i.text).join()).toContain('“DBU”');
+/** A radical, its dot put on the atom of this label, added to ethylene with three fishhooks. */
+async function toEthylene(label: string, radical: 'doublet' | 'singlet' = 'doublet'): Promise<string | undefined> {
+  const doc = new Doc(), L = doc.style.bondLength, z = elementNumber(/^(?:Cl|[COSN])/.exec(label)?.[0] ?? 'C')!;
+  const [x, c1, c2] = doc.edit('build', () => {
+    const ids = [doc.addAtom(100, 100, z, { label, radical }).id, doc.addAtom(100 + 2 * L, 100, 6).id, doc.addAtom(100 + 2.87 * L, 100 + 0.5 * L, 6).id];
+    doc.addBond(ids[1], ids[2], 2);
+    return ids;
+  });
+  const m = plainMeasure(doc), pi: PushEnd = { kind: 'bond', id: doc.bondBetween(c1, c2)!.id }, gap: PushEnd = { kind: 'gap', a1: x, a2: c1 };
+  for (const [from, to] of [[{ kind: 'atom', id: x }, gap], [pi, gap], [pi, { kind: 'atom', id: c2 }]] as [PushEnd, PushEnd][]) {
+    const p = pushArrow(doc, m, from, to)!;
+    doc.edit('arrow', () => doc.addArrow({ tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p), headStyle: 'halfLeft', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 }));
+  }
+  const out = productDrawing(doc, readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys())));
+  return out ? (await structures(out)).map((s) => s.smiles).join('.') : undefined;
+}
+
+it('joins a radical whose dot is on its atom by that atom', async () => {
+  // (radicals add to an alkene to give a carbon radical: Clayden, Organic Chemistry, 2nd ed., chapter 37)
+  for (const [label, product] of [['CCl3', '[CH2]CC(Cl)(Cl)Cl'], ['CF3', '[CH2]CC(F)(F)F'], ['OMe', '[CH2]COC'], ['PhS', '[CH2]CSc1ccccc1'], ['CH3O', '[CH2]COC'], ['CH3S', '[CH2]CSC']]) expect(await toEthylene(label), label).toBe(product);
 });

@@ -118,7 +118,8 @@ export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<num
       cut ||= isCut;
       if (!isCut || [...part].some((x) => selected.has(x) || brought?.has(x))) parts.push(part);
     }
-    pushAll(out, cut ? parts : [whole]);
+    const made = cut ? [] : parts.flatMap((part) => [...part].filter((x) => !whole.has(x)));
+    pushAll(out, cut ? parts : [made.length ? new Set([...whole, ...made]) : whole]);
   }
   return out;
 }

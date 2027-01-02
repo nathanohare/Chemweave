@@ -1064,6 +1064,14 @@ describe('a label whose bonds or spelling change', () => {
       const got = await Promise.all(parts.map((p) => inchi(copiedDrawing(from, { ...allOf(from), atoms: p, bonds: new Set([...from.bonds.values()].filter((b) => p.has(b.a1) && p.has(b.a2)).map((b) => b.id)) }))));
       expect(got.sort(), label).toEqual([await only('CCC'), await only(left)].sort());
     }
+    // (in a ring, which the bond doesn't cut in two)
+    const { doc, id } = await between('CO2'), [l, r] = byX(doc, id);
+    doc.edit('ring', () => { const ends = [l, r].map((x) => [...doc.fragmentOf(x.id)].find((y) => y !== id && y !== x.id && doc.adj.get(y)!.length === 1 && doc.neighbors(y).some((n) => n.id === x.id)) ?? x.id); doc.addBond(ends[0], ends[1], 1); });
+    const gone = doc.bondBetween(id, l.id)!.id, sel = allOf(doc);
+    sel.bonds.delete(gone);
+    const from = withoutLeftOut(doc, { ...sel, leftOut: new Set([gone]) }), parts = structuresLeft(doc, from, [new Set(doc.atoms.keys())], sel.atoms);
+    expect(parts.map((p) => p.size)).toEqual([from.atoms.size]);
+    expect(from.atoms.size).toBeGreaterThan(doc.atoms.size);
   });
 
   it('is copied with one side as what it is there, from a drawing just opened too', async () => {
