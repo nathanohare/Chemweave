@@ -10,6 +10,7 @@ import { Renderer, withMeasure } from '../src/render/renderer';
 import { arialWidth } from '../src/text-metrics';
 import { mapAtoms } from '../src/morph/atom-map';
 import { buildSteps, planOf, stepSummary } from '../src/morph/clip';
+import { resolve } from '../src/morph/mapping';
 import { stepPairs } from '../src/morph/step-pairs';
 import { respond } from '../src/worker/chem-respond';
 
@@ -234,6 +235,18 @@ describe('Animate Reaction breaks and makes the bonds Map Atoms does', () => {
   it('for an epoxide opened by an alcohol', arial(() => {
     same(['CC1(C)CO1', 'CO'], ['COC(C)(C)CO']);
     same(['CC1(C)CO1', 'CCO'], ['CCOC(C)(C)CO']);
+  }));
+  it('and keeps them when a double bond is moved by hand in Edit Pairing', arial(() => {
+    // (the Cope rearrangement: a C=C line goes to the bond beside it, which is double in the product)
+    mapped(['C=CC(C)C(C)C=C'], ['CC=CCCC=CC']);
+    const { doc } = last, { A, B, map } = buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas))[0];
+    const double = [...A.bonds.values()].filter((b) => b.order === 2);
+    expect(double).toHaveLength(2);
+    for (const { b, e } of double) {
+      const next = [b, e].flatMap((at) => A.nbr.get(at)!.filter((x) => x !== b && x !== e).map((x) => [at, x] as [string, string]))[0];
+      const moved = resolve({ slides: [[[b, e], next]] }, A, B, false, doc);
+      expect([...moved.nmap].sort()).toEqual([...map.nmap].sort());
+    }
   }));
   it('for rearrangements, a metathesis and the Biginelli reaction', arial(() => {
     same(['C=CC(C)C(C)C=C'], ['CC=CCCC=CC']);

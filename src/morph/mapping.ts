@@ -446,11 +446,11 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false, do
     };
     const found = known ? unlessMoved(nmap, known) : isomersApart(P, B, unlessMoved(nmap, eachToItsOwn(P, B, nmap, forced)), new Set(named));
     nmap = unlessMoved(found, notCrossed(P, B, found, forced));
-    // (pairs set by hand stay, and one of two elements asks for something else than the fewest bonds; a shift or slide was set on the pairing as it was found)
+    // (pairs set by hand stay, and one of two elements asks for something else than the fewest bonds)
     const like = [...forced].every(([a, b]) => P.nodes.get(a)?.el.split('^')[0] === B.nodes.get(b)?.el.split('^')[0]);
-    if (doc && !equiv && like && !cfg.shifts?.length && !cfg.slides?.length && P.nodes.size * B.nodes.size <= WEIGH_LIMIT) {
+    if (doc && !equiv && like && P.nodes.size * B.nodes.size <= WEIGH_LIMIT) {
       const other = notCrossed(P, B, pairByBonds(doc, P, B, nmap, [...forced]).nmap, forced);
-      nmap = atTheAcyl(doc, P, B, fewerChanged(doc, P, B, nmap, other), new Set(forced.keys()));
+      nmap = unlessMoved(nmap, atTheAcyl(doc, P, B, fewerChanged(doc, P, B, nmap, other), new Set(forced.keys())));
     }
   }
   if (!(cfg.exact && cfg.pairs)) nmap = withTurned(P, B, nmap);
