@@ -1,0 +1,1 @@
+Under the hood: a trained pKa network and a lookup of measured values, ready for the pKa display: a measured value goes on an atom only where its source makes the atom certain, and is otherwise listed for the whole compound beside each site's prediction in water with its 80% range; groups the network predicts poorly are left out with the reason.

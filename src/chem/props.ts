@@ -9,6 +9,9 @@ import { leftOutStereo } from './left-out-stereo';
 import { cxForEngine } from './reaction-io';
 import { joback, esolLogS, vapourPressure, fishtine, henryConstant, oneCompound, jobackTb, type JobackResult } from './analysis';
 import { estimatePka, type PkaSite } from './pka';
+import { answerFromRules, type PkaAnswer, type PkaCompound, type PkaSource } from './pka-answer';
+import { withGroupNames } from './pka-groups';
+import { withDrawnIons, explainAllSites, listedLeftOut, listedSites, neutralJson, unlessDisproved, withIonNames, withoutCounterions, type ExplainedOut, type ExplainedSite } from './pka-sites';
 import type { MolProps } from '../sheet/properties';
 
 /**
@@ -207,8 +210,16 @@ export interface PanelProps {
   /** Estimated vapour pressure at 25 °C (Pa) and Henry's law constant (Pa·m³/mol); null without a boiling point. */
   vp: number | null;
   henry: number | null;
-  /** Estimated acidic and basic sites. */
-  pka: PkaSite[];
+  /** Estimated acidic and basic sites, the most acidic and the most basic first, with the reasons for their order. */
+  pka: ExplainedSite[];
+  /** How many atoms RDKit counts in the structure: the numbering the sites and their reasons use. */
+  atoms?: number;
+  /** The sites that could lose or take an H⁺ but have no value, and why; absent for none. */
+  pkaLeftOut?: ExplainedOut[];
+  /** Values measured for the whole compound, not for one site; absent for none. */
+  pkaCompound?: PkaCompound[];
+  /** What the source of the pKa values says of the whole molecule. */
+  pkaNote?: string;
   /** Estimated density as a liquid or solid, g/mL (Girolami); null when it can't be estimated. */
   density: number | null;
   /** The structure has a wildcard (*) or other atom of no known element: no ion, isotope pattern or elemental analysis. */
@@ -235,8 +246,8 @@ export function atomicWeight(RDKit: any, el: string): number | undefined {
   }
 }
 
-/** The extra properties of a molecule (a molfile or SMILES) for the Analysis panel. */
-export function panelProps(RDKit: any, mol: any): PanelProps {
+/** The extra properties of a molecule (a molfile or SMILES) for the Analysis panel. `pkaOf` gives its pKa values; without it, or where it has no answer, src/chem/pka.ts's rules do. */
+export function panelProps(RDKit: any, mol: any, pkaOf?: PkaSource): PanelProps {
   const json = mol.get_json();
   const parsedJson = JSON.parse(json);
   const d = JSON.parse(mol.get_descriptors());
@@ -259,12 +270,21 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   const logS = one ? esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) : null;
   const tb = jobackTb(jb);
   const vp = tb === null ? null : vapourPressure(tb, fishtine(jb.groups), jb.tm);
-  let pka: PkaSite[];
+  let pka: ExplainedSite[] = [], pkaLeftOut: ExplainedOut[] = [], pkaNote: string | undefined, pkaCompound: PkaCompound[] = [];
   try {
-    pka = estimatePka(json);
-  } catch {
-    pka = [];
-  }
+    let answer: PkaAnswer | null = null;
+    try { answer = pkaOf?.(json) ?? null; } catch { /* the rules' values, which say that they are */ }
+    answer ??= answerFromRules(estimatePka(json));
+    try { answer = withIonNames(json, withGroupNames(withDrawnIons(json, withoutCounterions(json, answer)), neutralJson(json), () => estimatePka(json))); } catch { /* as the source names them */ }
+    pkaNote = answer.note;
+    pkaCompound = (answer.compound ?? []).filter((c) => c.values.length);
+    pka = listedSites(answer);
+    // (a site measured in DMSO alone has its line already)
+    const valued = pka;
+    answer.leftOut = answer.leftOut.filter((o) => !valued.some((s) => s.kind === o.kind && s.alike.includes(o.atom)));
+    try { pkaLeftOut = listedLeftOut(RDKit, json, answer.leftOut); } catch { pkaLeftOut = answer.leftOut; }
+    pka = unlessDisproved(explainAllSites(RDKit, json, () => mol.get_smiles() as string, pka), pkaCompound);
+  } catch { /* none, or the sites without their reasons */ }
   let density: number | null = null;
   try {
     if (one) density = girolamiDensity(counts, d.amw, densityGroups(RDKit, mol, json));
@@ -276,7 +296,10 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
     ...(hasUnknownAtoms(parsedJson) ? { unknownAtoms: true } : {}),
     counts, weights, clogp: one ? d.CrippenClogP : null, mr: one ? d.CrippenMR : null, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA,
     rotb: d.NumRotatableBonds, heavy: d.NumHeavyAtoms, fsp3: d.FractionCSP3, joback: jb,
-    logS, vp, henry: vp === null || logS === null ? null : henryConstant(vp, logS), pka,
+    logS, vp, henry: vp === null || logS === null ? null : henryConstant(vp, logS), pka, atoms: parsedJson.molecules[0].atoms.length,
+    ...(pkaCompound.length ? { pkaCompound } : {}),
+    ...(pkaNote ? { pkaNote } : {}),
+    ...(pkaLeftOut.length ? { pkaLeftOut } : {}),
   };
 }
 

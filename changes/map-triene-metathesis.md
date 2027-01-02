@@ -1,0 +1,1 @@
+Fixed: Canvas: Map Atoms and Animate Reaction break two C=C bonds in the ring-closing metathesis of a triene, such as 3-vinylhepta-1,6-diene to 3-vinylcyclopentene and ethylene, whichever atom was drawn first, and leave the third C=C bond as it is.
