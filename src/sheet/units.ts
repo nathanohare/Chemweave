@@ -235,7 +235,7 @@ export function unitEntry(input: string, numFmt: string | undefined, heading?: s
     if (shown === value || (shown !== 0 && Math.abs(shown - value) < 0.05 * Math.abs(value))) break;
     need++;
   }
-  const m = /^(0(?:\.0+)?)("[^"]*")?(?:;"[−-]"0(?:\.0+)?(?:"[^"]*")?)?$/.exec(numFmt);
+  const m = /^(0(?:\.0+#*)?)("[^"]*")?(?:;"[−-]"0(?:\.0+#*)?(?:"[^"]*")?)?$/.exec(numFmt);
   const has = m && m[1].includes('.') ? m[1].length - 2 : 0;
   if (!m || need <= has) return { input: String(value) };
   const num = `0.${'0'.repeat(need)}`;

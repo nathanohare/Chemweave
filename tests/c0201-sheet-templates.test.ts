@@ -35,9 +35,13 @@ describe('spreadsheet templates', () => {
   it('take no concentration typed as a ratio for a time of day', () => {
     for (const units of ['both', 'header', 'cell'] as const) {
       const wb = SHEET_TEMPLATES.find((t) => t.id === 'kinetics')!.make(units), sh = wb.sheets[0];
-      for (const [r, x] of [[1, '2:1'], [2, '1:1'], [3, '1:2']] as const) wb.edit('Typing', () => sh.typeInput(r, 1, x));
-      expect([sh.value(1, 1), sh.shownText(1, 2), sh.shownText(17, 1), sh.shownText(18, 1)], units).toEqual(['2:1', '#N/A', '#N/A', '#N/A']);
+      for (const [r, x] of [[1, '1:10'], [2, '2:1'], [3, '1:2']] as const) wb.edit('Typing', () => sh.typeInput(r, 1, x));
+      expect([sh.value(1, 1), sh.shownText(1, 2), sh.shownText(17, 1), sh.shownText(18, 1)], units).toEqual(['1:10', '#N/A', '#N/A', '#N/A']);
     }
+    // (a time of the run written so would be skipped by the fit; a number kept as text is still one)
+    expect(fill('kinetics', [[2, 0, '5:30']]).shownText(17, 1)).toBe('#N/A');
+    // ln 0.5 = −0.693
+    expect(fill('kinetics', [[1, 1, "'0.5"]]).value(1, 2)).toBeCloseTo(-0.693, 3);
     // (a cell with no unit, and a plain one under a heading with one, still take a time)
     const plain = made('kinetics').sheets[0];
     plain.typeInput(1, 8, '2:30');
@@ -47,6 +51,9 @@ describe('spreadsheet templates', () => {
     // 16 µM × 1 mL ÷ 10 mM = 0.0016 mL of stock, 0.9984 mL of solvent
     const sh = fill('stock-solution', [[14, 1, '10 mM'], [15, 1, '16 µM'], [16, 1, '1']]);
     expect([sh.shownText(17, 1), sh.shownText(18, 1)]).toEqual(['0.0016 mL', '0.9984 mL']);
+    // (and what is typed is shown as typed)
+    const typed = fill('stock-solution', [[4, 1, '0.016'], [5, 1, '0.25'], [15, 1, '16 µM']]);
+    expect([4, 5, 15].map((r) => typed.shownText(r, 1))).toEqual(['0.016 M', '0.25 mL', '0.000016 M']);
     // 300 g/mol × 10 µM × 1 mL = 0.003 mg
     expect(fill('stock-solution', [[2, 1, '300'], [4, 1, '10 µM'], [5, 1, '1']]).shownText(6, 1)).toBe('0.003 mg');
   });
