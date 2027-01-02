@@ -663,6 +663,7 @@ const CANT_CARRY: Partial<Record<Column, Record<string, string>>> = {
     'Arrow.ppt': "marks a PowerPoint shape; only .pptx has them",
     'Atom.ole': "ties it to a ChemDraw object kept in a PowerPoint file; only .pptx keeps that object",
     'Caption.ole': "ties it to a ChemDraw object kept in a PowerPoint file; only .pptx keeps that object",
+    'Caption.ownDir': "a slide placeholder's own text direction: slides are saved as PowerPoint, never as CDXML",
     'Caption.ph': "a slide placeholder: slides are saved as PowerPoint, never as CDXML",
     'Caption.refsBox': "a slide layout's References placeholder: slides are saved as PowerPoint, never as CDXML",
     'Shape.ole': "ties it to a ChemDraw object kept in a PowerPoint file; only .pptx keeps that object",
