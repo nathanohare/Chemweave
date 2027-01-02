@@ -484,7 +484,8 @@ describe('following the selection', () => {
       showBusy() { this.open = true; return ++this.run; }
       waiting(n: number) { return n === this.run; }
       show(m: unknown, _t: string, _p: unknown, drawn: () => unknown[]) { this.run++; shown.push(m); this.shownAs = drawn; }
-      showProblem(_t: string, text: string) { this.open = true; this.run++; said.push(text); }
+      action?: { label: string; run: () => void };
+      showProblem(_t: string, text: string, action?: { label: string; run: () => void }) { this.open = true; this.run++; this.action = action; said.push(text); }
       mark(on: Set<number>) { marks.push([...on]); }
     }
     const s = {
@@ -670,6 +671,21 @@ describe('following the selection', () => {
     expect(said.at(-1)).toBe('No shape.');
     expect(s.viewer3d!.close).not.toHaveBeenCalled();
     expect(s.viewer3d!.page).toHaveBeenLastCalledWith(0, 2);
+  });
+  it('Build Model builds the structure it is about, not one edited since', async () => {
+    const d = new Doc(), a = chain(0, 0, 90, d).ids, b = chain(0, 90, 4, d).ids, { s, builds, follow3d, window3d } = app(d);
+    await window3d();
+    s.editor.sel.atoms = new Set([a[0]]);
+    follow3d(true);
+    await later();
+    expect(builds).toHaveLength(0);
+    expect(s.viewer3d!.action!.label).toBe('Build Model');
+    s.view3dPrefs.follow = false;
+    s.editor.sel.atoms = new Set();
+    d.edit('n', () => d.updateAtom(b[0], { z: 7 }));
+    s.viewer3d!.action!.run();
+    await later();
+    expect(builds.map((x) => readMolfile(x.mb)!.atoms.length)).toEqual([90]);
   });
   it('3-D Model follows the edits made after it, and none from before', async () => {
     const d = new Doc(), a = chain(0, 0, 3, d).ids, b = chain(0, 90, 4, d).ids, { s, builds, command3d, follow3d } = app(d);

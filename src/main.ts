@@ -3761,7 +3761,13 @@ async function show3dModel(following = false, at: number | null = null, of = 1):
   if (following && big3d !== was3d && heavy3d(ex.molblock) > BIG_3D) {
     shown3d = null;
     shapes3d.stop();
-    viewer3d?.showProblem('3-D Model', 'This is a large structure, and its model can take a minute or more to build.', { label: 'Build Model', run: () => { big3d = was3d; follow3d(true); } });
+    const asked = doc.contentsKey;
+    viewer3d?.showProblem('3-D Model', 'This is a large structure, and its model can take a minute or more to build.', { label: 'Build Model', run: () => {
+      big3d = was3d;
+      // (the structure the button is about, whatever was edited or selected since; the selection's in another drawing)
+      const own = doc.contentsKey === asked ? ids.find((id) => doc.atoms.has(id)) : undefined;
+      if (own === undefined) follow3d(true); else void show3dModel(true, own);
+    } });
     return;
   }
   // the window stays open while other drawings show: Place on Page works only on the drawing and
