@@ -401,10 +401,23 @@ describe('Map Atoms on metatheses of more than one pair of C=C bonds, or with on
   it('maps an enyne metathesis as one C=C bond broken and two made', arial(() => {
     expect(mapped(['C=CCCCC#C'], ['C=CC1=CCCC1'], true)).toEqual({ made: 'C1=C2 C2=C3', broken: 'C1=C2', unmatched: 0 });
     expect(animated()).toEqual({ made: 'C1–C2 C2–C3', broken: 'C1–C2' });
+    // (with ethylene the C≡C stays as the single bond between the two new C=C, so a methyl group on it stays one)
+    expect(mapped(['CC#Cc1ccccc1', 'C=C'], ['C=C(C)C(=C)c1ccccc1'], true)).toEqual({ made: 'C1=C3 C1=C3', broken: 'C1=C1', unmatched: 0 });
+    expect(animated()).toEqual({ made: 'C1–C3 C1–C3', broken: 'C1–C1' });
   }));
 
   it('maps a ring opened and another closed as two C=C bonds broken and two made', arial(() => {
     expect(mapped(['C1=CCC1CCC=C'], ['C=CCC1C=CCC1'], true)).toEqual({ made: 'C1=C2 C2=C2', broken: 'C1=C2 C2=C2', unmatched: 0 });
+  }));
+
+  it('maps an alkene or alkyne with itself as two C=C or C≡C bonds, not as an OH or an ester group that moves', arial(() => {
+    for (const [two, products] of [['CC=CCO', ['CC=CC', 'OCC=CCO']], ['CCCCCCCCC=CCCCCCCCC(=O)OC', ['CCCCCCCCC=CCCCCCCCC', 'COC(=O)CCCCCCCC=CCCCCCCCC(=O)OC']]] as const) {
+      expect(mapped([two, two], [...products], true)).toEqual({ made: 'C2=C2 C2=C2', broken: 'C2=C2 C2=C2', unmatched: 0 });
+      expect(animated()).toEqual({ made: 'C2–C2 C2–C2', broken: 'C2–C2 C2–C2' });
+    }
+    expect(mapped(['CC#CCOC(C)=O', 'CC#CCOC(C)=O'], ['CC#CC', 'CC(=O)OCC#CCOC(C)=O'], true)).toEqual({ made: 'C2–C2 C2–C2', broken: 'C2–C2 C2–C2', unmatched: 0 });
+    // (an acetyl group that goes from one allylic alcohol to another is still that: Clayden, the chapter on substitution at the carbonyl group)
+    expect(mapped(['CC=CCOC(C)=O', 'OCC=Cc1ccccc1'], ['CC(=O)OCC=Cc1ccccc1', 'CC=CCO'], true)).toEqual({ made: 'C3–O2', broken: 'C3–O2', unmatched: 0 });
   }));
 
   it('leaves the Cope rearrangement, its ring form and the vinylcyclopropane rearrangement as they were', arial(() => {
