@@ -1,1 +1,2 @@
 Fixed: Schemes and Diagrams ▸ Map Atoms: a benzene or pyridine ring drawn with its double bonds in the other three places is read as the same ring, so its atoms are given the same numbers as in the other drawing and none of its bonds is marked broken or made.
+Fixed: Map Atoms: a benzene or pyridine ring is paired the way round that keeps its substituents on their own atoms, so the oxidation of a large phosphine with a halogen on each ring no longer reports C–F bonds broken and made.

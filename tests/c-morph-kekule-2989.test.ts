@@ -11,6 +11,8 @@ import { Doc } from '../src/model';
 import { arialWidth } from '../src/text-metrics';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { mapAtoms } from '../src/morph/atom-map';
+import { pairByBonds } from '../src/morph/bond-pairs';
+import { matchBonds } from '../src/morph/match';
 import { resolve } from '../src/morph/mapping';
 import { kekuleRing, sceneOf } from '../src/morph/scene';
 
@@ -22,24 +24,25 @@ beforeAll(async () => {
   RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
 });
 
-const Z: Record<string, number> = { C: 6, N: 7, O: 8, Cl: 17 };
-/** A molecule: its SMILES, and whether its benzene ring is drawn with the double bonds in the other places. */
-type Mol = string | { smiles: string; other: true };
+const Z: Record<string, number> = { C: 6, N: 7, O: 8, F: 9, P: 15, Cl: 17 };
+/** A molecule: its SMILES, whether its benzene rings are drawn with the double bonds in the other places, and whether its atoms were drawn in the opposite order. */
+type Mol = string | { smiles: string; other?: boolean; backwards?: boolean };
 
 /** Draws `from` over an arrow to `to` and maps the atoms: which product atom each starting atom goes to, and how many bonds are marked broken and made. */
-function mapped(from: Mol[], to: Mol[]): { partner: number[]; broken: number; made: number } {
+function mapped(from: Mol[], to: Mol[], pair?: [number, number]): { partner: number[]; broken: number; made: number } {
   return withMeasure((t, s) => arialWidth(t, s), () => {
     const doc = new Doc(), L = doc.style.bondLength;
     let x = 0;
     const draw = (mols: Mol[]) => mols.map((m, n) => {
       const mol = RDKit.get_mol(typeof m === 'string' ? m : m.smiles), lines: string[] = mol.get_molblock().split('\n'), ring = new Set<number>();
-      if (typeof m !== 'string') { const q = RDKit.get_qmol('a1aaaaa1'); for (const b of JSON.parse(mol.get_substruct_match(q)).bonds) ring.add(b); q.delete(); }
+      if (typeof m !== 'string' && m.other) { const q = RDKit.get_qmol('a1aaaaa1'); for (const hit of JSON.parse(mol.get_substruct_matches(q))) for (const b of hit.bonds) ring.add(b); q.delete(); }
       mol.delete();
       const na = parseInt(lines[3].slice(0, 3)), nb = parseInt(lines[3].slice(3, 6)), atoms = lines.slice(4, 4 + na);
       const xs = atoms.map((l) => parseFloat(l.slice(0, 10)) * L / 1.5), ys = atoms.map((l) => parseFloat(l.slice(10, 20)) * L / 1.5), left = Math.min(...xs), mid = (Math.min(...ys) + Math.max(...ys)) / 2;
       if (n) doc.addCaption({ x: x - L * 1.1, y: 4, runs: [{ text: '+' }], justify: 'left' });
-      const ids = atoms.map((l, i) => doc.addAtom(x + xs[i] - left, ys[i] - mid, Z[l.slice(31, 34).trim()]).id);
-      for (let i = 0; i < nb; i++) {
+      const ids: number[] = [], drawn = (n: number) => { const all = Array.from({ length: n }, (_, i) => i); return typeof m !== 'string' && m.backwards ? all.reverse() : all; };
+      for (const i of drawn(na)) ids[i] = doc.addAtom(x + xs[i] - left, ys[i] - mid, Z[atoms[i].slice(31, 34).trim()]).id;
+      for (const i of drawn(nb)) {
         const l = lines[4 + na + i], order = parseInt(l.slice(6, 9));
         doc.addBond(ids[parseInt(l.slice(0, 3)) - 1], ids[parseInt(l.slice(3, 6)) - 1], (ring.has(i) ? 3 - order : order) as 1 | 2);
       }
@@ -56,8 +59,13 @@ function mapped(from: Mol[], to: Mol[]): { partner: number[]; broken: number; ma
     const r = new Renderer(document.createElement('canvas'), document.createElement('canvas'));
     // (Animate Reaction's own pairing first, as the program works it out before Map Atoms is asked)
     resolve({}, sceneOf(doc, a.flat(), r), sceneOf(doc, b.flat(), r));
-    const map = mapAtoms(doc, r, { arrow });
     const ids = b.flat();
+    // (one pair chosen by hand, and nothing from the animation to go by)
+    if (pair) {
+      const A = sceneOf(doc, a.flat(), r), B = sceneOf(doc, ids, r), { nmap } = pairByBonds(doc, A, B, new Map(), [[String(a.flat()[pair[0]]), String(ids[pair[1]])]]), kept = matchBonds(A, B, nmap);
+      return { partner: a.flat().map((id) => ids.indexOf(Number(nmap.get(String(id))))), broken: A.bonds.size - kept.size, made: B.bonds.size - kept.size };
+    }
+    const map = mapAtoms(doc, r, { arrow });
     return {
       partner: a.flat().map((id) => ids.findIndex((v) => map.numbers.get(v) === map.numbers.get(id))),
       broken: map.broken.length, made: map.made.length,
@@ -102,6 +110,25 @@ describe('Map Atoms where a ring is drawn with its double bonds in the other pla
       expect(plain.partner, ketone).toEqual([...Array.from({ length: n }, (_, i) => i + 3), 0, 1, 2]);
     }
   });
+});
+
+describe('which way round a benzene ring is paired', () => {
+  // (no source needed: drawn input. An oxidation at phosphorus changes nothing on the rings: it makes one P=O bond for each)
+  const ways = (smiles: string): Mol[] => [{ smiles }, { smiles, other: true }, { smiles, backwards: true }, { smiles, other: true, backwards: true }];
+  it('keeps every substituent on its own atom in a large diphosphine, whichever way each side is drawn', () => {
+    const ar = 'c1cccc(-c2cccc(F)c2)c1';
+    for (const from of ways(`P(${ar})(${ar})CCP(${ar})${ar}`)) for (const to of ways(`O=P(${ar})(${ar})CCP(=O)(${ar})${ar}`).slice(0, 2)) {
+      const got = mapped([from], [to]);
+      expect([got.broken, got.made], JSON.stringify([from, to])).toEqual([0, 2]);
+    }
+  }, 60_000);
+  it('and with one pair chosen by hand, a halogen or a methyl never taken for a ring atom', () => {
+    for (const ar of ['c1cccc(F)c1', 'c1cccc(C)c1', 'c1cc(F)cc(C)c1']) for (const from of ways(`P(${ar})(${ar})${ar}`)) for (const to of ways(`O=P(${ar})(${ar})${ar}`).slice(0, 2)) {
+      // (the phosphorus: the first atom drawn of the phosphine and the second of its oxide)
+      const got = mapped([from], [to], [0, 1]);
+      expect([got.broken, got.made], JSON.stringify([from, to])).toEqual([0, 1]);
+    }
+  }, 60_000);
 });
 
 describe('a ring of bonds that alternate', () => {
