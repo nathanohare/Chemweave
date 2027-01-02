@@ -112,6 +112,9 @@ function seekTolerance(target: number, scale: number, most: number, part: number
 /** Where Goal Seek tries next between the two ends of a bracket, one after another, while the formula gives no number there. */
 const BRACKET_TRIES = [0.25, 0.75, 0.125, 0.875, 0.375, 0.625, 0.0625, 0.9375, 0.01, 0.99];
 
+/** How often a Goal Seek step that only leads away from the target is halved. */
+const SHORTER_STEPS = 6;
+
 /**
  * Find x where f(x) = target, starting from x0, as Goal Seek does: steps along the slope (a
  * secant), and when a sign change brackets the answer, a safe mix of secant and bisection within
@@ -162,8 +165,19 @@ export function goalSeek(f: (x: number) => number, target: number, x0: number, m
       next = b + (b - a || 1) * 2;
     }
     if (!Number.isFinite(next)) break;
-    const gn = g(next);
+    let gn = g(next);
     steps++;
+    // a step to where the formula gives no number (the logarithm of a concentration below 0), or further from the target on
+    // the same side of it (over the gap of 1/x at 0): half as far, and again. One that is still further off after a few is taken as it was.
+    if (lo === null && Number.isFinite(gb)) {
+      const first = { next, gn };
+      for (let k = 0; steps < maxSteps && next !== b && (!Number.isFinite(gn) || (k < SHORTER_STEPS && Math.sign(first.next) !== Math.sign(b) && Math.abs(gn) > Math.abs(gb) && Math.sign(gn) === Math.sign(gb))); k++) {
+        next = (b + next) / 2;
+        gn = g(next);
+        steps++;
+      }
+      if (Number.isFinite(first.gn) && !(Math.abs(gn) <= Math.abs(gb)) && Math.sign(gn) === Math.sign(gb)) ({ next, gn } = first);
+    }
     better(next, gn + target);
     if (lo !== null && hi !== null) {
       if (Number.isFinite(gn)) {

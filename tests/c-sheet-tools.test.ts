@@ -1,0 +1,100 @@
+// Solver, Goal Seek and Flash Fill on textbook problems whose answers are known in closed form.
+
+import { describe, expect, it } from 'vitest';
+import { Workbook } from '../src/sheet/workbook';
+import { solve, type Problem, type SolverRel } from '../src/sheet/solver';
+import { goalSeek } from '../src/sheet/what-if';
+import { flashFill } from '../src/sheet/flash-fill';
+
+interface Model { x0: number[]; rel?: SolverRel[]; f: (x: number[]) => number; g?: (x: number[]) => number[]; upper?: number; whole?: boolean }
+
+const run = ({ x0, rel = [], f, g = () => [], upper = Infinity, whole = false }: Model) => {
+  const each = <T,>(v: T) => x0.map(() => v);
+  const p: Problem = {
+    n: x0.length, x0, lower: each(0), upper: each(upper), integer: each(whole), allDifferent: [],
+    limits: rel.map((r) => ({ rel: r as '<=' | '=' | '>=' })),
+    evaluate: (x) => ({ f: f(x), g: g(x) }),
+    precision: 1e-6, intTolerance: 0, convergence: 1e-4, deadline: Date.now() + 30000, maxEvaluations: 200000, population: 100, seed: 1,
+  };
+  return solve(p, 'grg');
+};
+const product = (x: number[]) => x[0] * x[1] * x[2];
+const faces = (x: number[]) => 2 * (x[0] * x[1] + x[1] * x[2] + x[0] * x[2]);
+
+describe('Solver (GRG Nonlinear) where the objective or a limit is a product of the variables', () => {
+  const starts = [[10, 10, 10], [1, 1, 1], [20, 10, 10], [2, 3, 4], [30, 1, 1], [18, 18, 18]];
+
+  // Hock and Schittkowski, Test Examples for Nonlinear Programming Codes (1981), problem 37: −3456 at (24, 12, 12)
+  it.each(starts)('finds the largest parcel, from %d × %d × %d', (...x0) => {
+    const r = run({ x0, upper: 42, rel: ['<='], f: (x) => -product(x), g: (x) => [x[0] + 2 * x[1] + 2 * x[2] - 72] });
+    expect(r.status).toBe('optimal');
+    expect(r.f).toBeCloseTo(-3456, 1);
+    expect(r.x[0]).toBeCloseTo(24, 1);
+  });
+
+  // (no source needed: of all boxes with a given surface the cube holds most, 6 · 10² = 600 and 10³ = 1000)
+  it.each(starts)('finds the cube for a surface of 600 and for a volume of 1000, from %d × %d × %d', (...x0) => {
+    const most = run({ x0, rel: ['<='], f: (x) => -product(x), g: (x) => [faces(x) - 600] });
+    expect([most.status, Math.round(-most.f * 100) / 100]).toEqual(['optimal', 1000]);
+    const least = run({ x0, rel: ['='], f: faces, g: (x) => [product(x) - 1000] });
+    expect([least.status, Math.round(least.f * 100) / 100]).toEqual(['optimal', 600]);
+  });
+
+  // (no source needed: a can of least surface is as high as it is wide, V = 2πr³)
+  it.each([[1, 1], [3, 10], [10, 1]])('finds the can of least surface, from %d and %d', (...x0) => {
+    const r = run({ x0, rel: ['='], f: (x) => 2 * Math.PI * x[0] * (x[0] + x[1]), g: (x) => [Math.PI * x[0] ** 2 * x[1] - 355] });
+    expect(r.status).toBe('optimal');
+    expect(r.x[0]).toBeCloseTo(Math.cbrt(355 / (2 * Math.PI)), 2);
+    expect(r.x[1]).toBeCloseTo(2 * r.x[0], 2);
+  });
+
+  it('finds the largest box with whole-number sides', () => {
+    const best = { v: 0 };
+    for (let a = 0; a <= 50; a++) for (let b = 0; b <= 50; b++) for (let c = 0; c <= 50; c++) if (3 * a + 4 * b + 5 * c <= 90) best.v = Math.max(best.v, a * b * c);
+    const r = run({ x0: [1, 1, 1], upper: 50, whole: true, rel: ['<='], f: (x) => -product(x), g: (x) => [3 * x[0] + 4 * x[1] + 5 * x[2] - 90] });
+    expect([r.status, -r.f]).toEqual(['optimal', best.v]);
+  });
+
+  it('still says so when no values keep the limits', () => {
+    expect(run({ x0: [1, 1, 1], rel: ['<=', '>='], f: product, g: (x) => [x[0] + x[1] + x[2] - 5, x[0] + x[1] + x[2] - 9] }).status).toBe('infeasible');
+  });
+});
+
+describe('Goal Seek on formulas that give no number below 0', () => {
+  // (no source needed: pH = −log₁₀[H⁺], the definition)
+  it.each([0.1, 1, 0.01, 1e-7])('finds the H⁺ concentration of pH 4.5, from %d', (x0) => {
+    const r = goalSeek((x) => -Math.log10(x), 4.5, x0);
+    expect(r.found).toBe(true);
+    expect(Math.abs(r.x / 10 ** -4.5 - 1)).toBeLessThan(0.01);
+  });
+
+  it('finds a square root\'s number, a Henderson-Hasselbalch ratio and a rate constant from a half-life', () => {
+    expect(goalSeek((x) => Math.sqrt(x), 0.05, 1)).toMatchObject({ found: true, x: expect.closeTo(0.0025, 4) });
+    expect(goalSeek((x) => 4.76 + Math.log10(x), 5.2, 10)).toMatchObject({ found: true, x: expect.closeTo(10 ** 0.44, 1) });
+    expect(goalSeek((x) => Math.log(2) / x, 30, 1)).toMatchObject({ found: true, x: expect.closeTo(Math.log(2) / 30, 4) });
+  });
+
+  it('works from the sheet: =-LOG10(A1) to 4.5', () => {
+    const wb = new Workbook(), s = wb.sheets[0];
+    wb.edit('set', () => { s.setInput(0, 0, '0.1'); s.setInput(0, 1, '=-LOG10(A1)'); });
+    const r = goalSeek((x) => { const [v] = wb.whatIf([{ s, key: 0, value: x }], () => [s.value(0, 1)]); return typeof v === 'number' ? v : NaN; }, 4.5, 0.1);
+    expect(r.found).toBe(true);
+  });
+});
+
+describe('Flash Fill from one example', () => {
+  const fill = (row: string[], out: string, rows: string[][]) => flashFill([{ row, out }], rows)?.values ?? null;
+
+  it('takes what is in brackets, whatever number of words comes before', () => {
+    // CAS numbers: PubChem CID 241, 1140 and 176
+    expect(fill(['Benzene (71-43-2)'], '71-43-2', [['Toluene (108-88-3)'], ['Acetic acid (64-19-7)']])).toEqual(['108-88-3', '64-19-7']);
+  });
+
+  it('puts no number together from the first figure of another', () => {
+    expect(fill(['5551234567'], '(555) 123-4567', [['4449876543']])).toBeNull();
+  });
+
+  it('takes a first letter in lowercase', () => {
+    expect(fill(['Jane', 'Doe'], 'jdoe', [['Mary', 'Smith']])).toEqual(['msmith']);
+  });
+});
