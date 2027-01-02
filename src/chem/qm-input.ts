@@ -1,5 +1,5 @@
 // The 3-D Model window's top tier: input files for a quantum-chemistry program, so a conformer
-// from the search (or refined with xTB) goes straight into a DFT calculation. Gaussian's .gjf
+// from the search (or refined by the 3-D engine) goes straight into a DFT calculation. Gaussian's .gjf
 // (Link 0 lines, route line, title, charge and multiplicity, Cartesian coordinates, blank line)
 // and ORCA's .inp ("!" keyword line, %pal and %maxcore blocks, "* xyz charge mult" … "*"),
 // written from each program's published input description.
@@ -87,7 +87,7 @@ export function chargeProblem(m: Model3d, charge: number, multiplicity: number):
 
 /**
  * The multiplicity typed in the Gaussian/ORCA Input window, or why it can't be written: a whole
- * number, 1 or more, written in digits ("2", "+2"; not "1.4", "1e0" or "two"), as xtbMultiplicity reads its box. Left empty, the model's own.
+ * number, 1 or more, written in digits ("2", "+2"; not "1.4", "1e0" or "two"). Left empty, the model's own.
  */
 export function qmMultiplicity(m: Model3d, typed: string): { multiplicity: number } | { error: string } {
   const t = typed.trim();
@@ -115,7 +115,7 @@ export function lowestMultiplicity(m: Model3d): number {
 
 /**
  * Total charge and multiplicity (2S+1) for a model's atoms: the one the model was refined at (a
- * triplet refined with xTB keeps 3, so the QM input and later xTB runs on it start there), else
+ * triplet keeps 3, so the QM input made from it starts there), else
  * the lowest for the electron count (lowestMultiplicity).
  */
 export function chargeAndMultiplicity(m: Model3d): { charge: number; multiplicity: number } {

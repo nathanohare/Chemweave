@@ -25,39 +25,8 @@ describe('an AI key in a browser goes only to the address it was typed for', () 
   });
 });
 
-// ---------------------------------------------------------------- 3-D Model window: xTB Refine
 vi.mock('../src/ui/ask', () => ({ ask: vi.fn(async (_t: string, fields: { name: string; value?: string }[]) => Object.fromEntries(fields.map((f) => [f.name, f.value ?? '']))) }));
-import { Viewer3d, type ConformerTools } from '../src/ui/viewer3d';
-import type { Model3d } from '../src/chem/model3d-build';
 
-const tiny = (z: number): Model3d => ({ atoms: [{ z, charge: 0 }, { z: 1, charge: 0 }], bonds: [{ a: 0, b: 1, order: 1, aromatic: false }], conformers: [{ xyz: [0, 0, 0, 1, 0, 0], energy: 0 }] });
-
-describe('the 3-D Model window, xTB Refine', () => {
-  it('a refinement still running when another structure is shown does not land on the new one', async () => {
-    let finish!: (r: { xyz: string; energy: number }) => void;
-    const tools: ConformerTools = {
-      search: vi.fn(), stop: vi.fn(), saveFiles: vi.fn(),
-      xtb: () => new Promise((ok) => { finish = ok; }),
-      prefs: { xtb: { exe: 'xtb', solvent: '', opt: false, count: 1 }, qm: {}, save: () => {} },
-    };
-    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-    if (!HTMLDialogElement.prototype.show) HTMLDialogElement.prototype.show = function () { this.open = true; };
-    const v = new Viewer3d(() => {});
-    v.tools = tools;
-    v.show(tiny(8), 'Water-ish', () => {});
-    ((v as any).box.el.querySelector('[data-tier="xtb"]') as HTMLButtonElement).click();
-    await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
-    // the person opens 3-D Model on another structure while xtb works on the first
-    v.show(tiny(9), 'HF', () => {});
-    finish({ xyz: '', energy: -5 });
-    await new Promise((r) => setTimeout(r, 0));
-    const shown = (v as unknown as { model: Model3d }).model;
-    expect(shown.atoms[0].z).toBe(9);
-    expect(shown.method ?? 'MMFF94s+').toBe('MMFF94s+');
-    // and the new structure's method switch works
-    expect(((v as any).box.el.querySelector('[data-tier="search"]') as HTMLButtonElement).disabled).toBe(false);
-  });
-});
 
 // ---------------------------------------------------------------- 3-D model worker: Stop while it starts
 import { Model3dBuilder } from '../src/chem/model3d';
