@@ -33,7 +33,7 @@ const EITHER = /^(?:(?:MOF|HOF|MIL|HOMO|LUMO|SOMO|SUMO|NASA|NATO|HATU|HEPES|MIDA
  * Symbols of elements and groups and short formulas, read letter by letter or as the name they stand for ("an Fe salt" or
  * "a Fe salt", "an N2 atmosphere" or "a N2 atmosphere"), and words heard both ways (a herb, a ylide, a Ugi reaction).
  */
-const SYMBOL_OR_NAME = /^(?:[FHLMNRSX]\d|(?:Ag|Au|Eu|Fe|Fmoc|He|Hf|Hg|Ho|La|Li|Lu|Me|Mg|Mn|Mo|Ms|Na|Nb|Nd|Ni|Ns|Rb|Re|Rf|Rh|Ru|Sb|Sc|Se|Si|Sm|Sn|Sr)(?!\p{Ll})|[Yy]n(?:e|ones?|ols?|amides?|yl)(?!\p{Ll})|[Yy]lid|[Hh](?:erb|istoric|\u03bd)|Ugi(?!\p{Ll}))/u;
+const SYMBOL_OR_NAME = /^(?:(?!SN\d)[FHLMNRSX][A-Z]?\d|H(?:Cl|Br|F|I|CN)(?!\p{L})|H-bond|Re(?![\p{Ll}-])|(?:Ag|Au|Eu|Fe|Fmoc|He|Hf|Hg|Ho|La|Li|Lu|Me|Mg|Mn|Mo|Ms|Na|Nb|Nd|Ni|Ns|Ne|Rb|Rf|Rh|Ru|Sb|Sc|Se|Si|Sm|Sn|Sr|Xe)(?!\p{Ll})|[Yy]n(?:e(?!\p{Ll})|[aoy-])|[Yy]lid|[Hh](?:erb(?!ert)|istoric|\u03bd)|Ugi(?!\p{Ll}))/u;
 /**
  * Others said either way: capitals with a vowel after a letter whose name starts with one ("a FASTA", "an MRI"), small letters
  * without a vowel ("an sp³", "a mL"), and formulas and symbols with a capital inside ("an SiMe₂", "a NaCl").
@@ -96,11 +96,13 @@ export function grammarIssues(text: string): GrammarIssue[] {
     const before = text.slice(Math.max(0, m.index! - 12), m.index! + 1);
     if (m[1] === '.' && ABBREVIATIONS.test(before)) continue;
     // (three stops are a pause, not an end)
-    if (text.slice(Math.max(0, m.index! - 2), m.index! + 1) === '...') continue;
+    if (text.slice(Math.max(0, m.index! - 2), m.index! + 1) === '...' && text[m.index! - 3] !== '.') continue;
     // a decimal (".5 equiv"), a dotted abbreviation (U.S. army), a number before it ("1. solid")
     if (m[1] === '.' && /\d$|\.\p{L}$|\b\p{L}$/u.test(text.slice(Math.max(0, m.index! - 4), m.index!))) continue;
     const word = m[3];
-    if (/^(?:n|i|s|t|o|m|p|d|l|cis|trans|syn|anti|endo|exo|tert|sec|iso|neo|rac|meso|ipso|ortho|meta|para|erythro|threo|[der]r|[de]e|mp|bp|rt|ca|aq|satd?|conc|kcat|mCPBA|pH|pKa|mL|mg|mmol|μ)$/.test(word) || /^[a-z][A-Z]/.test(word)) continue;
+    if (/^(?:n|i|s|t|o|m|p|d|l|cis|trans|syn|anti|endo|exo|tert|sec|iso|neo|rac|meso|ipso|ortho|meta|para|erythro|threo|[der]r|[de]e|mp|bp|rt|aq|satd|kcat|mCPBA|pH|pKa|mL|mg|mmol|μ)$/.test(word) || /^[a-z][A-Z]/.test(word)) continue;
+    // (sat. NaCl, conc. HCl: with their stop, as "sat" is a word too)
+    if (/^(?:sat|conc|ca|vs)$/.test(word) && text[m.index! + m[0].length] === '.') continue;
     // (a symbol: "λ is the wavelength", "δH 7.26")
     if (/^[\p{Script=Greek}\u00b5]/u.test(word)) continue;
     const first = Array.from(word)[0];
