@@ -11,7 +11,7 @@
 //   an average error of about 13 K for Tb and 23 K for Tm, worse for large molecules), so the
 //   panel calls these estimates.
 
-import { ELECTRON, unalias, type Adduct } from './hrms';
+import { ELECTRON, labelMayLeave, unalias, type Adduct } from './hrms';
 import { chargeText } from './formula';
 
 /** Element counts of a neutral formula such as C9H8O4, CH2Cl2, C2H5D or an adduct's NH4. */
@@ -190,6 +190,12 @@ export function labeledLoss(mol: Map<string, number>, ion: Map<string, number>, 
   return extra;
 }
 
+/** Whether a group the adduct loses by name can take a labeled atom with it, the ¹³C of a Boc group: which atoms leave isn't worked out. */
+export function groupTakesLabel(counts: Map<string, number>, adduct: Adduct, smiles = ''): boolean {
+  const marks = [...(smiles ? labeledElements(smiles) : []), ...[...counts.keys()].flatMap((k) => labelElement(hydrogenLabelKey(k)) ?? [])];
+  return !!labelMayLeave(adduct.parts.flatMap((p) => (p.sign < 0 ? [p.formula] : [])), marks);
+}
+
 /**
  * An ion with its isotope labels placed, for the Analysis panel and the sheet alike. `base`: the
  * molecule's element counts (D apart); `smiles` places the labels ([13CH3]); `labeled` says that
@@ -200,6 +206,7 @@ export function labeledLoss(mol: Map<string, number>, ion: Map<string, number>, 
  * ion's mass; null when that can't be known (labels not placed, and the ion loses atoms).
  */
 export function labeledIon(base: Map<string, number>, adduct: Adduct, smiles: string, labeled = false): { counts: Map<string, number> | null; loss: number | null } | null {
+  if (groupTakesLabel(base, adduct, smiles)) return { counts: null, loss: null };
   // (the labels placed first: an adduct that takes away a labeled atom, [M+H-H2[18O]]+, finds it
   // only among the placed labels, not in the unlabeled counts)
   const placed = smiles ? labeledCounts(base, smiles) : labeled ? null : base;

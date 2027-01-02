@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { COMMON_ADDUCTS, ionMz, parseAdduct as analysisAdduct } from '../src/chem/hrms';
+import { labeledIon } from '../src/chem/analysis';
 import { molFacts } from '../src/si/chem';
 import { allWarnings, compoundHrms } from '../src/si/checks';
 import type { Json } from '../src/si/project';
@@ -71,6 +72,18 @@ describe('an adduct that loses a group by its name', () => {
     expect(ionMz(whole, '[M-TFA-Boc+2H]+')).toBeCloseTo(72.0808, 3);
     for (const a of ['[M-Boc+2H]+', '[M-tBu+2H]+']) expect(COMMON_ADDUCTS).toContain(a);
     expect(analysisAdduct('[M−Boc+2H]+').parts.map((p) => p.formula)).toEqual(['Boc', 'H']);
+  });
+  it('has no mass where a labeled atom may leave with the group, and that is said', async () => {
+    for (const smiles of ['CC(C)(C)O[13C](=O)N1CCCC1', 'CC(C)(C)OC(=O)N1[13CH2]CCC1', '[2H]C([2H])([2H])C(C)(C)OC(=O)N1CCCC1']) {
+      const [warnings, problem] = await check(smiles, 'hrms', { adduct: '[M−Boc+2H]+', found: '72.0808' }, 'hrms');
+      expect([problem, warnings.length], smiles).toEqual([expect.stringContaining("whether it leaves with the Boc group isn't known"), 1]);
+      expect(labeledIon(new Map(Object.entries(smiles.startsWith('[2H]') ? { C: 9, H: 14, D: 3, N: 1, O: 2 } : { C: 9, H: 17, N: 1, O: 2 })), analysisAdduct('[M−Boc+2H]+'), smiles)).toEqual({ counts: null, loss: null });
+    }
+    // (a label of an element the group has none of stays: pyrrolidine-¹⁵N, 72.0808 + 0.9970)
+    expect((await check('CC(C)(C)OC(=O)[15N]1CCCC1', 'hrms', { adduct: '[M−Boc+2H]+', found: '73.0778' }, 'hrms'))[1]).toBe('73.0778');
+  });
+  it('is read with any spaces in it', async () => {
+    for (const a of ['[M -  t-Bu + 2H]+', '[M  −  t-Bu  +  2H]+', '[M −  tBu + 2H]+']) expect((await check(BOC, 'hrms', { adduct: a, found: '116.0706' }, 'hrms'))[1], a).toBe('116.0706');
   });
   it('says so where a hydrogen too few leaves a radical', async () => {
     const said = async (smiles: string, adduct: string, found: string) => (await check(smiles, 'hrms', { adduct, found }, 'hrms'))[0].filter((t) => t.includes('radical'));

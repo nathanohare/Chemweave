@@ -45,8 +45,8 @@ export const ALIASES: Record<string, string> = {
 /** Those of them that leave as a radical, one bond cut. */
 export const LOST_GROUPS: ReadonlySet<string> = new Set(['Boc', 'Cbz', 'Fmoc', 'tBu', 'Bu', 'iPr', 'Me', 'Et', 'Ph', 'Bn', 'TMS', 'TES', 'TBS', 'TBDMS', 'TIPS']);
 
-/** A group's name with its hyphen left out: −t-Bu as −tBu. */
-export const plainGroupNames = (adduct: string): string => adduct.replace(/([+\-−–]\s?\d?)([ti])[-−–‐‑](?=(?:Bu|Pr)(?![a-z]))/g, '$1$2');
+/** A group's name with its hyphen left out, −t-Bu as −tBu, and each run of spaces as one. */
+export const plainGroupNames = (adduct: string): string => adduct.replace(/\s+/g, ' ').replace(/([+\-−–]\s?\d?)\s?([ti])[-−–‐‑](?=(?:Bu|Pr)(?![a-z]))/g, '$1$2');
 
 /** An alias's formula, or the text itself (an own key only: "constructor" is not an alias). */
 export const unalias = (formula: string): string => (Object.hasOwn(ALIASES, formula) ? ALIASES[formula] : formula);
@@ -60,6 +60,11 @@ const ION_CHARGE: Record<string, number> = {
   BF4: -1, PF6: -1, SbF6: -1, AsF6: -1, ClO4: -1, NO3: -1,
 };
 
+/** Whether an atom with an isotope label can leave with a group lost by name, by the elements of the compound's labels: which atoms leave isn't worked out, so such an ion gets no mass. */
+export const labelMayLeave = (lost: readonly string[], labeled: Iterable<string>): string | null => {
+  const marked = new Set(labeled);
+  return lost.find((g) => LOST_GROUPS.has(g) && (ALIASES[g].match(/[A-Z][a-z]?/g) ?? []).some((el) => marked.has(el))) ?? null;
+};
 /** What a group lost by name takes from the charge the other parts bring: one, as a hydrogen added takes its place, [M−Boc+2H]⁺. */
 export const takenByLoss = (sign: string, count: number, formula: string): number => (sign === '-' && LOST_GROUPS.has(formula) ? -count : 0);
 

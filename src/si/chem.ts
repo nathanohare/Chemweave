@@ -14,7 +14,7 @@
 // has them through RDKit); the electron mass is CODATA 2018 (chem/hrms.ts).
 
 import { ISOTOPES, hydrogenLabelKey, tooManyForPattern } from '../chem/analysis';
-import { countedSigns, LOST_GROUPS, plainGroupNames, takenByLoss, ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, partCharge, raisedMassNumbers } from '../chem/hrms';
+import { countedSigns, labelMayLeave, LOST_GROUPS, plainGroupNames, takenByLoss, ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, partCharge, raisedMassNumbers } from '../chem/hrms';
 import { elementNumber, SYMBOLS } from '../chem/elements';
 import { symmetryClasses } from '../chem/symmetry-classes';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
@@ -353,6 +353,8 @@ export interface Adduct {
   /** Signed charge of the ion. */
   charge: number;
   radical: boolean;
+  /** The groups it loses by name, Boc. */
+  groups: string[];
 }
 
 /** The atoms that make an odd number of bonds, and those that make an even one: with only these in it, a formula tells whether its electrons are paired. */
@@ -439,7 +441,7 @@ export function parseAdduct(label: string): Adduct {
   for (const { n, counts } of said) if (n < 0 && !passed(n, counts)) for (const [k, c] of counts) away.set(k, (away.get(k) ?? 0) - n * c);
   const z = (m[4] ? Number(m[4]) : 1) * (m[6] === '+' ? 1 : -1);
   if (z === 0) throw new ChemError(`“${label}”: the ion's charge can't be 0. Use e.g. “[M+H]+”, “[M-H]-” or “[M+2H]2+”.`);
-  return { label: raisedMassNumbers(label), multimer, delta, lost: away, charge: z, radical: !!(m[3] || m[5] || m[7]) };
+  return { label: raisedMassNumbers(label), multimer, delta, lost: away, charge: z, radical: !!(m[3] || m[5] || m[7]), groups: pieces.flatMap((p) => (p[1] === '-' && LOST_GROUPS.has(p[3]) ? [p[3]] : [])) };
 }
 
 /** "[M+NH4]+" → "[M+NH4]⁺" (the charge as superscript, minus signs as −). */
@@ -451,6 +453,8 @@ export function adductDisplay(label: string): string {
 }
 
 function ionCounts(info: MolInfo, a: Adduct): Counts {
+  const marked = labelMayLeave(a.groups, [...info.counts.keys()].flatMap((k) => (k === 'D' || k === 'T' ? ['H'] : splitKey(k)[1] ? [splitKey(k)[0]] : [])));
+  if (marked) throw new ChemError(`The m/z of ${adductDisplay(a.label)} can't be calculated: the structure has an isotope label, and whether it leaves with the ${marked} group isn't known.`);
   const out: Counts = new Map();
   // (D and [2H] as one key, in the structure and the adduct alike, so [M−D]⁻ of a [2H]2O finds its D)
   for (const [k, n] of info.counts) out.set(dtKey(k), (out.get(dtKey(k)) ?? 0) + n * a.multimer);
