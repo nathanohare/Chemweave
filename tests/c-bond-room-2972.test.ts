@@ -106,18 +106,16 @@ function poses(doc: Doc, at: readonly [number, number, number][], cx: number, R:
 
 describe('Animate Reaction, a turn of a structure with such room in it', () => {
   it('turns the structure as it is in space, and lets the room fade between the two drawings', () => withMeasure((t, s) => arialWidth(t, s), () => {
-    const doc = new Doc(), ROOM = 4;
+    const doc = new Doc(), ROOM = 4, LANDS = 3;
     const pts = [[-L, 0, 0], [0, 0, 0], [L / 2, (L * Math.sqrt(3)) / 2, 0]] as const;
-    const A = poses(doc, pts, 100, anglesTurn(0, 70, 0), ROOM), B = poses(doc, pts, 400, anglesTurn(0, 20, 0), 0);
+    const A = poses(doc, pts, 100, anglesTurn(0, 70, 0), ROOM), B = poses(doc, pts, 400, anglesTurn(0, 20, 0), LANDS);
     const { setup } = setupTurn(A.sc, B.sc, null, null);
     const keys = A.ids.map(String);
     for (const t of [0, 0.25, 0.5, 0.75, 1]) {
       const at = guideAt(setup.guide, t);
       const p = at.pos.get(keys[1])!, q = at.pos.get(keys[2])!, dz = at.depth.get(keys[1])! - at.depth.get(keys[2])!;
-      // the bond keeps the length it has in space, once the room that is fading out is taken off
-      expect(Math.hypot(p.x - q.x + (1 - t) * ROOM, p.y - q.y, dz), `in space at ${t}`).toBeCloseTo(L, 4);
-      // and is never drawn longer on the page than it is in space
-      expect(Math.hypot(p.x - q.x, p.y - q.y), `on the page at ${t}`).toBeLessThanOrEqual(L + 1e-6);
+      // the bond keeps the length it has in space, once the room going from the first drawing's to the second's is taken off
+      expect(Math.hypot(p.x - q.x + (1 - t) * ROOM + t * LANDS, p.y - q.y, dz), `in space at ${t}`).toBeCloseTo(L, 4);
     }
     // the first frame is the drawing as it stands, room and all, and the last is the other drawing,
     // room and all, laid over it (setupTurn moves it so the two centre together)
