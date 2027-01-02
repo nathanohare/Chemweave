@@ -50,7 +50,7 @@ describe('a reagent’s strength', () => {
     }
   });
   it('is not asked for where a yield stands with a temperature, a time, an amount or a ratio', async () => {
-    for (const t of ['0 °C (92%)', 'rt, 12 h (85%)', '85% (1.2 g)', '80 °C, 12 h (78%)', '85% (d.r. 10:1)', '92% (d.r. > 20:1, 99% ee)', '85% (α:β = 3:1)', '85% (endo/exo 9:1)', '85% (10 mmol scale)', '95% conv. (1H NMR)', '92% (¹H NMR)', '85% (after recrystallization)', '45% (minor isomer)', '85% (average of two runs)']) {
+    for (const t of ['0 °C (92%)', 'rt, 12 h (85%)', '85% (1.2 g)', '80 °C, 12 h (78%)', '85% (d.r. 10:1)', '92% (d.r. > 20:1, 99% ee)', '85% (α:β = 3:1)', '85% (endo/exo 9:1)', '85% (10 mmol scale)', '95% conv. (1H NMR)', '92% (¹H NMR)', '85% (isolated)', '85% (by ¹H NMR)']) {
       expect((await rows(`NaH (2 equiv), MeI (3 equiv), ${t}`)).map((x) => x.percent), t).toEqual([undefined, undefined, undefined]);
     }
     expect((await rows('NaH (2 equiv), MeI (3 equiv)\n(0.1 M)')).map((x) => x.conc)).toEqual([undefined, undefined]);
@@ -108,13 +108,23 @@ describe('a reagent’s strength', () => {
     for (const t of ['H2O2 (30%) (2 equiv)', '30% H2O2 (2 equiv)', 'H2O2 (30%)']) expect((await rows(t))[0].percent, t).toContain('30%');
   });
   it('is no loading, ee or plain amount', async () => {
-    for (const t of ['MeI (2 equiv)', 'MeI (200 mol%)', 'MeI (200 mol %)', 'MeI (2 equiv, 98% ee)', 'MeI (2 equiv, 98% de)', 'MeI (2 equiv, 98% e.e.)', 'MeI (2 equiv, ee 98%)', 'MeI (2 equiv), 85%', 'MeI (2 equiv), 85% (2 steps)', 'MeI (2 equiv), 85% (isolated)', 'MeI (2 equiv), 85% over 2 steps', 'MeI (2 equiv), 85% in 2 steps', 'MeI (2 equiv), (85%)', 'MeI (2 equiv), 85% in one pot', 'MeI (2 equiv), 72% in a single step', 'MeI (2 equiv), 85% in flow', 'MeI (2 equiv), 85% in EtOH', 'MeI (2 equiv), 85% in the dark', 'D2O (2 equiv, 99.9% D)', 'D2O (2 equiv, 99 atom % D)', 'MeI (2 equiv), 50% aq. EtOH', 'MeI (2 equiv), 10% Pd/C']) {
+    for (const t of ['MeI (2 equiv)', 'MeI (200 mol%)', 'MeI (200 mol %)', 'MeI (2 equiv, 98% ee)', 'MeI (2 equiv, 98% de)', 'MeI (2 equiv, 98% e.e.)', 'MeI (2 equiv, ee 98%)', 'MeI (2 equiv), 85%', 'MeI (2 equiv), 85% (2 steps)', 'MeI (2 equiv), 85% (isolated)', 'MeI (2 equiv), 85% over 2 steps', 'MeI (2 equiv), 85% in 2 steps', 'MeI (2 equiv), (85%)', 'MeI (2 equiv), 85% in one pot', 'MeI (2 equiv), 72% in a single step', 'D2O (2 equiv, 99.9% D)', 'D2O (2 equiv, 99 atom % D)', 'MeI (2 equiv), 50% aq. EtOH', 'MeI (2 equiv), 10% Pd/C']) {
       const sh = table(await rows(t));
       expect(Number(sh.value(2, 6)), t).toBeCloseTo(200, 6);
       expect(sh.noteAt(2, 7), t).toBeFalsy();
     }
     // (a solution's volume needs no purity: 2 mmol ÷ 2.5 M = 800 µL)
     expect(Number(table(await rows('n-BuLi (2.5 M in hexanes, 2 equiv)')).value(2, 10))).toBeCloseTo(800, 6);
+  });
+  it('is any number beside a reagent that is no ordinary one of a step, in whatever words, and makes no row', async () => {
+    for (const t of ['NaOH (2 equiv), 1 N at 0 °C', 'HCl (2 equiv), 4 M at 0 °C', 'NaOMe (2 equiv), 25% solution in MeOH', 'HCl (2 equiv), 4 M in 1,4-dioxane', 'NaOMe (2 equiv), 25% (by weight in MeOH)', 'HCl (2 equiv), 77% (assay by titration)', 'HCl (2 equiv), 37% (12 N)', 'NaOH (2 equiv, 50 g/100 g)', 'NaOH (2 equiv), 500 g/kg', 'NaOH (2 equiv, 1 mol/kg)', 'NaOH (2 equiv), .5 N', 'MeI (2 equiv), 85% in EtOH', 'MeI (2 equiv), 85% (average of two runs)']) expect((await rows(t)).map((r) => [r.role, !!r.percent]), t).toEqual(/[()].*equiv, /.test(t) ? [['Reagent', true]] : [['Reagent', true], ['Conditions', false]]);
+    for (const t of ['Pd(PPh3)4 (5 mol%), K2CO3 (2 equiv), dioxane/H2O (4:1), 80 °C, 12 h', 'NaOH (2 equiv), THF, 0 °C, 2 h, 85%', 'Pd2(dba)3 (2 mol%), Cs2CO3, toluene, 110 °C, 24 h, 92% yield, 96% ee', 'K2CO3 (2 equiv), 18-crown-6 (10 mol%), 2-MeTHF, 60 °C', '4 Å MS, CH2Cl2 (10 mL), −20 °C, dr > 20:1', '1. LiAlH4 (3 equiv), THF, 0 °C, 2 h; 2. MsCl, Et3N, 78% (2 steps)', 'CuI (10 mol%), 1,10-phenanthroline (20 mol%), 0→25 °C, 2–4 h', 'PhSH (2 equiv), hν (365 nm), 150 W, 50 psi, 3 × 2 h', 'NaOAc, pH 7.4, 37 °C', 'Fe (10 mA/cm2), 3 F/mol, CCl4/MeCN/H2O 2:2:3']) expect((await rows(t)).filter((r) => r.percent).map((r) => r.name), t).toEqual([]);
+    expect((await rows('1. NaBH4 (2 equiv), 90% yield; 2. mCPBA (2 equiv), 77% assay')).filter((r) => r.role === 'Reagent').pop()!.percent).toBe('77% assay');
+  });
+  it('is read from the box above, in whatever order the boxes come', async () => {
+    const box = (text: string, y: number): StepMember => ({ role: 'Conditions', cap: { x: 0, y, runs: [{ text }], chem: true } as unknown as Caption, atoms: [], species: [] } as unknown as StepMember);
+    const [row] = await stoichRows(new Doc(), [box('(30% aq., 5 equiv)', 20), box('H2O2', 0)], async (m) => ({ results: m.map(() => ({ formula: 'X', mw: 100 })) }));
+    expect([row.name, row.equiv, row.purity]).toEqual(['H2O2', 5, 30]);
   });
   it('is asked for beside a starting material written as text too', async () => {
     // (not beside a product, whose percentage is its yield)

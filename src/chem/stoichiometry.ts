@@ -60,8 +60,6 @@ export const saysPercent = (text: string): boolean => /[%％﹪‰]|percent|per 
 const WORD_STRENGTH = /\b(?:aq|aqueous|conc|concentrated|dil|dilute|sat|satd|saturated|fuming|wt|w\/[wv]|dispersion|disp|suspension|solution|soln|molar|in (?:mineral |paraffin )?oil|mineral oil)\b|\d\s?(?:m?g\s?\/\s?\d*\s?m?L|vol(?:s|umes)?)\b/i;
 /** A concentration, "500 mM", "7 N", "1.6 mol L⁻¹", "500 mg/mL": not the N of Et3N or Bu4N⁺. */
 const CONCENTRATION = /(?:^|[^A-Za-z\d.])\d+(?:[.,]\d+)?\s?(?:[mµμ]?M(?![A-Za-z])|N(?![A-Za-z\d])|(?:m?mol(?:es)?|[mµμ]?g)\s?(?:\/\s?|per\s|[·.]?\s?)\d{0,4}\s?(?:m?[Ll](?![A-Za-z]|-[a-z])|[cd]m|lit))/;
-/** A density, "d=1.19", "d 1.19": it says that the percentage beside it is a strength. */
-const DENSITY = /(?:^|[^A-Za-z])(?:d|density)\s?[=:]?\s?[01]\.\d/;
 /** A piece that is only a concentration, "500 mM", "2 M in THF": of the reagent or the solvent just before it. */
 export const isConcentrationAlone = (text: string): boolean => {
   const t = oneSpace(text).trim(), m = CONCENTRATION.exec(t);
@@ -69,8 +67,36 @@ export const isConcentrationAlone = (text: string): boolean => {
 };
 /** Whether a text beside a reagent, or in its name ("conc. HCl"), says a strength in any words. */
 export const saysStrength = (text: string): boolean => saysPercent(text) || WORD_STRENGTH.test(text) || CONCENTRATION.test(text);
-/** Whether a piece that names no reagent says a percentage that is the strength of the one before it, "60% (disp. in mineral oil)", "37% (d=1.19)": any without such a word, "85% (2 steps)" or "85% (white solid)", is a yield. */
-export const mayBeStrength = (text: string): boolean => saysPercent(text) && (WORD_STRENGTH.test(text) || DENSITY.test(text));
+const N = String.raw`[−–+±-]?\d*[.,]?\d+`, RANGE = String.raw`${N}(?:\s?(?:[–−-]|to|→|and)\s?${N})?`;
+/**
+ * The numbers of a step that are no strength, one kind a line: temperature; time; pressure, light, current and stirring; equivalents and amounts; ratios; a yield, ee, conversion or
+ * isotope content, alone or with its word; counts of steps, times and a pH; a sieve's size; digits in a compound's name.
+ */
+const ORDINARY = new RegExp([
+  String.raw`${RANGE}\s?(?:[°º˚]\s?[CF]?|℃|K)(?![A-Za-z\d])`,
+  String.raw`${RANGE}\s?(?:h|hrs?|hours?|min|mins|minutes?|s|secs?|seconds?|d|days?|weeks?)(?![A-Za-z\d])`,
+  String.raw`${RANGE}\s?(?:atm|[mk]?bar|psig?|[kM]?Pa|[Tt]orr|mm\s?Hg|nm|[mk]?W|[mk]?V|[mµμ]?A(?:[\s/]\s?cm(?:2|²|[−-]2))?|[kM]?Hz|rpm|F(?:\/mol)?|LEDs?)(?![A-Za-z\d])`,
+  String.raw`${RANGE}\s?(?:mol(?:ar|e)?\s?%|equiv(?:alents?|s)?\b|eq\b|(?:[mµμn]?mol|[mµμk]?g|[mµμ]?[Ll]|drops?|vol(?:ume)?s)(?![A-Za-z\d%]|\s?[/·]|\s?[µμmkdc]?[Lg][⁻−-]))`,
+  String.raw`\d+(?:[.,]\d+)?(?:\s?[:/]\s?\d+(?:[.,]\d+)?)+(?:\s?v\/v(?:\/v)?)?(?!\s?[A-Za-zµμ%])`,
+  String.raw`(?:yield|ee|de|conv(?:ersion|\.)?|brsm)\s?[:=]?\s?[<>≥≤~≈]?\s?${RANGE}\s?%`,
+  String.raw`${RANGE}\s?(?:at(?:om)?\.?\s?)?%\s?(?:(?:isolated |NMR |GC |HPLC |overall )?yield|ee|de|isolated|brsm|conv(?:ersion|\.)?|D|T|(?:2|3)H|1[1358][CNO])(?![A-Za-z\d])`,
+  String.raw`\b(?:steps?|runs?|cycles?|pH)\s?[=~]?\s?${RANGE}|\d+\s?(?:steps?|times|cycles?|portions?|runs?|[x×](?![A-Za-z]))|[x×]\s?\d+`,
+  String.raw`\d+(?:[–-]\d+)?\s?(?:Å|mesh)|(?:1|13|19|31|11)[HCFPB]\sNMR`,
+  String.raw`[A-Za-z)\]′'][–-]?\d+(?:,\d+)*|(?:^|[\s(,[–-])\d+[a-zα-ω]?(?:,\d+[a-z]?)*['′]?[–-](?=[A-Za-z([])|\d+(?=[A-Z][a-z]?\d|[+−-](?:$|\s))`,
+].map((x) => `(?:${x})`).join('|'), 'g');
+/** A percentage alone, or over some steps: "85%", "(85%)", "85% over 2 steps". */
+const YIELD_ALONE = /(?:^|\()\s?[<>≥≤~≈]?\s?\d+(?:[.,]\d+)?(?:\s?[–-]\s?\d+(?:[.,]\d+)?)?\s?%\s?(?:,?\s?(?:over|for|in)\s(?:\d|two|three|four|five|six)\ssteps|\sin (?:one pot|a single step)|\)|(?=[,;])|$)/g;
+/** A yield's brackets after it, with ordinary numbers and its own words only, "85% (2 steps)", "85% (1.2 g, white solid)", or a ratio, "85% (α:β = 3:1)". */
+const YIELD_WORDS = /^(?:[\s,;.:<>≥≤~≈]|(?:single\s)?(?:dia|en)[a-z]*mers?|(?:two|three|four|five|six)\ssteps|over|isolated|yield|(?:crude|by|scale|isomers?|¹?H?\s?NMR|GC|LC|HPLC)(?![a-z])|[de]\.?\s?r\.?|(?:white|yellow|colorless|off-white|pale|orange|red|brown)|solid|oil|crystals|foam|powder)*$/;
+/** Whether a text has a number that is none of a step's ordinary ones (ORDINARY): it may be a reagent's strength, in whatever words. */
+export function hasOddNumber(text: string): boolean {
+  const t = oneSpace(text).slice(0, 300).replace(/^\s?\(?\d+[.)]\s/, '').replace(/\b([ed])\.\s?e\b\.?/gi, '$1e');
+  const bare = t.replace(/(\d\s?%)\s?\(([^()]*)\)/g, (all, n: string, inside: string) => (YIELD_WORDS.test(inside.replace(ORDINARY, ' ')) || /\d\s?:\s?\d/.test(inside) ? n : all));
+  return /\d/.test(bare.replace(YIELD_ALONE, ' ').replace(ORDINARY, ' '));
+}
+/** Whether a piece starts with such a number and then names nothing but its solution: "25% solution in MeOH", "4 M in 1,4-dioxane", "(500 mM)", "500 g/kg"; not "1 M HCl" or "10% Pd/C". */
+export const isNumberAlone = (text: string): boolean => text.length < 120 && hasOddNumber(text)
+  && /^\(?\s?(?:[<>≥≤~≈]|ca\.?|about|approx\.?)?\s?\d*[.,]?\d+(?:\s?[–-]\s?\d+(?:[.,]\d+)?)?\s?(?:%|[A-Za-zµμ]{1,4}(?:\s?\/\s?\d*\s?[A-Za-zµμ]{1,3}|\s[A-Za-z]{1,2}[⁻−-][¹³13])?)?(?:\)?$|\s(?:in|solution|soln\.?|by|at|of the|dispersion|suspension|purity|pure|assay)(?![A-Za-z])|\s?\()/.test(oneSpace(text).trim());
 /** What a strength is said with beside its number, and which of these words make a percentage one: "85% in EtOH" or "85% in one pot" is a yield. */
 const STRENGTH_SAID = new Set('ca c approx approximately about as a an of by in the wt w v mass weight vol volume oil mineral paraffin disp dispersion stabilized suspension solution soln aq aqueous water h2o assay purity pure conc concentrated commercial'.split(' '));
 const MAKES_STRENGTH = /^(?:wt|w|mass|weight|oil|disp|dispersion|suspension|solution|soln|aq|aqueous|water|h2o|assay|purity|pure|conc|concentrated)$/;
@@ -202,7 +228,7 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
         // (the brackets go from the name, so a percentage in them that no one reads must be said: without it the mass is the pure compound's)
         const left = unread.map((x) => x.replace(/\u0001/g, ',').trim()).filter(Boolean), strong = left.length === 1 ? plainStrength(left[0], t) : undefined;
         if (strong !== undefined) piece.purity = strong;
-        else { const said = left.filter((x) => saysPercent(x) || (piece.conc === undefined && saysStrength(x))); if (said.length) piece.percent = said.join(', '); }
+        else { const said = left.filter((x) => saysPercent(x) || (piece.conc === undefined && saysStrength(x)) || hasOddNumber(x)); if (said.length) piece.percent = said.join(', '); }
       }
     }
     piece.name = t;
