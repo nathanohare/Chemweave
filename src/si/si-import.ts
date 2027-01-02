@@ -1474,7 +1474,7 @@ const AMOUNT = '\\d{1,3}(?:\\.\\d{1,2})?\\s?%\\s?';
 const WHOLE_ELUENT = new RegExp(`^${AMOUNT}${SOLVENT}(?:\\s?(?:\\bin\\b|\\band\\b|&|/)\\s?${SOLVENT}|\\s?(?:,|/|\\band\\b|&)\\s?${AMOUNT}${SOLVENT})?(?:(?:,|\\sand)\\s?${AMOUNT}(?:DEA|TEA|TFA|Et2NH|Et3N|diethylamine|triethylamine))?(?![\\w%/+-]|\\s?[/+:]|\\s?\\d+\\s?[:/]\\s?\\d)`);
 /** What looks like an eluent, or a part of one: where the eluent isn't read, the text with one is listed. */
 const SOLVENT_LIKE = '(?:[Hh]ex(?:anes?)?|[Hh]eptanes?|[Pp]entanes?|[Pp]r\\W?OH|[Pp]ropanol|[Bb]u\\W?OH|[Bb]utanol|[Ee]t\\s?OH|[Ee]thanol|[Mm]e\\s?OH|[Mm]ethanol|CH3OH|alcohol|IPA|Et\\s?OAc|acetate|[Mm]e\\s?CN|CH3CN|ACN|[Aa]cetonitrile|CO2|CH2Cl2|DCM|CHCl3|MTBE|TBME|THF|[Ww]ater|H2O|DEA|TEA|TFA|FA|AcOH|HCO2H|HCOOH|Et2NH|Et3N|acid|amine)(?![A-Za-z\\d])';
-const SOME_ELUENT = new RegExp(`\\d\\s?(?:vol)?\\s?%[^%.;]{0,30}?${SOLVENT_LIKE}|\\d\\s?%\\s?[A-D](?![\\w-])|${SOLVENT_LIKE}[^%.;\\d]{0,12}\\d{1,3}(?:\\.\\d{1,2})?\\s?%(?!\\s?(?:ee|de|yield))`);
+const SOME_ELUENT = new RegExp(`\\d\\s?(?:vol|v\\/v)?\\s?%[^%.;]{0,30}?${SOLVENT_LIKE}|\\d\\s?[:/]\\s?\\d{1,3}\\s${SOLVENT_LIKE}|\\d\\s?%\\s?[A-D](?![\\w-])|${SOLVENT_LIKE}[^%.;\\d]{0,12}\\d{1,3}(?:\\.\\d{1,2})?\\s?%(?!\\s?(?:ee|de|yield))`);
 const PEAK_TIME = '\\d{1,3}(?:\\.\\d{1,3})?(?![\\d.]|\\s?(?:%|m[Ll]|nm|mm|cm|[µμu]|°|º|bar|[:/x×]))(?:\\s?min)?(?:\\s?\\(?(?:major|minor)\\)?)?';
 /** All that the text of an HPLC or SFC may say beside its eluent for the eluent to be read, each from its start to its end. */
 const CONDITION_FORMS = [
@@ -1536,20 +1536,27 @@ function eluentIn(line: string): { eluent: string; left: string } {
 /** Whether a sentence is all made of what the text of an HPLC or SFC may say. */
 const isKnownMeasurement = (sentence: string): boolean => knownEnd(sentence, subToDigits(sentence), columnIn(sentence), 0, sentence.length).at >= sentence.length;
 /** Words of a sentence about the elution wherever it stands among a compound's data: "The mobile phase was ramped to 80% MeCN." */
-const ELUTION_TOLD = /gradient|ramped|mobile\sphase|eluent|eluant|modifier|additive|buffer|timetable|isocratic|solvents?\s[A-D](?![\w-])|%\s?[A-D](?![\w-])|(?:raised|increas\w+|chang\w+)\sto\s\d+\s?%/i;
-/** Takes the eluent out again, listed, where another sentence of the compound's data tells of the elution; a flash chromatography's is none of it. */
+const ELUTION_TOLD = /gradient|\bramp|mobile[\s-]phase|\belut\w+|eluent|eluant|co-?solvent|both\ssolvents|modifier|additive|buffer|timetable|isocratic|solvents?\s[A-D](?![\w-])|%\s?[A-D](?![\w-])|(?:raised|increas\w+|chang\w+|switched)\s(?:\w+\s)?to\s\d+\s?[%:]/i;
+const MAY_BE_ELUTION = new RegExp(`%|\\d\\s?min(?![a-z])|\\d\\s?:\\s?\\d|(?:^|[^A-Za-z\\d])${SOLVENT_LIKE}`);
+/** Whether a sentence of a compound's data could say more of the elution than the eluent read; `isUnread`: no box took it. */
+function tellsOfElution(sentence: string, eluent: string, isUnread: boolean): boolean {
+  if (isKnownMeasurement(sentence)) return false;
+  // (the sentence it was read from, with the ee, was all known)
+  if (sentence.includes(eluent)) return ELUTION_TOLD.test(sentence) || !/\b[ed][er]\b|enantiomeric/i.test(sentence);
+  const isMeasured = /\b(?:U?HPLC|UPLC|SFC)\b/.test(sentence);
+  if (!isMeasured && /purif|flash|silica|column\schromatography/i.test(sentence) && !/mobile[\s-]phase/i.test(sentence)) return false;
+  if (ELUTION_TOLD.test(sentence)) return true;
+  // (a purity, an ee or a yield is no percentage of a solvent)
+  if (/purity|yield|\b[ed][er]\b/i.test(sentence) && !/\d\s?min/.test(sentence) && !SOME_ELUENT.test(sentence)) return false;
+  return isMeasured ? /%|\d\s?min/.test(sentence) : isUnread && MAY_BE_ELUTION.test(sentence);
+}
+/** Takes the eluent out again, listed, where other text of the compound's data could say more of the elution: a flash chromatography's doesn't. */
 function wholeEluent(into: ImportedCompound, data: string): void {
-  const eluent = into.values.ee?.eluent;
+  const eluent = into.values.ee?.eluent, sentences = (text: string): string[] => text.split(/\.\s+(?=[A-Z\d([≥>])/);
   if (typeof eluent !== 'string' || !eluent) return;
-  for (const sentence of data.split(/\.\s+(?=[A-Z\d([≥>])/)) {
-    const isMeasured = /\b(?:U?HPLC|UPLC|SFC)\b/.test(sentence);
-    // (the sentence it was read from was all known, and is only asked for a gradient)
-    if (!(isMeasured && /%|\d\s?min/.test(sentence) && !sentence.includes(eluent)) && !ELUTION_TOLD.test(sentence)) continue;
-    if ((!isMeasured && /purif|flash|silica|column\schromatography/i.test(sentence) && !/mobile\sphase/i.test(sentence)) || isKnownMeasurement(sentence)) continue;
-    delete into.values.ee.eluent;
-    into.unrecognised.push(`Eluent: ${eluent}`);
-    return;
-  }
+  if (!sentences(data).some((t) => tellsOfElution(t, eluent, false)) && !into.unrecognised.some((u) => sentences(u).some((t) => tellsOfElution(t, eluent, true)))) return;
+  delete into.values.ee.eluent;
+  into.unrecognised.push(`Eluent: ${eluent}`);
 }
 /** A whole printed number, whatever its points and commas: a pattern that stops at the comma of "10,876" reads 10. `plainNumber` says what it is. */
 const NUMBER = '\\d+(?:[.,]\\d+)*';

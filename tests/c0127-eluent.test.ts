@@ -43,18 +43,23 @@ describe('the eluent of an HPLC line in Import SI', () => {
   });
   it('stays empty where another sentence of the compound tells of the elution, in any paragraph', () => {
     const at = '95% ee (HPLC, Chiralpak IA, 10% iPrOH in hexanes, 1.0 mL/min, 254 nm).', para = (text: string) => ({ runs: [{ text }], page: 1 });
-    for (const s of ['Buffer: 20 mM NH4OAc.', 'Solvent B contained 0.1% TFA.', 'HPLC timetable: 0 min 10%, 20 min 60%.', 'After 15 min the iPrOH was raised to 30%.', 'HPLC gradient: 10% iPrOH in hexanes for 5 min, then to 50%.', 'The mobile phase was ramped to 80% iPrOH to elute the purified compound.']) {
+    for (const s of ['Buffer: 20 mM NH4OAc.', 'Solvent B contained 0.1% TFA.', 'HPLC timetable: 0 min 10%, 20 min 60%.', 'After 15 min the iPrOH was raised to 30%.', 'HPLC gradient: 10% iPrOH in hexanes for 5 min, then to 50%.', 'The mobile phase was ramped to 80% iPrOH to elute the purified compound.', 'HPLC: 10% iPrOH in hexanes for 5 min, then 50%.', 'The iPrOH content was increased linearly to 50%.']) {
       for (const paras of [[`White solid. ${at} mp 101–103 °C. ${s}`], [`White solid. ${at}`, s], [`White solid. ${at} 13C NMR (101 MHz, CDCl3) δ 199.1, 137.0. ${s}`]]) {
         const c = parseCompound('1', 'x', paras.map(para) as never);
         expect(c.values.ee?.eluent, paras.join(' | ')).toBeUndefined();
         expect(c.unrecognised.join(' '), paras.join(' | ')).toContain('10% iPrOH in hexanes');
       }
     }
+    for (const s of ['After 12 min the composition was switched to 50% iPrOH.', 'The ratio was changed to 1:1 after 15 min.', 'The hexanes contained 0.1% diethylamine.', 'Pump A: water; pump B: MeCN.', 'Initially, 10% iPrOH in hexanes; finally 50% iPrOH.']) {
+      expect(parseCompound('1', 'x', [para(`White solid. ${at}`), para(s)] as never).values.ee?.eluent, s).toBeUndefined();
+      expect(parseCompound('1', 'x', [para(`White solid. ${at} IR (neat) 1715 cm−1. ${s}`)] as never).values.ee?.eluent, s).toBeUndefined();
+    }
+    for (const s of ['IR (neat) 1715 cm−1. Purity (HPLC) 99.2%.', 'Spectral data match the literature.', 'mp 101–103 °C. Rf = 0.35 (hexanes/EtOAc 4:1).']) expect(parseCompound('1', 'x', [para(`White solid. ${at} ${s}`)] as never).values.ee?.eluent, s).toBe('10% iPrOH in hexanes');
     const c = parseCompound('1', 'x', [para('White solid. Purified by flash chromatography (gradient of 10 to 50% EtOAc in hexanes). IR (neat) 1715 cm−1. ' + at)] as never);
     expect(c.values.ee?.eluent).toBe('10% iPrOH in hexanes');
   });
   it('is listed where it is written another way', () => {
-    for (const e of ['5% MeCN, 95% MeCN', '10% iPrOH-hexanes', '10% i‑PrOH in hexanes', '10% isopropyl alcohol in hexanes', '10% (v/v) iPrOH in hexanes', '10 vol% iPrOH in hexanes', '10% co-solvent MeOH']) {
+    for (const e of ['5% MeCN, 95% MeCN', '10% iPrOH-hexanes', '10% i‑PrOH in hexanes', '10% isopropyl alcohol in hexanes', '10% (v/v) iPrOH in hexanes', '10 vol% iPrOH in hexanes', '10% co-solvent MeOH', '90/10 hexanes/iPrOH', '10 v/v% iPrOH in hexanes']) {
       const c = newCompound('1', 'x');
       parseData(`White solid. ${line(e)}.`, c);
       expect([c.values.ee.eluent, c.unrecognised.length > 0], e).toEqual([undefined, true]);
