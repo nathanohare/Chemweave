@@ -1359,11 +1359,20 @@ const TENTH_UNIT = /^\s?[×x·∙⋅•*]?\s?10(?:\^\{|<sup>)?[-−–⁻][1¹](
 /** A rotation's brackets before its value, "[α]D20 (c 1.0, CHCl3) = +12.5", and a temperature in brackets there, "[α]D (20 °C) = −7.5". */
 const BRACKETS_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\](?![^()]{0,24}(?:[+\-−–]\s?\d|\s\d+(?:\.\d+)?\s?°?\s?\([^()]{0,84}\)(?!\s?[=:])))[^[\]=:()]{0,24}?)\s?\((c\s?[=:]?\s?\d[^()]{2,80})\)\s?(?=[=:+\-−–])[=:]?\s?([+\-−–]?\s?\d{1,4}(?:[.,]\d{1,3})?)(?![\d.,]*\d)\s?°?(?:[⁰¹²³⁴⁵⁶⁷⁸⁹][⁰¹²³⁴⁵⁶⁷⁸⁹ᵃᵇᶜᵈᵉᶠ,– -]{0,15})?(?=\s?(?:$|[;,.]\s?$))/, WARM_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\][^[\]=:()\d]{0,24}?)\s?\(\s?(\d{1,3}(?:\.\d)?)\s?°\s?C\s?\)\s?[=:]?(?=\s?[+\-−–\d])/;
 
-/**
- * What says that a value can be the literature's. Anywhere before a rotation in its paragraph it leaves the box empty and the text under Not recognized, whatever it is said
- * of: telling "(lit. 100 °C), [α]D …" from "Lit.: mp 100 °C, [α]D …" by the words went wrong each time, and an empty box is seen where another's value is not.
- */
+/** What says that a value can be the literature's. */
 const PUBLISHED = /(?:^|[^A-Za-z])(?:litt?|literature|reported|published|previously|known|refs?|references?|cf(?!\d)|natural|authentic)(?![A-Za-z])/i;
+/** Words that lead in the literature's values, "Literature data (ref 3): …", not its way of making the compound, "by the published procedure: …". */
+const PUBLISHED_DATA = /(?:^|[^A-Za-z])(?:litt?|literature|reported|published|previously|known|refs?|references?|natural|authentic)(?![A-Za-z])(?![^.;:]{0,60}(?:procedure|method|protocol|route|conditions))[^.;:]{0,60}:/i;
+/**
+ * Whether what stands before a rotation says that it can be the literature's: in the same clause, "White solid, reported [α]D …", or as a lead-in with a colon anywhere before it,
+ * "Literature data: mp 100 °C; [α]D …". Not in the brackets of another value, "mp 99–101 °C (lit. 100 °C). [α]D …", nor in an earlier sentence, "The data matched those reported."
+ */
+function isPublished(before: string): boolean {
+  // (twice, for brackets in brackets; the last ones stay where they have no number: "(lit.) [α]D …")
+  const less = (t: string): string => t.replace(/[([][^()[\]]{0,200}[)\]]/g, (b: string, at: number) => (/\d/.test(b) || t.slice(at + b.length, at + b.length + 200).trim() ? ' ' : b));
+  const own = less(less(before)).replace(/(^|[^A-Za-z])(litt?|refs?|cf)\./gi, '$1$2');
+  return PUBLISHED_DATA.test(own) || PUBLISHED.test(own.split(/[.;](?:\s|$)/).pop()!);
+}
 /** The same in brackets after a value, with no other value there: "−12.5 (lit.)", "(lit.^{14}, c 1.0, CHCl3)"; not "−12.5 (lit. −12.0)". */
 const PUBLISHED_ALONE = /[([](?:[^()[\]]{0,80}[^A-Za-z()[\]])?(?:litt?|literature|reported|published|previously|known|refs?|references?|natural(?!\sproduct:)|authentic)(?![A-Za-z])(?!\.?:?\s?(?:values?:?\s)?\d{1,4}\.\d|[^()[\]]{0,80}(?:[+\-−–]\s?\d|\d\s?°(?!\s?C)))/i;
 /**
@@ -2092,7 +2101,7 @@ export function parseData(textIn: string, into: ImportedCompound, before = ''): 
     if (lm && kind !== 'references' && (spans[k + 1]?.[0] === 'nmr' || !lm.group('label')!.includes('('))) { nextLabel = lm.group('label')!; piece = rstrip(piece.slice(0, lm.index)); }
     piece = rstrip(piece, ' ;,');
     // ("…; lit. [α]D20 −12.5": a rotation that can be the literature's is left for the person to put in)
-    const maybeCited = kind === 'rotation' && PUBLISHED.test(before + text.slice(0, start) + (/^[^\]]{0,20}\][^(+−–-]{0,40}/.exec(piece)?.[0] ?? ''));
+    const maybeCited = kind === 'rotation' && (isPublished(before + text.slice(0, start)) || PUBLISHED.test(/^[^\]]{0,20}\][^(+−–-]{0,40}/.exec(piece)?.[0] ?? ''));
     if (maybeCited && !into.values.rotation && !into.warnings.includes(ROTATION_CITED)) into.warnings.push(ROTATION_CITED);
     if ((maybeCited || !parseItem(kind, piece, into, labelNext)) && piece) {
       into.unrecognised.push(piece);

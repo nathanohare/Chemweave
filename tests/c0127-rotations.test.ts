@@ -53,7 +53,7 @@ describe('an optical rotation in Import SI', () => {
     for (const t of ['[α]_{D}^{20} −1,250 (c 1.0, CHCl3); lit. [α]_{D}^{20} −12.5 (c 1.0, CHCl3)', '[α]_{D}^{20} +112 → +52.7 (c 1.0, H2O), lit.^{14} [α]_{D}^{20} +52.7 (c 1.0, H2O)', 'Lit. [α]_{D}^{20} −12.5 (c 1.0, CHCl3)']) expect(read(t)[0], t).toBeUndefined();
     expect(read('[α]_{D}^{20} +12.5 (c 1.0, CHCl3); lit. [α]_{D}^{20} −13.0 (c 1.0, CHCl3)')[0]).toEqual(ALL);
   });
-  it('is left out, and the import says so, wherever the literature is spoken of before it', () => {
+  it('is left out, and the import says so, where its clause or a lead-in before it speaks of the literature', () => {
     const first = (t: string): [Record<string, string> | undefined, string, I.ImportedCompound] => {
       const c = I.analyse(['**Compound (1)**', `${t}. IR (neat) 1715 cm^{−1}.`].map(para)).compounds[0];
       return [c.values.rotation, c.unrecognised.join(' | '), c];
@@ -65,13 +65,14 @@ describe('an optical rotation in Import SI', () => {
       // (kept as text, in the procedure where no data come before it)
       expect(left + c.procedure.replace(/[_^{}]/g, ''), before).toContain('−12.5 (c 1.0, CHCl3)');
     }
-    // (said of the melting point, or of something else before it: which, the words don't settle, so the box stays empty and the import says why)
-    for (const before of ['mp 100–102 °C (lit. 101 °C), ', 'White solid. The data agreed with the literature. ', 'White solid. Known compound; ', 'To a flask was added ethanol (5 mL) by a known procedure. White solid. ']) {
-      const [r, left, c] = first(before + value);
-      expect(r, before).toBeUndefined();
-      expect(left, before).toContain('−12.5 (c 1.0, CHCl3)');
-      expect(c.warnings.join(' '), before).toContain('its box stays empty');
+    // (said of another value in its own brackets, in an earlier sentence, or of how the compound was made)
+    for (const before of ['mp 99–101 °C (lit. 100 °C). ', 'mp 100–102 °C (lit. 101 °C), ', 'White solid. The data agreed with the literature. ', 'The data matched those reported. ', 'White solid. Known compound; ', 'To a flask was added ethanol (5 mL) by a known procedure. White solid. ',
+      'Prepared according to a known procedure from the bromide (1.0 mmol). White solid (20 mg, 50%). ', 'Following the published procedure, the title compound was obtained as a white solid (20 mg, 50%). ', 'By the published procedure: white solid. ', 'mp 99–101 °C [lit. (J. Example 2010, 12, 100): 100 °C]. ']) {
+      const [r, , c] = first(before + value);
+      expect(r, before).toEqual(own);
+      expect(c.warnings.filter((w) => /rotation/.test(w)), before).toEqual([]);
     }
+    for (const before of ['White solid, mp 99–101 °C, lit. 100 °C, ', 'White solid (known compound) ', 'Data for the natural product: ', 'Lit.: mp 100 °C. ']) expect(first(before + value)[0], before).toBeUndefined();
     const [r, , c] = first(`White solid. ${value}; lit. −13.0`);
     expect(r).toEqual(own);
     expect(c.warnings).toEqual([]);
