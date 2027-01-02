@@ -6,8 +6,8 @@
 // match the view.
 //
 // Conformers come in tiers: Quick (a dozen, the default), Search Conformers (hundreds of starting
-// points, ranked with populations), Refine with xTB (the desktop app runs the person's own xtb),
-// and Gaussian/ORCA Input (files for a DFT calculation on the conformers found).
+// points, ranked with populations), each then optimized by the built-in 3-D engine where it
+// covers the structure, and Gaussian/ORCA Input (files for a DFT calculation on the conformers found).
 
 import { trimChars } from '../text/space-runs';
 import { writePicture } from '../io/clipboard';
@@ -19,11 +19,12 @@ import { needsV3000, v2000Molfile, v3000Molfile, type MAtom, type MBond } from '
 import type { Model3d } from '../chem/model3d-build';
 import { hornFit, rotation } from '../morph/rotate';
 import { ident, mul, axisTurn, skeleton, cleanerNearby, cleanestView, type M3, type P3 } from '../chem/view3d';
+import { contrastRatio } from '../accessibility';
 import { depthShadePrefs } from '../render/depth-shade';
 import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
 import { DEFAULT_SEARCH, NOT_RELAXED, type SearchOptions } from '../chem/conformer-rank';
-import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity, type XtbOptions, type XtbRunner } from '../chem/xtb';
+import { ENGINE_NAME } from '../chem/engine3d/engine-refine';
 import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
 import { keyForWindowOver } from './window-drop';
 import { conformerEnergyUnit, fromKcal } from '../energy-unit';
@@ -40,28 +41,23 @@ const COMPLEX_METAL = (z: number): boolean => (z >= 21 && z <= 30) || (z >= 39 &
 /** What the conformer tiers need from the app. */
 export interface ConformerTools {
   /** A conformer search of the structure the window shows. */
-  search(opts: Omit<SearchOptions, 'progress'>, progress: (done: number, total: number) => void): Promise<Model3d>;
+  search(opts: Omit<SearchOptions, 'progress'>, progress: (done: number, total: number, what?: string) => void): Promise<Model3d>;
   /** Stop a search. */
   stop(): void;
-  /** Runs xtb on one conformer (desktop app only). */
-  xtb?: XtbRunner;
-  /** The version line of an xtb program, to check it. */
-  xtbVersion?(exe: string): Promise<string>;
   /** Settings kept between sessions. */
-  prefs: { xtb: XtbOptions; qm: Partial<QmOptions>; save(): void };
+  prefs: { qm: Partial<QmOptions>; save(): void };
   /** Save these input files (one file, or several in a zip). */
   /** Saves the files (one, or several in a zip); the name saved as, or null when nothing was saved. */
   saveFiles(files: { name: string; text: string }[], ext: string): Promise<string | null>;
 }
 
 /** The three ways to get conformers, from fastest to most reliable. */
-type Tier = 'quick' | 'search' | 'xtb';
-const TIERS: Tier[] = ['quick', 'search', 'xtb'];
-const TIER_NAMES: Record<Tier, string> = { quick: 'Quick', search: 'Full Search', xtb: 'xTB Refine' };
+type Tier = 'quick' | 'search';
+const TIERS: Tier[] = ['quick', 'search'];
+const TIER_NAMES: Record<Tier, string> = { quick: 'Quick', search: 'Full Search' };
 export const TIER_TIPS: Record<Tier, string> = {
-  quick: 'About a dozen likely shapes, each relaxed with the MMFF94s+ force field. Takes seconds.',
-  search: 'Hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed. Finds shapes Quick misses; under a minute for most molecules.',
-  xtb: 'Ranks the lowest conformers by GFN2-xTB, a fast quantum-chemical method more reliable than a force field: each is re-optimized, or, with "Optimize each conformer" cleared, only its energy is calculated. Takes minutes; desktop app with xtb installed.',
+  quick: 'About a dozen likely shapes, each relaxed with the MMFF94s+ force field, the lowest then optimized by the 3-D engine when it is on. Takes seconds.',
+  search: 'Hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed, the lowest then optimized by the 3-D engine when it is on. Finds shapes Quick misses; under a minute for most molecules.',
 };
 
 /** The model's backgrounds. Light gray to start with, so white hydrogens stand out. */
@@ -128,9 +124,10 @@ export class Viewer3d {
   private results: Partial<Record<Tier, Model3d>> = {};
   private tier: Tier = 'quick';
   private stopBtn: HTMLButtonElement;
+  private engineBtn: HTMLButtonElement;
   private busy = false;
   private stopped = false;
-  /** Counts the structures shown: a search or xTB run answers only if it is still the same one. */
+  /** Counts the structures shown: a search answers only if it is still the same one. */
   private run = 0;
 
   /** The look and the controls that hold it, filled in again when the settings are read. */
@@ -164,12 +161,16 @@ export class Viewer3d {
   onFollow: (on: boolean) => void = () => {};
   onPage: (step: number) => void = () => {};
   onPickAtom: (i: number, add: boolean) => void = () => {};
-  /** A search or xTB run has ended. */
+  /** A search has ended. */
   onIdle: () => void = () => {};
+  /** The 3-D Engine button was pressed: build the structure shown again, the new way. */
+  onEngine: () => void = () => {};
+  /** Stop was pressed while the 3-D engine refines a new model: finish with the force field's shapes. */
+  onSkip: () => void = () => {};
   onClose: () => void = () => {};
 
   constructor(private flash: (msg: string) => void, private prefs: View3dPrefs = parseView3dPrefs(null), private savePrefs: () => void = () => {}) {
-    // (closing it, by × or Esc as well as close(), stops a search or xTB run and the spinning, and closes its Export menu)
+    // (closing it, by × or Esc as well as close(), stops a search and the spinning, and closes its Export menu)
     this.box = new FloatBox('3-D Model', () => this.dock(!this.box.docked), () => { this.setSpin(false); this.abandon(); this.closeMenu?.(); this.onClose(); });
     this.box.el.classList.add('viewer3d');
     // (the energy unit changed in Settings ▸ Analysis)
@@ -255,7 +256,7 @@ export class Viewer3d {
     stage.className = 'v3d-stage';
     stage.append(this.canvas, this.say, this.pager, view, this.warn);
 
-    // the method: Quick, Full Search or xTB Refine, each result kept to go back to
+    // the method: Quick or Full Search, each result kept to go back to
     const methodBar = document.createElement('div');
     methodBar.className = 'v3d-bar v3d-more';
     const seg = document.createElement('span');
@@ -273,6 +274,19 @@ export class Viewer3d {
       seg.append(x);
     }
     this.tierBar = seg;
+    // (the built-in 3-D engine on the force field's shapes, or the force field's own)
+    this.engineBtn = document.createElement('button');
+    this.engineBtn.type = 'button';
+    this.engineBtn.className = 'v3d-engine';
+    this.engineBtn.textContent = '3-D Engine';
+    this.engineBtn.title = 'Optimize the lowest conformers with the built-in 3-D engine, a neural network trained on DFT, and rank them by its energies. Turn it off to see the MMFF94s+ force field\'s own shapes and energies.';
+    this.engineBtn.setAttribute('aria-pressed', String(this.prefs.engine));
+    this.engineBtn.addEventListener('click', () => {
+      this.prefs.engine = !this.prefs.engine;
+      this.engineBtn.setAttribute('aria-pressed', String(this.prefs.engine));
+      this.savePrefs();
+      this.onEngine();
+    });
     const spacer = document.createElement('span');
     spacer.style.flex = '1';
     this.exportBtn = document.createElement('button');
@@ -283,7 +297,7 @@ export class Viewer3d {
     this.exportBtn.setAttribute('aria-haspopup', 'menu');
     this.exportBtn.addEventListener('click', () => this.exportMenu());
     this.tierInfo = infoIcon('');
-    methodBar.append(seg, this.tierInfo, spacer);
+    methodBar.append(seg, this.tierInfo, this.engineBtn, spacer);
     // what the chosen method is, and what it found
     this.note = document.createElement('div');
     this.note.className = 'v3d-note';
@@ -312,7 +326,8 @@ export class Viewer3d {
     this.stopBtn.type = 'button';
     this.stopBtn.textContent = 'Stop';
     this.stopBtn.hidden = true;
-    this.stopBtn.addEventListener('click', () => { this.stopped = true; this.tools?.stop(); });
+    // (while the 3-D engine works on a new model, Stop keeps the force field's shapes; during a search, it stops that)
+    this.stopBtn.addEventListener('click', () => { if (this.early && !this.busy) { this.stopBtn.hidden = true; this.onSkip(); return; } this.stopped = true; this.tools?.stop(); });
     this.fold = document.createElement('button');
     this.fold.type = 'button';
     this.fold.className = 'v3d-fold';
@@ -369,6 +384,8 @@ export class Viewer3d {
     for (const el of this.tierBar.querySelectorAll<HTMLButtonElement>('[data-tier]')) el.disabled = false;
     this.exportBtn.disabled = false;
     this.again.disabled = false;
+    // (the build is done: its Stop, shown while the engine refined it, goes)
+    this.stopBtn.hidden = !this.busy;
     if (seen) this.rot = this.turnedLike(seen);
     else this.reset();
     this.appear(opts.quiet);
@@ -396,6 +413,7 @@ export class Viewer3d {
     this.box.title = title;
     this.info.textContent = '';
     this.info.title = '';
+    this.stopBtn.hidden = true;
     this.tell('Building the 3-D model…');
     this.list.replaceChildren();
     this.note.textContent = '';
@@ -450,6 +468,13 @@ export class Viewer3d {
     this.draw();
   }
 
+  /** What the build showBusy gave this number is doing now, after its first shape (the 3-D engine's progress), with Stop to keep what is shown. */
+  buildProgress(build: number, text: string): void {
+    if (!this.waiting(build) || this.early?.run !== build) return;
+    this.info.textContent = text;
+    this.stopBtn.hidden = false;
+  }
+
   /** The turn that shows this conformer as `seen` shows the one before it. */
   private turnedLike(seen: P3[]): M3 {
     const at = this.base(), P: P3[] = [], Q: P3[] = [];
@@ -463,11 +488,14 @@ export class Viewer3d {
   private keep(): void {
     if (!this.key) return;
     this.kept.delete(this.key);
-    this.kept.set(this.key, { results: this.results, tier: this.tier });
+    // (a result the engine was stopped on or failed for is not kept: showing the structure again refines it again)
+    const results = Object.fromEntries(Object.entries(this.results).filter(([, m]) => m && !m.transient)) as Partial<Record<Tier, Model3d>>;
+    if (!results.quick) return;
+    this.kept.set(this.key, { results, tier: results[this.tier] ? this.tier : 'quick' });
     while (this.kept.size > 12) this.kept.delete(this.kept.keys().next().value!);
   }
 
-  /** A search or xTB run is going: what is selected meanwhile doesn't replace it. */
+  /** A search is going: what is selected meanwhile doesn't replace it. */
   get working(): boolean {
     return this.busy;
   }
@@ -566,7 +594,7 @@ export class Viewer3d {
   }
 
   /**
-   * Another structure (or none): a search or xTB run still going is stopped, and what it finds is
+   * Another structure (or none): a search still going is stopped, and what it finds is
    * not shown, as it is of the structure that was showing before.
    */
   private abandon(): void {
@@ -628,11 +656,10 @@ export class Viewer3d {
     const m = this.results[this.tier];
     const n = m?.conformers.length ?? 0;
     // what the method does is help, behind the "i"; the line under the switch only says what it found
-    setInfo(this.tierInfo, this.tier === 'quick' ? 'Quick: about a dozen likely shapes, each relaxed with the MMFF94s+ force field. Fast, but it can miss shapes: try Full Search.'
-      : this.tier === 'search' ? 'Full Search: hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed.'
-      : 'xTB Refine: re-optimizes the lowest few with GFN2-xTB, a fast quantum-chemical method (or, with "Optimize each conformer" cleared, only calculates their energies), using the xtb program on this computer (desktop app only), and ranks them again.');
+    const engine = ' With 3-D Engine on, the lowest 10 are then optimized by the built-in 3-D engine, a neural network trained on DFT, and ranked by its energies; turn it off for the force field\'s own shapes and energies.';
+    setInfo(this.tierInfo, this.tier === 'quick' ? `Quick: about a dozen likely shapes, each relaxed with the MMFF94s+ force field. Fast, but it can miss shapes: try Full Search.${engine}`
+      : `Full Search: hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed.${engine}`);
     const text = this.tier === 'search' ? (m ? `${n} distinct conformer${n === 1 ? '' : 's'} from ${m.starts} starting shapes.` : '')
-      : this.tier === 'xtb' ? (m ? xtbFoundText(n, m.method ?? 'GFN2-xTB') : this.tools?.xtb ? '' : 'xTB Refine needs the desktop app.')
       : '';
     // (the generator knows no metal's geometry: cis- and trans-PtCl2(NH3)2 come out alike)
     const rough = m?.atoms.some((a) => COMPLEX_METAL(a.z)) ? 'Geometry at the metal is approximate and doesn\'t show cis or trans.' : '';
@@ -829,6 +856,8 @@ export class Viewer3d {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const background = BACKGROUNDS[this.prefs.background], dark = this.prefs.background === 'black';
     const colourOf = (z: number) => (z === 6 ? this.prefs.carbon : CPK[z] ?? '#b0b8c8');
+    // (a bond in a color hardly seen on the background, a hydrogen's white on white, has an edge)
+    const edgeOf = (colour: string) => (contrastRatio(colour, background) < 1.2 ? (dark ? '#8a94a3' : '#7d8794') : null);
     ctx.fillStyle = background;
     ctx.fillRect(0, 0, w, h);
     const m = this.model;
@@ -881,16 +910,19 @@ export class Viewer3d {
           items.push({
             z: (S[2] + M[2]) / 2,
             draw: () => {
-              ctx.strokeStyle = colourOf(m.atoms[atom].z);
-              // a flat end at the ball, a round one where the two halves meet
-              ctx.lineCap = r > 0 ? 'butt' : 'round';
-              for (let k = 0; k < lines; k++) {
-                const o = (k - (lines - 1) / 2) * gap * 1.6;
-                ctx.lineWidth = lines > 1 ? stickW * 0.6 : stickW;
-                ctx.beginPath();
-                ctx.moveTo(from.x + nx * o, from.y + ny * o);
-                ctx.lineTo(to.x + nx * o, to.y + ny * o);
-                ctx.stroke();
+              const colour = colourOf(m.atoms[atom].z), edge = edgeOf(colour);
+              for (const pass of edge ? [edge, colour] : [colour]) {
+                ctx.strokeStyle = pass;
+                // a flat end at the ball, a round one where the two halves meet
+                ctx.lineCap = r > 0 || pass === edge ? 'butt' : 'round';
+                for (let j = 0; j < lines; j++) {
+                  const o = (j - (lines - 1) / 2) * gap * 1.6;
+                  ctx.lineWidth = (lines > 1 ? stickW * 0.6 : stickW) + (pass === edge ? 1.6 * k : 0);
+                  ctx.beginPath();
+                  ctx.moveTo(from.x + nx * o, from.y + ny * o);
+                  ctx.lineTo(to.x + nx * o, to.y + ny * o);
+                  ctx.stroke();
+                }
               }
             },
           });
@@ -1030,7 +1062,6 @@ export class Viewer3d {
   private async runTier(t: Tier): Promise<void> {
     if (this.busy) return;
     if (t === 'search') await this.searchConformers();
-    else if (t === 'xtb') await this.refineXtb();
   }
 
   /** Which atoms are drawn: the hydrogens as Appearance has them. */
@@ -1157,70 +1188,12 @@ export class Viewer3d {
     const opts = { starts: Math.round(num(got.starts, DEFAULT_SEARCH.starts, 10, 2000)), window: got.window === asShown(DEFAULT_SEARCH.window) ? DEFAULT_SEARCH.window : num(String(parseFloat(got.window) / fromKcal(1, unit)), DEFAULT_SEARCH.window, 0.5, 50), rmsd: num(got.rmsd, DEFAULT_SEARCH.rmsd, 0.05, 2) };
     this.setBusy(true, `Searching… 0 of ${opts.starts}`);
     try {
-      const m = await t.search(opts, (done, total) => { if (this.busy && run === this.run) this.info.textContent = `Searching… ${done} of ${total}`; });
+      const m = await t.search(opts, (done, total, what) => { if (this.busy && run === this.run) this.info.textContent = what ?? `Searching… ${done} of ${total}`; });
       if (run !== this.run) return;
       this.replaceModel(m, 'search');
-      this.flash(`Found ${m.conformers.length} conformer${m.conformers.length === 1 ? '' : 's'} within ${asShown(opts.window)} ${unit} from ${m.starts} starting points.`);
+      this.flash(m.method === ENGINE_NAME ? `Found conformers within ${asShown(opts.window)} ${unit} from ${m.starts} starting points; the 3-D engine optimized the lowest ${m.conformers.length === 1 ? 'one' : m.conformers.length}.` : `Found ${m.conformers.length} conformer${m.conformers.length === 1 ? '' : 's'} within ${asShown(opts.window)} ${unit} from ${m.starts} starting points.`);
     } catch (e) {
       if (run === this.run) this.flash(this.stopped ? 'Search stopped.' : (e as Error).message);
-    } finally {
-      if (run === this.run) this.setBusy(false);
-    }
-  }
-
-  /** Refine with xTB…: the program, solvent and how many, then each conformer through xtb. */
-  private async refineXtb(): Promise<void> {
-    // refined from the force-field conformers (Full Search's if it has run), not from xTB's own
-    const t = this.tools, m = this.tier === 'xtb' ? (this.results.search ?? this.results.quick ?? this.model) : this.model;
-    if (!t || !m) return;
-    if (!t.xtb) {
-      this.flash('xTB runs in the desktop app, which starts the xtb program installed on your computer. Use Export ▸ Gaussian/ORCA Input… here instead.');
-      return;
-    }
-    const p = t.prefs.xtb;
-    // (a molecule with few conformers is offered fewer, but the saved number is the person's own)
-    const shown = Math.min(p.count, m.conformers.length);
-    // (the multiplicity the last xTB Refine ran at is offered, as the force-field conformers refined
-    // from don't carry it, else the model's own: 3 for a drawn triplet carbene, or the lowest for the electron count)
-    const kept = this.results.xtb && chargeAndMultiplicity(this.results.xtb).multiplicity;
-    const spun = kept !== undefined ? { ...m, multiplicity: kept } : m;
-    const { multiplicity: own } = chargeAndMultiplicity(spun);
-    const run = this.run, got = await ask('xTB Refine', [
-      { name: 'exe', label: 'xtb program', value: p.exe, type: 'text', placeholder: 'xtb', help: '"xtb" finds it on your PATH; otherwise the full path to xtb (xtb.exe on Windows). Install it from conda-forge (conda install -c conda-forge xtb) or github.com/grimme-lab/xtb/releases. xtb is free software (LGPL 3.0).' },
-      { name: 'solvent', label: 'Solvent (ALPB)', value: p.solvent, options: [{ value: '', label: 'Gas phase' }, ...XTB_SOLVENTS.map((s) => ({ value: s, label: s }))] },
-      { name: 'mult', label: 'Multiplicity', value: String(own), type: 'number', help: 'Spin multiplicity (2S + 1): 1 for a closed shell, 2 for a radical, 3 for a triplet. It starts as the one these conformers were refined at, 3 for a carbene drawn as a triplet, or the lowest one for the number of electrons.' },
-      { name: 'opt', label: 'Optimize each conformer (otherwise energies only)', value: String(p.opt), type: 'checkbox' },
-      { name: 'count', label: 'Lowest conformers to refine', value: String(shown), type: 'number', help: `Of the ${m.conformers.length} shown. Each takes seconds to minutes, depending on its size.` },
-    ], { ok: 'Refine', note: 'Runs on this computer: nothing is sent anywhere.' });
-    if (!got || this.replaced(run)) return;
-    const typed = parseFloat(got.count);
-    // a number typed (0 too: at least 1) is the one wanted; one left as offered keeps the saved number
-    const asked = Number.isFinite(typed) ? Math.max(1, Math.round(typed)) : p.count;
-    const wanted = asked === shown ? p.count : asked;
-    const opts: XtbOptions = { exe: got.exe.trim() || 'xtb', solvent: got.solvent, opt: got.opt === 'true', count: Math.max(1, Math.min(m.conformers.length, wanted)) };
-    // (the multiplicity is the molecule's, not a setting: it isn't kept for the next one)
-    Object.assign(t.prefs.xtb, { ...opts, count: wanted });
-    t.prefs.save();
-    // (a multiplicity that can't be, 0, 1.5 or a singlet with an odd number of electrons, isn't run;
-    // the program, solvent and the rest typed are saved first, so they come back when it is reopened)
-    const spin = xtbMultiplicity(spun, got.mult);
-    if ('error' in spin) { this.flash(spin.error); return; }
-    opts.multiplicity = spin.multiplicity;
-    this.setBusy(true, 'Starting xtb…');
-    try {
-      if (t.xtbVersion) await t.xtbVersion(opts.exe);
-      const refined = await refineWithXtb(m, opts, t.xtb, (done, total) => { if (run === this.run) this.info.textContent = `xTB: ${done} of ${total} done…`; }, () => this.stopped || run !== this.run);
-      if (run !== this.run) return;
-      if (refined !== m) {
-        this.replaceModel(refined, 'xtb');
-        const n = refined.conformers.length;
-        this.flash(xtbDoneText(n, refined.method ?? 'GFN2-xTB', this.stopped));
-      } else if (this.stopped) this.flash('xTB stopped.');
-    } catch (e) {
-      if (run !== this.run) return;
-      const msg = String((e as Error)?.message ?? e);
-      if (this.stopped) { this.flash('xTB stopped.'); return; }
-      this.flash(/could not be started|No such file|not found|cannot find/i.test(msg) ? `xtb could not be started from "${opts.exe}". Install it, or give the full path to xtb.` : msg);
     } finally {
       if (run === this.run) this.setBusy(false);
     }
@@ -1270,7 +1243,7 @@ export class Viewer3d {
     Object.assign(t.prefs.qm, { program: o.program, method: o.method, job: o.job, solvent: o.solvent, cores: o.cores, memory: o.memory });
     t.prefs.save();
     // (a charge and multiplicity that no molecule of these atoms can have: Gaussian and ORCA stop on them at the start;
-    // the other settings are kept first, as the xTB dialog keeps its own)
+    // the other settings are kept first)
     // (the charge and multiplicity as typed: 1.4 or "abc" is not rounded to a number, nor 0 to a singlet)
     const ion = qmCharge(m, got.charge);
     if ('error' in ion) { this.flash(`${ion.error} No file was written. Change Charge and save again; the other settings were kept.`); return; }
@@ -1345,35 +1318,21 @@ const UNRELAXED = 'MMFF94s+ has no parameters for one of the atoms, so these sha
 const finiteEnergy = (e: number | null | undefined): number | null => (typeof e === 'number' && Number.isFinite(e) ? e : null);
 
 /**
- * The conformer line's tip: what ΔE is, this conformer's ΔE, and its own energy named as that (in
- * hartrees for xTB, the unit of the table for the force field), never beside the ΔE wording as if it were one.
+ * The conformer line's tip: what ΔE is, this conformer's ΔE, and its own energy named as that (in the
+ * unit of the table, for the force field), never beside the ΔE wording as if it were one.
  */
 export function conformerTip(method: string, energy: number | null, least: number | null): string {
   if (method === NOT_RELAXED) return UNRELAXED;
   // (an energy that is not a number, from a run that went wrong, is none: never "NaN kcal/mol")
   const e = finiteEnergy(energy), lowest = finiteEnergy(least);
-  const xtb = method.startsWith('GFN2');
   const de = e !== null && lowest !== null ? e - lowest : null;
   const unit = conformerEnergyUnit(), shown = (kcal: number) => `${fromKcal(kcal, unit).toFixed(2)} ${unit}`;
-  const own = e === null ? '' : xtb ? `${(e / KCAL_PER_HARTREE).toFixed(6)} Eh` : shown(e);
+  // (the 3-D engine's energies are from a reference of its own: only their differences mean anything)
+  const own = e === null || method === ENGINE_NAME ? '' : shown(e);
   const one = de !== null ? `; this one ${de > 0 ? '+' : ''}${shown(de)} (its own energy ${own})` : own ? `; this one's own energy ${own}` : '';
   return `ΔE: energy above the lowest (${method})${one}. Population: Boltzmann population at 25 °C among the conformers listed.`;
 }
 
 /** Said when none of the shapes found has the hand drawn at a hindered axis. */
 export const OTHER_HAND = 'No shape found has the axis with the hand it is drawn with: these show the other hand, or a flat one.';
-
-/** What xTB Refine says it did: re-optimized the lowest few, or only worked out their energies at the shapes they had. */
-export function xtbFoundText(n: number, method: string): string {
-  const single = method.includes('single points');
-  return single ? `Energies of the lowest ${n} from ${method}, with their shapes kept.` : `The lowest ${n} re-optimized with ${method}.`;
-}
-
-/** What the message says when xTB Refine ends (or is stopped): refined, or only their energies worked out. */
-export function xtbDoneText(n: number, method: string, stopped = false): string {
-  const single = method.includes('single points');
-  const s = n === 1 ? '' : 's';
-  if (stopped) return single ? `xTB stopped. Kept the energies of the ${n} conformer${s} calculated so far.` : `xTB stopped. Kept the ${n} conformer${s} refined so far.`;
-  return single ? `Calculated the energies of ${n} conformer${s} with ${method}; ranked again by them.` : `Refined ${n} conformer${s} with ${method}; ranked again by their xTB energies.`;
-}
 

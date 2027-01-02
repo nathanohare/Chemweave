@@ -8,7 +8,7 @@
 // Everything here runs without a window: text is measured with the widths the app's pictures use
 // (Arial's published widths), and 3-D models come from OpenChemLib's MMFF94s+ force field, as in
 // the app, worked out in a worker thread with a time limit (model3d-node.ts). What needs the
-// desktop app (xTB) is refused with a plain reason.
+// app (the 3-D engine's energies, or xTB, which earlier versions offered) is refused with a plain reason.
 
 import { labelLetters } from '../chem/label-ink';
 import { readFileSync } from 'node:fs';
@@ -489,10 +489,15 @@ async function modelOf(doc: Doc, ids: number[], front: number, back: number) {
   return { m, ex, drawn, fi, bi, left };
 }
 
-const XTB = 'xTB energies need the Chemweave desktop app with the xtb program installed; here the MMFF94s+ force field is used. Leave "method" out or give "mmff".';
+const XTB = 'GFN2-xTB is no longer part of Chemweave, and the 3-D engine\'s energies are in the app only (Newman Projection ▸ Energies); here the MMFF94s+ force field is used. Leave "method" out or give "mmff".';
+/** Refused with the plain reason: xTB (gone) and the 3-D engine (the app only). The list of methods said is MMFF94s+ alone. */
+function mmffOnly(method: unknown): void {
+  if (typeof method === 'string' && /^(xtb|gfn2-xtb|engine|3-d engine)$/i.test(method.trim())) throw new Error(XTB);
+  choice(method, 'method', ['mmff'], 'mmff');
+}
 
 async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promise<{ data: NewmanData; centre: { x: number; y: number }; notes: string[] }> {
-  if (choice(p.method, 'method', ['mmff', 'xtb'], 'mmff') === 'xtb') throw new Error(XTB);
+  mmffOnly(p.method);
   const smiles = text(p.smiles ?? p.structure).trim();
   if (!smiles) throw new Error('"smiles" is needed: the structure whose bond to look down.');
   const { ids, notes } = await drawStructure(doc, smiles, at);
@@ -529,7 +534,7 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
 }
 
 async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promise<{ data: TorsionData; corner: { x: number; y: number }; notes: string[] }> {
-  if (choice(p.method, 'method', ['mmff', 'xtb'], 'mmff') === 'xtb') throw new Error(XTB);
+  mmffOnly(p.method);
   const smiles = text(p.smiles ?? p.structure).trim();
   if (!smiles) throw new Error('"smiles" is needed: the structure whose bond is rotated.');
   const step = Math.round(optNum(p.step, 'step', 10, 5, 60));
