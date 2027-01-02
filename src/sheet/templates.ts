@@ -216,7 +216,7 @@ function kinetics(): Workbook {
     const at = 17;
     labelled(sh, at, [
       ['k (min⁻¹)', '=IF(COUNT(C2:C16)<2,"",-SLOPE(C2:C16,A2:A16))', '0.0000'],
-      ['Half-life (min)', '=IF(B18="","",LN(2)/B18)', '0.0'],
+      ['Half-life (min)', '=IF(AND(ISNUMBER(B18),B18>0),LN(2)/B18,"")', '0.0'],
       ['R² of ln[A] against time', '=IF(COUNT(C2:C16)<2,"",RSQ(C2:C16,A2:A16))', '0.000'],
     ]);
     sh.setColWidth(0, 170);

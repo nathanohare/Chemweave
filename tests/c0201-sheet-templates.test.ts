@@ -15,7 +15,7 @@ describe('spreadsheet templates', () => {
   it('fit a time course whose last concentration is 0', () => {
     const sh = fill('kinetics', [[8, 0, '90'], [8, 1, '0']]);
     expect(sh.value(8, 2)).toBe('');
-    // the sample points fall to 0.045 of 0.5 M in 60 min: k = ln(0.5/0.045)/60 = 0.0401 min⁻¹, half-life ln 2/k = 17.3 min
+    // the 0 is left out, so the fit is the seven sample points': from the first and the last of them, k = ln(0.5/0.045)/60 = 0.0401 min⁻¹, half-life ln 2/k = 17.3 min
     expect(Number(sh.value(17, 1))).toBeCloseTo(0.0401, 3);
     expect(Number(sh.value(18, 1))).toBeCloseTo(17.3, 1);
   });
@@ -45,5 +45,12 @@ describe('spreadsheet templates', () => {
   it('read a price typed with its dollar sign', () => {
     const sh = fill('orders', [[1, 5, '2'], [1, 6, '$1,250.50']]);
     expect([sh.value(1, 6), sh.value(1, 7)]).toEqual([1250.5, 2501]);
+    // (not in a cell of euros, or of dates whose format has a [$-409] for its language)
+    for (const [numFmt, value] of [['"$"#,##0.00', 5], ['[$$-409]#,##0.00', 5], ['#,##0.00 [$€-407]', '$5'], ['[$-409]d-mmm-yy', '$5']] as const) {
+      const one = made('orders').sheets[0];
+      one.patchStyle({ r1: 1, c1: 6, r2: 1, c2: 6 }, { numFmt });
+      one.typeInput(1, 6, '$5');
+      expect(one.value(1, 6), numFmt).toBe(value);
+    }
   });
 });

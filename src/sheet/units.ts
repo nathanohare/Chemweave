@@ -174,8 +174,9 @@ export function formatUnit(code: string): string | null | undefined {
 export function typedAsShown(input: string, numFmt: string | undefined, unit: string | null): string {
   const s = input.trim();
   if (unit !== null && /^−(?:\d+(?:\.\d*)?|\.\d+)$/.test(s)) return `-${s.slice(1)}`;
+  // ([$€-407] and [$-409] in a format are a euro sign and a language)
   const money = /^([+\-−]?)\$\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?$/.exec(s);
-  return money && numFmt?.split(';')[0].replace(/"[^"]*"/g, '').includes('$') ? `${money[1].replace('−', '-')}${money[2].replace(/,/g, '')}${money[3] ?? ''}` : input;
+  return money && numFmt?.split(';')[0].replace(/\[\$([^\]-]{0,9})[^\]]{0,20}\]/g, '$1').includes('$') ? `${money[1].replace('−', '-')}${money[2].replace(/,/g, '')}${money[3] ?? ''}` : input;
 }
 
 /**
