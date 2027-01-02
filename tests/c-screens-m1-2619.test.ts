@@ -407,11 +407,11 @@ describe('Map Atoms', () => {
       expect(side.mock.calls.length).toBeLessThan(1_300_000);
     } finally { side.mockRestore(); }
     // (nor is a lopsided pair searched, however small the product of the two)
-    const map = src('src/morph/atom-map.ts');
+    const map = src('src/morph/bond-pairs.ts');
     expect(map).toMatch(/const large = A\.nodes\.size \* B\.nodes\.size > MADE_LIMIT \|\| Math\.max\(A\.nodes\.size, B\.nodes\.size\) > MADE_SIDE;/);
     expect(map).toMatch(/\|\| large \? null : acylTransfer/);
     // (nor are its cis and trans forms told apart)
-    expect(map).toMatch(/const own = large \|\| [^?]+ \? mapped : isomersApart/);
+    expect(map).toMatch(/const own = large \? mapped : isomersApart/);
   });
 });
 

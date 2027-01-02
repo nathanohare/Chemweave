@@ -39,7 +39,7 @@ afterEach(() => { for (const d of document.querySelectorAll('dialog, .float-box,
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const q = <T extends Element>(s: string) => document.querySelector<T>(s)!;
-const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.viewer3d button')].find((b) => b.textContent === label)!;
+const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.viewer3d button')].find((b) => b.textContent === label || b.getAttribute('aria-label') === label)!;
 const submitAsk = () => q<HTMLFormElement>('dialog.ask form').dispatchEvent(new Event('submit', { cancelable: true }));
 
 function viewer(over: Partial<ConformerTools> = {}, model = water()) {
