@@ -42,6 +42,19 @@ describe('a reagent’s strength', () => {
       expect(sh.value(2, 6), t).toBe('');
     }
   });
+  it('is asked for wherever in the text it stands: on the next line, in words that aren’t known, as a concentration', async () => {
+    for (const t of ['H2O2\n(30% aq., 2 equiv)', 'H2O2, (30% aq., 2 equiv)', 'NaH (2 equiv), 60% (disp. in mineral oil)', 'NaOMe (2 equiv), 25% (w/w, MeOH)', 'HCl (500 mM, 2 equiv)', 'HCl (1.6 mol L⁻¹, 2 equiv)', 'HCl (37% d=1.19, 2 equiv)', 'HCl (2 equiv), 37% (aq., 12 M)', 'TBHP (70% t-BuOOH, 2 equiv)']) {
+      const sh = table(await rows(t));
+      expect(sh.value(2, 6), t).toBe('');
+      expect(sh.noteAt(2, 7)?.text, t).toMatch(/\d/);
+    }
+  });
+  it('is not asked for of common reagents written without one', async () => {
+    for (const t of ['Et3N', 'Me3N', 'Bu4N+', 'n-Bu4NF', 'Et3N·HCl', 'iPr2NEt', 'DIPEA', 'K2CO3', 'Cs2CO3', 'NaH', 'NaBH4', 'LiAlH4', 'PhB(OH)2', 'Pd(PPh3)4', 'CuI', 'NaN3', 'N2H4', 'Me2NH', 'BF3·OEt2', 'mCPBA', 'TBAF', 'HATU', 'DMAP', 'NBS', 'H2', 'MeMgBr', 'TFA', 'SOCl2', 'PCl5', 'CO2', 'CDCl3', 'D2O', 'Mn', 'NaOMe', 'H2SO4', 'AcOH']) {
+      const r = await rows(`${t} (2 equiv), THF, 0 °C, 2 h, 85% yield`);
+      expect(r.map((x) => x.percent), t).toEqual([undefined, undefined, undefined]);
+    }
+  });
   it('weighs nothing as the pure compound where words are typed over a strength that was read', async () => {
     const sh = table(await rows('NaH (60% in mineral oil, 2 equiv)'));
     sh.setInput(2, 7, '55 wt%');

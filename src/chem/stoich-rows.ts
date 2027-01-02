@@ -11,7 +11,7 @@
 import type { Atom, Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
 import { chargedWithRepeats, chargeWithRepeats, chemText, ionCharge, ionWithCount, NO_REAGENT, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
-import { isCondition, isStepResult, isStrengthAlone, reagentPieces, saysPercent, saysStrength, strength, type ReagentPiece, type StoichRow } from './stoichiometry';
+import { isCondition, isStepResult, isStrengthAlone, mayBeStrength, reagentPieces, saysPercent, saysStrength, strength, type ReagentPiece, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { isPolymer } from './polymer-smiles';
 import { REPEAT_COUNT_MAX, visibleRepeatGroups, withoutIons } from './polymer';
@@ -68,6 +68,12 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
       // (a strength after the reagent it is of, "H2O2, 30% (aq.)", is no second one)
       let named = false;
       const first = rows.length;
+      // (a percentage or a concentration that no row took is asked about at the reagent before it, never dropped)
+      const toConditions = (piece: ReagentPiece): void => {
+        conditions.push(piece.name);
+        const row = rows.filter((x) => x.role === 'Reagent').pop(), isAsked = mayBeStrength(piece.name) || !!piece.percent || (piece.conc !== undefined && saysPercent(piece.name));
+        if (row && isAsked && row.purity === undefined && row.conc === undefined) row.percent ??= [piece.name, piece.percent, piece.conc && `${piece.conc} M`].filter(Boolean).join(', ');
+      };
       for (const piece of reagentPieces(name)) {
         // (what follows a phase is about that species: "H2 (g) at 1 atm" is hydrogen, not a pressure)
         const bare = withoutPhase(piece.name);
@@ -82,10 +88,10 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
           conditions.push(piece.name);
           continue;
         }
-        if ((!counted && isCondition(bare)) || isStepResult(piece.name)) { conditions.push(piece.name); continue; }
+        if ((!counted && isCondition(bare)) || isStepResult(piece.name)) { toConditions(piece); continue; }
         const sp = w.cap?.chem === false ? null : readReagent(piece.name) ?? counted?.ion;
         // (nor is "MW", "sealed tube" or "quant." a reagent; N2, which may be one, is)
-        if (!sp && piece.equiv === undefined && piece.conc === undefined && NO_REAGENT.test(piece.name.replace(/ ?\([^()]*\)$/, ''))) { conditions.push(piece.name); continue; }
+        if (!sp && piece.equiv === undefined && piece.conc === undefined && NO_REAGENT.test(piece.name.replace(/ ?\([^()]*\)$/, ''))) { toConditions(piece); continue; }
         named = true;
         const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}), ...strengthOf(piece) };
         if (!sp) { rows.push(row); continue; }
