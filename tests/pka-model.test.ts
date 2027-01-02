@@ -370,8 +370,8 @@ describe('pKa values of a drawn molecule', () => {
     // maleic acid drawn with its H: the C=C stays, so both carboxylic acids are found (no source needed: only that the structure reads)
     const m = RDKit.get_mol('[H]/C(C(=O)O)=C(/[H])C(=O)O'), j = m.get_json(); m.delete();
     expect(predictPka(j, RDKit)!.sites.some((x) => x.kind === 'acid' && x.group === 'carboxylic acid')).toBe(true);
-    // alanine 2.35, 9.69 (Williams) beside pentanoic acid: alanine's steps are still listed for it
-    expect(answer('CC(N)C(=O)O.CCCCC(=O)O').compound.some((c) => c.name === 'Alanine')).toBe(true);
+    // creatinine 4.84, 9.2 (Williams) beside pentanoic acid: creatinine's steps are still listed for it
+    expect(answer('CN1CC(=O)N=C1N.CCCCC(=O)O').compound.some((c) => c.name === 'Creatinine')).toBe(true);
   });
 
   it('puts a curated compound\'s steps on its atoms, however it is drawn', () => {
