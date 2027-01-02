@@ -25,6 +25,12 @@ describe('the eluent of an HPLC line in Import SI', () => {
       expect(c.unrecognised.length, s).toBeGreaterThan(0);
     }
   });
+  it('is saved beside the yield, the purification and the peaks\u2019 areas', () => {
+    const at = '95% ee (HPLC, Chiralpak IA, 10% iPrOH in hexanes, 1.0 mL/min, 254 nm';
+    for (const s of ['). The product was purified by column chromatography (10% EtOAc in hexanes).', '). The yield was 85% on a 1 mmol scale.', '). The reaction was run with 10 mol% catalyst.', '). Purified by flash chromatography eluting with hexanes/EtOAc.', '). The ee was unchanged after acid workup.', ', tR = 9.1 and 12.0 min for the major and minor enantiomers, respectively)', '), tR = 9.1 min (area 97.5%), 12.0 min (area 2.5%)', ', t1 = 9.1 min (97.5%), t2 = 12.0 min (2.5%))', '), τmajor = 9.1 min, τminor = 12.0 min', ', peaks at 9.1 min (major) and 12.0 min (minor))']) expect(parseEe(at + s).eluent, s).toBe('10% iPrOH in hexanes');
+    for (const s of ['Chiral HPLC analysis (Chiralpak IA, 10% iPrOH in hexanes, 1.0 mL/min) showed 95% ee.', 'Enantiomeric excess: 95%, determined by HPLC (Chiralpak IA, 10% iPrOH in hexanes, 1.0 mL/min).']) expect(parseEe(s).eluent, s).toBe('10% iPrOH in hexanes');
+    for (const s of ['), tR = 9.1 min, then 80% MeCN', '). HPLC of the purified product had 0.1% TFA.', '), t = 0 min (10%), 20 min (90%)']) expect(parseEe(at + s).eluent, s).toBeUndefined();
+  });
   it('is saved after the bracket, with a small 2 in CO₂, and beside a sentence about something else', () => {
     for (const [s, e] of [['(HPLC, Chiralpak IA), 10% iPrOH in hexanes, 95% ee', '10% iPrOH in hexanes'], ['95% ee (SFC, Chiralpak IA, 10% MeOH in CO₂, 2.5 mL/min)', '10% MeOH in CO₂'], ['The enantiomeric excess was 95% as measured by HPLC on Chiralpak AD-H (10% iPrOH in hexanes, 1.0 mL/min), t(major) = 9.1 min, t(minor) = 12.0 min. The absolute configuration was assigned by analogy.', '10% iPrOH in hexanes']]) expect(parseEe(s).eluent, s).toBe(e);
   });
