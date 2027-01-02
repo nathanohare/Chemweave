@@ -15,6 +15,8 @@ import { partAromatic } from '../src/chem/warnings';
 import { readMolfile } from '../src/io/chem-formats';
 import { NOT_RELAXED } from '../src/chem/conformer-rank';
 import { Doc } from '../src/model';
+import { drawnAtomIds } from '../src/editor/frames';
+import { WHY, whyNot, type Picked } from '../src/editor/can-run';
 import { FloatBox } from '../src/ui/float-box';
 import { Viewer3d } from '../src/ui/viewer3d';
 import { DEFAULT_VIEW3D_PREFS, parseView3dPrefs } from '../src/ui/view3d-prefs';
@@ -81,7 +83,7 @@ describe('where the shapes come from', () => {
     engine.outside.mockReturnValue('it has a metal atom');
     const plain = await both.search('m', {} as never);
     expect(plain.conformers).toEqual(water().conformers);
-    expect(plain.unrefined).toBe("The engine doesn't cover this structure: it has a metal atom. These shapes are from MMFF94s+.");
+    expect(plain.unrefined).toBe('The engine wasn’t used: it has a metal atom. The shapes shown are from MMFF94s+.');
     both.stop();
     expect(from.stop).toHaveBeenCalled();
     expect(engine.stop).toHaveBeenCalled();
@@ -173,6 +175,25 @@ describe('the window', () => {
     expect(q('.v3d-say').textContent).toBe('Select a structure.');
     expect(q('.v3d-say').hidden).toBe(false);
   });
+  it('does not keep a result the engine was stopped on, so showing the structure again refines it again', () => {
+    const { v } = viewer();
+    const inside = v as unknown as { kept: Map<string, { results: Record<string, Model3d> }>; stopBtn: HTMLButtonElement };
+    // (Stop pressed while the engine refined it: the force field's shapes, marked not to be kept)
+    v.show({ ...water(), unrefined: 'The 3-D engine was stopped.', transient: true }, 'Water', () => {}, undefined, { key: 'w' });
+    expect(inside.kept.get('w')?.results.quick).toBeUndefined();
+    v.show(water(1), 'Water', () => {}, undefined, { key: 'w' });
+    expect(inside.kept.get('w')!.results.quick.conformers[0].xyz[0]).toBe(1);
+  });
+  it('hides Stop once the build the engine refined is shown', () => {
+    const { v } = viewer();
+    const stop = (v as unknown as { stopBtn: HTMLButtonElement }).stopBtn;
+    const building = v.showBusy('3-D Model', true);
+    v.showFirst(building, water());
+    v.buildProgress(building, '3-D engine: 1 of 4 conformers…');
+    expect(stop.hidden).toBe(false);
+    v.show(water(), '3-D Model', () => {}, undefined, { quiet: true });
+    expect(stop.hidden).toBe(true);
+  });
   it('zooms with its buttons, and Reset View goes back', () => {
     const { v, inside } = viewer();
     v.show(water(), 'Water', () => {});
@@ -257,6 +278,21 @@ describe('the window', () => {
     expect(search).not.toHaveBeenCalled();
     expect(v.working).toBe(false);
   });
+  it('a bond as white as the background has an edge, and the others have none', () => {
+    const { v, prefs, inside } = viewer(), strokes: string[] = [];
+    const ctx = new Proxy<Record<string, unknown>>({}, { get: (t, k: string) => (k in t ? t[k] : k === 'stroke' ? () => strokes.push(String(t.strokeStyle)) : () => ({ width: 0, addColorStop() {} })), set: (t, k: string, x) => { t[k] = x; return true; } });
+    inside.canvas.getContext = (() => ctx) as never;
+    v.show(water(), 'Water', () => {});
+    for (const style of ['ball-stick', 'sticks', 'wire'] as const) for (const background of ['white', 'gray', 'black'] as const) {
+      prefs.style = style;
+      prefs.background = background;
+      strokes.length = 0;
+      v.draw();
+      // (two O-H bonds: each hydrogen's half, and under it its edge on white only)
+      expect(strokes.filter((c) => c === '#7d8794'), `${style} on ${background}`).toHaveLength(background === 'white' ? 2 : 0);
+      expect(strokes.filter((c) => c === '#ffffff').length).toBeGreaterThanOrEqual(2);
+    }
+  });
   it('Compact View puts the controls away, keeps the model its size, and marks a caution', () => {
     const { v, prefs, save } = viewer(), el = q('.viewer3d');
     v.show({ ...water(), otherHand: true }, 'Water', () => {});
@@ -307,6 +343,26 @@ describe('a floating box resized by its edges', () => {
   });
 });
 
+describe('a pane pinned at the right side', () => {
+  afterEach(() => { vi.unstubAllGlobals(); document.querySelector('main')?.remove(); });
+  it('stays right under the ribbon when the ribbon gets taller or is folded', () => {
+    const watched = new Map<Element, () => void>();
+    vi.stubGlobal('ResizeObserver', class { constructor(private f: () => void) {} observe(el: Element) { watched.set(el, this.f); } disconnect() { for (const [el, f] of watched) if (f === this.f) watched.delete(el); } });
+    let top = 120;
+    const side = document.createElement('main');
+    side.getBoundingClientRect = () => ({ top }) as DOMRect;
+    document.body.append(side);
+    const box = new FloatBox('Pane', () => {});
+    box.show();
+    box.dock(true);
+    expect(box.el.style.top).toBe('120px');
+    for (top of [180, 60]) { watched.get(side)!(); expect(box.el.style.top).toBe(`${top}px`); }
+    // (unpinned, it is where it was left)
+    box.dock(false);
+    expect(watched.has(side)).toBe(false);
+  });
+});
+
 describe('following the selection', () => {
   const main = readFileSync('src/main.ts', 'utf8');
   /** follow3d, run with stand-ins for the app round it. */
@@ -315,7 +371,7 @@ describe('following the selection', () => {
     const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const s = {
       doc: d, editor: { sel: { atoms: new Set<number>(), bonds: new Set<number>() }, lastEdited: null as number | null },
-      viewer3d: { open: true, working: false, page: vi.fn(), showProblem: vi.fn() }, view3dPrefs: { follow: true }, view3dBtn: { setAttribute: vi.fn() }, WHY: { model3d: 'Select a structure.' },
+      viewer3d: { open: true, working: false, page: vi.fn(), showProblem: vi.fn() }, view3dPrefs: { follow: true }, view3dBtn: { setAttribute: vi.fn() }, WHY: { model3d: 'Select a structure.' }, shapes3d: { stop: vi.fn() }, drawnAtomIds,
       shown3d: null as { in: object; ids: number[] } | null, shows: [] as number[], mark3d: vi.fn(),
     };
     const show = (_f: boolean, root: number) => { s.shows.push(root); s.shown3d = { in: s.doc.contentsKey, ids: [...s.doc.fragmentOf(root)] }; };
@@ -351,11 +407,59 @@ describe('following the selection', () => {
     s.editor.lastEdited = b[0];
     follow3d();
     expect(s.shows.at(-1)).toBe(b[0]);
+    // (and when the same atom is changed again after another was selected)
+    s.editor.sel.atoms = new Set([a[0]]);
+    follow3d();
+    s.editor.sel.atoms = new Set();
+    follow3d();
+    expect(s.shows.at(-1)).toBe(a[0]);
+    d.edit('o', () => d.updateBond([...d.bonds.keys()].at(-1)!, { order: 2 }));
+    follow3d();
+    expect(s.shows.at(-1)).toBe(b[0]);
+  });
+  it('an edit brings its structure back whichever tool made it', () => {
+    const { d, a, b } = three(), { s, follow3d } = following(d);
+    const showing = (id: number) => { s.editor.sel.atoms = new Set([id]); follow3d(); s.editor.sel.atoms = new Set(); follow3d(); expect(s.shows.at(-1)).toBe(id); };
+    // (b was drawn last, and a tool that doesn't say which atom it changed is used on a)
+    s.editor.lastEdited = b[0];
+    showing(b[0]);
+    d.edit('n', () => d.updateAtom(a[1], { z: 7 }));
+    follow3d();
+    expect(a).toContain(s.shows.at(-1));
+    // (erasing an atom of a, and a charge on the atom edited last)
+    showing(b[0]);
+    d.edit('x', () => d.removeAtom(a[2]));
+    follow3d();
+    expect(a).toContain(s.shows.at(-1));
+    showing(a[0]);
+    d.edit('c', () => d.updateAtom(b[0], { charge: 1 }));
+    follow3d();
+    expect(s.shows.at(-1)).toBe(b[0]);
+    // (one only moved isn't edited)
+    d.edit('m', () => d.updateAtom(b[0], { x: 300 }));
+    showing(a[0]);
+    d.edit('m', () => d.updateAtom(b[0], { x: 320 }));
+    follow3d();
+    expect(s.shows.at(-1)).toBe(a[0]);
+  });
+  it('a structure with no model to show is still the one followed', () => {
+    const { d, a, b } = three(), { s, follow3d } = following(d);
+    s.editor.lastEdited = a[0];
+    follow3d(true);
+    d.edit('x', () => d.removeAtom(b[1]));
+    follow3d();
+    expect(s.shows.at(-1)).toBe(b[0]);
+    // (too large to build unasked: Build Model, or a move, is still about it)
+    s.shown3d = null;
+    follow3d(true);
+    expect(s.shows.at(-1)).toBe(b[0]);
   });
   it('says to select a structure on an empty page, and waits while a search runs or following is off', () => {
     const { s, follow3d } = following(new Doc());
     follow3d();
     expect(s.viewer3d.showProblem).toHaveBeenCalledWith('3-D Model', 'Select a structure.');
+    // (a build of the structure deleted isn't left running)
+    expect(s.shapes3d.stop).toHaveBeenCalled();
     const { d, a } = three(), on = following(d);
     on.s.editor.sel.atoms = new Set(a);
     on.s.viewer3d.working = true;
@@ -376,20 +480,21 @@ describe('following the selection', () => {
     const builds: { mb: string; done: (m: Model3d) => void; fail: (e: Error) => void }[] = [], marks: number[][] = [], said: string[] = [], shown: unknown[] = [];
     class View {
       open = false; working = false; run = 0; onPickAtom: (i: number, add: boolean) => void = () => {};
-      page = vi.fn(); drawnAs = vi.fn(); showFirst = vi.fn(); close = vi.fn();
+      page = vi.fn(); shownAs: (() => unknown[]) | null = null; showFirst = vi.fn(); close = vi.fn();
       showBusy() { this.open = true; return ++this.run; }
       waiting(n: number) { return n === this.run; }
-      show(m: unknown) { this.run++; shown.push(m); }
-      showProblem(_t: string, text: string) { this.run++; said.push(text); }
+      show(m: unknown, _t: string, _p: unknown, drawn: () => unknown[]) { this.run++; shown.push(m); this.shownAs = drawn; }
+      action?: { label: string; run: () => void };
+      showProblem(_t: string, text: string, action?: { label: string; run: () => void }) { this.open = true; this.run++; this.action = action; said.push(text); }
       mark(on: Set<number>) { marks.push([...on]); }
     }
     const s = {
       doc: d, editor: { sel: { atoms: new Set<number>(), bonds: new Set<number>() }, lastEdited: null as number | null, locked: false, lockHolds() { return this.locked; }, pickableAtom() { return !this.locked; }, selectThese(sel: { atoms: Set<number> }) { this.sel.atoms = sel.atoms; } },
       viewerModule: { Viewer3d: View }, viewer3d: null as View | null, view3dPrefs: { follow: true }, view3dBtn: { setAttribute: () => {} }, WHY: { model3d: 'Select a structure.' },
       shapes3d: { build: (mb: string) => new Promise<Model3d>((done, fail) => builds.push({ mb, done, fail })), stop: vi.fn() },
-      drawnOutMolfile, partAromatic, hasNumbered, REPEAT_LEFT_SHAPE, readMolfile, unplaced, repeatGroups, LOCKED_WHY: 'Structures are locked.', sameDrawing: () => ({ left: () => false }), conformerTools: () => ({}), flash: vi.fn(), storeSettings: () => {},
+      drawnAtomIds, drawnOutMolfile, partAromatic, hasNumbered, REPEAT_LEFT_SHAPE, readMolfile, unplaced, repeatGroups, LOCKED_WHY: 'Structures are locked.', sameDrawing: () => ({ left: () => false }), conformerTools: () => ({}), flash: vi.fn(), storeSettings: () => {},
     };
-    const run = new Function('s', `with (s) { ${js}; return { follow3d, window3d, mark3d, compoundKey }; }`)(s) as { compoundKey: (ids: Iterable<number>) => string; follow3d: (asked?: boolean) => void; window3d: () => Promise<View>; mark3d: () => void };
+    const run = new Function('s', `with (s) { ${js}; return { follow3d, follow3dSoon, command3d, window3d, mark3d, compoundKey }; }`)(s) as { follow3dSoon: () => void; command3d: () => void; compoundKey: (ids: Iterable<number>) => string; follow3d: (asked?: boolean) => void; window3d: () => Promise<View>; mark3d: () => void };
     return { s, builds, marks, said, shown, ...run };
   }
   const later = () => new Promise((r) => setTimeout(r));
@@ -487,6 +592,143 @@ describe('following the selection', () => {
     s.viewer3d!.onPickAtom(1, false);
     expect([...s.editor.sel.atoms]).toEqual([]);
     expect(s.flash).toHaveBeenCalledWith('Structures are locked.');
+  });
+  it('Reset View turns the model as the drawing stands then, not as it stood when it was built', async () => {
+    const { d, ids } = chain(0, 0, 3), { s, builds, follow3d, follow3dSoon, window3d } = app(d);
+    await window3d();
+    s.editor.sel.atoms = new Set([ids[0]]);
+    follow3d(true);
+    await later();
+    builds[0].done(water());
+    await later();
+    d.edit('m', () => d.updateAtom(ids[2], { x: 99, y: 7 }));
+    expect(s.viewer3d!.shownAs!()[2]).toEqual({ x: 99, y: 7 });
+    // (also with another drawing showing by then, as it was last seen)
+    follow3dSoon();
+    s.doc = new Doc();
+    expect(s.viewer3d!.shownAs!()[2]).toEqual({ x: 99, y: 7 });
+    s.doc = d;
+    d.undo();
+    expect(s.viewer3d!.shownAs!()[2]).toEqual({ x: d.atoms.get(ids[2])!.x, y: d.atoms.get(ids[2])!.y });
+    expect(s.viewer3d!.shownAs!()[2]).not.toEqual({ x: 99, y: 7 });
+  });
+  it('the 3-D Model command shows the structure of a selected bond, and goes through several', async () => {
+    const d = new Doc(), a = chain(0, 0, 3, d).ids, b = chain(0, 90, 4, d).ids, { s, builds, command3d, window3d } = app(d);
+    const v = await window3d();
+    s.editor.lastEdited = b[0];
+    s.editor.sel.bonds = new Set([d.bondBetween(a[0], a[1])!.id]);
+    command3d();
+    await later();
+    expect(readMolfile(builds[0].mb)!.atoms).toHaveLength(3);
+    expect(v.page).toHaveBeenLastCalledWith(0, 1);
+    // (also while a search runs, which gives way to it)
+    v.working = true;
+    s.editor.sel = { ...s.editor.sel, atoms: new Set([b[0], a[0]]), bonds: new Set() };
+    command3d();
+    await later();
+    expect(readMolfile(builds[1].mb)!.atoms).toHaveLength(4);
+    expect(v.page).toHaveBeenLastCalledWith(0, 2);
+  });
+  it('a structure deleted while it is built is not built on, also when not following', async () => {
+    const { d, ids } = chain(0, 0, 3), { s, said, follow3d, follow3dSoon, window3d } = app(d);
+    await window3d();
+    s.editor.sel.atoms = new Set([ids[0]]);
+    follow3d(true);
+    await later();
+    s.view3dPrefs.follow = false;
+    s.editor.sel.atoms = new Set();
+    d.edit('x', () => { for (const id of ids) d.removeAtom(id); });
+    follow3dSoon();
+    expect(s.shapes3d.stop).toHaveBeenCalled();
+    expect(said).toEqual(['Select a structure.']);
+    // (and no arrows to structures that are gone)
+    expect(s.viewer3d!.page).toHaveBeenLastCalledWith(0, 1);
+  });
+  it('can be asked for with only a bond selected', () => {
+    const nothing = { structure: false, bonds: 0 } as Picked;
+    expect(whyNot('model-3d', { ...nothing, bonds: 1 })).toBeNull();
+    expect(whyNot('model-3d', nothing)).toBe(WHY.model3d);
+  });
+  it('the 3-D Model command opens the window for several structures when the first has no model', async () => {
+    const d = new Doc(), a = chain(0, 0, 3, d).ids, b = chain(0, 90, 4, d).ids, { s, builds, said, command3d, follow3d } = app(d);
+    d.edit('r', () => d.updateAtom(a[2], { label: 'R' }));
+    s.editor.sel.atoms = new Set([a[0], b[0]]);
+    command3d();
+    await later();
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/R groups/);
+    expect(s.viewer3d!.page).toHaveBeenLastCalledWith(0, 2);
+    s.editor.sel.atoms = new Set([b[0]]);
+    follow3d();
+    await later();
+    expect(builds).toHaveLength(1);
+    // (nor does it close when the first one's model can't be built)
+    s.editor.sel.atoms = new Set([b[0], a[0]]);
+    command3d();
+    await later();
+    builds.at(-1)!.fail(new Error('No shape.'));
+    await later();
+    expect(said.at(-1)).toBe('No shape.');
+    expect(s.viewer3d!.close).not.toHaveBeenCalled();
+    expect(s.viewer3d!.page).toHaveBeenLastCalledWith(0, 2);
+  });
+  it('Build Model builds the structure it is about, not one edited since', async () => {
+    const d = new Doc(), a = chain(0, 0, 90, d).ids, b = chain(0, 90, 4, d).ids, { s, builds, follow3d, window3d } = app(d);
+    await window3d();
+    s.editor.sel.atoms = new Set([a[0]]);
+    follow3d(true);
+    await later();
+    expect(builds).toHaveLength(0);
+    expect(s.viewer3d!.action!.label).toBe('Build Model');
+    s.view3dPrefs.follow = false;
+    s.editor.sel.atoms = new Set();
+    d.edit('n', () => d.updateAtom(b[0], { z: 7 }));
+    s.viewer3d!.action!.run();
+    await later();
+    expect(builds.map((x) => readMolfile(x.mb)!.atoms.length)).toEqual([90]);
+  });
+  it('3-D Model follows the edits made after it, and none from before', async () => {
+    const d = new Doc(), a = chain(0, 0, 3, d).ids, b = chain(0, 90, 4, d).ids, { s, builds, command3d, follow3d } = app(d);
+    s.editor.lastEdited = b[0];
+    command3d();
+    await later();
+    d.edit('x', () => d.removeAtom(a[2]));
+    follow3d();
+    await later();
+    expect(builds.map((x) => readMolfile(x.mb)!.atoms.length)).toEqual([4, 2]);
+  });
+  it('a structure deleted or changed while the window first loads is not shown as it was', async () => {
+    const { d, ids } = chain(0, 0, 3), { s, builds, command3d } = app(d);
+    s.editor.sel.atoms = new Set([ids[0]]);
+    command3d();
+    d.edit('x', () => d.removeAtom(ids[2]));
+    await later();
+    expect(builds.map((b) => readMolfile(b.mb)!.atoms.length)).toEqual([2]);
+    const gone = chain(0, 0, 3), other = app(gone.d);
+    other.s.editor.sel.atoms = new Set([gone.ids[0]]);
+    other.command3d();
+    gone.d.edit('x', () => { for (const id of gone.ids) gone.d.removeAtom(id); });
+    await later();
+    expect(other.builds).toHaveLength(0);
+    expect(other.s.flash).toHaveBeenCalledWith('Select a structure.', undefined);
+  });
+  it('a model kept after its structure is deleted keeps the way it was turned', async () => {
+    const { d, ids } = chain(0, 0, 3), { s, builds, follow3d, follow3dSoon, window3d } = app(d);
+    await window3d();
+    s.editor.sel.atoms = new Set([ids[0]]);
+    follow3d(true);
+    await later();
+    builds[0].done(water());
+    await later();
+    const was = s.viewer3d!.shownAs!();
+    // (an atom of it deleted has no place, so a click on it in the model finds the next one)
+    d.edit('x', () => d.removeAtom(ids[2]));
+    expect(s.viewer3d!.shownAs!()).toEqual([was[0], was[1], null]);
+    s.view3dPrefs.follow = false;
+    d.edit('x', () => { for (const id of ids) d.removeAtom(id); });
+    follow3dSoon();
+    expect(was[0]).not.toBeNull();
+    expect(s.viewer3d!.shownAs!()).toEqual(was);
   });
   it('a radical is another compound than the one modeled, and a wedge drawn from its other end is not', () => {
     const { d, ids } = chain(0, 0, 3), { compoundKey } = app(d), was = compoundKey(ids);

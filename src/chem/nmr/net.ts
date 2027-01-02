@@ -2,6 +2,7 @@
 // export_net.py), run in plain TypeScript: a few small matrix products per atom, no runtime.
 // Several networks trained with different seeds give a mean and, from their spread, an error bar.
 
+import { half } from '../half-float';
 import type { EnvGraph } from './env';
 import { atomBlockSizes, atomDim, type FeatureSet, graphFeatures, NET_SOLVENTS, solventIndex } from './features';
 import { hasC13Signal, type AtomShifts, type Nucleus, type ShiftHit } from './lookup';
@@ -24,15 +25,6 @@ interface Model { hidden: number; inp: Dense; msg: Dense[]; bond: Float32Array[]
 /** Per atom: the ensemble mean and standard deviation for 13C and for the attached 1H, and for a CH2
  * the gap between its two protons (NaN when the networks don't predict one). */
 export interface NetShift { c13: number; c13sd: number; h1: number; h1sd: number; h1gap: number }
-
-function half(u: Uint16Array): Float32Array {
-  const out = new Float32Array(u.length);
-  for (let i = 0; i < u.length; i++) {
-    const h = u[i], s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 0x1f, f = h & 0x3ff;
-    out[i] = e === 0 ? s * 2 ** -14 * (f / 1024) : e === 31 ? (f ? NaN : s * Infinity) : s * 2 ** (e - 15) * (1 + f / 1024);
-  }
-  return out;
-}
 
 function dense(x: Float32Array, n: number, d: Dense): Float32Array {
   const y = new Float32Array(n * d.out);

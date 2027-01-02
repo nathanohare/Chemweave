@@ -21,6 +21,9 @@ export interface ReadFacts {
   lostStereoNicknames?: string[];
   /** Abbreviations the file uses for another group than the person's own. */
   keptNicknames?: string[];
+  /** Labels read the other way round from how earlier versions of this program opened them, and those whose atoms in the file fit neither way. */
+  turnedNow?: string[];
+  unsureLabels?: string[];
 }
 
 /** Two drawings' facts together: counts added up, each abbreviation named once. */
@@ -30,7 +33,7 @@ export function joinFacts(a: ReadFacts, b: ReadFacts): ReadFacts {
     const n = (a[k] ?? 0) + (b[k] ?? 0);
     if (n) out[k] = n;
   }
-  for (const k of ['stereoNicknames', 'lostStereoNicknames', 'keptNicknames'] as const) {
+  for (const k of ['stereoNicknames', 'lostStereoNicknames', 'keptNicknames', 'turnedNow', 'unsureLabels'] as const) {
     const names = [...new Set([...(a[k] ?? []), ...(b[k] ?? [])])];
     if (names.length) out[k] = names;
   }
@@ -67,5 +70,7 @@ export function factNotes(f: ReadFacts, of: 'file' | 'objects' | 'si' = 'file', 
       ? `This file uses “${k}” for a different group from your abbreviation “${k}”. The file's labels keep the file's group; “${k}” typed as a label is still yours.`
       : `A ChemDraw object uses “${k}” for a different group from your abbreviation “${k}”. Its labels keep its group; “${k}” typed as a label is still yours.`);
   }
+  for (const k of f.turnedNow ?? []) out.push(`The label “${k}” ${file ? 'in this file' : 'in a ChemDraw object'} is read by the atoms saved with it. Earlier versions of Chemweave could open it with its two ends exchanged, so check its bonds if you changed it there.`);
+  for (const k of f.unsureLabels ?? []) out.push(`The atoms saved with the label “${k}” ${file ? 'in this file' : 'in a ChemDraw object'} don't match its text. Check that its bonds are at the right ends.`);
   return out;
 }

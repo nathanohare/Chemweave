@@ -89,6 +89,16 @@ describe('Map Atoms where a structure comes apart in its middle', () => {
     expect(animated()).toEqual({ made: 'C1–C1 C2–C2', broken: 'C1–C2 C1–C2' });
   }));
 
+  it('breaks two C=C bonds of a triene, and not the third, whichever atom was drawn first', arial(() => {
+    // Clayden, Greeves and Warren: Organometallic chemistry: alkene metathesis by the Chauvin mechanism (the mechanism; no source needed for the trienes: counted from it)
+    const two = { made: 'C1=C1 C2=C2', broken: 'C1=C2 C1=C2', unmatched: 0 };
+    for (const from of ['C(CCC(C=C)C=C)=C', 'C=CC(C=C)CCC=C', 'C=CCCC(C=C)C=C', 'C(C=C)(C=C)CCC=C']) for (const to of ['C1C(CCC=1)C=C', 'C=CC1CCC=C1']) for (const out of [[to, 'C=C'], ['C=C', to]]) {
+      expect(mapped([from], out, true), `${from} ${out}`).toEqual(two);
+      expect(animated(), `${from} ${out}`).toEqual({ made: 'C1–C1 C2–C2', broken: 'C1–C2 C1–C2' });
+    }
+    expect(mapped(['C(CC(C=C)C=C)CC=C'], ['C1C=CC(CC1)C=C', 'C=C'], true)).toEqual(two);
+  }));
+
   it('leaves a Wittig reaction and a Diels–Alder reaction as they were', arial(() => {
     // Clayden, Greeves and Warren: the Wittig reaction
     expect(mapped(['O=Cc1ccccc1', 'C=P(c1ccccc1)(c1ccccc1)c1ccccc1'], ['C=Cc1ccccc1', 'O=P(c1ccccc1)(c1ccccc1)c1ccccc1']))
@@ -385,5 +395,50 @@ describe('Animate Reaction where fewer bonds are not the answer', () => {
       expect([...stepPairs(doc, arrow, r)].map(([x, y]) => `${x}>${y}`).sort()).toEqual([...step.map.nmap].map(([x, y]) => `${x}>${y}`).sort());
     }
     expect(tried).toBeGreaterThan(0);
+  }));
+});
+
+describe('Map Atoms on metatheses of more than one pair of C=C bonds, or with one product', () => {
+  // Source for each: Clayden, Greeves and Warren: Organometallic chemistry: alkene metathesis by the Chauvin mechanism, which breaks and makes whole
+  // C=C bonds and leaves every carbon its hydrogens; for the enynes, Diver and Giessert, Chem. Rev. 2004, 104, 1317
+  it('maps two metatheses drawn as one step as four C=C bonds broken and four made', arial(() => {
+    const four = { made: 'C1=C1 C1=C1 C2=C2 C2=C2', broken: 'C1=C2 C1=C2 C1=C2 C1=C2', unmatched: 0 };
+    expect(mapped(['C=CCC(CC=C)(CC=C)CC=C'], ['C1C=CCC12CC=CC2', 'C=C', 'C=C'], true)).toEqual(four);
+    expect(animated()).toEqual({ made: 'C1–C1 C1–C1 C2–C2 C2–C2', broken: 'C1–C2 C1–C2 C1–C2 C1–C2' });
+    expect(mapped(['C=CCN(CC=C)C(=O)CCC(=O)N(CC=C)CC=C'], ['C1C=CCN1C(=O)CCC(=O)N1CC=CC1', 'C=C', 'C=C'], true)).toEqual(four);
+  }));
+
+  it('maps an enyne metathesis as one C=C bond broken and two made', arial(() => {
+    expect(mapped(['C=CCCCC#C'], ['C=CC1=CCCC1'], true)).toEqual({ made: 'C1=C2 C2=C3', broken: 'C1=C2', unmatched: 0 });
+    expect(animated()).toEqual({ made: 'C1–C2 C2–C3', broken: 'C1–C2' });
+    // (with ethylene the C≡C stays as the single bond between the two new C=C, so a methyl group on it stays one)
+    expect(mapped(['CC#Cc1ccccc1', 'C=C'], ['C=C(C)C(=C)c1ccccc1'], true)).toEqual({ made: 'C1=C3 C1=C3', broken: 'C1=C1', unmatched: 0 });
+    expect(animated()).toEqual({ made: 'C1–C3 C1–C3', broken: 'C1–C1' });
+  }));
+
+  it('maps a ring opened and another closed as two C=C bonds broken and two made', arial(() => {
+    expect(mapped(['C1=CCC1CCC=C'], ['C=CCC1C=CCC1'], true)).toEqual({ made: 'C1=C2 C2=C2', broken: 'C1=C2 C2=C2', unmatched: 0 });
+  }));
+
+  it('maps an alkene or alkyne with itself as two C=C or C≡C bonds, not as an OH or an ester group that moves', arial(() => {
+    for (const [two, products] of [['CC=CCO', ['CC=CC', 'OCC=CCO']], ['CCCCCCCCC=CCCCCCCCC(=O)OC', ['CCCCCCCCC=CCCCCCCCC', 'COC(=O)CCCCCCCC=CCCCCCCCC(=O)OC']]] as const) {
+      expect(mapped([two, two], [...products], true)).toEqual({ made: 'C2=C2 C2=C2', broken: 'C2=C2 C2=C2', unmatched: 0 });
+      expect(animated()).toEqual({ made: 'C2–C2 C2–C2', broken: 'C2–C2 C2–C2' });
+    }
+    expect(mapped(['CC#CCOC(C)=O', 'CC#CCOC(C)=O'], ['CC#CC', 'CC(=O)OCC#CCOC(C)=O'], true)).toEqual({ made: 'C2–C2 C2–C2', broken: 'C2–C2 C2–C2', unmatched: 0 });
+    // (an acetyl group that goes from one allylic alcohol to another is still that: Clayden, the chapter on substitution at the carbonyl group)
+    expect(mapped(['CC=CCOC(C)=O', 'OCC=Cc1ccccc1'], ['CC(=O)OCC=Cc1ccccc1', 'CC=CCO'], true)).toEqual({ made: 'C3–O2', broken: 'C3–O2', unmatched: 0 });
+  }));
+
+  it('opens an epoxide with an alcohol as before where each has a C=C', arial(() => {
+    // Clayden, Greeves and Warren: the chapter on nucleophilic substitution at saturated carbon: the alcohol keeps its own C–O bond, and a base opens the epoxide at its less substituted carbon
+    expect(mapped(['C=CCC1CO1', 'OCC=C'], ['C=CCC(O)COCC=C'], true)).toEqual({ made: 'C2–O2', broken: 'C2–O2', unmatched: 0 });
+  }));
+
+  it('leaves the Cope rearrangement, its ring form and the vinylcyclopropane rearrangement as they were', arial(() => {
+    // Clayden, Greeves and Warren: Sigmatropic and electrocyclic reactions; Hudlicky and Reed, Angew. Chem. Int. Ed. 2010, 49, 4864
+    expect(mapped(['C=CC(C)C(C)C=C'], ['CC=CCCC=CC'], true)).toEqual({ made: 'C2–C2', broken: 'C3–C3', unmatched: 0 });
+    expect(mapped(['C=CC1CC1C=C'], ['C1=CCC=CCC1'], true)).toEqual({ made: 'C2–C2', broken: 'C3–C3', unmatched: 0 });
+    expect(mapped(['C=CC1CC1'], ['C1=CCCC1'], true)).toEqual({ made: 'C2–C2', broken: 'C2–C3', unmatched: 0 });
   }));
 });

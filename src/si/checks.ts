@@ -13,6 +13,7 @@
 
 import * as chem from './chem';
 import { type MolFacts, type MolInfo, ChemError } from './chem';
+import { UNDECIDED_KEY } from './suggestions';
 import { ADDUCT_TYPED_KEY, ROTATION_NM, rotationWavelength, defaultAdduct, eiIonization, fieldDef, hrmsAdduct, nucleusLabel, partText, reportNucleus, NUCLEI, SPECTRUM_TYPES } from './fields';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
 import * as nmr from './nmr';
@@ -377,6 +378,7 @@ export function printedIonLabel(settings: Json | null | undefined, facts: MolFac
   const typed = partText(value[ION_LABEL_KEY]).trim();
   if (typed) return typed;
   const adduct = hrmsAdduct(value);
+  if (!adduct) return '';
   return saltLabelStyle(settings) === 'whole' ? saltIonLabel(facts, value, adduct) ?? adduct : adduct;
 }
 
@@ -435,6 +437,8 @@ export function compoundHrms(project: SiProject, c: SiCompound, facts: MolFacts 
   try { sp = hrmsSpecies(facts, value); } catch (e) { if (e instanceof StructureError) return [null, e.message]; if (e instanceof ChemError) return [null, `HRMS formula: ${e.message}`]; throw e; }
   if (!sp) return [null, ''];
   const adduct = hrmsAdduct(value);
+  // (not decided yet: nothing is calculated)
+  if (!adduct) return [null, ''];
   // (typed with its charge, or the drawn compound's own formula without one)
   const main = facts?.pieces.length ? facts.pieces[chem.mainSpecies(facts.pieces)] : null;
   if (sp.manual && (sp.info.charge || (main && chem.sameFormula(sp.info.counts, main.info.counts))) && drawnCounterIonLoss(facts, adduct)) {
@@ -748,7 +752,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const base = hrmsFp(smiles, value, tol);
     const f: Fp = salt === null ? base : (() => { let got: string | null = null; return () => (got ??= fp(base(), salt)); })();
     // (without the typed mark, which SI Assistant's values never have)
-    const { [ADDUCT_TYPED_KEY]: _mark, ...asStored } = value;
+    const { [ADDUCT_TYPED_KEY]: _mark, [UNDECIDED_KEY]: _undecided, ...asStored } = value;
     const old: Fp = salt === null ? later(smiles, asStored, tol) : '';
     if (unreadable !== null) out.push(w('hrms', 'hrms', `HRMS formula: ${unreadable}`, 'hrms:formula-unreadable', f, old));
     const [hrms, problem] = compoundHrms(project, c, facts);
@@ -769,17 +773,20 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       const check = !from ? `So are the typed values of ${typed!.size - 1} other compounds, more than chance explains. Check that it is the measured value.` : foundIsPicked(value) ? `Check in ${file} that it is the measured value.` : `Check that ${file} is a measured spectrum, not a calculated one.`;
       out.push(w('hrms', 'hrms', `${same} ${check}`, 'hrms:identical', from ? () => fp(read(f), file, pyF(Number(from.mz))) : f));
     }
-    const missing = partText(value.formula).trim() ? '' : counterIonMissing(facts, hrmsAdduct(value));
+    const missing = partText(value.formula).trim() || !hrmsAdduct(value) ? '' : counterIonMissing(facts, hrmsAdduct(value));
     if (missing) out.push(w('hrms', 'hrms', `The adduct ${chem.adductDisplay(hrmsAdduct(value))} takes away a ${missing} counter-ion, but the structure has none drawn as a separate piece, so the atoms are taken from the compound itself. If it is a salt, draw the counter-ion in the structure (or choose another adduct).`, 'hrms:counter-ion', f, old));
     if (sp) {
-      const hint = chargedAdductHint(sp.info, hrmsAdduct(value));
+      const hint = hrmsAdduct(value) ? chargedAdductHint(sp.info, hrmsAdduct(value)) : '';
       if (hint) out.push(w('hrms', 'hrms', hint, 'hrms:charged', f, old));
+      const radical = hrms ? chem.radicalByLoss(sp.info, hrmsAdduct(value)) : '';
+      if (radical) out.push(w('hrms', 'hrms', radical, 'hrms:radical', f, old));
       // a piece chosen as M while the adduct takes away a drawn counter-ion: its atoms are taken from that piece
-      if (!sp.manual && sp.key.startsWith('frag:') && drawnCounterIonLoss(facts, hrmsAdduct(value))) out.push(w('hrms', 'hrms', `M is set to one piece (${chem.speciesLabel(sp.info)}), but ${chem.adductDisplay(hrmsAdduct(value))} takes away a counter-ion drawn in the structure, so its atoms are taken from that piece. Set “M is” to Automatic (the whole salt), or choose ${ownIon(sp.info, hrmsAdduct(value))}.`, 'hrms:chosen-piece', f, old));
+      if (!sp.manual && sp.key.startsWith('frag:') && hrmsAdduct(value) && drawnCounterIonLoss(facts, hrmsAdduct(value))) out.push(w('hrms', 'hrms', `M is set to one piece (${chem.speciesLabel(sp.info)}), but ${chem.adductDisplay(hrmsAdduct(value))} takes away a counter-ion drawn in the structure, so its atoms are taken from that piece. Set “M is” to Automatic (the whole salt), or choose ${ownIon(sp.info, hrmsAdduct(value))}.`, 'hrms:chosen-piece', f, old));
       if (sp.manual && info) {
         let auto: HrmsSpecies | null = null;
         try { auto = hrmsSpecies(facts, { ...value, formula: '' }); } catch { auto = null; }
-        if (auto && !chem.sameFormula(auto.info.counts, sp.info.counts)) out.push(w('hrms', 'hrms', `The typed M formula (${sp.info.formula}) differs from the structure's (${auto.info.formula}).`, 'hrms:formula-differs', f, old));
+        // (a salt's free amine or acid, and the whole salt, are what is drawn too)
+        if (auto && !chem.isDrawnM(sp.info, facts!) && !chem.sameFormula(auto.info.counts, sp.info.counts)) out.push(w('hrms', 'hrms', `The typed M formula (${sp.info.formula}) differs from the structure's (${auto.info.formula}).`, 'hrms:formula-differs', f, old));
       }
     }
     // a found m/z typed by hand that the report files don't back up (§13n.3a); `reportMatch`: the reports' value, read by the caller
@@ -838,7 +845,10 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
         // (from the count without stereochemistry, SI Assistant's, to the count with diastereotopic
         // carbons told apart, which often overlap: any number in between is right)
         const lo = facts.uniqueCarbons, hi = Math.max(lo, facts.uniqueCarbonsMax ?? lo);
-        if (n && (n < lo || n > hi)) {
+        // (nor where a "(2C)" says that two carbons share a signal, and with such notes every carbon of the structure is there)
+        const carbons = nmr.carbonCount(nmrRead[i].peaks), drawn = [...facts.info!.counts].reduce((t, [k, c]) => t + (/^(?:\[13C\]|13C|C)$/.test(k) ? c : 0), 0);
+        // (a carbon on boron is often not seen, so a report may leave it out)
+        if (n && (n < lo - (facts.boronCarbons ?? 0) || n > hi) && !(n < lo && carbons === drawn)) {
           const has = hi === lo ? `${lo} symmetry-distinct carbons` : `${lo} symmetry-distinct carbons, or ${hi} if its paired carbons (diastereotopic, or on a double bond or an amide’s N) each give their own signal`;
           out.push(w('c13', 'nmr', `¹³C NMR${label} lists ${n} signal${n === 1 ? '' : 's'}; the structure has ${has}. (Approximate: C–F coupling, rotamers and overlapping signals can make these differ.)`, `c13:${rid}`, later(text, smiles)));
         }
@@ -921,7 +931,11 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const toMg = Object.hasOwn(MASS_TO_MG, mk) ? MASS_TO_MG[mk] : null, toMmol = Object.hasOwn(AMOUNT_TO_MMOL, sk) ? AMOUNT_TO_MMOL[sk] : null;
     if (pct !== null && mass && scale && toMg !== null && toMmol !== null) {
       const expected = ((mass * toMg) / (scale * toMmol * info.mw)) * 100;
-      if (Math.abs(expected - pct) > 1) out.push(w('yield', 'yield', `${partText(y.mass)} ${massUnit} of this compound (MW ${info.mw.toFixed(2)}) from ${partText(s.value)} ${scaleUnit} is ${expected.toFixed(1)}%, not ${pyG(pct)}%.`, 'yield', later(y, s, smiles)));
+      // (beside 1%, what the mass was rounded to, 1.4 mg can be 1.35 to 1.45, up to a twentieth of it; and "1,426 mg" can be a thousand or 1.426)
+      const typedMass = partText(y.mass).trim(), decimals = /[.,](\d+)$/.exec(typedMass)?.[1].length ?? 0;
+      const inThousands = /^[1-9]\d{0,2},\d{3}$/.test(typedMass), shown = inThousands && Math.abs(expected * 1000 - pct) < Math.abs(expected - pct) ? expected * 1000 : expected;
+      const within = Math.abs(expected - pct) <= 1 + expected * Math.min(0.05, (0.5 * 10 ** -decimals) / mass);
+      if (!within && !(inThousands && Math.abs(shown - pct) <= 1)) out.push(w('yield', 'yield', `${partText(y.mass)} ${massUnit} of this compound (MW ${info.mw.toFixed(2)}) from ${partText(s.value)} ${scaleUnit} is ${shown.toFixed(1)}%, not ${pyG(pct)}%.`, 'yield', later(y, s, smiles)));
     }
   }
 

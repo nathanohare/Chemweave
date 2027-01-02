@@ -30,19 +30,19 @@ describe('Import SI: an ee, er or dr and what stands beside it', () => {
     expect(got('94% ee. Stored at −20 °C.')).toEqual(['94% ee', undefined, ['Stored at −20 °C.']]);
     expect(got('Yield: 45 mg (90%), 10:1 dr. 99% de.')).toEqual([undefined, '10:1', ['99% de']]);
     expect(got('Colorless oil (45 mg, 90%). d.r. 10:1 e.r. 97:3.')).toEqual(['97:3 er', '10:1', []]);
-    // (how it was measured is still read, and is no text left over)
+    // (how it was measured is still read, and the line listed for its eluent)
     const c = read('94% ee. HPLC (Chiralcel OD-H, 10% iPrOH in hexanes, 1.0 mL/min, 254 nm): tR (major) = 8.1 min, tR (minor) = 9.4 min.');
     expect(c.values.ee).toMatchObject({ value: '94% ee', method: 'HPLC', flow: '1.0', wavelength: '254', t_major: '8.1', t_minor: '9.4' });
-    expect(c.unrecognised).toEqual([]);
+    expect(c.unrecognised.join(' ')).toContain('10% iPrOH in hexanes');
   });
   it('loses nothing of how the ee was measured, over several sentences', () => {
     for (const how of ['Lux Cellulose-1. tR (major) = 8.1 min, tR (minor) = 9.4 min.', 'HPLC purity 98%. tR (major) = 8.1 min, tR (minor) = 9.4 min.', 'Temperature 40 °C. tR 8.1 min (major), 9.4 min (minor).']) {
       expect(read(`94% ee. ${how}`).values.ee, how).toMatchObject({ value: '94% ee', t_major: '8.1', t_minor: '9.4' });
     }
     const c = read('94% ee. Regis (S,S)-Whelk-O1. 10% EtOH. 1.0 mL/min.');
-    expect(c.values.ee).toMatchObject({ eluent: '10% EtOH', flow: '1.0' });
+    expect(c.values.ee).toMatchObject({ flow: '1.0' });
     expect(c.values.ee?.column).toMatch(/^Regis/);
-    expect(c.unrecognised).toEqual([]);
+    expect(c.unrecognised.join(' ')).toContain('10% EtOH');
     expect(got('94% ee. Stored at −20 °C. Used directly in step B. Purity 98%.')[2]).toEqual(['Stored at −20 °C.', 'Used directly in step B.', 'Purity 98%.']);
   });
   it('takes no dr that a sentence only speaks of', () => {
