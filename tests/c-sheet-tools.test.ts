@@ -4,7 +4,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workbook } from '../src/sheet/workbook';
-import { solve, type Problem, type SolverRel } from '../src/sheet/solver';
+import { defaultModel, solve, type Problem, type SolverRel } from '../src/sheet/solver';
+import { runSolver } from '../src/sheet/solver-sheet';
 import { goalSeek } from '../src/sheet/what-if';
 import { flashFill } from '../src/sheet/flash-fill';
 import { rig, stubBrowser } from './review-batch12-harness';
@@ -105,6 +106,17 @@ describe('Solver (GRG Nonlinear) where the objective or a limit is a product of 
     }
     const r = run({ x0: gain.map(() => 0), upper: 3, whole: true, rel: ['<=', '<=', '<='], f: (x) => -dot(gain, x), g: (x) => use.map((u, i) => dot(u, x) - have[i]) });
     expect([r.status, Math.round(-r.f * 1e6) / 1e6]).toEqual(['optimal', best]);
+  });
+
+  it('claims no more than a search from one start can know, and keeps a small limit', () => {
+    // (no source needed: two equal numbers of product 5e-6 have the least sum)
+    const wb = new Workbook(), s = wb.sheet;
+    wb.edit('data', () => { s.setInput(0, 2, '=A1+B1'); s.setInput(0, 3, '=A1*B1'); });
+    const r = runSolver(wb, s, { ...defaultModel(), objective: 'C1', goal: 'min', vars: 'A1:B1', constraints: [{ lhs: 'D1', rel: '>=', rhs: '0.000005' }] });
+    if (typeof r === 'string') throw new Error(r);
+    expect(r.result.x[0] * r.result.x[1]).toBeGreaterThanOrEqual(4e-6 - 1e-12);
+    expect(r.message).toMatch(/best one found from these starting values/);
+    expect(r.message).not.toMatch(/optimality/);
   });
 
   it('searches a branch of a whole-number model again too', () => {
@@ -220,8 +232,18 @@ describe('Flash Fill from one example', () => {
     expect(flashFill([same, { ...same }], [['9876543210']])).toBeNull();
   });
 
-  it('still takes the first figure of a number by itself, and keeps typed letters as typed', () => {
-    expect(fill(['Room 512'], 'Floor 5', [['Room 768']])).toEqual(['Floor 7']);
+  it('never cuts a number: its sign, decimal point and thousands commas are part of it', () => {
+    expect(fill(['A (5.0)'], '5', [['B (-3.5)'], ['C (0.8)']])).toBeNull();
+    expect(fill(['A (5.0)'], '5.0', [['B (-3.5)'], ['C (0.8)']])).toEqual(['-3.5', '0.8']);
+    expect(fill(['T (25°C)'], '25', [['T (-78°C)'], ['T (30°C)']])?.[0]).not.toBe('78');
+    expect(fill(['Run 1: 12,500'], '12,500', [['Run 2: 9,800']])).toEqual(['9,800']);
+    expect(fill(['Room 512'], 'Floor 5', [['Room 768']])).toBeNull();
+    // (a figure typed beside a number that it happens to share figures with is fixed text)
+    expect(fill(['Sample 2031'], '20-2031', [['Sample 2045']])).toEqual(['20-2045']);
+  });
+
+  it('takes the parts between dots and hyphens, and keeps typed letters as typed', () => {
+    expect(fill(['12.05.2024'], '2024', [['03.11.2025']])).toEqual(['2025']);
     expect(fill(['v1.2.3'], '12', [['v4.5.6']])).toEqual(['45']);
     expect(fill(['Eve Ito'], 'eve@example.com', [['Ivan Sato']])).toEqual(['ivan@example.com']);
   });

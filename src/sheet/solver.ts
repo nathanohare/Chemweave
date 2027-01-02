@@ -227,6 +227,10 @@ export const STATUS_TEXT: Record<SolveStatus, string> = {
   error: 'Solver encountered an error value in the Objective Cell or a Constraint cell.',
 };
 
+/** What is said instead of `optimal` and `converged` for a smooth model: a search from one start can't show that no other answer is better. */
+export const GRG_FOUND = 'Solver found a solution that meets all constraints. It is the best one found from these starting values. Other starting values may give a better one.';
+export const GRG_MET = 'Solver found a solution. The objective has the value you set, and all constraints are met.';
+
 /** How far x breaks the limits and bounds (0 when it keeps them all). */
 export function violation(p: Problem, x: number[], g: number[]): number {
   let v = 0;
@@ -505,7 +509,7 @@ function branchAndBound(p: Problem, ctr: Counter, relaxed: (lo: number[], hi: nu
       // a branch whose search never settled: what it found can still lead to an answer, but none
       // found is then known to be the best
       if (ctr.out) hitLimit = true; else unsettled = true;
-      if (!Number.isFinite(r.f) || violation(p, r.x, r.g) > Math.max(p.precision * 10, 1e-6)) continue;
+      if (!Number.isFinite(r.f) || violation(p, r.x, r.g) > p.precision) continue;
     } else if (r.status !== 'optimal' && r.status !== 'converged') {
       if (r.status === 'unbounded' && !best) return r;
       continue;
@@ -522,7 +526,7 @@ function branchAndBound(p: Problem, ctr: Counter, relaxed: (lo: number[], hi: nu
       const x = r.x.map((v, j) => (p.integer[j] ? Math.round(v) : v));
       if (!recheck) { best = { ...r, x }; continue; }
       const at = ctr.eval(x);
-      if (Number.isFinite(at.f) && violation(p, x, at.g) <= Math.max(p.precision * 10, 1e-6)) {
+      if (Number.isFinite(at.f) && violation(p, x, at.g) <= p.precision) {
         // (worked out again for the rounded values, it can be worse than the best so far)
         if (!best || at.f < best.f) best = { ...r, x, f: at.f, g: at.g };
         continue;
@@ -609,7 +613,10 @@ function grg(p: Problem, ctr: Counter): SolveResult {
     const near = (): SolveResult => ({ status: 'limit', x: seen.x, f: seen.at.f, g: seen.at.g, evaluations: ctr.evaluations, ...(ctr.out ? {} : { message: UNCONVERGED }) });
     const broken = (r: SolveResult) => violation(p, r.x, r.g) > p.precision;
     // a variable the objective is flat along that stands on its bound, or on a limit
-    const idle = () => {
+    // (not asked once the time is up: on a slow sheet the slopes take long)
+    let still: boolean | null = null;
+    const idle = () => still ??= !ctr.out && standing();
+    const standing = () => {
       const s = slopesAt(p, first.x, first, ctr);
       return !!s && first.x.some((v, j) => s.df[j] === 0 && p.upper[j] > p.lower[j]
         && (v === p.lower[j] || v === p.upper[j] || p.limits.some((l, i) => l.rel !== '=' && s.dg[i][j] !== 0 && Math.abs(first.g[i]) <= p.precision)));
@@ -619,7 +626,7 @@ function grg(p: Problem, ctr: Counter): SolveResult {
     // (the whole model is asked about, not this branch: with two sides of a box fixed its volume is straight)
     const open = first.status === 'infeasible' ? !Number.isFinite(seen.at.f) : !passed(first) && !broken(first);
     if (open && (ctr.straight ??= isStraight(ctr.p, ctr))) return first;
-    if (ctr.out) return passed(first) ? near() : first;
+    if (ctr.out) return passed(first) ? near() : kept(first) ? { ...first, status: 'limit' } : first;
     // which way is off the limits the start stands on
     const at0 = ctr.eval(p.x0), s0 = slopesAt(p, p.x0, at0, ctr);
     const way = p.x0.map((_, j) => (s0 ? p.limits.reduce((t, l, i) => {
@@ -670,7 +677,7 @@ function isStraight(p: Problem, ctr: Counter): boolean {
       return lo + (hi - lo) * rnd();
     });
     const s = slopesAt(p, x, ctr.eval(x), ctr);
-    if (!s) return false;
+    if (!s || ctr.out) return false;
     const rows = [s.df, ...s.dg];
     if (!first) { first = rows; continue; }
     const same = first.every((row, i) => {
@@ -741,7 +748,7 @@ function search(p: Problem, ctr: Counter, careful = false): SolveResult {
   };
   const done = (status: SolveStatus, message?: string): SolveResult => ({ status, x, f: cur.f, g: cur.g, evaluations: ctr.evaluations, ...(message ? { message } : {}) });
   // broken by more than rounding, each limit judged in its own size: a far larger one beside it says nothing about it
-  const loose = Math.max(p.precision * 10, 1e-6);
+  const loose = p.precision;
   const breaks = (x: number[], g: number[]) => violation({ ...p, limits: [] }, x, []) > loose
     || p.limits.some((l, i) => !((l.rel === '=' ? Math.abs(g[i]) : l.rel === '<=' ? g[i] : -g[i]) <= Math.max(loose, 1e-12 * sizes[i])));
   let lastMiss = Infinity, lastF = NaN;

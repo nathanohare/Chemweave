@@ -1,4 +1,4 @@
-Fixed: Spreadsheet: Solver finds the answer where the objective or a constraint multiplies the variable cells, such as the largest box or the can of least surface. It often set them all to 0, or said that there was no solution.
+Fixed: Spreadsheet: Solver finds the answer where the objective or a constraint multiplies the variable cells, such as the largest box or the can of least surface. It often set them all to 0, or said that there was no solution. GRG Nonlinear now says that its answer is the best one found from these starting values, and that others may give a better one.
 Fixed: Spreadsheet: Goal Seek finds the input of a formula that gives an error for 0 and below, such as the H⁺ concentration for a pH in =-LOG10(A1). It gave up before.
 Fixed: Spreadsheet: Flash Fill takes what is in brackets after a name of any number of words, such as the CAS number in "Acetic acid (64-19-7)".
-Fixed: Spreadsheet: Flash Fill no longer fills in wrong phone numbers from a column of plain digits.
+Fixed: Spreadsheet: Flash Fill no longer cuts a number, such as -3.5 to 3, and no longer puts wrong phone numbers together from plain digits.

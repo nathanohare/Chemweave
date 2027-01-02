@@ -103,16 +103,41 @@ function fits(a: Atom, text: string, from: number, to: number): boolean {
   return !a.paired || paired(part);
 }
 
+/** What was found out about a row, for many atoms. */
+interface Memo { spans: Map<string, [number, number][]>; inside: Map<number, Set<number>> }
+const newMemo = (): Memo => ({ spans: new Map(), inside: new Map() });
+
+/**
+ * The places inside a number of a text: between its figures, and at its sign, its decimal point and its thousands commas.
+ * (71-43-2, 555-1234 and 12.05.2024 are several numbers.)
+ */
+function insideNumbers(text: string): Set<number> {
+  const inside = new Set<number>();
+  for (const m of text.matchAll(/[\d.,]+/g)) {
+    const before = text[m.index! - 1] ?? ' ', t = m[0].replace(/[.,]$/, '');
+    const one = t.length < 40 && (/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(t) || /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(t)) && !(t[0] === '.' && /[\p{L}\p{N}]/u.test(before));
+    const isFigure = (i: number) => text[i] >= '0' && text[i] <= '9';
+    for (let i = m.index! + 1; i < m.index! + t.length; i++) if (one || (isFigure(i - 1) && isFigure(i))) inside.add(i);
+    // a sign, where no name or number comes right before it
+    if (one && '-+−'.includes(before) && !/[\p{L}\p{N})\]}]/u.test(text[m.index! - 2] ?? ' ')) inside.add(m.index!);
+  }
+  return inside;
+}
+
 /** What an atom gives for a row (null when the row hasn't that many pieces). */
-function evalAtom(a: Atom, row: string[], memo?: Map<string, [number, number][]>): string | null {
+function evalAtom(a: Atom, row: string[], memo?: Memo): string | null {
   const text = row[a.col] ?? '';
   const key = `${a.col}|${a.cut}`;
-  let sp = memo?.get(key);
-  if (!sp) { sp = spans(text, a.cut); memo?.set(key, sp); }
+  let sp = memo?.spans.get(key);
+  if (!sp) { sp = spans(text, a.cut); memo?.spans.set(key, sp); }
+  let inside = memo?.inside.get(a.col);
+  if (!inside) { inside = insideNumbers(text); memo?.inside.set(a.col, inside); }
   const i = a.from < 0 ? sp.length + a.from : a.from, j = a.to < 0 ? sp.length + a.to : a.to;
   if (i < 0 || j < i || j >= sp.length) return null;
-  if (!fits(a, text, sp[i][0], sp[j][1])) return null;
-  const t = changed(text.slice(sp[i][0], sp[j][1]), a.change);
+  // (no number is cut, neither at the ends nor for its first figure)
+  const from = sp[i][0], to = sp[j][1];
+  if (inside.has(from) || inside.has(to) || (a.change.startsWith('initial') && inside.has(from + 1)) || !fits(a, text, from, to)) return null;
+  const t = changed(text.slice(from, to), a.change);
   return t || null;
 }
 
@@ -131,7 +156,7 @@ function atomCost(a: Atom, row: string[]): number {
 /** Every atom giving some non-empty text for a row, with the text each gives. */
 function atomsFor(row: string[]): { atom: Atom; text: string }[] {
   const out: { atom: Atom; text: string }[] = [];
-  const seen = new Set<string>(), memo = new Map<string, [number, number][]>();
+  const seen = new Set<string>(), memo = newMemo();
   row.forEach((text, col) => {
     if (!text) return;
     for (const cut of CUTS) {
@@ -205,7 +230,7 @@ function programs(row: string[], out: string): Piece[][] {
 
 /** Keep the atoms of a way that also make another example; null when the way can't make it. */
 function narrow(prog: Piece[], row: string[], out: string): Piece[] | null {
-  const memo = new Map<string, [number, number][]>();
+  const memo = newMemo();
   const go = (i: number, p: number): Piece[] | null => {
     if (i === prog.length) return p === out.length ? [] : null;
     const piece = prog[i];
@@ -279,12 +304,17 @@ export function flashFill(examples: FlashExample[], rows: string[][]): FlashResu
   // one example that takes nothing from its row shows no pattern (a column heading, copied down every row)
   if (ex.length === 1 && ranked[0].prog.every((p) => 'text' in p)) return null;
   const prog = ranked[0].prog.map((p) => ('text' in p ? p : { atoms: [best(p)!] }));
-  // (a number cut up is no pattern: one put together from the first figures of others or from one of them and typed figures, or
-  // typed figures that are a part of a longer number in the row, as in a phone number made from ten plain digits)
-  const first = prog.filter((p) => 'atoms' in p && p.atoms[0].change.startsWith('initial') && /^\p{N}/u.test(evalAtom(p.atoms[0], ref) ?? ''));
-  const typed = prog.flatMap((p) => ('text' in p ? p.text.match(/\p{N}+/gu) ?? [] : []));
-  const numbers = ref.flatMap((t) => t.match(/\p{N}+/gu) ?? []);
-  if (first.length > 1 || (first.length && typed.length) || typed.some((t) => t.length > 1 && numbers.some((n) => n.length > t.length && n.includes(t)))) return null;
+  // (typed figures that make up a number of the row with what is beside them are that number cut up, no fixed text: a phone
+  // number made from ten plain digits)
+  let digits = '', typed = '';
+  for (const p of prog) {
+    const t = ('text' in p ? p.text : evalAtom(p.atoms[0], ref) ?? '').replace(/\D/g, '');
+    digits += t;
+    typed += ('text' in p ? 'x' : '.').repeat(t.length);
+  }
+  for (const n of ref.flatMap((t) => t.match(/\d{2,}/g) ?? [])) {
+    for (let at = digits.indexOf(n); at >= 0; at = digits.indexOf(n, at + 1)) if (typed.slice(at, at + n.length).includes('x') && !prog.some((p) => 'text' in p && p.text.includes(n))) return null;
+  }
   const values = rows.map((row) => {
     let s = '';
     for (const p of prog) {
