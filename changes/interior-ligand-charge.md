@@ -1,1 +1,1 @@
-Fixed: Canvas: Draw Next Intermediate keeps the hydrogens and the oxidation state when a proton or bromide leaves an inner carbon of an allyl or pentadienyl drawn with 1½ bonds on a metal. The product's formula had two or more hydrogens too many.
+Fixed: Canvas: Draw Next Intermediate keeps the hydrogens and the oxidation state when a proton or bromide leaves an inner carbon of a ligand drawn with 1½ bonds on a metal, such as an allyl, or a second proton leaves a ring: the charged carbon is written out (C). The formula had up to four hydrogens too many.

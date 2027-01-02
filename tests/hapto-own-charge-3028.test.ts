@@ -92,6 +92,22 @@ describe('a charge on an atom of a metal\'s ligand', () => {
       expect(reads(doc, m), `${n}, ${pi}, ${hold}`).toBe(was);
     }
   });
+  it('a pyrrolyl whose own charge is drawn keeps it as drawn when a methyl on it loses a proton', () => {
+    const doc = new Doc();
+    let fe = 0, r: number[] = [], me = 0, x = 0;
+    doc.edit('Draw', () => {
+      fe = doc.addAtom(100, 60, 26, { charge: 1 } as Partial<Atom>).id;
+      r = ring(doc, fe, 5, 100, '1½', 'lines');
+      doc.updateAtom(r[0], { z: 7 }); doc.updateAtom(r[1], { charge: -1 });
+      const p = doc.atoms.get(r[2])!;
+      me = doc.addAtom(2 * p.x - 100, 2 * p.y - 100).id; x = doc.addAtom(3 * p.x - 200, 3 * p.y - 200, 1).id;
+      doc.addBond(r[2], me, 1); doc.addBond(me, x, 1);
+    });
+    const out = next(doc, [[{ kind: 'bond', id: doc.bondBetween(me, x)!.id }, { kind: 'atom', id: me }]]);
+    out.edit('Leave', () => out.removeAtom(x));
+    expect(out.atoms.get(r[1])!.label ?? null).toBe(null);
+    expect(reads(out, fe)).toBe('C5H5FeN− d7 13e -1');
+  });
   it('an anion drawn on any atom of a ring that the metal holds is still the ring\'s own', () => {
     for (const pi of Object.keys(PI)) for (const hold of HOLDS) for (const label of [undefined, 'CH']) for (const at of hold === 'middle' ? [0, 1, 2, 3, 4] : [4]) for (const charge of [0, 1, 2]) {
       const doc = new Doc();
