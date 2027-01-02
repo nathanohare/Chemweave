@@ -3,8 +3,8 @@
 //   - the English words of pyspellchecker (public/dict/english.txt, most common first);
 //   - Adam Azman's Open Source Chemistry Dictionary (public/dict/chemistry.txt, CC BY 3.0 US);
 //   - SI Assistant's chemistry word lists: lab words, NMR multiplicities, named reactions
-//     (public/dict/lab-words.txt), and our own list of name-reaction surnames and everyday
-//     words of synthesis (public/dict/name-reactions.txt);
+//     (public/dict/lab-words.txt), and our own list of name-reaction surnames, drug names and
+//     everyday words of synthesis (public/dict/name-reactions.txt);
 //   - units, the person's own dictionary, and the words ignored while the program is open;
 //   - or it is a systematic name built from name pieces ("dichloromethane").
 // Words that could be compound names or abbreviations are never underlined: words with digits,
