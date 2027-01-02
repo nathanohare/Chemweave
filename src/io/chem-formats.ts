@@ -24,7 +24,7 @@
 //   bonds, s shapes with Line arrows; y downwards).
 // ACD/ChemSketch's .sk2 has no published description, so it isn't read (ChemSketch saves MOL).
 
-import { sdTitle } from './sd-text';
+import { sdTitle, titleCut } from './sd-text';
 import { C4W_NS, c4wBondLook, cmlBondOrder, cmlLabel, MAX_CML_LABEL, saidLabel, stereoMark } from './cml';
 import { Doc, PARTIAL, pairsToGive, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type Caption, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
@@ -3616,6 +3616,12 @@ const ionicPartialNote = (got: { ionicLeft?: number; partialLeft?: number }) => 
   const what = kinds.join(' and ');
   return [`${what} bonds left out (the file has no ${kinds.join(' or ')} bond)`];
 };
+/**
+ * Coordination (dative) bonds kept in a molfile as MDL's bond type 9 (MolExport.dativeKept), in
+ * words: the type is in the standard, but some programs stop at a file that holds one.
+ */
+export const dativeKeptNote = (n: number): string[] => (n ? [`${n === 1 ? 'a coordination bond is' : `${n} coordination bonds are`} written as MDL's coordination bond (type 9): a program that reads the older bond types only may refuse the file (a CDXML file keeps ${n === 1 ? 'it' : 'them'} too)`] : []);
+
 /** The note for wedges from a label whose groups' sides nothing says, written as plain bonds (MolExport.wedgesUnsaid). */
 const unsaidNote = (n: number | undefined): string[] => (n ? [`${n === 1 ? 'a wedge' : `${n} wedges`} from a label such as CMe(OH), or CHMe with its bonds in a straight line, written as ${n === 1 ? 'a plain bond' : 'plain bonds'} (nothing says which side each group is on)`] : []);
 /** The note for a metal's partial bonds to atoms bonded to one another, which a molfile holds only as a hapto bond. */
@@ -4005,8 +4011,8 @@ export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions
  * ionic and partial bonds left out), in words: every path that gives molfile text (Save As, Copy as Molfile Text, Export
  * Molfile, Batch Convert, the command line, a sheet's SD file) says these the same way.
  */
-export function molExportNotes(ex: Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft' | 'wedgesUnsaid' | 'partialAsHapto' | 'repeatsDropped' | 'repeatsDrawnOut' | 'unitLabelsDropped' | 'chargeLeft'>): string[] {
-  return [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle), ...ionicPartialNote(ex), ...unsaidNote(ex.wedgesUnsaid), ...partialHaptoNote(ex.partialAsHapto), ...droppedNote(ex.repeatsDropped ?? 0), ...nestedNote(ex.repeatsDrawnOut ?? 0), ...droppedUnitNote(ex.unitLabelsDropped ?? 0), ...chargeLeftNote(ex.chargeLeft ?? 0)];
+export function molExportNotes(ex: Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft' | 'wedgesUnsaid' | 'partialAsHapto' | 'dativeKept' | 'repeatsDropped' | 'repeatsDrawnOut' | 'unitLabelsDropped' | 'chargeLeft'>): string[] {
+  return [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle), ...ionicPartialNote(ex), ...unsaidNote(ex.wedgesUnsaid), ...partialHaptoNote(ex.partialAsHapto), ...dativeKeptNote(ex.dativeKept ?? 0), ...droppedNote(ex.repeatsDropped ?? 0), ...nestedNote(ex.repeatsDrawnOut ?? 0), ...droppedUnitNote(ex.unitLabelsDropped ?? 0), ...chargeLeftNote(ex.chargeLeft ?? 0)];
 }
 
 /** The charge left over where a typed ion doesn't balance the structures (MolExport.chargeLeft), in words. */
@@ -4021,7 +4027,7 @@ const nestedNote = (n: number) => (n ? [`${n} numbered repeat groups, one inside
 const droppedUnitNote = (n: number) => (n ? [`${n} repeat unit${n === 1 ? '' : 's'} inside a group drawn out written without ${n === 1 ? 'its' : 'their'} brackets and label (a CDXML file keeps ${n === 1 ? 'it' : 'them'})`] : []);
 
 /** What molNoteSentences reads from each molfile written. */
-export type MolNoteSource = Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft' | 'wedgesUnsaid' | 'partialAsHapto' | 'repeatsDropped' | 'repeatsDrawnOut' | 'unitLabelsDropped' | 'chargeLeft'> & { unknownLabels?: string[] };
+export type MolNoteSource = Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft' | 'wedgesUnsaid' | 'partialAsHapto' | 'dativeKept' | 'repeatsDropped' | 'repeatsDrawnOut' | 'unitLabelsDropped' | 'chargeLeft'> & { unknownLabels?: string[] };
 
 /**
  * The same as molExportNotes, with the labels kept as text, as whole sentences for the message after molfile text is
@@ -4072,10 +4078,16 @@ export function molfileNote(done: string, ex: MolNoteSource): string {
   return said.length ? `${done}. ${said.join(' ')}` : `${done}.`;
 }
 
+/**
+ * A name longer than a file's title line, which holds 80 characters (CTfile formats), in words:
+ * a MOL or RXN file has no data items, so the whole name has nowhere else to go.
+ */
+const titleCutNote = (name: string) => (titleCut(name) ? ['the name was shortened to the 80 characters a file\'s title line holds'] : []);
+
 /** A drawing as a molfile: all its structures (and text read as chemistry) in one. */
 export function writeMolFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenChem {
   const ex = molfileToSave(doc, [...doc.atoms.keys()], name, o);
-  return { text: ex.molblock, unknown: ex.unknownLabels, notes: molExportNotes(ex), map: ex.map };
+  return { text: ex.molblock, unknown: ex.unknownLabels, notes: [...molExportNotes(ex), ...titleCutNote(name)], map: ex.map };
 }
 
 /** A drawing as an SD file: each structure a record of its own (a record V2000 can't hold written as V3000). */
@@ -4083,7 +4095,8 @@ export function writeSdfFile(doc: Doc, o: CtabOptions = {}): WrittenChem {
   const { scene, unknown, quadrupleLeft, ...left } = docToScene(doc, { multicentres: true, textSpecies: true, repeatUnits: 'mol' });
   const recs = scene.mols.map((m, i) => molblockOf([m], m.name ?? `Structure ${i + 1}`, o.v3000));
   const because = [...new Set(recs.map((r) => r.because).filter((b): b is string => !!b))].join('; ');
-  return { text: recs.map((r) => r.text + '$$$$\n').join(''), unknown, notes: [...(because ? [`structures with ${because} written as V3000, since V2000 can't hold them`] : []), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left), ...unsaidNote(left.wedgesUnsaid), ...partialHaptoNote(left.partialAsHapto), ...numberedLeftNote(left.numberedLeft, GROUP_UNCLEAR), ...unitLabelsNote(left.unitLabelsLeft, UNIT_UNCLEAR), ...nestedNote(left.repeatsDrawnOut), ...textLeftNote(left.textLeft)] };
+  const dative = scene.mols.reduce((n, m) => n + m.bonds.filter((b) => b.dative).length, 0);
+  return { text: recs.map((r) => r.text + '$$$$\n').join(''), unknown, notes: [...dativeKeptNote(dative), ...(because ? [`structures with ${because} written as V3000, since V2000 can't hold them`] : []), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left), ...unsaidNote(left.wedgesUnsaid), ...partialHaptoNote(left.partialAsHapto), ...numberedLeftNote(left.numberedLeft, GROUP_UNCLEAR), ...unitLabelsNote(left.unitLabelsLeft, UNIT_UNCLEAR), ...nestedNote(left.repeatsDrawnOut), ...textLeftNote(left.textLeft)] };
 }
 
 /** Hidden text left out of a Marvin or Ketcher file, which can't hide text. */
@@ -4111,7 +4124,8 @@ export function writeRxnFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenC
   // being an equilibrium, have no place in it and are said)
   const outside = scene.mols.filter((m) => !m.role).length;
   const equilibrium = left.stepArrow !== undefined && scene.arrows[left.stepArrow]?.kind === 'equilibrium' ? 1 : 0;
-  const stepLeft = [...molsOutsideNote(outside), ...equilibriumNote(equilibrium), ...plainArrowNote(left.arrowsPlainInStep)];
+  const stepLeft = [...molsOutsideNote(outside), ...equilibriumNote(equilibrium), ...plainArrowNote(left.arrowsPlainInStep),
+    ...dativeKeptNote([...r, ...p, ...a].reduce((n, m) => n + m.bonds.filter((b) => b.dative).length, 0))];
   const i3 = (n: number) => String(n).padStart(3);
   const because = o.v3000 ? null : [...new Set([...r, ...p, ...a].map((m) => needsV3000(...ctabOf([m]).slice(0, 2) as [MAtom[], MBond[]])).filter((b): b is string => !!b))].join('; ') || null;
   // (the counts line has three columns for each number: V3000 for a step of 1000 species or more, as for a molecule of 1000 atoms or more)
@@ -4120,10 +4134,10 @@ export function writeRxnFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenC
     const block = (tag: string, ms: FMol[]) => ms.length ? [`M  V30 BEGIN ${tag}`, ...ms.flatMap((m) => v3000Ctab(...ctabOf([m]))), `M  V30 END ${tag}`] : [];
     const text = [`$RXN V3000`, name, RXN_PROGRAM_LINE, '', `M  V30 COUNTS ${r.length} ${p.length}${a.length ? ` ${a.length}` : ''}`,
       ...block('REACTANT', r), ...block('PRODUCT', p), ...block('AGENT', a), 'M  END', ''].join('\n');
-    return { text, unknown, notes: [...stepLeft, ...v3000Note(because ?? (r.length > 999 || p.length > 999 || a.length > 999 ? 'more than 999 molecules in one part of a reaction' : null)), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote({ ionicLeft: left.ionicLeftInStep, partialLeft: left.partialLeftInStep }), ...unsaidNote(left.wedgesUnsaidInStep), ...partialHaptoNote(left.partialAsHaptoInStep), ...numberedLeftNote(left.numberedLeftInStep, GROUP_UNCLEAR), ...unitLabelsNote(left.unitLabelsLeftInStep, UNIT_UNCLEAR), ...nestedNote(left.repeatsDrawnOutInStep)] };
+    return { text, unknown, notes: [...stepLeft, ...v3000Note(because ?? (r.length > 999 || p.length > 999 || a.length > 999 ? 'more than 999 molecules in one part of a reaction' : null)), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote({ ionicLeft: left.ionicLeftInStep, partialLeft: left.partialLeftInStep }), ...unsaidNote(left.wedgesUnsaidInStep), ...partialHaptoNote(left.partialAsHaptoInStep), ...numberedLeftNote(left.numberedLeftInStep, GROUP_UNCLEAR), ...unitLabelsNote(left.unitLabelsLeftInStep, UNIT_UNCLEAR), ...nestedNote(left.repeatsDrawnOutInStep), ...titleCutNote(name)] };
   }
   const text = `$RXN\n${name}\n${RXN_PROGRAM_LINE}\n\n${i3(r.length)}${i3(p.length)}${a.length ? i3(a.length) : ''}\n` + [...r, ...p, ...a].map((m) => '$MOL\n' + molblockOf([m], m.name ?? '').text).join('');
-  const notes = [...stepLeft, ...quadrupleNote(quadrupleLeft), ...ionicPartialNote({ ionicLeft: left.ionicLeftInStep, partialLeft: left.partialLeftInStep }), ...unsaidNote(left.wedgesUnsaidInStep), ...partialHaptoNote(left.partialAsHaptoInStep), ...numberedLeftNote(left.numberedLeftInStep, GROUP_UNCLEAR), ...unitLabelsNote(left.unitLabelsLeftInStep, UNIT_UNCLEAR), ...nestedNote(left.repeatsDrawnOutInStep)];
+  const notes = [...stepLeft, ...quadrupleNote(quadrupleLeft), ...ionicPartialNote({ ionicLeft: left.ionicLeftInStep, partialLeft: left.partialLeftInStep }), ...unsaidNote(left.wedgesUnsaidInStep), ...partialHaptoNote(left.partialAsHaptoInStep), ...numberedLeftNote(left.numberedLeftInStep, GROUP_UNCLEAR), ...unitLabelsNote(left.unitLabelsLeftInStep, UNIT_UNCLEAR), ...nestedNote(left.repeatsDrawnOutInStep), ...titleCutNote(name)];
   return { text, unknown, ...(notes.length ? { notes } : {}) };
 }
 
