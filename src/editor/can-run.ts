@@ -17,6 +17,8 @@ export interface Picked {
   readonly arrows: number;
   /** A structure to act on: one with a selected atom, or the one last drawn. */
   readonly structure: boolean;
+  /** The same, counting a bond selected on its own as its atoms' structure (Find CAS RN, Look Up on PubChem, 3-D Model). */
+  readonly bondStructure: boolean;
   /** Selected curved (mechanism) arrows. */
   readonly curved: boolean;
   /** Selected shapes from Insert ▸ Shapes (not diagrams). */
@@ -149,6 +151,7 @@ const three: Need = (p) => p.count >= 3;
 const atoms: Need = (p) => p.atoms > 0;
 const atomsOrBonds: Need = (p) => p.atoms + p.bonds > 0;
 const structure: Need = (p) => p.structure;
+const bondStructure: Need = (p) => p.bondStructure;
 const curved: Need = (p) => p.curved;
 const geo: Need = (p) => p.geo;
 // Arrange in a Row/Column/Grid works on everything when nothing is selected
@@ -200,7 +203,7 @@ export const NEEDS: Record<string, [Need, Why]> = {
   'fill-rings': [any, 'fillRings'],
   'expand-label': [any, 'expand'], 'expand-label-full': [any, 'expand'],
   'add-id-label': [structure, 'structure'], 'add-caption': [structure, 'structure'],
-  'attach-descriptors': [structure, 'structure'], 'pubchem-lookup': [structure, 'structure'],
+  'attach-descriptors': [structure, 'structure'], 'pubchem-lookup': [bondStructure, 'structure'],
   'chiral-flag': [structure, 'structure'],
   'structure-to-name': [structure, 'name'],
   'add-to-compound-library': [structure, 'library'],
@@ -223,8 +226,8 @@ export const NEEDS: Record<string, [Need, Why]> = {
   'shape-styles': [geo, 'shape'], 'shape-effects': [geo, 'shape'], 'shape-picture-fill': [geo, 'shape'],
   'auto-animate-steps': [(p) => p.drawnArrows > 0, 'autoAnimate'],
   // the twelve the re-check found still answering with a toast on an empty canvas (F5b-R03)
-  'find-cas': [structure, 'structure'],
-  'model-3d': [structure, 'model3d'],
+  'find-cas': [bondStructure, 'structure'],
+  'model-3d': [bondStructure, 'model3d'],
   'reset-focal-point': [atoms, 'focalReset'],
   'match-focal-points': [(p) => p.atoms >= 2, 'focalMatch'],
   'arrow-remove-bend': [(p) => p.arrows > 0, 'bend'],

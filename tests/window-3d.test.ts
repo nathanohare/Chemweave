@@ -355,13 +355,24 @@ describe('following the selection', () => {
     const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const s = {
       doc: d, editor: { sel: { atoms: new Set<number>(), bonds: new Set<number>() }, lastEdited: null as number | null },
-      viewer3d: { open: true, working: false, page: vi.fn(), showProblem: vi.fn() }, view3dPrefs: { follow: true }, view3dBtn: { setAttribute: vi.fn() }, WHY: { model3d: 'Select a structure.' }, structureKey, shapes3d: { stop: vi.fn() },
+      viewer3d: { open: true, working: false, page: vi.fn(), showProblem: vi.fn() }, view3dPrefs: { follow: true }, view3dBtn: { setAttribute: vi.fn() }, WHY: { model3d: 'Select a structure.' }, structureKey, shapes3d: { stop: vi.fn() }, repeatGroups,
       shown3d: null as { in: object; ids: number[] } | null, shows: [] as number[], mark3d: vi.fn(),
     };
     const show = (_f: boolean, root: number) => { s.shows.push(root); s.shown3d = { in: s.doc.contentsKey, ids: [...s.doc.fragmentOf(root)] }; };
     const make = new Function('s', 'show3dModel', `with (s) { ${js}; return { follow3d, page3d }; }`) as (x: typeof s, f: typeof show) => { follow3d: (asked?: boolean) => void; page3d: { at: number } };
     return { s, ...make(s, show) };
   }
+  /** Square repeat brackets round these atoms, labeled to repeat three times; the labeled bracket's id. */
+  const bracketsRound = (d: Doc, ids: number[]): number => {
+    const xs = ids.map((id) => d.atoms.get(id)!.x), ys = ids.map((id) => d.atoms.get(id)!.y);
+    const x1 = Math.min(...xs) - 6, x2 = Math.max(...xs) + 6, y1 = Math.min(...ys) - 12, y2 = Math.max(...ys) + 12;
+    let right = 0;
+    d.edit('b', () => {
+      d.addShape({ kind: 'bracket', bracket: 'square', x1, y1: y2, x2: x1, y2: y1 });
+      right = d.addShape({ kind: 'bracket', bracket: 'square', x1: x2, y1, x2, y2, repeat: '3' }).id;
+    });
+    return right;
+  };
   const three = () => { const d = new Doc(); const a = chain(0, 0, 3, d).ids, b = chain(0, 90, 2, d).ids; return { d, a, b }; };
 
   it('shows the structure selected, and goes through several', () => {
@@ -398,6 +409,49 @@ describe('following the selection', () => {
     follow3d();
     expect(s.shows.at(-1)).toBe(a[0]);
     d.edit('o', () => d.updateBond([...d.bonds.keys()].at(-1)!, { order: 2 }));
+    follow3d();
+    expect(s.shows.at(-1)).toBe(b[0]);
+  });
+  it('brings in a structure whose repeat group is made to repeat another number of times (coordinators #3075)', () => {
+    const { d, a, b } = three();
+    const group = bracketsRound(d, a);
+    const { s, follow3d } = following(d);
+    // (the second structure showing, with nothing selected and an atom of it drawn last)
+    s.editor.sel.atoms = new Set([b[0]]);
+    s.editor.lastEdited = b[0];
+    follow3d();
+    s.editor.sel.atoms = new Set();
+    follow3d();
+    expect(s.shows.at(-1)).toBe(b[0]);
+    // (the FIRST structure's group made to repeat four times instead of three: no atom of it was
+    // touched, and its atoms and bonds are the same ones, but its model is another compound's)
+    d.edit('n', () => d.updateShape(group, { repeat: '4' }));
+    follow3d();
+    expect(s.shows.at(-1)).toBe(a[0]);
+    // (nothing changed since: the window stays on it)
+    follow3d();
+    expect(s.shows.at(-1)).toBe(a[0]);
+  });
+  it('stays on the structure showing when another slide with its own repeat groups is looked at and left (coordinators #3075)', () => {
+    const { d, a, b } = three();
+    bracketsRound(d, a);
+    const { s, follow3d } = following(d);
+    s.editor.sel.atoms = new Set([b[0]]);
+    s.editor.lastEdited = b[0];
+    follow3d();
+    s.editor.sel.atoms = new Set();
+    follow3d();
+    expect(s.shows.at(-1)).toBe(b[0]);
+    // (another slide, with a bracketed structure of its own and nothing selected, and then this one again)
+    const other = three();
+    // (its own brackets, drawn after another shape, so that their ids are not the first drawing's)
+    other.d.edit('x', () => other.d.addShape({ kind: 'bracket', bracket: 'curly', x1: 200, y1: 10, x2: 200, y2: -10 }));
+    bracketsRound(other.d, other.a);
+    s.doc = other.d;
+    s.editor.lastEdited = null;
+    follow3d();
+    s.doc = d;
+    s.editor.lastEdited = b[0];
     follow3d();
     expect(s.shows.at(-1)).toBe(b[0]);
   });
