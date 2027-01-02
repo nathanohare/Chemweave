@@ -82,7 +82,7 @@ describe('where the shapes come from', () => {
     engine.outside.mockReturnValue('it has a metal atom');
     const plain = await both.search('m', {} as never);
     expect(plain.conformers).toEqual(water().conformers);
-    expect(plain.unrefined).toBe("The engine doesn't cover this structure: it has a metal atom. These shapes are from MMFF94s+.");
+    expect(plain.unrefined).toBe('The engine wasn’t used: it has a metal atom. The shapes shown are from MMFF94s+.');
     both.stop();
     expect(from.stop).toHaveBeenCalled();
     expect(engine.stop).toHaveBeenCalled();

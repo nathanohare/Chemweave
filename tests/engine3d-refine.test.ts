@@ -94,7 +94,7 @@ describe('what counts as a changed structure', () => {
     const butene = { atoms: [6, 6, 6, 6].map((z) => ({ z, charge: 0 })), bonds: [{ a: 0, b: 1, order: 1, aromatic: false }, { a: 1, b: 2, order: 2, aromatic: false }, { a: 2, b: 3, order: 1, aromatic: false }], conformers: [] } as unknown as Model3d;
     const trans = x([-1.2, -1.0, 0], [-0.67, 0, 0], [0.67, 0, 0], [1.2, 1.0, 0]);
     const cis = x([-1.2, 1.0, 0], [-0.67, 0, 0], [0.67, 0, 0], [1.2, 1.0, 0]);
-    expect(brokenBy(butene, trans, cis)).toMatch(/E to Z/);
+    expect(brokenBy(butene, trans, cis)).toMatch(/double bond from E to Z/);
   });
 });
 

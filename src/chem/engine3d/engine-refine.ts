@@ -173,6 +173,7 @@ export function brokenBy(m: Model3d, start: number[], x: number[]): string | nul
   // (a double bond's torsion, from a neighbor on each side: the E or Z it was drawn with stays)
   const tors = (p: number[], a: number, b: number, c: number, e: number) => {
     const v = (i: number, j: number) => [0, 1, 2].map((k) => p[3 * j + k] - p[3 * i + k]);
+    // duplicate-ok: axial.ts keeps its cross product private, for its own tuples
     const cross = (u: number[], w: number[]) => [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
     const n1 = cross(v(a, b), v(b, c)), n2 = cross(v(b, c), v(c, e));
     return n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2];
@@ -181,7 +182,7 @@ export function brokenBy(m: Model3d, start: number[], x: number[]): string | nul
     if (b.order !== 2 || b.aromatic) continue;
     const a = [...nb[b.a]].find((k) => k !== b.b), e = [...nb[b.b]].find((k) => k !== b.a);
     if (a === undefined || e === undefined) continue;
-    if (tors(start, a, b.a, b.b, e) * tors(x, a, b.a, b.b, e) < 0) return 'turned a double bond from E to Z or back';
+    if (tors(start, a, b.a, b.b, e) * tors(x, a, b.a, b.b, e) < 0) return 'changed a double bond from E to Z or back';
   }
   return null;
 }
