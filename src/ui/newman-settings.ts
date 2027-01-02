@@ -175,8 +175,8 @@ export function newmanSettings(
         <span class="ns-ctl"><select name="kind"><option value="newman">Newman projection</option><option value="sawhorse">Sawhorse projection</option></select></span>
       </div>
       <div class="ns-row">
-        <span class="ns-lbl" data-info="Controls how conformer relative energies and torsional rotation curves are calculated (Chemistry ▸ Look Up ▸ Newman Projection…). MMFF94s+ runs instantly in Chemweave; GFN2-xTB uses a local xtb installation in the desktop app. Substituent steric ranks on each carbon always use cyclohexane A-values.">Conformer energy source</span>
-        <span class="ns-ctl"><select name="method"><option value="mmff">MMFF94s+ force field (built-in, fast)</option><option value="xtb">GFN2-xTB semiempirical (desktop app with xtb)</option></select></span>
+        <span class="ns-lbl" data-info="Controls how conformer relative energies and torsional rotation curves are calculated (Chemistry ▸ Look Up ▸ Newman Projection…). MMFF94s+ runs instantly; the 3-D engine, a neural network trained on DFT, re-optimizes the force field's conformers and gives the energies at its scan's shapes. Substituent steric ranks on each carbon always use cyclohexane A-values.">Conformer energy source</span>
+        <span class="ns-ctl"><select name="method"><option value="mmff">MMFF94s+ force field (built-in, fast)</option><option value="engine">3-D engine (built-in, closer to DFT)</option></select></span>
       </div>
 
       <h3 data-sec="labels">Substituent labels and rank colors</h3>
@@ -451,7 +451,7 @@ export function newmanSettings(
       p.look.eye = $<HTMLSelectElement>('select[name=eye]').value as EyeStyle;
       p.mark = $<HTMLInputElement>('input[name=mark]').checked;
       p.markColor = $<HTMLInputElement>('input[name=markColor]').value;
-      p.method = $<HTMLSelectElement>('select[name=method]').value === 'xtb' ? 'xtb' : 'mmff';
+      p.method = $<HTMLSelectElement>('select[name=method]').value === 'engine' ? 'engine' : 'mmff';
       p.chart.unit = $<HTMLSelectElement>('select[name=unit]').value === 'kJ/mol' ? 'kJ/mol' : 'kcal/mol';
       p.chart.insets = $<HTMLSelectElement>('select[name=insets]').value as NewmanPrefs['chart']['insets'];
       p.chart.names = $<HTMLSelectElement>('select[name=names]').value as NewmanPrefs['chart']['names'];

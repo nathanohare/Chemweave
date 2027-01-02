@@ -129,29 +129,6 @@ describe('Mass Fragmentation ▸ an atom moved while the engine worked', () => {
   });
 });
 
-describe('3-D Model ▸ the multiplicity xTB Refine was run at', () => {
-  it('is kept on the model for the QM input and the next refine', async () => {
-    const { refineWithXtb, xtbScanEnergies } = await import('../src/chem/xtb');
-    const { chargeAndMultiplicity } = await import('../src/chem/qm-input');
-    // methylene, CH2: 8 electrons (atomic numbers C 6, H 1, IUPAC periodic table), so an odd
-    // multiplicity, 1 (singlet) or 3 (triplet)
-    const ch2 = { atoms: [{ z: 6, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }], bonds: [], conformers: [{ xyz: [0, 0, 0, 1.08, 0, 0, -0.3, 1.04, 0], energy: 0 }] };
-    const runs: number[] = [];
-    const run = async (job: { uhf: number }) => { runs.push(job.uhf); return { xyz: '', energy: -2.5 }; };
-    const triplet = await refineWithXtb(ch2, { exe: 'xtb', solvent: '', opt: false, count: 1, multiplicity: 3 }, run);
-    expect(runs).toEqual([2]);
-    // the QM Input window starts at the triplet
-    expect(chargeAndMultiplicity(triplet).multiplicity).toBe(3);
-    // xTB energies on the model's shapes, and a refine with no multiplicity asked, run as the triplet
-    await xtbScanEnergies({ ...triplet, conformers: [triplet.conformers[0], triplet.conformers[0]] }, ['phi 0', 'phi 10'], { exe: 'xtb', solvent: '' }, run, () => false);
-    await refineWithXtb(triplet, { exe: 'xtb', solvent: '', opt: false, count: 1 }, run);
-    expect(runs).toEqual([2, 2, 2, 2]);
-    // (a model never refined, the second caller, is still at the lowest)
-    await xtbScanEnergies(ch2, ['phi 0'], { exe: 'xtb', solvent: '' }, run, () => false);
-    expect(runs).toEqual([2, 2, 2, 2, 0]);
-    expect(chargeAndMultiplicity(ch2).multiplicity).toBe(1);
-  });
-});
 
 describe('Check NMR Data ▸ names from an imported shift table', () => {
   it('writes their formulas with subscripts', () => {

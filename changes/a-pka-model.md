@@ -1,0 +1,1 @@
+Under the hood: a trained pKa network and a lookup of measured values by structure, ready for the pKa display: each acidic and basic site gets a measured value where the tables have the compound (salts too), a prediction in water with its 80% range otherwise, and groups the network predicts poorly are left out with the reason.
