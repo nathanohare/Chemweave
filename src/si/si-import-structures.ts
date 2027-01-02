@@ -11,6 +11,7 @@
 import { ObjectNotes, readChemdrawObject } from '../io/chemdraw-object';
 import { bracketsFor } from './cdxml-brackets';
 import { parseNoDoctype } from '../io/xml';
+import { fitsDoubt } from './hrms-evidence';
 import { hillFormula, mainSpecies, parseMFormulaAndCharge, sameFormula, type Counts, type MolFacts } from './chem';
 import { bareId, capitalSeries, isIdLabel, type ImportPlan, type ImportedCompound } from './si-import';
 import type { DocObject } from './si-import-read';
@@ -250,7 +251,8 @@ export async function assignStructures(plan: ImportPlan, tools: StructureTools):
   const byLabel = new Map<string, Drawn[]>();
   for (const d of drawn) if (d.label) { const k = d.label.trim(); byLabel.set(k, [...(byLabel.get(k) ?? []), d]); }
   const indexOf = new Map(objects.map((o, i) => [o, i]));
-  const fits = (d: Drawn, want: Counts | null): boolean => { const got = countsOf(d.facts); return !!want && !!got && sameFormula(got, want); };
+  // (with no adduct printed the HRMS formula is a guess: the structure fits when any ion of it has the mass)
+  const fits = (d: Drawn, want: Counts | null, c: ImportedCompound): boolean => { const ion = fitsDoubt(c, d.facts); if (c.adduct_doubt) return !!ion; const got = countsOf(d.facts); return !!want && !!got && sameFormula(got, want); };
   plan.compounds.forEach((c, k) => {
     const own = new Set((plan.own_objects[k] ?? []).map((o) => indexOf.get(o)).filter((i): i is number => i !== undefined));
     const want = hrmsCounts(c);
@@ -258,7 +260,7 @@ export async function assignStructures(plan: ImportPlan, tools: StructureTools):
     let chosen: Drawn | null = null, note = '';
     if (cands.length) {
       // (a drawing with an element list comes last: a drawn structure with the label is taken before it)
-      const rank = (d: Drawn): [number, number, number, number] => [d.listed ? 1 : 0, fits(d, want) ? 0 : 1, own.has(d.drawing) ? 0 : 1, d.drawing];
+      const rank = (d: Drawn): [number, number, number, number] => [d.listed ? 1 : 0, fits(d, want, c) ? 0 : 1, own.has(d.drawing) ? 0 : 1, d.drawing];
       chosen = [...cands].sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || x[3] - y[3]; })[0];
       note = `from the ChemDraw drawing labeled “${c.cid}”`;
       const others = new Set(cands.map((d) => d.key));
@@ -278,10 +280,11 @@ export async function assignStructures(plan: ImportPlan, tools: StructureTools):
       return;
     }
     let got = countsOf(chosen.facts);
-    if (want && got && !sameFormula(got, want)) {
+    const isOff = (facts: MolFacts | null): boolean => { const n = countsOf(facts); return c.adduct_doubt ? fitsDoubt(c, facts) === false : !!want && !!n && !sameFormula(n, want); };
+    if (got && isOff(chosen.facts)) {
       // the labeled structure doesn't fit the HRMS: if just one structure in the whole SI does (by its formula), it is that one, labeled otherwise
       const fitting = new Map<string, Drawn>();
-      for (const d of drawn) if (fits(d, want) && !fitting.has(d.key)) fitting.set(d.key, d);
+      for (const d of drawn) if (fits(d, want, c) && !fitting.has(d.key)) fitting.set(d.key, d);
       if (fitting.size === 1) {
         const other = [...fitting.values()][0];
         c.warnings.push(`The drawing labeled “${c.cid}” shows a structure (${hillFormula(got)}) that does not fit its HRMS; the only structure in the SI that does (drawn ${other.label ? `as “${other.label}”` : 'unlabeled'}) was taken instead. Check it.`);
@@ -293,8 +296,8 @@ export async function assignStructures(plan: ImportPlan, tools: StructureTools):
     c.structure = chosen.molblock;
     c.structure_note = note;
     c.structure_picture = chosen.alone ? chosen.picture : null;
-    if (want && got && !sameFormula(got, want)) {
-      c.warnings.push(`The structure found (${hillFormula(got)}) does not fit the formula of its HRMS (${String((c.values.hrms as Record<string, unknown>).formula)}): check the structure or the HRMS.`);
+    if (got && isOff(chosen.facts)) {
+      c.warnings.push(`The structure found (${hillFormula(got)}) does not fit the ${c.adduct_doubt && !c.adduct_doubt.ion ? `m/z of its HRMS (${c.adduct_doubt.calcd})` : `formula of its HRMS (${c.adduct_doubt?.ion || String((c.values.hrms as Record<string, unknown>).formula)})`}: check the structure or the HRMS.`);
     }
   });
 }

@@ -7,8 +7,9 @@ import type { SearchOptions } from './conformer-rank';
 import type { PoseResult } from './pose3d';
 import type { DepthCues } from './perspective';
 import type { ScanResult } from './torsion-scan';
+import type { ShapeSource } from './shape-source';
 
-export class Model3dBuilder {
+export class Model3dBuilder implements ShapeSource {
   private worker: Worker | null = null;
   private started: Promise<void> | null = null;
   /** Fails the start still under way (Stop pressed while the worker loads). */
@@ -16,6 +17,7 @@ export class Model3dBuilder {
   private nextId = 1;
   private pending = new Map<number, (m: Extract<Model3dResponse, { type: 'build' }>) => void>();
   private poses = new Map<number, (r: PoseResult) => void>();
+  private firsts = new Map<number, (m: Model3d) => void>();
   private progress = new Map<number, (done: number, total: number) => void>();
   private others = new Map<number, (m: Extract<Model3dResponse, { type: 'rotamers' | 'scan' }>) => void>();
   /** How long starting took (download and set-up of the force field tables), once ready. */
@@ -43,6 +45,8 @@ export class Model3dBuilder {
         else if (m.type === 'build') {
           const cb = this.pending.get(m.id);
           if (cb) { this.pending.delete(m.id); cb(m); }
+        } else if (m.type === 'first') {
+          this.firsts.get(m.id)?.(m.model);
         } else if (m.type === 'progress') {
           this.progress.get(m.id)?.(m.done, m.total);
         } else if (m.type === 'pose') {
@@ -70,14 +74,16 @@ export class Model3dBuilder {
     this.worker?.postMessage(m);
   }
 
-  /** The conformers of a molecule (a molfile) from up to `count` starting shapes, and the other chairs of its rings, lowest energy first. Rejects with a readable reason. */
-  async build(molblock: string, count = 10, seed = 1): Promise<Model3d> {
+  /** The conformers of a molecule (a molfile) from up to `count` starting shapes, and the other chairs of its rings, lowest energy first. `first` is given the first shape as soon as there is one. Rejects with a readable reason. */
+  async build(molblock: string, count = 10, seed = 1, first?: (m: Model3d) => void): Promise<Model3d> {
     await this.start();
     const id = this.nextId++;
+    if (first) this.firsts.set(id, first);
     const r = await new Promise<Extract<Model3dResponse, { type: 'build' }>>((resolve) => {
       this.pending.set(id, resolve);
-      this.send({ type: 'build', id, molblock, count, seed });
+      this.send({ type: 'build', id, molblock, count, seed, ...(first ? { first: true } : {}) });
     });
+    this.firsts.delete(id);
     if (!r.model) throw new Error(r.message ?? 'Could not build a 3-D model of this structure.');
     return r.model;
   }
@@ -122,6 +128,7 @@ export class Model3dBuilder {
     for (const [id, cb] of this.others) cb({ type: 'scan', id, result: null, message });
     this.others.clear();
     this.progress.clear();
+    this.firsts.clear();
   }
 
   /** The bond t[1]–t[2] turned to its other staggered rotamers from each starting conformer, each relaxed (Newman projections). */

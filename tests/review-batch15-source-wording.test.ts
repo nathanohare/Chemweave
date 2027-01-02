@@ -80,7 +80,7 @@ const rows: Record<string, Row[]> = {
   'F813 status-bar hints say rotate': [['src/ui/tool-help.ts', "'Drag to turn'", "'Drag to rotate'"], ['src/ui/tool-help.ts', 'a tilt handle to turn one way only', 'a tilt handle to rotate it one way only']],
   'F816 a renamed toolbox\'s close button follows the name': [['src/ui/toolboxes.ts', 'Hide ${def.title} (View', "if (close) { close.title = hideTip(def.title);"]],
   'F822 3-D viewer says rotate': [
-    ['src/ui/viewer3d.ts', "'Drag to turn,", "'Drag to rotate,"], ['src/ui/viewer3d.ts', "'Turn the model slowly", "'Rotate the model slowly"], ['src/ui/viewer3d.ts', 'Turned the model', 'Rotated the model'],
+    ['src/ui/viewer3d.ts', "'Drag to turn,", "'Drag to rotate,"], ['src/ui/viewer3d.ts', "'Turn the model slowly", "'Spin: rotate the model slowly"], ['src/ui/viewer3d.ts', 'Turned the model', 'Rotated the model'],
   ],
   'F974 Spectra link style': [['src/ui/si-mode.ts', "choice(links, 'Look'", "choice(links, 'Link Style'"], ['src/ui/si-mode.ts', "spectrum’s own look", "spectrum’s own settings"]],
   'F992 X-ray tip grammar': [['src/ui/si-xray.ts', 'rotate it, changes its style', 'rotate it or change its style']],

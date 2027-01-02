@@ -14,9 +14,9 @@
 // has them through RDKit); the electron mass is CODATA 2018 (chem/hrms.ts).
 
 import { ISOTOPES, hydrogenLabelKey, tooManyForPattern } from '../chem/analysis';
-import { countedSigns, ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, partCharge, raisedMassNumbers } from '../chem/hrms';
+import { countedSigns, labelMayLeave, LOST_GROUPS, plainGroupNames, takenByLoss, ALIASES, ELECTRON, MAX_ADDUCT_LENGTH, lostTfaIsAcid, partCharge, raisedMassNumbers } from '../chem/hrms';
 import { elementNumber, SYMBOLS } from '../chem/elements';
-import { symmetryClasses } from '../chem/symmetry-classes';
+import { averagedForm, symmetryClasses } from '../chem/symmetry-classes';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
 import { DEEP_LIMIT, longestPathBound, v2000Lines } from '../chem/engine-guard';
 import { notAfter } from '../regex-behind';
@@ -353,6 +353,24 @@ export interface Adduct {
   /** Signed charge of the ion. */
   charge: number;
   radical: boolean;
+  /** The groups it loses by name, Boc. */
+  groups: string[];
+}
+
+/** The atoms that make an odd number of bonds, and those that make an even one: with only these in it, a formula tells whether its electrons are paired. */
+const ODD_BONDS = /^(?:H|D|T|F|Cl|Br|I|Li|Na|K|Cs|B|N|P)$/, EVEN_BONDS = /^(?:C|O|S|Se|Si|Ge)$/;
+const oddBonds = (counts: Counts): number | null => {
+  let n = 0;
+  for (const [k, c] of counts) { const s = splitKey(k)[0]; if (ODD_BONDS.test(s)) n += c; else if (!EVEN_BONDS.test(s)) return null; }
+  return n;
+};
+/** What to say of an adduct that loses a group by name and leaves a radical of this M by a hydrogen too few, [M−Boc+H]+; '' for any other. */
+export function radicalByLoss(info: MolInfo, adduct: string): string {
+  const lost = /[-−–](?:\d?)([A-Za-z]+)/g, a = parseAdduct(adduct);
+  const group = [...plainGroupNames(adduct.replace(/\s+/g, '')).matchAll(lost)].map((m) => m[1]).find((g) => LOST_GROUPS.has(g));
+  const m = oddBonds(info.counts), d = oddBonds(a.delta);
+  if (!group || a.radical || m === null || d === null || (m - info.charge) % 2 || (d - a.charge + a.multimer * info.charge) % 2 === 0) return '';
+  return `The ion ${adductDisplay(adduct)} would be a radical. Where a hydrogen takes the place of the ${group} group, add one more H, as in ${adductDisplay(`[M-${group}+2H]+`)}.`;
 }
 
 /**
@@ -373,7 +391,7 @@ const MOD = new RegExp(`([+\\-−])(\\d*)([A-Za-z0-9${SUPER}]+)`, 'y');
 
 /** Read an adduct such as [M+H]+, [M+Na]⁺, [2M+Na]+, [M+H–H₂O]+, [M+2H]2+, [M]+• or [M]•+, also [M]•2+. */
 export function parseAdduct(label: string): Adduct {
-  let text = subToPlain(raisedMassNumbers(countedSigns(label.trim()))).replace(/[−–‐‑]/g, '-').replace(/ /g, '');
+  let text = subToPlain(raisedMassNumbers(plainGroupNames(countedSigns(label.trim())))).replace(/[−–‐‑]/g, '-').replace(/ /g, '');
   // (no adduct is this long, as chem/hrms.ts's reader says too: refused before the patterns below read it)
   if (text.length > MAX_ADDUCT_LENGTH) throw new ChemError(`“${label.trim().slice(0, 20)}…” is too long to be an adduct. Write it like “[M+H]+”.`);
   const close = text.lastIndexOf(']') + 1;
@@ -397,7 +415,7 @@ export function parseAdduct(label: string): Adduct {
   let lost = 0, others = 0;
   for (const p of pieces) {
     const n = p[2] ? Number(p[2]) : 1;
-    if (p[1] === '-' && p[3] === 'TFA') lost += n; else others += (p[1] === '+' ? n : -n) * partCharge(p[3]);
+    if (p[1] === '-' && p[3] === 'TFA') lost += n; else others += (p[1] === '+' ? n : -n) * partCharge(p[3]) + takenByLoss(p[1], n, p[3]);
   }
   const acid = lostTfaIsAcid(lost, others, (m[4] ? Number(m[4]) : 1) * (m[6] === '+' ? 1 : -1));
   for (const p of pieces) {
@@ -423,18 +441,20 @@ export function parseAdduct(label: string): Adduct {
   for (const { n, counts } of said) if (n < 0 && !passed(n, counts)) for (const [k, c] of counts) away.set(k, (away.get(k) ?? 0) - n * c);
   const z = (m[4] ? Number(m[4]) : 1) * (m[6] === '+' ? 1 : -1);
   if (z === 0) throw new ChemError(`“${label}”: the ion's charge can't be 0. Use e.g. “[M+H]+”, “[M-H]-” or “[M+2H]2+”.`);
-  return { label: raisedMassNumbers(label), multimer, delta, lost: away, charge: z, radical: !!(m[3] || m[5] || m[7]) };
+  return { label: raisedMassNumbers(label), multimer, delta, lost: away, charge: z, radical: !!(m[3] || m[5] || m[7]), groups: pieces.flatMap((p) => (p[1] === '-' && LOST_GROUPS.has(p[3]) ? [p[3]] : [])) };
 }
 
 /** "[M+NH4]+" → "[M+NH4]⁺" (the charge as superscript, minus signs as −). */
 export function adductDisplay(label: string): string {
-  const m = /^(\[.*\])\s*([•·.]?[\d⁰¹²³⁴-⁹]*[•·.]?[+\-−⁺⁻][•·.]?)$/.exec(countedSigns(label.trim()));
+  const m = /^(\[.*\])\s*([•·.]?[\d⁰¹²³⁴-⁹]*[•·.]?[+\-−⁺⁻][•·.]?)$/.exec(plainGroupNames(countedSigns(label.trim())));
   if (!m) return label;
   const charge = m[2].replace(/−/g, '-').replace(/[.·]/g, '•');
   return m[1].replace(/-/g, '−') + charge.replace(/[0-9+-]/g, (c) => '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻'['0123456789+-'.indexOf(c)]);
 }
 
 function ionCounts(info: MolInfo, a: Adduct): Counts {
+  const marked = labelMayLeave(a.groups, [...info.counts.keys()].flatMap((k) => (k === 'D' || k === 'T' ? ['H'] : splitKey(k)[1] ? [splitKey(k)[0]] : [])));
+  if (marked) throw new ChemError('The m/z of this ion can\'t be calculated: the structure has an isotope label, and whether it leaves with the group the adduct loses isn\'t known.');
   const out: Counts = new Map();
   // (D and [2H] as one key, in the structure and the adduct alike, so [M−D]⁻ of a [2H]2O finds its D)
   for (const [k, n] of info.counts) out.set(dtKey(k), (out.get(dtKey(k)) ?? 0) + n * a.multimer);
@@ -691,7 +711,7 @@ export interface MolFacts {
   pieces: Piece[];
   /**
    * Symmetry-distinct carbons, stereochemistry left out (≈ ¹³C signals, as SI Assistant counts):
-   * the fewest signals expected.
+   * the fewest signals expected, but for uniqueCarbonsAveraged.
    */
   uniqueCarbons: number;
   /**
@@ -701,6 +721,10 @@ export interface MolFacts {
    * so any count from uniqueCarbons to this is right. Missing (old facts): the same as uniqueCarbons.
    */
   uniqueCarbonsMax?: number;
+  /** The fewest, where an NH azole's hydrogen or an amidinium's charge is on two nitrogens (averagedForm) and that makes them fewer than `uniqueCarbons`. */
+  uniqueCarbonsAveraged?: number;
+  /** How many of uniqueCarbons are bonded to boron: their signals are broadened by it, and often not seen (B. Wrackmeyer, Prog. Nucl. Magn. Reson. Spectrosc. 1979, 12, 227). */
+  boronCarbons?: number;
   /** ¹H hydrogens, and those on N, O or S (exchangeable). */
   hTotal: number;
   hExch: number;
@@ -861,10 +885,13 @@ export function molFacts(RDKit: any, molblock: string): MolFacts | null {
     });
     // (a carbon labeled as another nuclide, [12C] or [14C], is all that nuclide at that place, with
     // no ¹³C to give a ¹³C NMR signal; unlabeled and [13C] carbons give one)
-    const carbons = (cls: number[]): number => new Set(atoms.flatMap((a, i) => (a.z === 6 && (!a.isotope || a.isotope === 13) ? [cls[i]] : []))).size;
-    const uniqueCarbons = carbons(symmetryClasses(atoms, bonds, cip, false));
+    const carbons = (cls: number[], of = (_i: number): boolean => true): number => new Set(atoms.flatMap((a, i) => (a.z === 6 && (!a.isotope || a.isotope === 13) && of(i) ? [cls[i]] : []))).size;
+    const onBoron = (i: number): boolean => nb[i].some((j) => atoms[j].z === 5);
+    const alike = symmetryClasses(atoms, bonds, cip, false), uniqueCarbons = carbons(alike);
     const uniqueCarbonsMax = carbons(symmetryClasses(atoms, bonds, cip));
-    if (generic.length || atoms.some((a) => a.z === 0)) return { info: null, generic: generic.length ? generic : ['R'], pieces: [], uniqueCarbons, uniqueCarbonsMax, hTotal, hExch };
+    const mean = averagedForm(atoms, bonds), averaged = mean ? symmetryClasses(mean.atoms, mean.bonds, cip, false) : alike;
+    const boronCarbons = carbons(averaged, onBoron), fewer = carbons(averaged) < uniqueCarbons ? { uniqueCarbonsAveraged: carbons(averaged) } : {};
+    if (generic.length || atoms.some((a) => a.z === 0)) return { info: null, generic: generic.length ? generic : ['R'], pieces: [], uniqueCarbons, uniqueCarbonsMax, ...fewer, ...(boronCarbons ? { boronCarbons } : {}), hTotal, hExch };
     const mw = JSON.parse(mol.get_descriptors()).amw as number;
     let info: MolInfo;
     try {
@@ -872,7 +899,7 @@ export function molFacts(RDKit: any, molblock: string): MolFacts | null {
       info = infoOf(atoms, mw, tooDeepGraph(atoms, bonds) ? '' : mol.get_smiles());
     } catch (e) {
       if (!(e instanceof ChemError)) throw e;
-      return { info: null, generic: [], pieces: [], uniqueCarbons, uniqueCarbonsMax, hTotal, hExch, error: `No formula or masses can be calculated for this structure: ${e.message} Type the M formula in the HRMS field (✎) if you need the calculated m/z.` };
+      return { info: null, generic: [], pieces: [], uniqueCarbons, uniqueCarbonsMax, ...fewer, ...(boronCarbons ? { boronCarbons } : {}), hTotal, hExch, error: `No formula or masses can be calculated for this structure: ${e.message} Type the M formula in the HRMS field (✎) if you need the calculated m/z.` };
     }
     // the pieces (a salt's cation and anion), each once, the largest first; a structure with a run
     // of atoms too long for the engine is split here from its graph, as RDKit's get_frags (and its
@@ -915,7 +942,7 @@ export function molFacts(RDKit: any, molblock: string): MolFacts | null {
       const inchi = mol.get_inchi();
       if (inchi) inchikey = RDKit.get_inchikey_for_inchi(inchi);
     } catch { inchikey = ''; }
-    return { info, generic: [], pieces, uniqueCarbons, uniqueCarbonsMax, hTotal, hExch, inchikey };
+    return { info, generic: [], pieces, uniqueCarbons, uniqueCarbonsMax, ...fewer, ...(boronCarbons ? { boronCarbons } : {}), hTotal, hExch, inchikey };
   } finally {
     mol.delete();
   }
@@ -969,3 +996,19 @@ export function genericAtoms(molblock: string): string[] {
 
 /** Index of the automatic M of a salt: the largest piece that isn't a common counter-ion (else the largest). */
 export const mainSpecies = (pieces: Piece[]): number => Math.max(0, pieces.findIndex((p) => !p.counterIon));
+
+/** An N–H⁺ salt's free amine, or the acid of a carboxylate, an imide's nitrogen or the like, of every charge: what its ion is reported as, however the salt is drawn. */
+export function neutralOf(info: MolInfo): MolInfo | null {
+  const sites = info.smiles.match(info.charge > 0 ? /\[\d{0,3}[Nn]@{0,2}H\d?\+[\]:]/g : /\[\d{0,3}(?:O|S|Se|N|n)H?-[\]:]/g)?.length ?? 0;
+  if (!info.charge || sites < Math.abs(info.charge)) return null;
+  const counts = new Map(info.counts);
+  counts.set('H', (counts.get('H') ?? 0) - info.charge);
+  return infoFromCounts(counts);
+}
+/** Whether two M are one: the same atoms and charge. */
+export const isSameM = (a: MolInfo, b: MolInfo): boolean => a.charge === b.charge && sameFormula(a.counts, b.counts);
+/** Whether an M is what is drawn, whole or a piece, or the free amine or acid of a salt drawn as ions. */
+export function isDrawnM(m: MolInfo, facts: MolFacts): boolean {
+  const own = [facts.info, ...facts.pieces.map((p) => p.info)];
+  return [...own, ...own.map((i) => i && neutralOf(i))].some((i) => !!i && isSameM(i, m));
+}

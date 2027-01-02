@@ -52,8 +52,8 @@ describe('paintCanRun', () => {
   });
 });
 
-const nothing: Picked = { any: false, count: 0, atoms: 0, bonds: 0, captions: 0, arrows: 0, structure: false, curved: false, geo: false, pictures: 0, plainPictures: 0, brackets: false, orbitals: false, empty: true, drawnAtoms: 0, drawnArrows: 0, canvasSlide: false };
-const plenty: Picked = { any: true, count: 12, atoms: 6, bonds: 4, captions: 1, arrows: 2, structure: true, curved: true, geo: true, pictures: 1, plainPictures: 1, brackets: true, orbitals: true, empty: false, drawnAtoms: 30, drawnArrows: 2, canvasSlide: true };
+const nothing: Picked = { any: false, count: 0, atoms: 0, bonds: 0, captions: 0, arrows: 0, structure: false, bondStructure: false, curved: false, geo: false, pictures: 0, plainPictures: 0, brackets: false, orbitals: false, empty: true, drawnAtoms: 0, drawnArrows: 0, canvasSlide: false };
+const plenty: Picked = { any: true, count: 12, atoms: 6, bonds: 4, captions: 1, arrows: 2, structure: true, bondStructure: true, curved: true, geo: true, pictures: 1, plainPictures: 1, brackets: true, orbitals: true, empty: false, drawnAtoms: 30, drawnArrows: 2, canvasSlide: true };
 
 describe('the drawing checks (G5-28, R03)', () => {
   it('on an empty drawing every listed command gives its reason, and with enough picked none does', () => {
@@ -75,7 +75,10 @@ describe('the drawing checks (G5-28, R03)', () => {
     }
     // Find CAS RN asks for a structure, as PubChem Lookup beside it does
     expect(whyNot('find-cas', nothing)).toBe(WHY.structure);
-    expect(whyNot('find-cas', { ...nothing, structure: true })).toBeNull();
+    expect(whyNot('find-cas', { ...nothing, structure: true, bondStructure: true })).toBeNull();
+    // (a bond selected on its own is its atoms' structure: coordinators #3075)
+    expect(whyNot('find-cas', { ...nothing, bonds: 1, bondStructure: true })).toBeNull();
+    expect(whyNot('pubchem-lookup', { ...nothing, bonds: 1, bondStructure: true })).toBeNull();
     // Check Arrows needs curved arrows on a structure, not just arrows
     expect(whyNot('check-arrows', { ...nothing, drawnArrows: 1 })).toBe(WHY.checkArrows);
   });

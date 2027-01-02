@@ -168,7 +168,7 @@ describe('a row for each species, named in the first column', () => {
     // a stereodescriptor is not a step label
     expect(reagentPieces('Ru(OAc)2 (S) BINAP')).toEqual([{ name: 'Ru(OAc)2 (S) BINAP' }]);
     // an amount is not a step number
-    expect(reagentPieces('NaH 1.5 equiv')).toEqual([{ name: 'NaH 1.5 equiv' }]);
+    expect(reagentPieces('NaH 1.5 equiv')).toEqual([{ name: 'NaH', equiv: 1.5 }]);
   });
 
   it('tells conditions from species', () => {

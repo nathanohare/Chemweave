@@ -48,3 +48,6 @@ tests/fixtures/chemdraw-private/
 .cache/
 __pycache__/
 dist-cli/
+
+# a tool state folder some CLIs make in the working folder
+.local/
