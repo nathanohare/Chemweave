@@ -350,6 +350,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     text: { v: { runs: [{ text: 'Inside', italic: true }] }, with: GEO },
     textAlign: { v: 'right', with: { ...GEO, text: { runs: [{ text: 'Inside' }] } } },
     textValign: { v: 'bottom', with: { ...GEO, text: { runs: [{ text: 'Inside' }] } } },
+    textDir: { v: 'vert', with: { ...GEO, text: { runs: [{ text: 'Inside' }] } } },
     lineWidth: { v: 2 },
     transparency: { v: 0.25, with: { ...GEO, filled: true, fillColor: '#ffd966' } },
     rot: { v: 30 },

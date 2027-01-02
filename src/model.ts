@@ -1720,6 +1720,13 @@ export interface Shape {
   orb?: OrbitalTag;
   /** Text inside a design shape: wraps to the shape's text area and moves with it. */
   text?: { runs: TextRun[]; paras?: ParaStyle[] };
+  /**
+   * The direction the text of a PowerPoint shape runs in its file (bodyPr's `vert`, ECMA-376 Part 1
+   * 20.1.10.82 ST_TextVerticalType), where that is not `horz`. Text stacked letter under letter is
+   * shown here running across, and the direction is written back with the shape, so a file that
+   * comes back to PowerPoint still has it.
+   */
+  textDir?: string;
   /** Text inside a design shape: across (centred unless set) and up and down (middle unless set). */
   textAlign?: Justify;
   textValign?: 'top' | 'middle' | 'bottom';

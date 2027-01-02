@@ -10,12 +10,24 @@
 
 import type { Atom, Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
-import { chargedWithRepeats, chargeWithRepeats, chemText, ionCharge, ionWithCount, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
+import { chargedWithRepeats, chargeWithRepeats, chemText, ionCharge, ionWithCount, NO_REAGENT, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
 import { isCondition, isStepResult, reagentPieces, strength, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { isPolymer } from './polymer-smiles';
 import { REPEAT_COUNT_MAX, visibleRepeatGroups, withoutIons } from './polymer';
 import { hasWildcard } from './formula';
+
+/** Words that say how much of a reagent there is, or in what form: one in brackets after them is what they are about. */
+const OF_A_REAGENT = /^(?:cat|excess|aq|aqueous|sat|saturated|conc|dilute|dry|anhydrous|neat|buffer(?:ed)?)\b/i;
+
+/** Whether a text over an arrow names no reagent: "MW (150 W)" and "excess" don't, "excess (MeOH)" and "neat (MeOH, 0 °C)" do. */
+function namesNoReagent(name: string): boolean {
+  const [, word, inside] = /^(.*?)(?: ?\(([^()]*)\))?$/s.exec(name)!;
+  if (!NO_REAGENT.test(word)) return false;
+  // ("HCl, 0 °C" names one; "reflux, 2 h", "pH 7" and "argon" don't)
+  const none = (x: string): boolean => !x.trim() || isCondition(x.trim()) || NO_REAGENT.test(x.trim());
+  return (inside ?? '').split(/[,;]/).every(none) || !(OF_A_REAGENT.test(word) || readReagent(inside));
+}
 
 /** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
 export type StoichAnalyze = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: ({ formula: string; mw: number; smiles?: string; props?: { unknownAtoms?: boolean }; error?: string } | undefined)[] } | null>;
@@ -60,9 +72,11 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         // ("2 Cl−" is two equivalents of chloride, and "2 K+" two of potassium, no temperature)
         const counted = w.cap?.chem === false ? null : ionWithCount(bare);
         if ((!counted && isCondition(bare)) || isStepResult(piece.name) || (named && !counted && strength(piece.name) === 'bare')) { conditions.push(piece.name); continue; }
+        const sp = w.cap?.chem === false ? null : readReagent(piece.name) ?? counted?.ion;
+        // (nor is "MW", "sealed tube" or "quant." a reagent; N2, which may be one, is)
+        if (!sp && piece.equiv === undefined && piece.conc === undefined && namesNoReagent(piece.name)) { conditions.push(piece.name); continue; }
         named = true;
         const row: StoichRow = { role: 'Reagent', name: piece.name, ...(piece.equiv !== undefined ? { equiv: piece.equiv } : {}), ...(piece.conc ? { conc: piece.conc } : {}) };
-        const sp = w.cap?.chem === false ? null : readReagent(piece.name) ?? counted?.ion;
         if (!sp) { rows.push(row); continue; }
         if (counted && row.equiv === undefined) row.equiv = counted.n;
         if (sp.equivNote) row.equivNote = sp.equivNote;

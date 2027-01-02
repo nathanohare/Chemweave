@@ -105,7 +105,7 @@ import { applySchemePlan, cleanUpMovesStructures, planCleanUp, stepsNotHeld, typ
 import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
 import { tidyTurnMorph } from '../morph/turn-pairing';
 import { drawFocalMark, drawLayoutPreview, type FocalLook, type LayoutPreview } from './focal-marks';
-import { adoptSideCaption, ARROW_SIDES, arrowTexts, helperBox, lineUpText, setSideText, sideAlign, sideSlot, splitStepRuns, takesHelpers, textFont, textJustify, textSize, type ArrowSide } from '../chem/arrow-text';
+import { adoptSideCaption, ARROW_SIDES, arrowTexts, boxesRoundText, helperBox, lineUpText, setSideText, sideAlign, sideSlot, splitStepRuns, takesHelpers, textFont, textJustify, textSize, type ArrowSide } from '../chem/arrow-text';
 import { prefsOf, schemePrefs, spacing } from '../chem/scheme-layout';
 import { arrowEnd, boxOf, productDrawing, pushArrowsOf, pushedAtoms, readPushes, type PushIssue, type PushReading } from '../chem/push-electrons';
 import { freeSpace } from './free-space';
@@ -123,7 +123,8 @@ import { bracketPartner, groupMembers, groupSelection, keepGroupsWhole, newBrack
 import { aromaticBondInRing, circleIn, circleRing, circleRings, ellipseAxes, kekulize } from '../chem/aromatic';
 import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { hydrogensHeldBy } from '../chem/held-ligand';
-import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, looseH, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
+import { RING_VIEW_NAMES, depthCentres, depthShowsStereo, hydrogensReadBy, looseH, viewNow, viewRingOf, type RingStep, type RingView } from '../chem/ring-views';
+import { redrawRing } from '../chem/ring-step';
 import { nextNumber as nextCompound, numberConflicts, planNumbers, ROMAN_MOST, type NumberConflict, type NumberOptions } from '../chem/compound-numbers';
 import { endAt, startAt } from '../chem/arrow-ends';
 import { acrossWay, drawUndrawnH, givesProton, offUndrawn, onlyBondsToGive, originOf, restsOn, undrawnAt, undrawnCount, undrawnWays, type UndrawnH } from '../chem/undrawn-hydrogens';
@@ -1876,7 +1877,7 @@ export class Editor {
   }
 
   /** Can this atom be picked: not through Lock Structures, nor in a hidden PowerPoint object or a hidden or locked figure (atomPickable). */
-  private pickableAtom = (id: number): boolean => !this.lockHolds(id) && atomPickable(this.doc, id);
+  readonly pickableAtom = (id: number): boolean => !this.lockHolds(id) && atomPickable(this.doc, id);
 
   /** Does Lock Structures hold this atom? (Not one of a structure drawn since it was turned on.) */
   lockHolds(id: number): boolean { return this.structuresLocked && !this.drawnSinceLock().has(id); }
@@ -3701,11 +3702,11 @@ export class Editor {
     if (!('ring' in got)) return got.why;
     const vr = got.ring;
     const walking = step === 'cw' || step === 'ccw';
-    let view = viewNow(doc, vr).view;
+    let view: RingView | null = null;
     doc.edit(walking ? 'Walk Ring' : step === 'flip' ? 'Ring Flip' : 'Ring Shape', () => {
-      view = stepRing(doc, vr, step);
-      layerByDepth(doc, [...vr.ring, ...vr.subs.map((x) => x.first)]);
+      view = redrawRing(doc, vr, step);
     });
+    if (!view) return 'Drawn that way, a stereocenter or a double bond would read differently, so the ring was left as it was. Draw another ring beside it flat, or rotate the structure, and try again.';
     this.changed();
     const subs = vr.subs.length > 0;
     // (a ring still picked with Tab: Tab and Shift+Tab go on to the next structure, so they are not offered for the ring)
@@ -11452,8 +11453,9 @@ export class Editor {
     for (const id of ids) { const c = this.doc.captions.get(id); const runs = c && splitStepRuns(c.runs); if (runs) changes.push([id, runs]); }
     if (!changes.length) return false;
     this.doc.edit('Split Steps onto Lines', () => {
+      const boxes = arrows.map((r) => boxesRoundText(this.doc, this.measure(), r));
       for (const [id, runs] of changes) this.doc.updateCaption(id, { runs });
-      for (const r of arrows) lineUpText(this.doc, this.measure(), this.doc.arrows.get(r.id)!);
+      arrows.forEach((r, i) => lineUpText(this.doc, this.measure(), this.doc.arrows.get(r.id)!, boxes[i]));
     });
     this.changed();
     return true;

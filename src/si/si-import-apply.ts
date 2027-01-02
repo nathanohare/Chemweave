@@ -486,6 +486,7 @@ async function writeGps(project: SiProject, section: SiSection, gps: ImportedGP[
       result.notes.push(`The project already has a ${name} in another section, so the imported one was named ${String(gp.name)}. You can rename it on its page.`);
       name = String(gp.name);
     }
+    if (g.named_by?.length && low(name) !== low(g.name)) result.notes.push(`The text of ${g.named_by.join(', ')} still says ${g.name}, which is now ${name}: change it there.`);
     imported.add(low(name));
     await project.updateGeneralProcedure(id, { name, title: g.title, sentence: citerOf(g.sentence_of ?? g).cite(g.sentence) });
     await project.writeGpText(id, citerOf(g).cite(g.text));

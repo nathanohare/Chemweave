@@ -154,7 +154,7 @@ The **View** tab has **Normal**, **Page Break Preview** (what prints, page by pa
 ## Sort, filter and freeze
 
 - **Sort ↑** and **Sort ↓** sort the table by the current column. Structures move with their rows. Rows a filter hides stay where they are, as in Excel; **Sort…** can sort them too.
-- **Filter** (Ctrl+Shift+L) puts buttons in the header row. Each one sorts, picks values to show, or keeps rows that match a condition such as "less than 500" or "containing Br".
+- **Filter** (Ctrl+Shift+L) puts buttons in the header row. Each one sorts, picks values to show, or keeps rows that match a condition such as "less than 500" or "containing Br". Records typed right under the list belong to it; a blank row ends it.
 - **By Substructure** opens the drawing tools: draw the part to look for, and only rows whose structure contains it stay.
 - **Freeze Header** keeps the header rows in view as you scroll.
 - **Data** tab ▸ **Sort…** sorts by several levels (add, copy, delete and reorder them), in a custom order such as "Low, Medium, High", case sensitive or not, or left to right.

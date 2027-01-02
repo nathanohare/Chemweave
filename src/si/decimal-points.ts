@@ -1,8 +1,8 @@
 // The decimal commas of a compound's data, "49,5 mg, 81,5%", as points, for Import SI's readers. (Those of an NMR report:
 // src/chem/nmr/decimal-comma.ts; those of a ratio: ratioPoints, dr.ts.)
 
-/** A number with one comma before a unit, or before the other end of its range: not after a letter, a bracket or another number, "S1,5%", "97:3,5%". */
-const BEFORE_UNIT = /(^|[^\w,.:)\]]|[A-Za-z][:,])(\d{1,3}),(\d{1,3})(?=\s?(?:(%)|(?:[mkµμ]?g|[mµμ]?mol|mL|min)(?!\w)|(?:[°º˚o]\s?C|℃)(?!\w)|(?:[-‐-―−~]|and\s|to\s)\s?\d{1,3}(?:,\d{1,2})?\s?(?:[°º˚o]\s?C|℃|min)(?!\w)))/g;
+/** A number with one comma before a unit, or before the other end of its range: not after a letter, a bracket or another number, "S1,5%", "97:3,5%", "95/5,1 mL/min". */
+const BEFORE_UNIT = /(^|[^\w,.:)\]/]|[A-Za-z][:,]|[^\d]\/)(\d{1,3}),(\d{1,3})(?=\s?(?:(%)|(?:[mkµμ]?g|[mµμ]?mol|mL|min)(?!\w)|(?:[°º˚o]\s?C|℃)(?!\w)|(?:[-‐-―−~]|and\s|to\s)\s?\d{1,3}(?:,\d{1,2})?\s?(?:[°º˚o]\s?C|℃|min)(?!\w)))/g;
 /** A melting point's numbers, also with no unit after them, "mp 120,5–121,5". */
 const MELTING = /\b(?:[Mm]\.?\s?[Pp]\.?|[Mm]elting\s[Pp]oint)[\s:=]{0,3}\d{2,3}(?:,\d)?(?:\s?[-‐-―−]\s?\d{2,3}(?:,\d)?)?(?![\d,]\d|\d)/g;
 /** What a percentage or a temperature that is not the compound's stands after: a rotation's concentration, "c 1,95% EtOH", and an NMR report's conditions, "(400 MHz, CDCl3, 80,5 °C)". */
@@ -29,7 +29,8 @@ export function decimalPoints(text: string): string {
   if (!/\d,\d/.test(text)) return text;
   const point = (_: string, before: string, int: string, dec: string): string => `${before}${int}.${dec}`;
   const units = (t: string, percents: boolean): string => t.replace(BEFORE_UNIT, (all: string, before: string, int: string, dec: string, percent: string | undefined, at: number) =>
-    (NOT_OWN.test(t.slice(Math.max(0, at - 110), at + before.length)) || (dec.length === 3 ? int !== '0' : dec.length === 2 && percent && !percents) ? all : point(all, before, int, dec)));
+    // (after a ratio, "95 : 5,1 mL/min", the comma may part two values)
+    (/\d\s?[:/]\s$/.test(t.slice(Math.max(0, at - 6), at + before.length)) || NOT_OWN.test(t.slice(Math.max(0, at - 110), at + before.length)) || (dec.length === 3 ? int !== '0' : dec.length === 2 && percent && !percents) ? all : point(all, before, int, dec)));
   const start = text.search(ANALYSIS), plain = start < 0 ? text : text.slice(0, start) + text.slice(start).replace(ELEMENT, point);
   const once = units(exactMasses(plain).replace(RETENTION_FACTOR, point).replace(MELTING, (m) => m.replace(/,/g, '.')), false);
   return once === text ? text : units(once, true);

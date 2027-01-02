@@ -66,7 +66,7 @@ describe('the relay', () => {
     expect(out).toMatchObject({ number: 101, visibility: 'public', url: 'https://github.com/o/public/issues/101' });
     const pub = calls.find((c) => c.url.includes('/repos/o/public/issues'))!;
     expect(pub.body.body).not.toContain('me@lab.edu');
-    expect(pub.body.body).toMatch(/!\[page\.png\]\(https:\/\/relay\.example\/img\/[0-9a-f-]{36}\)/);
+    expect(pub.body.body).toMatch(/!\[Picture\]\(https:\/\/relay\.example\/img\/[0-9a-f-]{36}\)/);
     const note = calls.find((c) => c.url.includes('/repos/o/private/issues'))!;
     expect(note.body.body).toContain('me@lab.edu');
     expect(note.body.title).toBe('Contact for o/public#101');
@@ -148,5 +148,26 @@ describe('relay set-up problems', () => {
     expect(JSON.stringify(body)).not.toMatch(/Bad credentials|o\/private/);
     expect(String(logged.mock.calls[0]?.[0]?.message ?? logged.mock.calls[0]?.[0])).toBe('GitHub 401 filing an issue in o/private: Bad credentials');
     logged.mockRestore();
+  });
+});
+
+describe('a picture file from a copy of the app that sends files as they are', () => {
+  const file = { name: 'J Doe.jpg', type: 'image/jpeg', data: 'AAAA' };
+  it('is refused on a public report, before anything is kept or counted, and the sender is told why', async () => {
+    for (let i = 0; i < 3; i++) {
+      const res = await post({ title: 'x', visibility: 'public', picture: file });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toMatch(/Update Chemweave/);
+    }
+    expect(calls).toEqual([]);
+    expect((env.FEEDBACK_KV as Kv).m.size).toBe(0);
+  });
+  it('goes to the team, without its name', async () => {
+    expect((await post({ title: 'x', visibility: 'private', picture: file })).status).toBe(200);
+    expect(JSON.stringify(calls)).not.toContain('Doe');
+  });
+  it('goes on a public report when the app drew it, without its name', async () => {
+    expect((await post({ title: 'x', visibility: 'public', picture: { ...file, drawn: true } })).status).toBe(200);
+    expect(JSON.stringify(calls)).not.toContain('Doe');
   });
 });

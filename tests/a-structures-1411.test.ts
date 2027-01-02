@@ -323,9 +323,11 @@ describe('the drawn atoms of a numbered repeat group are one unit, not the molec
     const d = chain('4'), first = [...d.atoms.keys()][0];
     const flash = vi.fn(), build = vi.fn(async (_mb: string) => ({}));
     let place!: (v: unknown) => Promise<void>;
+    const view = { showBusy: () => {}, page: () => {}, waiting: () => true, show: (_m: unknown, _t: string, p: typeof place) => { place = p; }, close: () => {} };
     const go = runnable<() => Promise<void>>(between('async function show3dModel(', '\n}\n'), 'show3dModel', {
       ...kit, doc: d, flash, editor: { sel: { atoms: new Set([first]) }, changed: () => {} }, WHY: { model3d: '' }, sameDrawing: () => ({ left: () => false }), compoundKey: () => 'k',
-      model3dRequest: 0, viewer3d: { showBusy: () => {}, waiting: () => true, show: (_m: unknown, _t: string, p: typeof place) => { place = p; }, close: () => {} }, conformerTools: () => ({}), model3d: { build },
+      unplaced: (s: string) => s, BIG_3D: 80, heavy3d: () => 3, labelAtoms3d: (_m: string, map: number[]) => map, big3d: '', shown3d: null, mark3d: () => {}, view3dBtn: { setAttribute: () => {} },
+      model3dRequest: 0, view3dPrefs: { engine: true }, window3d: async () => view, viewer3d: null, conformerTools: () => ({}), shapes3d: { build },
       settlePendingEdits: () => {}, placeView: () => ({ unshown: 0 }), deckNow: () => null, chem: { molToSmiles: async () => 'C' }, undo: () => {}, unclearStereoMessage: () => '', partAromatic,
     });
     await go();

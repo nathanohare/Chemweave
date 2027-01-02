@@ -9,7 +9,7 @@ export const CORRECTIONS = {
   // an alkynal; NIOSH Pocket Guide 0407: CH3C6H10OH, 114.2, freezing point −58 °F (−50 °C)
   87468080: { formula: 'C7H14O', mw: 114.19, smiles: null }, // Methylcyclohexanol
   15619088: { formula: 'C6H6O4S', mw: 174.17, smiles: null }, // Hydroxybenzenesulfonic acid: benzenesulfonic acid hydrate
-  156614055: { formula: 'C6H3Cl5Si', mw: 280.42, smiles: null }, // Trichloro(dichlorophenyl)silane: phenyltrichlorosilane with 2 HCl
+  156614055: { formula: 'C6H3Cl5Si', mw: 280.42, smiles: null, vp: null }, // Trichloro(dichlorophenyl)silane: phenyltrichlorosilane with 2 HCl; 70 mmHg at 25 °C, and it boils at 260 °C
   20259910: { formula: 'C15H16', mw: 196.29, smiles: null }, // Isopropylbiphenyl: biphenyl with propane
   56846457: { formula: 'C8H11N', mw: 121.18, smiles: null }, // Xylidine: its six isomers together
   134692469: { formula: 'C6H14O3', mw: 134.17, smiles: null }, // Dipropylene Glycol: two isomers together
@@ -58,7 +58,6 @@ export const CORRECTIONS = {
   24692: { formula: 'C6H15O3PS2', mw: 230.28, smiles: null }, // Metasystox: demeton-O-methyl and demeton-S-methyl
   156614068: { formula: 'C18H24N2O6', mw: 364.40, smiles: null }, // Dinocap: dinitro(octyl)phenyl crotonates
   9920327: { name: 'Abamectin (component B1a)', formula: 'C48H72O14', mw: 873.09, smiles: null }, // Abamectin: by its main component, avermectin B1a (at least 80%), as it is sold and dosed
-  22833307: { formula: 'C12H24', mw: 168.32, smiles: null }, // Propene tetramer: the dodecenes
   // mixtures of different compounds, a polymer, minerals and an alloy of varying composition: no formula or mass of their own
   73422990: { formula: null, mw: null, smiles: null }, // 1,3-Dichloropropene with 1,2-dichloropropane
   24670: { formula: null, mw: null, smiles: null }, // Biphenyl with diphenyl ether
@@ -122,6 +121,45 @@ export const CORRECTIONS = {
   46893156: { name: 'Emamectin (component B1a)', mw: 886.13, vp: null, mp: null, density: null }, // Emamectin: the benzoate's
   117971: { mp: null, flash: null }, // 1,5-Diisopropylnaphthalene: the 2,6 isomer's
   11192: { mw: 183.47, density: null }, // Zinc acetate: zinc sulfide's
+  // values no compound can have together, or another isomer's: the right one where a United States
+  // government source gives it, else none
+  783: { mp: { text: '-259.16 °C', source: 'HSDB' }, bp: { text: '-252.762 °C', source: 'HSDB' } }, // Hydrogen: each was given as the other
+  62695: { bp: null, mp: null, vp: null }, // trans-2-Butene: the cis isomer's (NIST Chemistry WebBook: it boils at 274.2 K and melts at 167.6 K)
+  23973: { mp: { text: '610 °F', source: 'NIOSH' } }, // Cadmium: "32.0691 °C", a decimal point out of place
+  24273: { mw: 192.74, bp: { text: '309.2 °F', source: 'CAMEO' } }, // Vanadium tetrachloride: "1518 °C"
+  8016: { bp: { text: '316 °F at 760 mmHg (NTP, 1992)', source: 'CAMEO' } }, // 2-(Methylamino)ethanol: "1559.24 °C"
+  3893: { bp: { text: '437 °F at 100 mmHg (NTP, 1992)', source: 'CAMEO' } }, // Lauric acid: "91.4 °C"
+  5371562: { bp: { text: '257 °F at 0.0005 mmHg (EPA, 1998)', source: 'CAMEO' } }, // Monocrotophos: "125 °C @ 760 MM HG", the same temperature
+  3672772: { vp: null, bp: { text: 'Decomposes', source: 'NIOSH' } }, // Methyl ethyl ketone peroxide: "19 °C"; the vapor pressure was of its mixture with lactose; 118 °C is where NIOSH says it decomposes, not where it boils
+  12695: { vp: { text: '5.8 atm', source: 'NIOSH' } }, // Hexafluoroacetone, a gas: "5.0 mm Hg"
+  6028: { bp: { text: '164 °C (3.0 kPa)', source: 'HSDB' } }, // 2,3,4,6-Tetrachlorophenol: "64 °C", below its melting point; NTP Chemical Repository: 164 °C at 23 mmHg
+  643820: { density: { text: '0.8756 g/cu cm at 20 °C', source: 'HSDB' }, vp: { text: '3.0X10-2 mm Hg at 25 °C (extrapolated)', source: 'HSDB' } }, // Nerol: "3.0X01-2 mm Hg" and "9.8756"; Sigma-Aldrich W277002: 0.876 g/mL at 25 °C
+  7321: { bp: null }, // 2,4-Dinitroaniline: "56.7 °C", and it melts at 188 °C
+  19855: { bp: null }, // 2-Ethylbutyl acrylate: "10 °C", with 1.7 mmHg at 20 °C
+  7173: { bp: null }, // 2,4-D isopropyl ester: "30 °C @ 1 mm Hg", with 0.0002 mmHg at 25 °C
+  24812: { bp: null }, // Indium trichloride: "Sublimes at 5 °C", and it melts at 583 °C
+  91757: { bp: null }, // Dithiopyr: "65 °C", with 0.000004 mmHg at 25 °C
+  9272: { bp: null }, // Thionazin: "80 °C", a boiling point in vacuum without its pressure
+  9738: { bp: null }, // Mipafox: "125 °C", the same
+  10342051: { bp: null }, // Esfenvalerate: "151-167 °C", the same
+  135436526: { bp: null }, // N-Methyl-N'-nitro-N-nitrosoguanidine: "89-97 °C at 225 °C"
+  51556: { mw: 438.76, bp: null }, // Fomesafen: the boiling point of Reflex, its solution in water
+  31298: { bp: null }, // Tetrakis(hydroxymethyl)phosphonium chloride: its solution's; it melts at 154 °C
+  6096946: { bp: null }, // Ammonium thiosulfate: its solution's; it melts at 150 °C
+  25516: { bp: null }, // Ammonium fluoride: its solution's; it melts at 238 °C
+  25154: { bp: null }, // Cadmium nitrate: the tetrahydrate's; the melting point is the anhydrous salt's
+  173000778: { bp: null }, // Zirconium oxychloride: where the octahydrate loses its water
+  6917: { vp: null }, // N-Vinyl-2-pyrrolidone: an estimate of 1.1X10-11 mmHg, where it boils at 96 °C at 14 mmHg
+  10477: { flash: null }, // Cyanogen chloride: "51 °C" for a gas that doesn't burn (NIOSH: not applicable)
+  10442: { flash: null }, // 1,3-Propanediol: "174 °F/ 345 °C", two temperatures that aren't the same
+  5462310: { mp: null, density: null }, // Carbon: fullerene's melting point and the apparent density of charcoal
+  11594: { density: null }, // 2-Methylheptane: 0.608, less dense than pentane
+  12276: { density: null }, // Isophthalonitrile: 4.42, its vapor's against air (128.1 over 29.0)
+  73281: { density: null }, // Nicosulfuron: "9.53 g/mL"
+  16682730: { density: null }, // Phenylmercuric acetate: 0.24, a solid with 60% mercury
+  13297: { density: null }, // 1-(Phenylazo)-2-naphthol: 0.18, a solid
+  6325: { density: null }, // Ethylene: "50.5678 g/cu cm"
+  22833307: { formula: 'C12H24', mw: 168.32, smiles: null, density: null }, // Propene tetramer: the dodecenes; the density was 0.2937, a liquid's without its first digit
   // molar masses PubChem gives to three figures or fewer
   3028194: { mw: 6.94 }, // Lithium
   3939: { mw: 23.95 }, // Lithium hydroxide
