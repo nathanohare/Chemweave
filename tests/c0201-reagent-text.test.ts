@@ -13,7 +13,7 @@ describe('reagents typed as text', () => {
     for (const [text, want] of Object.entries(counted)) expect([text, formula(text)]).toEqual([text, want]);
   });
   it('stay text where they are a group on its own or a word', () => {
-    for (const text of ['iPr', 'i-Pr', 'nBu', 'tBu', 't-Bu', 'iPrO', 'tBuO', 'iPr2N', 'nBu3Sn', 'tBuild', 'nProp', 'iPrep', 'in', 'to', 'tBuBox', 'i-PrBox', 'PhBox', 'iPr-PyBox', 'DMS', 'P2S5']) expect([text, readSpecies(text)]).toEqual([text, null]);
+    for (const text of ['iPr', 'i-Pr', 'nBu', 'tBu', 't-Bu', 'iPrO', 'tBuO', 'iPr2N', 'nBu3Sn', 'tBuild', 'nProp', 'iPrep', 'in', 'to', 'tBuBox', 'i-PrBox', 'PhBox', 'iPr-PyBox', 'tBu(Box)', 'Ph(Box)', '(iPr)2Box', 'tBuBOX', 'Pybox', 'nBuMg', 'n-BuMg', 'DMS', 'P2S5']) expect([text, readSpecies(text)]).toEqual([text, null]);
   });
   // The formulas are PubChem's, by CID, as the Knowledge Base cites them (src/kb/compounds-data.json and compounds-extra.json).
   it('are read by more of their usual abbreviations', () => {

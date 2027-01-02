@@ -342,8 +342,9 @@ const ELEMENT_NAMES: Record<string, string> = {
 const elementName = (s: string) => ELEMENT_NAMES[s] ?? s;
 const NOBLE_GASES = new Set(['He', 'Ne', 'Ar', 'Kr', 'Xe']);
 
-// Words written like formulas that are not ones: mechanisms, transition states, assay and cell names, and box ligands (tBuBox, PhBox), which are no boron compounds.
-const NOT_FORMULAS = /^(?:S[NE][12]'?|E[12]|TS\d*|IC\d+|EC\d+|LD\d+|ED\d+|CC\d+|PS[12]|OD\d+|SI\d*|NMR|HPLC|HRMS|ESI|MS|IR|UV|CD|NOE|COSY|HSQC|HMBC|NOESY|DFT|TLC|GC|LC|LCMS|EE|ER|DR|RT|[\w-]{1,8}box)$/i;
+// Words written like formulas that are not ones: mechanisms, transition states, assay and cell names, an alkylmagnesium with no halide, and every
+// name with Box in it, in brackets or not (tBu(Box), (iPr)2Box, Pybox), which is a ligand's and no boron compound's.
+const NOT_FORMULAS = /^(?:S[NE][12]'?|E[12]|TS\d*|IC\d+|EC\d+|LD\d+|ED\d+|CC\d+|PS[12]|OD\d+|SI\d*|NMR|HPLC|HRMS|ESI|MS|IR|UV|CD|NOE|COSY|HSQC|HMBC|NOESY|DFT|TLC|GC|LC|LCMS|EE|ER|DR|RT|(?:[nist]-?)?(?:Me|Et|Pr|Bu|Ph|Bn|Cy)Mg)$|box(?![a-z])/i;
 
 /** Whether a carbon with no hydrogens has two single bonds off any metal, one of them or both to nitrogen: an N-heterocyclic carbene's or a CAAC's. */
 function isCarbeneAt(g: MiniGraph, on: readonly { a: number; b: number; order: number }[], i: number): boolean {
