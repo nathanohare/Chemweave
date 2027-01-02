@@ -126,7 +126,8 @@ describe('pKa values of a drawn molecule', () => {
     const ala = answer('C[C@H](N)C(=O)O');
     expect(ala.compound.some((c) => c.name === 'Alanine' && c.values[0] === 2.35)).toBe(true);
     expect(ala.sites.some((x) => x.from.how === 'measured' && x.solvent === 'water')).toBe(false);
-    expect(answer('C[C@@H](O)C(=O)O').sites.find((x) => x.kind === 'acid' && x.solvent === 'water')?.value).toBe(3.86);
+    // (lactic acid's alcohol O–H is a site too, so its 3.86 is the compound's)
+    expect(answer('C[C@@H](O)C(=O)O').compound.find((c) => c.name === 'Lactic acid')?.values).toEqual([3.86]);
   });
 
   it('shows measured values the network has no site for or disagrees with', () => {
@@ -319,18 +320,54 @@ describe('pKa values of a drawn molecule', () => {
     expect(answer('CN(C)c1cc[nH+]cc1').sites.find((x) => x.kind === 'acid' && x.from.how === 'measured')).toMatchObject({ value: 9.6, atom: 6 });
     // 1,3-dimethylimidazolium's C2–H, 23 in water (Key pKa Values table)
     expect(answer('Cn1cc[n+](C)c1').sites.find((x) => x.from.how === 'measured')).toMatchObject({ value: 23, atom: 6, kind: 'acid' });
-    // cyanamide 1.1 in water as a base (Williams) and 16.9, 17.0 in DMSO as an N–H acid (Bordwell)
-    const nc = answer('NC#N').sites.filter((x) => x.from.how === 'measured');
-    expect(nc.find((x) => x.solvent === 'water')).toMatchObject({ kind: 'base', value: 1.1 });
-    expect(nc.find((x) => x.solvent === 'DMSO')?.kind).toBe('acid');
+    // cyanamide 1.1 in water (Williams), which doesn't say which N takes the proton, so it is the
+    // compound's; 16.9, 17.0 in DMSO as an N–H acid (Bordwell)
+    const cy = answer('NC#N');
+    expect(cy.compound.find((c) => c.solvent === 'water')?.values).toEqual([1.1]);
+    expect(cy.sites.find((x) => x.from.how === 'measured' && x.solvent === 'DMSO')?.kind).toBe('acid');
     // phenylacetone 19.8 in DMSO (Bordwell): it has two kinds of C–H acid, so the value is the
     // compound's, never the methyl's
     const pa = answer('CC(=O)Cc1ccccc1');
     expect(pa.sites.some((x) => x.from.how === 'measured')).toBe(false);
     expect(pa.compound.some((c) => c.name === 'Phenylacetone' && c.solvent === 'DMSO')).toBe(true);
-    // lactic acid 3.86 (Williams) at its carboxylic acid: the alcohol O–H can't be that step
-    expect(answer('CC(O)C(=O)O').sites.find((x) => x.from.how === 'measured')).toMatchObject({ value: 3.86, atom: 5 });
+    // creatinine 4.84, 9.2 (Williams): sites N–H and O–H, so never on its CH₂; sulfamic acid 1.0
+    // (Williams), "the NH₃⁺ of the zwitterion", never on its O–H
+    expect(answer('CN1CC(=O)N=C1N').sites.some((x) => x.from.how === 'measured' && x.solvent === 'water')).toBe(false);
+    expect(answer('NS(=O)(=O)O').sites.some((x) => x.from.how === 'measured' && x.solvent === 'water')).toBe(false);
+    // carbonic acid's Key pKa Values 6.35 keeps its note: it counts dissolved CO₂ (3.58 for H₂CO₃ itself)
+    const h2co3 = answer('OC(O)=O').sites.find((x) => x.from.how === 'measured');
+    expect(h2co3?.from.how === 'measured' && h2co3.from.note).toMatch(/dissolved CO/);
+    // bicarbonate's O⁻ takes carbonic acid's first step as a base (Key pKa Values, 6.35)
+    expect(answer('OC([O-])=O').sites.find((x) => x.from.how === 'measured')).toMatchObject({ kind: 'base', value: 6.35 });
   });
+
+  it('gives a drawn ion only the steps that are certain', () => {
+    // pyromellitic acid 1.92, 2.87, 4.49, 5.63 (Williams): the monoanion's O⁻ takes the first step as
+    // a base; which of the other three carboxylic acids has the next isn't certain, so none gets it
+    const pm = answer('O=C(O)c1cc(C(=O)O)c(C(=O)[O-])cc1C(=O)O').sites.filter((x) => x.from.how === 'measured');
+    expect(pm.map((x) => [x.kind, x.value])).toEqual([['base', 1.92]]);
+    // benzohydroxamic acid 13.7 in DMSO (Bordwell), its site "N–H or O–H": the compound's
+    const bh = answer('O=C(NO)c1ccccc1');
+    expect(bh.sites.some((x) => x.from.how === 'measured' && x.solvent === 'DMSO')).toBe(false);
+    expect(bh.compound.some((c) => c.solvent === 'DMSO' && c.values[0] === 13.7)).toBe(true);
+  });
+
+  it('reads a drawing from a Molfile, a drawn H, a [2H] label and a very long chain alike', () => {
+    // salicylic acid's phenol is held by its hydrogen bond from a Molfile too, as the canvas sends it
+    const m = RDKit.get_mol('O=C(O)c1ccccc1O'), mb = m.get_molblock(); m.delete();
+    const k = RDKit.get_mol(mb), fromMol = predictPka(k.get_json(), RDKit)!; k.delete();
+    expect(fromMol.leftOut.find((x) => x.atom === 9)?.why).toBe(WHY_HBOND);
+    // malonic acid 2.83 (Williams) on both carboxylic acids, with a drawn H or a [2H] on one of them
+    for (const smi of ['[2H]OC(=O)CC(=O)O', '[H]OC(=O)CC(=O)O']) {
+      const s = answer(smi).sites.find((x) => x.from.how === 'measured')!;
+      expect(s.value, smi).toBe(2.83);
+      expect(s.alike.length, smi).toBe(2);
+    }
+    // a chain longer than RDKit can write as SMILES still gets its prediction (no source needed: only that it answers)
+    const big = answer(`${'C'.repeat(620)}C(=O)O`);
+    expect(big.note).toBeUndefined();
+    expect(big.sites.length).toBe(1);
+  }, 30000);
 
   it('never calls a charged atom and an uncharged one alike', () => {
     for (const smi of ['OC([O-])=O', '[O-]C(=O)C(=O)O', 'CC(=O)[O-].c1cc[nH+]cc1', '[NH3+]CC([O-])=O']) {
