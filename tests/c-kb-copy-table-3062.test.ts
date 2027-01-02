@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { tableTsv } from '../src/kb/tables';
 import { SOLVENTS_TABLE } from '../src/kb/solvents';
-import { PHYSICAL_CONSTANTS, tempCell } from '../src/kb/compounds';
+import { constantsRow, PHYSICAL_CONSTANTS, tempCell } from '../src/kb/compounds';
 import { GLOSSARY } from '../src/kb/glossary';
 import { KnowledgeBaseWindow, type KnowledgeBaseHost } from '../src/ui/knowledge-base';
 
@@ -37,6 +37,24 @@ describe('Copy Table and a value the table marks', () => {
   it('leaves the Estimated column out where no row of the copy holds one', () => {
     const [head] = lines(tableTsv(PHYSICAL_CONSTANTS, row(PHYSICAL_CONSTANTS as never, 'Acetone') as never));
     expect(head).not.toContain('Estimated');
+  });
+});
+
+describe('Copy Table and a temperature a compound sublimes or decomposes at', () => {
+  const PC = PHYSICAL_CONSTANTS as never as typeof SOLVENTS_TABLE;
+  const end = (name: string, col: string) => { const [head, values] = lines(tableTsv(PC, row(PC, name) as never)); return [values[head.indexOf(col)], values[head.indexOf('Sublimes or Decomposes')]]; };
+  // (no source needed: each is what the table's own source text says beside the number, "Sublimes at 3642 °C")
+  it('says so beside the number, in a column of its own', () => {
+    const carbon = constantsRow({ name: 'Carbon', cid: 5462310, formula: 'C', mw: 12.011, smiles: '[C]', bp: { text: 'Sublimes at 3642 \u00b0C; triple point (graphite-liquid-gas), 4492 \u00b0C at a pressure of 101.325 kPa', source: 'HSDB' } } as never);
+    const [head, values] = lines(tableTsv(PC, [{ row: carbon }] as never));
+    expect([values[head.indexOf('bp (\u00b0C)')], values[head.indexOf('Sublimes or Decomposes')]]).toEqual(['3642', 'bp (\u00b0C): sublimes']);
+    // said after the pressure, "599 °F at 760 mmHg (sublimes)"
+    expect(end('Selenium dioxide', 'bp (\u00b0C)')).toEqual(['315', 'bp (\u00b0C): sublimes']);
+    expect(end('Silver nitrate', 'bp (\u00b0C)')).toEqual(['440', 'bp (\u00b0C): decomposes']);
+    expect(end('Sodium azide', 'mp (\u00b0C)')).toEqual(['275', 'mp (\u00b0C): decomposes']);
+  });
+  it('leaves the column out for a compound that only boils there', () => {
+    for (const name of ['Acetone', 'Osmium tetroxide']) expect(lines(tableTsv(PC, row(PC, name) as never))[0], name).not.toContain('Sublimes or Decomposes');
   });
 });
 

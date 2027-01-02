@@ -40,6 +40,8 @@ export interface KbColumn {
   note?: string;
   /** The row field marking this column's value as an estimate (shown in italics; its note says how it was worked out). */
   estimate?: string;
+  /** The row field saying what the compound does at this temperature instead of, or as well as, melting or boiling ("sublimes", "decomposes"). */
+  change?: string;
 }
 
 export interface KbSource {
@@ -474,10 +476,12 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
   const block = (columns: KbColumn[], rs: RowMatch[], part?: string) => {
     const cols = (order ? order(columns, part) : columns).filter((c) => !c.hidden && !c.picture);
     // (what the value alone no longer says, each in a column of its own at the end, and only where some row has it:
-    //  which values the source was less sure of, which the app worked out rather than measured, and which carry a mark)
+    //  which values the source was less sure of, which the app worked out rather than measured,
+    //  which are where the compound sublimes or decomposes rather than melts or boils, and which carry a mark)
     const ends = [
       { label: 'Uncertain', of: (m: RowMatch) => cols.filter((c) => bracketed(c, m.row[c.key]) !== null).map((c) => clean(c.label)).join(', ') },
       { label: 'Estimated', of: (m: RowMatch) => cols.filter((c) => c.estimate && m.row[c.estimate]).map((c) => clean(c.label)).join(', ') },
+      { label: 'Sublimes or Decomposes', of: (m: RowMatch) => cols.filter((c) => c.change && m.row[c.change]).map((c) => `${clean(c.label)}: ${m.row[c.change!]}`).join(', ') },
       { label: 'Marked', of: (m: RowMatch) => cols.filter((c) => marked(c, m.row[c.key])).map((c) => `${clean(c.label)} ${marked(c, m.row[c.key])!}`).join(', ') },
     ].map((e) => ({ ...e, cells: rs.map(e.of) })).filter((e) => e.cells.some(Boolean));
     return [[...cols.map((c) => clean(c.label)), ...ends.map((e) => e.label)].join('\t'),
