@@ -44,6 +44,7 @@ describe('an adduct printed with the group it loses', () => {
 });
 
 describe('a salt whose compound loses a group too', () => {
+  // (no source needed: C5H13N2 and the others added up from the atomic masses in the heading)
   const mz = async (smiles: string, adduct: string): Promise<string> => {
     const { p } = await openProject(), c = p.compounds[0];
     c.data.fields = [{ key: 'structure' }, { key: 'hrms' }];
