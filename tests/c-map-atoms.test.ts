@@ -89,6 +89,16 @@ describe('Map Atoms where a structure comes apart in its middle', () => {
     expect(animated()).toEqual({ made: 'C1–C1 C2–C2', broken: 'C1–C2 C1–C2' });
   }));
 
+  it('breaks two C=C bonds of a triene, and not the third, whichever atom was drawn first', arial(() => {
+    // Clayden, Greeves and Warren: Organometallic chemistry: alkene metathesis by the Chauvin mechanism (3-vinylhepta-1,6-diene, and one CH2 more)
+    const two = { made: 'C1=C1 C2=C2', broken: 'C1=C2 C1=C2', unmatched: 0 };
+    for (const from of ['C(CCC(C=C)C=C)=C', 'C=CC(C=C)CCC=C', 'C=CCCC(C=C)C=C', 'C(C=C)(C=C)CCC=C']) for (const to of ['C1C(CCC=1)C=C', 'C=CC1CCC=C1']) for (const out of [[to, 'C=C'], ['C=C', to]]) {
+      expect(mapped([from], out, true), `${from} ${out}`).toEqual(two);
+      expect(animated(), `${from} ${out}`).toEqual({ made: 'C1–C1 C2–C2', broken: 'C1–C2 C1–C2' });
+    }
+    expect(mapped(['C(CC(C=C)C=C)CC=C'], ['C1C=CC(CC1)C=C', 'C=C'], true)).toEqual(two);
+  }));
+
   it('leaves a Wittig reaction and a Diels–Alder reaction as they were', arial(() => {
     // Clayden, Greeves and Warren: the Wittig reaction
     expect(mapped(['O=Cc1ccccc1', 'C=P(c1ccccc1)(c1ccccc1)c1ccccc1'], ['C=Cc1ccccc1', 'O=P(c1ccccc1)(c1ccccc1)c1ccccc1']))

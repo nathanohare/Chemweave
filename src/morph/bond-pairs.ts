@@ -77,6 +77,7 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
   const whole = (m: NodeMap) => m.size === Math.min(A.nodes.size, B.nodes.size);
   const metathesis = !isomers && doubles.length > 1 && !(exchanged(first) && whole(own)) && first.broken.some((k) => carbons(A.bonds.get(k)!)) && first.made.some((k) => carbons(B.bonds.get(k)!));
   const swapped = !known && first.cc === 0 && first.broken.length > 0 && first.made.length > 0 && (first.ch > 0 || (first.broken.length > 1 && first.made.length > 1));
+  (globalThis as any).LOG?.push(`first b=${first.broken.map((k)=>double(A,k))} m=${first.made.map((k)=>double(B,k))} bonds=${first.bonds} all=${first.all} unp=${A.nodes.size-own.size} several=${first.several} rearr=${rearranged} meta=${metathesis} sw=${swapped}`);
   if (!first.several && !rearranged && !metathesis && !swapped) return own;
   const without = (sc: MScene, ...keys: string[]) => {
     const cut = new MScene(sc.style);
@@ -107,11 +108,14 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
     if (less || (c.all < best.all && c.bonds <= first.bonds && (isomers || (c.bonds + c.cc < first.bonds + first.cc && c.cc <= first.cc)))) best = c;
   };
   if (metathesis) {
-    for (let i = 0; i < doubles.length; i++) for (let j = i + 1; j < doubles.length && left > 0; j++) {
+    // (the fewest of them: of three C=C bonds the one that stays can be paired with another that is made)
+    let fewest: ReturnType<typeof changes> | undefined;
+    for (let i = 0; i < doubles.length; i++) for (let j = i + 1; j < doubles.length && left > 0 && fewest?.broken.length !== 2; j++) {
       left--;
       const c = changes(chemMap(doc, without(A, doubles[i], doubles[j]), B, hint, forced, held));
-      if (exchanged(c) && c.all <= first.all && whole(c.m)) return c.m;
+      if (exchanged(c) && c.all <= Math.min(first.all, (fewest?.all ?? Infinity) - 1) && whole(c.m)) fewest = c;
     }
+    if (fewest) return fewest.m;
     if (!first.several && !rearranged) return own;
   }
   // (the two sides in turn, so that a large step has the nearest bonds of both tried)
