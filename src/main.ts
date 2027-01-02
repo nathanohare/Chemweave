@@ -3641,8 +3641,8 @@ async function toggle3dWindow(): Promise<void> {
 
 /** Which of several selected structures shows, and which they are. */
 const page3d = { at: 0, of: '' };
-/** The atom last drawn or changed when the window last followed. */
-let edited3d: number | null = null;
+/** The atom last drawn or changed when the window last followed, with its structure as it was: the same atom changed again is another edit. */
+let edited3d: string | null = null;
 let follow3dTimer = 0;
 /** The selection or the drawing changed: the window catches up once it has stood still a moment. */
 function follow3dSoon(): void {
@@ -3652,29 +3652,36 @@ function follow3dSoon(): void {
   follow3dTimer = window.setTimeout(() => follow3d(), 250);
 }
 
-/** Show what is selected, or with nothing selected the structure last drawn (else the one showing). `asked`: even when not following. */
-function follow3d(asked = false): void {
-  clearTimeout(follow3dTimer);
-  if (!viewer3d || (!asked && (!viewer3d.open || !view3dPrefs.follow)) || viewer3d.working) return;
+/** An atom of each structure selected. */
+function roots3d(): number[] {
   const picked = new Set(editor.sel.atoms);
   for (const id of editor.sel.bonds) { const b = doc.bonds.get(id); if (b) picked.add(b.a1).add(b.a2); }
   const roots: number[] = [], seen = new Set<number>();
   for (const id of picked) if (!seen.has(id) && doc.atoms.has(id)) { roots.push(id); for (const x of doc.fragmentOf(id)) seen.add(x); }
+  return roots;
+}
+
+/** Show what is selected, or with nothing selected the structure last drawn (else the one showing). `asked`: even when not following. */
+function follow3d(asked = false): void {
+  clearTimeout(follow3dTimer);
+  if (!viewer3d || (!asked && (!viewer3d.open || !view3dPrefs.follow)) || viewer3d.working) return;
+  const roots = roots3d();
   const last = editor.lastEdited !== null && doc.atoms.has(editor.lastEdited) ? editor.lastEdited : null;
+  const edit = last === null ? null : `${last}|${structureKey(doc, doc.fragmentOf(last))}`;
   if (!roots.length) {
     const kept = shown3d?.in === doc.contentsKey ? shown3d.ids.find((id) => doc.atoms.has(id)) : undefined;
-    const root = last !== null && last !== edited3d ? last : kept ?? last;
+    const root = last !== null && edit !== edited3d ? last : kept ?? last;
     if (root !== null) roots.push(root);
     // (another drawing with nothing selected yet: the model stays till something is)
     else if (viewer3d.open && shown3d && shown3d.in !== doc.contentsKey) return;
   }
-  edited3d = last;
+  edited3d = edit;
   const of = roots.map((id) => [...doc.fragmentOf(id)].reduce((p, q) => Math.min(p, q))).join();
   if (of !== page3d.of) { page3d.of = of; page3d.at = 0; }
   page3d.at = roots.length ? (page3d.at + roots.length) % roots.length : 0;
   viewer3d.page(page3d.at, roots.length);
   if (roots.length) void show3dModel(true, roots[page3d.at]);
-  else { shown3d = null; viewer3d.showProblem('3-D Model', WHY.model3d); }
+  else { shown3d = null; shapes3d.stop(); viewer3d.showProblem('3-D Model', WHY.model3d); }
   view3dBtn.setAttribute('aria-pressed', 'true');
 }
 
@@ -3722,7 +3729,10 @@ async function show3dModel(following = false, at: number | null = null): Promise
   if (!following) viewer3d.page(0, 1);
   shown3d = { in: doc.contentsKey, ids, map: ex.owners.map((id) => (ids.includes(id) ? id : -1)), was: new Set([was3d]) };
   const places = () => ex.map.map((id) => { const a = id >= 0 ? doc.atoms.get(id) : undefined; return a ? { x: a.x, y: a.y } : null; });
-  const drawn = places();
+  // (as the structure stands whenever the window asks, placed, undone or dragged since; with another
+  // drawing showing, as it was last seen)
+  let seen = places();
+  const drawn = () => (shown3d?.ids === ids && shown3d.in === doc.contentsKey ? seen = places() : seen);
   try {
     viewer3d.tools = conformerTools(ex.molblock, shapes3d);
     const m = await shapes3d.build(ex.molblock, 12, 1, (first) => { if (request === model3dRequest) { viewer3d!.showFirst(building, first, drawn); mark3d(); } });
@@ -3746,7 +3756,7 @@ async function show3dModel(following = false, at: number | null = null): Promise
       editor.changed();
       // (the drawing now stands as the model does: the same structure, which isn't built again, nor is it
       // once the rotation is undone, so the model stays turned as it was to place it again)
-      if (shown3d?.ids === ids) { shown3d.was.add(`${key}|${unplaced(drawnOutMolfile(doc, ids, { coordination: true }).molblock)}`); viewer3d!.drawnAs(places()); }
+      if (shown3d?.ids === ids) { shown3d.was.add(`${key}|${unplaced(drawnOutMolfile(doc, ids, { coordination: true }).molblock)}`); }
       // (the rotation's own undo step: changes that join it later, a linked projection worked out again, don't count)
       const placed = doc.topStep, history = deckNow()?.historyLength;
       // the drawing must still mean the same compound: a view where a wedge can't read right is taken back
@@ -3762,7 +3772,6 @@ async function show3dModel(following = false, at: number | null = null): Promise
         if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) settlePendingEdits();
         if (!here.left() && placed !== stepBefore && doc.topStep === placed && deckNow()?.historyLength === history) {
           undo();
-          if (shown3d?.ids === ids) viewer3d!.drawnAs(places());
           flash(unclearStereoMessage(true, true, otherAxis), 7000);
         } else flash(unclearStereoMessage(false, placed !== stepBefore, otherAxis), 7000);
       }
@@ -18149,7 +18158,8 @@ const COMMANDS: Record<string, () => unknown> = {
   'h-dot': () => markHCommand('dot'),
   'h-dash': () => markHCommand('dash'),
   'attach-remove': () => attachPointCommand(null),
-  'model-3d': () => void show3dModel(),
+  // (several structures selected: the window goes through them, as from the ribbon's 3-D button)
+  'model-3d': () => void (roots3d().length > 1 ? window3d().then(() => follow3d(true)) : show3dModel()),
   'newman-projection': () => {
     const selBond = editor.sel.bonds.size === 1 ? [...editor.sel.bonds][0] : null;
     const b = contextBond ?? (selBond !== null && doc.bonds.get(selBond)?.order === 1 ? selBond : null);

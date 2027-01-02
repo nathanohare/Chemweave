@@ -15,6 +15,7 @@ import { partAromatic } from '../src/chem/warnings';
 import { readMolfile } from '../src/io/chem-formats';
 import { NOT_RELAXED } from '../src/chem/conformer-rank';
 import { Doc } from '../src/model';
+import { structureKey } from '../src/design/newman';
 import { FloatBox } from '../src/ui/float-box';
 import { Viewer3d } from '../src/ui/viewer3d';
 import { DEFAULT_VIEW3D_PREFS, parseView3dPrefs } from '../src/ui/view3d-prefs';
@@ -315,7 +316,7 @@ describe('following the selection', () => {
     const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const s = {
       doc: d, editor: { sel: { atoms: new Set<number>(), bonds: new Set<number>() }, lastEdited: null as number | null },
-      viewer3d: { open: true, working: false, page: vi.fn(), showProblem: vi.fn() }, view3dPrefs: { follow: true }, view3dBtn: { setAttribute: vi.fn() }, WHY: { model3d: 'Select a structure.' },
+      viewer3d: { open: true, working: false, page: vi.fn(), showProblem: vi.fn() }, view3dPrefs: { follow: true }, view3dBtn: { setAttribute: vi.fn() }, WHY: { model3d: 'Select a structure.' }, structureKey, shapes3d: { stop: vi.fn() },
       shown3d: null as { in: object; ids: number[] } | null, shows: [] as number[], mark3d: vi.fn(),
     };
     const show = (_f: boolean, root: number) => { s.shows.push(root); s.shown3d = { in: s.doc.contentsKey, ids: [...s.doc.fragmentOf(root)] }; };
@@ -351,11 +352,22 @@ describe('following the selection', () => {
     s.editor.lastEdited = b[0];
     follow3d();
     expect(s.shows.at(-1)).toBe(b[0]);
+    // (and when the same atom is changed again after another was selected)
+    s.editor.sel.atoms = new Set([a[0]]);
+    follow3d();
+    s.editor.sel.atoms = new Set();
+    follow3d();
+    expect(s.shows.at(-1)).toBe(a[0]);
+    d.edit('o', () => d.updateBond([...d.bonds.keys()].at(-1)!, { order: 2 }));
+    follow3d();
+    expect(s.shows.at(-1)).toBe(b[0]);
   });
   it('says to select a structure on an empty page, and waits while a search runs or following is off', () => {
     const { s, follow3d } = following(new Doc());
     follow3d();
     expect(s.viewer3d.showProblem).toHaveBeenCalledWith('3-D Model', 'Select a structure.');
+    // (a build of the structure deleted isn't left running)
+    expect(s.shapes3d.stop).toHaveBeenCalled();
     const { d, a } = three(), on = following(d);
     on.s.editor.sel.atoms = new Set(a);
     on.s.viewer3d.working = true;
@@ -376,10 +388,10 @@ describe('following the selection', () => {
     const builds: { mb: string; done: (m: Model3d) => void; fail: (e: Error) => void }[] = [], marks: number[][] = [], said: string[] = [], shown: unknown[] = [];
     class View {
       open = false; working = false; run = 0; onPickAtom: (i: number, add: boolean) => void = () => {};
-      page = vi.fn(); drawnAs = vi.fn(); showFirst = vi.fn(); close = vi.fn();
+      page = vi.fn(); shownAs: (() => unknown[]) | null = null; showFirst = vi.fn(); close = vi.fn();
       showBusy() { this.open = true; return ++this.run; }
       waiting(n: number) { return n === this.run; }
-      show(m: unknown) { this.run++; shown.push(m); }
+      show(m: unknown, _t: string, _p: unknown, drawn: () => unknown[]) { this.run++; shown.push(m); this.shownAs = drawn; }
       showProblem(_t: string, text: string) { this.run++; said.push(text); }
       mark(on: Set<number>) { marks.push([...on]); }
     }
@@ -387,7 +399,7 @@ describe('following the selection', () => {
       doc: d, editor: { sel: { atoms: new Set<number>(), bonds: new Set<number>() }, lastEdited: null as number | null, locked: false, lockHolds() { return this.locked; }, pickableAtom() { return !this.locked; }, selectThese(sel: { atoms: Set<number> }) { this.sel.atoms = sel.atoms; } },
       viewerModule: { Viewer3d: View }, viewer3d: null as View | null, view3dPrefs: { follow: true }, view3dBtn: { setAttribute: () => {} }, WHY: { model3d: 'Select a structure.' },
       shapes3d: { build: (mb: string) => new Promise<Model3d>((done, fail) => builds.push({ mb, done, fail })), stop: vi.fn() },
-      drawnOutMolfile, partAromatic, hasNumbered, REPEAT_LEFT_SHAPE, readMolfile, unplaced, repeatGroups, LOCKED_WHY: 'Structures are locked.', sameDrawing: () => ({ left: () => false }), conformerTools: () => ({}), flash: vi.fn(), storeSettings: () => {},
+      drawnOutMolfile, partAromatic, hasNumbered, REPEAT_LEFT_SHAPE, readMolfile, unplaced, repeatGroups, structureKey, LOCKED_WHY: 'Structures are locked.', sameDrawing: () => ({ left: () => false }), conformerTools: () => ({}), flash: vi.fn(), storeSettings: () => {},
     };
     const run = new Function('s', `with (s) { ${js}; return { follow3d, window3d, mark3d, compoundKey }; }`)(s) as { compoundKey: (ids: Iterable<number>) => string; follow3d: (asked?: boolean) => void; window3d: () => Promise<View>; mark3d: () => void };
     return { s, builds, marks, said, shown, ...run };
@@ -487,6 +499,20 @@ describe('following the selection', () => {
     s.viewer3d!.onPickAtom(1, false);
     expect([...s.editor.sel.atoms]).toEqual([]);
     expect(s.flash).toHaveBeenCalledWith('Structures are locked.');
+  });
+  it('Reset View turns the model as the drawing stands then, not as it stood when it was built', async () => {
+    const { d, ids } = chain(0, 0, 3), { s, builds, follow3d, window3d } = app(d);
+    await window3d();
+    s.editor.sel.atoms = new Set([ids[0]]);
+    follow3d(true);
+    await later();
+    builds[0].done(water());
+    await later();
+    d.edit('m', () => d.updateAtom(ids[2], { x: 99, y: 7 }));
+    expect(s.viewer3d!.shownAs!()[2]).toEqual({ x: 99, y: 7 });
+    d.undo();
+    expect(s.viewer3d!.shownAs!()[2]).toEqual({ x: d.atoms.get(ids[2])!.x, y: d.atoms.get(ids[2])!.y });
+    expect(s.viewer3d!.shownAs!()[2]).not.toEqual({ x: 99, y: 7 });
   });
   it('a radical is another compound than the one modeled, and a wedge drawn from its other end is not', () => {
     const { d, ids } = chain(0, 0, 3), { compoundKey } = app(d), was = compoundKey(ids);
