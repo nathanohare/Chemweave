@@ -491,6 +491,19 @@ export function predictedGaps(g: JGraph, shifts: { atom: number; h1gap?: number 
   return gap;
 }
 
+/**
+ * The gaps of a CH2 whose two hydrogens really are different. A gap read from a model's geometry (the conformer trees of
+ * the Accurate setting) is measured on ONE arrangement of the molecule, so it can give a gap where a symmetry of the
+ * structure changes the two hydrogens over and they have one shift: those are dropped here, as `predictedGaps` drops the
+ * networks' own.
+ */
+export function diastereotopicGaps(g: JGraph, gaps: Record<number, number>): Record<number, number> {
+  const out: Record<number, number> = {};
+  let same: ((c: number) => boolean) | null = null;
+  for (const [key, d] of Object.entries(gaps)) { const c = Number(key); if (!(same ??= equivalentCH2(g))(c)) out[c] = d; }
+  return out;
+}
+
 const PARTNERS: Record<string, number> = { d: 1, t: 2, q: 3, p: 4, sext: 5, sept: 6, oct: 7, non: 8 };
 
 /** How far a group's multiplet reaches either side of its shift, ppm: half of each J times its

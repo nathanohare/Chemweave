@@ -983,6 +983,12 @@ With nothing selected, the panel shows the structure you last drew on. Clearing 
 
 **Look up on PubChem** (needs the internet) sends the structure to PubChem, the free NIH database, and shows its common and IUPAC names, CAS number(s), its CID (click it to open the PubChem page), GHS hazards (signal word, pictograms and H statements) and measured physical data. **Name caption**, **CAS caption** and **Hazards caption** put that information under the structure. A structure is only sent when you click the button, unless you turn on the automatic lookup in **Settings ▸ Analysis** (off at first).
 
+### Partial charges (predicted)
+
+<!-- index: Partial charges, Atomic charges, Electron density -->
+
+**Partial charges (predicted)** in the Analysis panel lists each heavy atom's predicted partial charge (C1, C2, O1 and so on) when nothing is selected or a structure is. A neural network predicts them from the drawing; it was trained on DFT charges calculated in implicit water. **Hydrogens** chooses how hydrogens are counted: **Hydrogens on Carbon** (the default) adds each hydrogen's charge to its carbon only, **Atoms Alone** leaves the hydrogens out everywhere, and **Hydrogens Added** adds them to every atom. The ± beside a charge with the default is the range that held the calculated charge for about 9 in 10 atoms in tests. **Show on Drawing** marks the charges on the structure, as **Color** (red dots for negative, blue for positive, larger for larger charges) or **Values**. A label such as NO₂ or CF₃ shows its whole group's charge. Point at a row to find its atom. The network covers H, B, C, N, O, F, Si, P, S, Cl, Se, Br and I; a structure with another element is left out, and a lone ion of a salt (Na⁺, Cl⁻) is listed with its formal charge. **Settings ▸ Analysis** can hide the section.
+
 ### Predicted NMR
 
 <!-- index: NMR prediction, Checking NMR data -->

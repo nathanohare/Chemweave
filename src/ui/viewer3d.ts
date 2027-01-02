@@ -233,7 +233,7 @@ export class Viewer3d {
     this.spinBtn = spin;
     const best = iconBtn(ICON.best, 'Best View: rotate the model to the clearest view (no overlapping atoms, fewest crossing bonds)', () => {
       if (!this.model) return;
-      this.rot = cleanestView(this.base(), this.skeleton(), this.drawn);
+      this.rot = cleanestView(this.base(), this.skeleton(), this.drawn?.() ?? null);
       this.draw();
     });
     view.append(
@@ -346,9 +346,10 @@ export class Viewer3d {
 
   /**
    * Show a model; `onPlace` is called with the view when Place on Page is pressed. `drawn` (the
-   * drawn atoms' page positions, in molfile order) turns it to start out looking like the drawing.
+   * drawn atoms' page positions as they are when asked, in molfile order) turns it to start out, and
+   * with Reset View, looking like the drawing.
    */
-  show(model: Model3d, title: string, onPlace: (v: PlaceView) => void, drawn?: ({ x: number; y: number } | null)[], opts: { /** Names the structure, so the methods run on it before are still there. */ key?: string; /** Leave the keyboard in the drawing. */ quiet?: boolean } = {}): void {
+  show(model: Model3d, title: string, onPlace: (v: PlaceView) => void, drawn?: () => ({ x: number; y: number } | null)[], opts: { /** Names the structure, so the methods run on it before are still there. */ key?: string; /** Leave the keyboard in the drawing. */ quiet?: boolean } = {}): void {
     // (the first shape of this same build, already turned and zoomed by hand perhaps: the view is kept)
     const seen = this.early?.run === this.run && this.model ? this.viewCoords() : null;
     this.early = null;
@@ -437,7 +438,7 @@ export class Viewer3d {
   }
 
   /** The first shape of the build showBusy gave this number, shown while the rest are built. */
-  showFirst(build: number, model: Model3d, drawn?: ({ x: number; y: number } | null)[]): void {
+  showFirst(build: number, model: Model3d, drawn?: () => ({ x: number; y: number } | null)[]): void {
     if (!this.waiting(build)) return;
     this.model = model;
     this.conf = 0;
@@ -456,11 +457,6 @@ export class Viewer3d {
     if (P.length < 3) return this.rot;
     const { axis, angle } = hornFit(P, Q);
     return rotation(axis, angle) as M3;
-  }
-
-  /** The drawing was turned to match a view: Reset View goes to how it stands now. */
-  drawnAs(drawn: ({ x: number; y: number } | null)[]): void {
-    this.drawn = drawn;
   }
 
   /** Remember this structure's results (the last dozen structures'). */
@@ -578,7 +574,7 @@ export class Viewer3d {
     if (this.busy) { this.stopped = true; this.tools?.stop(); this.setBusy(false); }
   }
 
-  private drawn: ({ x: number; y: number } | null)[] | null = null;
+  private drawn: (() => ({ x: number; y: number } | null)[]) | null = null;
 
   private reset(): void {
     this.rot = this.model ? this.facing() : ident();
@@ -652,7 +648,7 @@ export class Viewer3d {
 
   /** The turn that makes the model look most like the drawing (or no turn, without one). */
   private facing(): M3 {
-    const d = this.drawn;
+    const d = this.drawn?.();
     if (!d) return ident();
     this.rot = ident();
     const v = this.viewCoords();
@@ -700,7 +696,7 @@ export class Viewer3d {
     const base = this.base(), sk = this.skeleton();
     const near = cleanerNearby(base, this.rot, sk, 45);
     if (!near) {
-      this.rot = cleanestView(base, sk, this.drawn);
+      this.rot = cleanestView(base, sk, this.drawn?.() ?? null);
       this.flash('From this angle atoms would land on top of each other, so the model was rotated to its cleanest view first.');
     } else if (near.deg) {
       this.rot = near.rot;
@@ -791,7 +787,7 @@ export class Viewer3d {
     const b = this.canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
     const hit = this.spots.filter((s) => Math.hypot(s.x - x, s.y - y) <= Math.max(s.r, 7)).sort((p, q) => q.z - p.z)[0];
     if (!hit) return;
-    const bond = m.atoms[hit.i].z === 1 && !this.drawn?.[hit.i] ? m.bonds.find((k) => k.a === hit.i || k.b === hit.i) : undefined;
+    const bond = m.atoms[hit.i].z === 1 && !this.drawn?.()[hit.i] ? m.bonds.find((k) => k.a === hit.i || k.b === hit.i) : undefined;
     this.onPickAtom(bond ? (bond.a === hit.i ? bond.b : bond.a) : hit.i, e.shiftKey || e.ctrlKey || e.metaKey);
   }
 
