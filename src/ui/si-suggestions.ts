@@ -169,7 +169,7 @@ export class SuggestionsPage {
     const list = this.entries(p), todo = list.filter((e) => e.x && isOpen(e.x));
     const card = el('div', 'si-card si-sug'), head = el('div', 'si-card-head');
     const h = el('h2', 'si-title', 'Review Suggestions');
-    addInfo(h, 'Values Chemweave read but wasn’t sure of. Each one stays blank, in the project and in what you export, until you accept it or type a value. Keys: A accepts, 1 to 9 pick a reading, R rejects, E edits, the up and down arrows move, and Ctrl+Z undoes.');
+    addInfo(h, 'Values Chemweave read but wasn’t sure of. Each one stays blank, in the project and in what you export, until you accept it or type a value. Keys: A accepts, 1 to 9 choose a reading, R rejects, E edits, the up and down arrows move, and Ctrl+Z undoes.');
     head.append(h);
     if (list.length) head.append(el('span', 'muted si-sug-count', `${list.length - todo.length} of ${list.length} decided`));
     card.append(head);
@@ -345,9 +345,10 @@ export class SuggestionsPage {
       if (!x || !isOpen(x)) { row.append(el('span', 'muted', 'Decided'), el('b', '', this.became(e.c, e.place)), el('span')); box.append(row); continue; }
       const acts = el('span', 'si-sug-row-acts'), one = x.s.readings.length === 1;
       if (one && !p.readOnly) acts.append(iconButton(YES, 'Accept', () => void this.decide(list, [this.one(x, take(x.s.readings[0], x.part))], 'Accept Suggestion'), 'is-yes'), iconButton(NO, 'Reject: leave the box blank', () => void this.decide(list, [this.one(x, no(p, x.part))], 'Reject Suggestion'), 'is-no'));
-      else acts.append(button('Review', 'Decide this one by itself', () => { this.at = keyOf(x); this.together = ''; this.again(); }, 'si-link'));
+      else acts.append(button('Review', 'Open this one', () => { this.at = keyOf(x); this.together = ''; this.again(); }, 'si-link'));
       const reads = el('span');
       reads.append(el('b', '', one ? x.s.readings[0].label : x.s.readings.length ? `${x.s.readings.length} readings` : 'not read'));
+      if (one && x.s.readings[0].note) reads.append(el('small', 'muted', x.s.readings[0].note));
       for (const k of one ? this.checks(x) : []) if (k.isFor === false) reads.append(el('small', 'is-no', k.text));
       row.append(this.text(x.s, 'si-sug-line'), reads, acts);
       box.append(row);

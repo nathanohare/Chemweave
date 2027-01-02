@@ -6206,7 +6206,9 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-sug-n { display: inline-block; min-width: 16px; padding: 0 4px; border: 1px solid var(--warn); border-radius: 9px; color: var(--warn); font-size: var(--fs-xs); line-height: 14px; text-align: center; }
 .si-sug { padding-bottom: 0; }
 .si-sug-count { margin-left: auto; font-size: var(--fs-sm); }
-.si-sug-body { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr) minmax(220px, 290px); border-top: 1px solid var(--line); font-size: var(--fs-sm); outline: none; }
+.si-sug-body { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr) minmax(220px, 290px); border-top: 1px solid var(--line); font-size: var(--fs-sm); }
+/* (what the keys act on is the row marked in the list) */
+.si-sug-body:focus { outline: 2px solid transparent; }
 .si-sug-body > * { min-width: 0; }
 .si-sug-list { position: relative; max-height: calc(100vh - 260px); min-height: 220px; overflow: auto; border-right: 1px solid var(--line); padding-bottom: 6px; }
 .si-sug-kind { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 6px 8px 2px; color: var(--muted); font-weight: 600; }
@@ -6221,7 +6223,7 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-sug-group .si-sug-what { margin-right: auto; }
 .si-sug-text, .si-sug-line { color: #1c2027; background: #fff; font-family: "Times New Roman", Tinos, serif; overflow-wrap: anywhere; }
 .si-sug-text { padding: 14px 16px; border: 1px solid var(--line); font-size: 15px; line-height: 1.5; }
-.si-sug-line { padding: 2px 6px; font-size: 14px; line-height: 1.35; }
+.si-sug-line { padding: 2px 6px; font-size: 13px; line-height: 1.35; }
 .si-sug mark { background: #ffe066; color: inherit; box-shadow: 0 0 0 1px #ffe066; }
 .si-sug-lines { display: block; max-width: 100%; margin: 0 0 10px; }
 .si-sug-mol { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; padding: 8px; border: 1px solid var(--line); background: var(--panel); }

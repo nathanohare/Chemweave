@@ -139,7 +139,7 @@ export function settleAdduct(c: ImportedCompound, facts: MolFacts | null, from: 
   const why = d.isUsual && facts?.info ? `The printed ion doesn’t fit the ${from.isName ? 'name' : 'structure'}` : d.why;
   setSuggestion(hrms, 'adduct', { why, readings: got, source: { text: d.text, mark: d.mark, ...(from.file ? { file: from.file } : {}), ...(c.page ? { page: c.page } : {}) } });
   d.warnings = [`HRMS adduct: ${why[0].toLowerCase()}${why.slice(1)}, so it is left empty. Review Suggestions asks about it after the import.`];
-  c.warnings.push(...d.warnings);
+  c.warnings = [...c.warnings, ...d.warnings];
 }
 
 /** One line of what helps to decide, and whether it speaks for the reading (null: what couldn't be checked). */
