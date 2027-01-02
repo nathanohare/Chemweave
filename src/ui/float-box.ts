@@ -95,6 +95,8 @@ export class FloatBox {
   private pinBtn: HTMLButtonElement;
   /** Pinned down the right side of the window (dock). */
   docked = false;
+  /** Watches the room under the ribbon while pinned. */
+  private underRibbon: ResizeObserver | null = null;
 
   /** `onClose` is told whenever it is closed (by ×, Esc or close()), for a window that must stop what it is doing. */
   constructor(title: string, private onPin: () => void, public onClose?: () => void) {
@@ -177,9 +179,16 @@ export class FloatBox {
     this.docked = on;
     this.el.classList.toggle('fb-docked', on);
     this.pinBtn.innerHTML = on ? PINNED_ICON : PIN_ICON;
+    this.underRibbon?.disconnect();
     this.pinBtn.title = on ? 'Unpin: float it over the window again' : 'Pin to the right side of the window';
     if (on) {
       this.stand();
+      // (the ribbon folded, changed to its other layout or to another mode's: its top goes with the ribbon's foot)
+      const side = document.querySelector('main');
+      if (side && typeof ResizeObserver !== 'undefined') {
+        this.underRibbon ??= new ResizeObserver(() => { if (this.open && this.docked) this.stand(); });
+        this.underRibbon.observe(side);
+      }
     } else {
       this.el.style.bottom = '';
       if (this.at) this.place(this.at.x, this.at.y);
@@ -211,6 +220,47 @@ export class FloatBox {
     this.el.style.top = `${y}px`;
     // never past the bottom of the window, nor over the status bar: what doesn't fit scrolls
     this.el.style.maxHeight = `${Math.max(120, foot - y - 8)}px`;
+  }
+
+  /**
+   * Let it be resized by its edges and corners (only by its left edge while docked), no smaller than `least`.
+   * `done` is told the size it was left at.
+   */
+  resizable(least: { w: number; h: number }, done: (w: number, h: number) => void): void {
+    this.el.classList.add('fb-sized');
+    for (const edge of ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']) {
+      const grip = document.createElement('div');
+      grip.className = `fb-grip fb-grip-${edge}`;
+      grip.addEventListener('pointerdown', (e) => {
+        if (!dragPress(e)) return;
+        e.preventDefault();
+        const r = this.el.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
+        grip.setPointerCapture(e.pointerId);
+        const move = (m: PointerEvent) => {
+          const dx = m.clientX - x0, dy = m.clientY - y0;
+          // (the far edge stays where it is, and the one dragged inside the window and above the status bar)
+          const w = edge.includes('e') ? Math.min(r.width + dx, window.innerWidth - r.left - 4) : edge.includes('w') ? Math.min(r.width - dx, r.right - 4) : r.width;
+          const h = edge.includes('s') ? Math.min(r.height + dy, windowFoot() - r.top - 8) : edge.includes('n') ? Math.min(r.height - dy, r.bottom - 4) : r.height;
+          const W = Math.max(least.w, w), H = Math.max(least.h, h);
+          this.el.style.width = `${W}px`;
+          if (this.docked) return;
+          this.el.style.height = `${H}px`;
+          this.place(edge.includes('w') ? r.right - W : r.left, edge.includes('n') ? r.bottom - H : r.top, W, H);
+        };
+        const up = () => {
+          grip.removeEventListener('pointermove', move);
+          grip.removeEventListener('pointerup', up);
+          grip.removeEventListener('pointercancel', up);
+          try { grip.releasePointerCapture(e.pointerId); } catch { /* already let go */ }
+          const now = this.el.getBoundingClientRect();
+          done(now.width, this.docked ? 0 : now.height);
+        };
+        grip.addEventListener('pointermove', move);
+        grip.addEventListener('pointerup', up);
+        grip.addEventListener('pointercancel', up);
+      });
+      this.el.append(grip);
+    }
   }
 
   private wireDrag(head: HTMLElement): void {

@@ -1,16 +1,17 @@
 // The 3-D model window: a structure built in 3-D (OpenChemLib conformers, relaxed with MMFF94s+),
-// drawn as balls and sticks, sticks, wire or space-filling spheres. Drag to turn it, Shift+drag
+// drawn as balls and sticks, sticks, wire or space-filling spheres. It can follow the selection in
+// the drawing (main.ts, followSelection3d) and ring the atoms selected. Drag to turn it, Shift+drag
 // (or the right button) to move it, the wheel to zoom, double-click to start again. Its other
 // conformers are a click away, lowest energy first. Place on Page turns the drawn structure to
 // match the view.
 //
 // Conformers come in tiers: Quick (a dozen, the default), Search Conformers (hundreds of starting
-// points, ranked with populations), Refine with xTB (the desktop app runs the person's own xtb),
-// and Gaussian/ORCA Input (files for a DFT calculation on the conformers found).
+// points, ranked with populations), each then optimized by the built-in 3-D engine where it
+// covers the structure, and Gaussian/ORCA Input (files for a DFT calculation on the conformers found).
 
 import { trimChars } from '../text/space-runs';
 import { writePicture } from '../io/clipboard';
-import { FloatBox } from './float-box';
+import { FloatBox, windowFoot } from './float-box';
 import { popupHost } from './popup-host';
 import { SYMBOLS } from '../chem/elements';
 import { molProgramLine } from '../chem/molfile-header';
@@ -18,16 +19,21 @@ import { needsV3000, v2000Molfile, v3000Molfile, type MAtom, type MBond } from '
 import type { Model3d } from '../chem/model3d-build';
 import { hornFit, rotation } from '../morph/rotate';
 import { ident, mul, axisTurn, skeleton, cleanerNearby, cleanestView, type M3, type P3 } from '../chem/view3d';
+import { contrastRatio } from '../accessibility';
 import { depthShadePrefs } from '../render/depth-shade';
 import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
 import { DEFAULT_SEARCH, NOT_RELAXED, type SearchOptions } from '../chem/conformer-rank';
-import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity, type XtbOptions, type XtbRunner } from '../chem/xtb';
+import { ENGINE_NAME } from '../chem/engine3d/engine-refine';
 import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
 import { keyForWindowOver } from './window-drop';
 import { conformerEnergyUnit, fromKcal } from '../energy-unit';
 import { onAnalysisPrefs } from '../chem/analysis-prefs';
 import { wheelFactor } from '../editor/input-prefs';
+import { WARN_ICON } from './canvas-ribbon-boxes';
+import { LEAST_COMPACT_H, LEAST_H, LEAST_W, parseView3dPrefs, type Background3d, type Style3d, type View3dPrefs } from './view3d-prefs';
+
+export type { Style3d } from './view3d-prefs';
 
 /** A metal of groups 3 to 12, whose complexes can be cis and trans (not a sodium or tin atom's). */
 const COMPLEX_METAL = (z: number): boolean => (z >= 21 && z <= 30) || (z >= 39 && z <= 48) || (z >= 57 && z <= 80) || (z >= 89 && z <= 112);
@@ -35,34 +41,40 @@ const COMPLEX_METAL = (z: number): boolean => (z >= 21 && z <= 30) || (z >= 39 &
 /** What the conformer tiers need from the app. */
 export interface ConformerTools {
   /** A conformer search of the structure the window shows. */
-  search(opts: Omit<SearchOptions, 'progress'>, progress: (done: number, total: number) => void): Promise<Model3d>;
+  search(opts: Omit<SearchOptions, 'progress'>, progress: (done: number, total: number, what?: string) => void): Promise<Model3d>;
   /** Stop a search. */
   stop(): void;
-  /** Runs xtb on one conformer (desktop app only). */
-  xtb?: XtbRunner;
-  /** The version line of an xtb program, to check it. */
-  xtbVersion?(exe: string): Promise<string>;
   /** Settings kept between sessions. */
-  prefs: { xtb: XtbOptions; qm: Partial<QmOptions>; save(): void };
+  prefs: { qm: Partial<QmOptions>; save(): void };
   /** Save these input files (one file, or several in a zip). */
   /** Saves the files (one, or several in a zip); the name saved as, or null when nothing was saved. */
   saveFiles(files: { name: string; text: string }[], ext: string): Promise<string | null>;
 }
 
-export type Style3d = 'ball-stick' | 'sticks' | 'wire' | 'spacefill';
-
 /** The three ways to get conformers, from fastest to most reliable. */
-type Tier = 'quick' | 'search' | 'xtb';
-const TIERS: Tier[] = ['quick', 'search', 'xtb'];
-const TIER_NAMES: Record<Tier, string> = { quick: 'Quick', search: 'Full Search', xtb: 'xTB Refine' };
+type Tier = 'quick' | 'search';
+const TIERS: Tier[] = ['quick', 'search'];
+const TIER_NAMES: Record<Tier, string> = { quick: 'Quick', search: 'Full Search' };
 export const TIER_TIPS: Record<Tier, string> = {
-  quick: 'About a dozen likely shapes, each relaxed with the MMFF94s+ force field. Takes seconds.',
-  search: 'Hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed. Finds shapes Quick misses; under a minute for most molecules.',
-  xtb: 'Ranks the lowest conformers by GFN2-xTB, a fast quantum-chemical method more reliable than a force field: each is re-optimized, or, with "Optimize each conformer" cleared, only its energy is calculated. Takes minutes; desktop app with xtb installed.',
+  quick: 'About a dozen likely shapes, each relaxed with the MMFF94s+ force field, the lowest then optimized by the 3-D engine when it is on. Takes seconds.',
+  search: 'Hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed, the lowest then optimized by the 3-D engine when it is on. Finds shapes Quick misses; under a minute for most molecules.',
 };
 
-/** The model's background: light grey, so white hydrogens stand out. */
-const BACKGROUND = '#e1e4e9';
+/** The model's backgrounds. Light gray to start with, so white hydrogens stand out. */
+const BACKGROUNDS: Record<Background3d, string> = { gray: '#e1e4e9', white: '#ffffff', black: '#000000' };
+/** The ring round an atom selected in the drawing: Canvas teal, lighter on black. */
+const MARK: Record<Background3d, string> = { gray: '#0b7285', white: '#0b7285', black: '#4fd1e0' };
+
+const svg = (d: string) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  compact: svg('<path d="M2.5 2.5h11v11h-11zM2.5 10.5h11M6 8l2-2 2 2"/>'),
+  zoomIn: svg('<path d="M8 3v10M3 8h10"/>'),
+  zoomOut: svg('<path d="M3 8h10"/>'),
+  fit: svg('<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>'),
+  best: svg('<path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.9"/>'),
+  spin: svg('<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5V5h-2.5"/>'),
+  link: svg('<path d="M6.9 9.1a2.6 2.6 0 0 0 3.7 0l2.4-2.4A2.6 2.6 0 0 0 9.3 3l-1 1M9.1 6.9a2.6 2.6 0 0 0-3.7 0L3 9.3A2.6 2.6 0 0 0 6.7 13l1-1"/>'),
+};
 
 /** Jmol's element colours (CPK), the usual ones in molecular graphics. */
 const CPK: Record<number, string> = {
@@ -71,7 +83,6 @@ const CPK: Record<number, string> = {
   26: '#e06633', 27: '#f090a0', 28: '#50d050', 29: '#c88033', 30: '#7d80b0', 34: '#ffa100', 35: '#a62929',
   44: '#248f8f', 45: '#0a7d8c', 46: '#006985', 47: '#c0c0c0', 50: '#668080', 53: '#940094', 77: '#175487', 78: '#d0d0e0', 79: '#ffd123',
 };
-const colourOf = (z: number) => CPK[z] ?? '#b0b8c8';
 
 /** Covalent radii (Å, "Covalent radii revisited", Dalton Trans. 2008, 2832) for ball sizes, and van der Waals radii (J. Phys. Chem. 1964, 68, 441) for space filling. */
 const COV: Record<number, number> = { 1: 0.31, 5: 0.84, 6: 0.76, 7: 0.71, 8: 0.66, 9: 0.57, 14: 1.11, 15: 1.07, 16: 1.05, 17: 1.02, 35: 1.2, 53: 1.39 };
@@ -91,16 +102,13 @@ export class Viewer3d {
   private rot: M3 = ident();
   private zoom = 1;
   private pan = { x: 0, y: 0 };
-  private style: Style3d = 'ball-stick';
-  private showH = true;
-  private labels = false;
+  private get style(): Style3d { return this.prefs.style; }
   private spinning = false;
   private spinBtn!: HTMLButtonElement;
   /** Closes the Export menu while it is open. */
   private closeMenu: (() => void) | null = null;
   /** Depth shading: the back of the model fades (follows Format ▸ Rotate and Flip ▸ Depth Shading; its own box here). */
   private fog = depthShadePrefs.on;
-  private fogBox: HTMLInputElement | null = null;
   private frame = 0;
   private onPlace: ((v: PlaceView) => void) | null = null;
   /** The conformer tiers (set by the app). */
@@ -116,14 +124,54 @@ export class Viewer3d {
   private results: Partial<Record<Tier, Model3d>> = {};
   private tier: Tier = 'quick';
   private stopBtn: HTMLButtonElement;
+  private engineBtn: HTMLButtonElement;
   private busy = false;
   private stopped = false;
-  /** Counts the structures shown: a search or xTB run answers only if it is still the same one. */
+  /** Counts the structures shown: a search answers only if it is still the same one. */
   private run = 0;
 
-  constructor(private flash: (msg: string) => void) {
-    // (closing it, by × or Esc as well as close(), stops a search or xTB run and the spinning, and closes its Export menu)
-    this.box = new FloatBox('3-D Model', () => {}, () => { this.setSpin(false); this.abandon(); this.closeMenu?.(); });
+  /** The look and the controls that hold it, filled in again when the settings are read. */
+  private lookFields: (() => void)[] = [];
+  private followBtn: HTMLButtonElement;
+  private compactBtn: HTMLButtonElement;
+  /** On the model in the compact view, when the note put away with the controls is a caution about the shape. */
+  private warn: HTMLButtonElement;
+  /** The model with the buttons over it. */
+  private stage: HTMLDivElement;
+  /** The smallest it can be resized to. */
+  private least = { w: LEAST_W, h: LEAST_H };
+  private fold: HTMLButtonElement;
+  private lookBtn: HTMLButtonElement;
+  private pager: HTMLDivElement;
+  /** Said over the empty model: what is being built, or why there is no model. */
+  private say: HTMLDivElement;
+  private placeBtn: HTMLButtonElement;
+  /** What needs a finished model. */
+  private needModel: HTMLButtonElement[] = [];
+  /** The atoms ringed: those selected in the drawing (model numbers). */
+  private marked: ReadonlySet<number> = new Set();
+  /** Where each atom shown was last drawn, for a click. */
+  private spots: { i: number; x: number; y: number; r: number; z: number }[] = [];
+  /** The build a first shape is showing for (its number, and the turn it started with). */
+  private early: { run: number } | null = null;
+  /** Each structure's results from every method, kept to go back to, and the method shown. */
+  private kept = new Map<string, { results: Partial<Record<Tier, Model3d>>; tier: Tier }>();
+  private key = '';
+  /** What the app does when the window asks (set by main.ts). */
+  onFollow: (on: boolean) => void = () => {};
+  onPage: (step: number) => void = () => {};
+  onPickAtom: (i: number, add: boolean) => void = () => {};
+  /** A search has ended. */
+  onIdle: () => void = () => {};
+  /** The 3-D Engine button was pressed: build the structure shown again, the new way. */
+  onEngine: () => void = () => {};
+  /** Stop was pressed while the 3-D engine refines a new model: finish with the force field's shapes. */
+  onSkip: () => void = () => {};
+  onClose: () => void = () => {};
+
+  constructor(private flash: (msg: string) => void, private prefs: View3dPrefs = parseView3dPrefs(null), private savePrefs: () => void = () => {}) {
+    // (closing it, by × or Esc as well as close(), stops a search and the spinning, and closes its Export menu)
+    this.box = new FloatBox('3-D Model', () => this.dock(!this.box.docked), () => { this.setSpin(false); this.abandon(); this.closeMenu?.(); this.onClose(); });
     this.box.el.classList.add('viewer3d');
     // (the energy unit changed in Settings ▸ Analysis)
     let unit = conformerEnergyUnit();
@@ -132,7 +180,26 @@ export class Viewer3d {
       unit = conformerEnergyUnit();
       if (this.model) { this.fillList(); this.pick(this.conf); }
     });
-    this.box.el.querySelector<HTMLElement>('.fb-pin')!.hidden = true;
+    this.box.el.style.width = `${prefs.w}px`;
+    this.box.el.style.height = `${prefs.h}px`;
+    this.box.resizable(this.least, (w, h) => { this.prefs.w = Math.round(w); if (h) this.prefs.h = Math.round(h); this.savePrefs(); });
+    const iconBtn = (icon: string, title: string, run: () => void) => {
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.innerHTML = icon;
+      x.title = title;
+      x.setAttribute('aria-label', title.split(':')[0]);
+      x.addEventListener('click', run);
+      return x;
+    };
+    this.followBtn = iconBtn(ICON.link, 'Follow Selection: show whatever structure is selected in the drawing. Turn it off to keep this one in view', () => { this.prefs.follow = !this.prefs.follow; this.savePrefs(); this.showPrefs(); this.onFollow(this.prefs.follow); });
+    this.followBtn.className = 'v3d-follow';
+    this.compactBtn = iconBtn(ICON.compact, 'Compact View: only the model and its view buttons, without the controls under it', () => this.setCompact(!this.prefs.compact));
+    this.compactBtn.className = 'v3d-compact-btn';
+    this.warn = iconBtn(WARN_ICON, '', () => this.setCompact(false));
+    this.warn.className = 'v3d-warn';
+    this.warn.hidden = true;
+    this.box.el.querySelector('.fb-pin')!.before(this.followBtn, this.compactBtn);
     const b = this.box.body;
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'v3d-canvas';
@@ -141,35 +208,57 @@ export class Viewer3d {
     this.canvas.setAttribute('aria-label', '3-D model. Drag to rotate it, Shift+drag to move it, the wheel to zoom, arrow keys to rotate it in steps.');
     const bar = document.createElement('div');
     bar.className = 'v3d-bar';
+    const changed = () => { this.savePrefs(); this.draw(); };
     const style = document.createElement('select');
+    style.className = 'v3d-style';
     style.title = 'How the model is drawn';
     style.setAttribute('aria-label', 'Model style');
     for (const [v, l] of [['ball-stick', 'Ball and stick'], ['sticks', 'Sticks'], ['wire', 'Wire'], ['spacefill', 'Space filling']] as const) style.add(new Option(l, v));
-    style.addEventListener('change', () => { this.style = style.value as Style3d; this.draw(); });
-    const check = (label: string, title: string, on: boolean, set: (v: boolean) => void) => {
-      const l = document.createElement('label');
-      l.title = title;
-      const c = document.createElement('input');
-      c.type = 'checkbox';
-      c.checked = on;
-      c.addEventListener('change', () => { set(c.checked); this.draw(); });
-      l.append(c, label);
-      return l;
-    };
-    const spin = document.createElement('button');
-    spin.type = 'button';
-    spin.textContent = 'Spin';
-    spin.title = 'Rotate the model slowly around and around';
+    style.addEventListener('change', () => { this.prefs.style = style.value as Style3d; changed(); });
+    this.lookFields.push(() => { style.value = this.prefs.style; });
+    this.lookBtn = document.createElement('button');
+    this.lookBtn.type = 'button';
+    this.lookBtn.textContent = 'Appearance ▾';
+    this.lookBtn.title = 'Hydrogens, labels, background, carbon color and depth shading';
+    this.lookBtn.setAttribute('aria-haspopup', 'dialog');
+    this.lookBtn.addEventListener('click', () => this.lookMenu());
+    const room = document.createElement('span');
+    room.style.flex = '1';
+    bar.append(style, this.lookBtn, room);
+
+    // over the model: the view's own buttons, and which of the structures selected this is
+    const view = document.createElement('div');
+    view.className = 'v3d-view';
+    const spin = iconBtn(ICON.spin, 'Spin: rotate the model slowly around and around', () => this.setSpin(!this.spinning));
     spin.setAttribute('aria-pressed', 'false');
     this.spinBtn = spin;
-    spin.addEventListener('click', () => this.setSpin(!this.spinning));
-    const fog = check('Depth', 'Depth shading: the back of the model fades, as Format ▸ Rotate and Flip ▸ Depth Shading fades structures on the page', this.fog, (v) => (this.fog = v));
-    this.fogBox = fog.querySelector('input');
-    bar.append(style, check('H', 'Show hydrogens', this.showH, (v) => (this.showH = v)), check('Labels', 'Show element symbols (not C or H)', this.labels, (v) => (this.labels = v)), fog, spin);
+    const best = iconBtn(ICON.best, 'Best View: rotate the model to the clearest view (no overlapping atoms, fewest crossing bonds)', () => {
+      if (!this.model) return;
+      this.rot = cleanestView(this.base(), this.skeleton(), this.drawn?.() ?? null);
+      this.draw();
+    });
+    view.append(
+      iconBtn(ICON.zoomIn, 'Zoom In (+)', () => this.zoomBy(1.2)),
+      iconBtn(ICON.zoomOut, 'Zoom Out (−)', () => this.zoomBy(1 / 1.2)),
+      iconBtn(ICON.fit, 'Reset View: turned like the drawing, the whole model in view (double-click or Home)', () => { this.reset(); this.draw(); }),
+      best, spin,
+    );
+    this.pager = document.createElement('div');
+    this.pager.className = 'v3d-pager';
+    this.pager.hidden = true;
+    const count = document.createElement('span');
+    this.pager.append(iconBtn('‹', 'Previous Structure', () => this.onPage(-1)), count, iconBtn('›', 'Next Structure', () => this.onPage(1)));
+    this.say = document.createElement('div');
+    this.say.className = 'v3d-say';
+    this.say.setAttribute('role', 'status');
+    this.say.hidden = true;
+    const stage = this.stage = document.createElement('div');
+    stage.className = 'v3d-stage';
+    stage.append(this.canvas, this.say, this.pager, view, this.warn);
 
-    // the method: Quick, Full Search or xTB Refine, each result kept to go back to
+    // the method: Quick or Full Search, each result kept to go back to
     const methodBar = document.createElement('div');
-    methodBar.className = 'v3d-bar';
+    methodBar.className = 'v3d-bar v3d-more';
     const seg = document.createElement('span');
     seg.className = 'v3d-seg';
     seg.setAttribute('role', 'group');
@@ -185,16 +274,30 @@ export class Viewer3d {
       seg.append(x);
     }
     this.tierBar = seg;
+    // (the built-in 3-D engine on the force field's shapes, or the force field's own)
+    this.engineBtn = document.createElement('button');
+    this.engineBtn.type = 'button';
+    this.engineBtn.className = 'v3d-engine';
+    this.engineBtn.textContent = '3-D Engine';
+    this.engineBtn.title = 'Optimize the lowest conformers with the built-in 3-D engine, a neural network trained on DFT, and rank them by its energies. Turn it off to see the MMFF94s+ force field\'s own shapes and energies.';
+    this.engineBtn.setAttribute('aria-pressed', String(this.prefs.engine));
+    this.engineBtn.addEventListener('click', () => {
+      this.prefs.engine = !this.prefs.engine;
+      this.engineBtn.setAttribute('aria-pressed', String(this.prefs.engine));
+      this.savePrefs();
+      this.onEngine();
+    });
     const spacer = document.createElement('span');
     spacer.style.flex = '1';
     this.exportBtn = document.createElement('button');
     this.exportBtn.type = 'button';
+    this.exportBtn.className = 'v3d-export';
     this.exportBtn.textContent = 'Export ▾';
     this.exportBtn.title = 'Input files for Gaussian or ORCA, or every conformer as an XYZ or SD file';
     this.exportBtn.setAttribute('aria-haspopup', 'menu');
     this.exportBtn.addEventListener('click', () => this.exportMenu());
     this.tierInfo = infoIcon('');
-    methodBar.append(seg, this.tierInfo, spacer, this.exportBtn);
+    methodBar.append(seg, this.tierInfo, this.engineBtn, spacer);
     // what the chosen method is, and what it found
     this.note = document.createElement('div');
     this.note.className = 'v3d-note';
@@ -216,44 +319,38 @@ export class Viewer3d {
       this.pick(this.conf + d);
     });
     const status = document.createElement('div');
-    status.className = 'v3d-bar';
+    status.className = 'v3d-bar v3d-status';
     this.info = document.createElement('span');
     this.info.className = 'v3d-info';
     this.stopBtn = document.createElement('button');
     this.stopBtn.type = 'button';
     this.stopBtn.textContent = 'Stop';
     this.stopBtn.hidden = true;
-    this.stopBtn.addEventListener('click', () => { this.stopped = true; this.tools?.stop(); });
-    status.append(this.info, this.stopBtn);
+    // (while the 3-D engine works on a new model, Stop keeps the force field's shapes; during a search, it stops that)
+    this.stopBtn.addEventListener('click', () => { if (this.early && !this.busy) { this.stopBtn.hidden = true; this.onSkip(); return; } this.stopped = true; this.tools?.stop(); });
+    this.fold = document.createElement('button');
+    this.fold.type = 'button';
+    this.fold.className = 'v3d-fold';
+    this.fold.textContent = 'Conformers';
+    this.fold.title = 'The other shapes of this structure, their energies and populations, and how they are found';
+    this.fold.addEventListener('click', () => { this.prefs.conformers = !this.prefs.conformers; this.savePrefs(); this.showPrefs(); });
+    status.append(this.fold, this.info, this.stopBtn, this.exportBtn);
 
-    const actions = document.createElement('div');
-    actions.className = 'v3d-bar';
-    const place = document.createElement('button');
-    place.type = 'button';
-    place.textContent = 'Place on Page';
-    place.title = 'Rotate the drawn structure to match this view (undoable); wedges and crossings follow depth. Overlapping atoms are separated with the smallest extra rotation.';
-    place.addEventListener('click', () => this.place());
-    const best = document.createElement('button');
-    best.type = 'button';
-    best.textContent = 'Best View';
-    best.title = 'Rotate the model to the clearest view (no overlapping atoms, fewest crossing bonds)';
-    best.addEventListener('click', () => {
-      if (!this.model) return;
-      this.rot = cleanestView(this.base(), this.skeleton(), this.drawn);
-      this.draw();
-    });
+    this.placeBtn = document.createElement('button');
+    this.placeBtn.type = 'button';
+    this.placeBtn.textContent = 'Place on Page';
+    this.placeBtn.title = 'Rotate the drawn structure to match this view (undoable); wedges and crossings follow depth. Overlapping atoms are separated with the smallest extra rotation.';
+    this.placeBtn.addEventListener('click', () => this.place());
     const copyPic = document.createElement('button');
     copyPic.type = 'button';
     copyPic.textContent = 'Copy Picture';
     copyPic.title = 'Copy this view as a picture (PNG)';
     copyPic.addEventListener('click', () => void this.copyPicture());
-    const copyMol = document.createElement('button');
-    copyMol.type = 'button';
-    copyMol.textContent = 'Copy MOL';
-    copyMol.title = 'Copy this conformer as a 3-D molfile (with hydrogens), for Chem3D, Avogadro, PyMOL or a calculation';
-    copyMol.addEventListener('click', () => void this.copyMol());
-    actions.append(place, best, copyPic, copyMol);
-    b.append(this.canvas, bar, methodBar, this.note, this.list, status, actions);
+    bar.append(copyPic, this.placeBtn);
+    this.needModel = [this.placeBtn, copyPic, this.exportBtn];
+    bar.classList.add('v3d-controls');
+    b.append(stage, bar, status, methodBar, this.note, this.list);
+    this.showPrefs();
     this.wire();
     new ResizeObserver(() => this.draw()).observe(this.canvas);
   }
@@ -264,48 +361,220 @@ export class Viewer3d {
 
   /**
    * Show a model; `onPlace` is called with the view when Place on Page is pressed. `drawn` (the
-   * drawn atoms' page positions, in molfile order) turns it to start out looking like the drawing.
+   * drawn atoms' page positions as they are when asked, in molfile order) turns it to start out, and
+   * with Reset View, looking like the drawing.
    */
-  show(model: Model3d, title: string, onPlace: (v: PlaceView) => void, drawn?: ({ x: number; y: number } | null)[]): void {
+  show(model: Model3d, title: string, onPlace: (v: PlaceView) => void, drawn?: () => ({ x: number; y: number } | null)[], opts: { /** Names the structure, so the methods run on it before are still there. */ key?: string; /** Leave the keyboard in the drawing. */ quiet?: boolean } = {}): void {
+    // (the first shape of this same build, already turned and zoomed by hand perhaps: the view is kept)
+    const seen = this.early?.run === this.run && this.model ? this.viewCoords() : null;
+    this.early = null;
     this.abandon();
+    this.hush();
     this.model = model;
     this.onPlace = onPlace;
     this.box.title = title;
     this.conf = 0;
     this.drawn = drawn ?? null;
-    this.results = { quick: model };
-    this.tier = 'quick';
+    this.key = opts.key ?? '';
+    const had = this.key ? this.kept.get(this.key) : undefined;
+    this.results = had?.results ?? { quick: model };
+    this.tier = had?.tier ?? 'quick';
+    this.model = this.results[this.tier] ?? model;
+    this.keep();
     for (const el of this.tierBar.querySelectorAll<HTMLButtonElement>('[data-tier]')) el.disabled = false;
     this.exportBtn.disabled = false;
     this.again.disabled = false;
-    this.reset();
-    this.box.show();
+    // (the build is done: its Stop, shown while the engine refined it, goes)
+    this.stopBtn.hidden = !this.busy;
+    if (seen) this.rot = this.turnedLike(seen);
+    else this.reset();
+    this.appear(opts.quiet);
+    for (const x of this.needModel) x.disabled = false;
     this.showTier();
     this.fillList();
     this.pick(0);
-    this.canvas.focus();
+    if (!opts.quiet) this.canvas.focus();
   }
 
   /**
    * Something to show while the model is being built. The number given back is this build's, for
    * `waiting`: what is built is shown only while the window still waits for it.
    */
-  showBusy(title: string): number {
+  showBusy(title: string, quiet = false): number {
     this.abandon();
     this.model = null;
+    this.early = null;
+    this.marked = new Set();
     // (the last structure's results are not this one's, and its methods and Export can't be used until it is built)
     this.results = {};
     for (const el of this.tierBar.querySelectorAll<HTMLButtonElement>('[data-tier]')) el.disabled = true;
-    this.exportBtn.disabled = true;
+    for (const x of this.needModel) x.disabled = true;
     this.again.disabled = true;
     this.box.title = title;
-    this.info.textContent = 'Building the 3-D model…';
+    this.info.textContent = '';
+    this.info.title = '';
+    this.stopBtn.hidden = true;
+    this.tell('Building the 3-D model…');
     this.list.replaceChildren();
     this.note.textContent = '';
     this.note.hidden = true;
-    this.box.show();
+    this.warn.hidden = true;
+    this.appear(quiet);
     this.draw();
     return this.run;
+  }
+
+  /** Put the window up, or leave it as it stands; `quiet` gives the keyboard back to what had it. */
+  private appear(quiet = false): void {
+    if (this.box.open) return;
+    const was = document.activeElement as HTMLElement | null;
+    this.box.show();
+    if (this.prefs.docked !== this.box.docked) this.box.dock(this.prefs.docked);
+    if (quiet) { if (was && was !== document.body && was.isConnected) was.focus(); else (document.activeElement as HTMLElement | null)?.blur(); }
+  }
+
+  /** No model: say why over the empty space, with a button when something can be done about it. */
+  showProblem(title: string, text: string, action?: { label: string; run: () => void }): void {
+    this.showBusy(title, true);
+    this.tell(text, action);
+  }
+
+  private tell(text: string, action?: { label: string; run: () => void }): void {
+    this.say.replaceChildren(text);
+    if (action) {
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.textContent = action.label;
+      x.addEventListener('click', action.run);
+      this.say.append(x);
+    }
+    this.say.hidden = false;
+  }
+
+  private hush(): void {
+    this.say.hidden = true;
+  }
+
+  /** The first shape of the build showBusy gave this number, shown while the rest are built. */
+  showFirst(build: number, model: Model3d, drawn?: () => ({ x: number; y: number } | null)[]): void {
+    if (!this.waiting(build)) return;
+    this.model = model;
+    this.conf = 0;
+    this.drawn = drawn ?? null;
+    this.early = { run: build };
+    this.hush();
+    this.info.textContent = 'Finding other conformers…';
+    this.reset();
+    this.draw();
+  }
+
+  /** What the build showBusy gave this number is doing now, after its first shape (the 3-D engine's progress), with Stop to keep what is shown. */
+  buildProgress(build: number, text: string): void {
+    if (!this.waiting(build) || this.early?.run !== build) return;
+    this.info.textContent = text;
+    this.stopBtn.hidden = false;
+  }
+
+  /** The turn that shows this conformer as `seen` shows the one before it. */
+  private turnedLike(seen: P3[]): M3 {
+    const at = this.base(), P: P3[] = [], Q: P3[] = [];
+    at.forEach((p, i) => { if (seen[i] && this.model!.atoms[i].z !== 1) { P.push(p); Q.push(seen[i]); } });
+    if (P.length < 3) return this.rot;
+    const { axis, angle } = hornFit(P, Q);
+    return rotation(axis, angle) as M3;
+  }
+
+  /** Remember this structure's results (the last dozen structures'). */
+  private keep(): void {
+    if (!this.key) return;
+    this.kept.delete(this.key);
+    // (a result the engine was stopped on or failed for is not kept: showing the structure again refines it again)
+    const results = Object.fromEntries(Object.entries(this.results).filter(([, m]) => m && !m.transient)) as Partial<Record<Tier, Model3d>>;
+    if (!results.quick) return;
+    this.kept.set(this.key, { results, tier: results[this.tier] ? this.tier : 'quick' });
+    while (this.kept.size > 12) this.kept.delete(this.kept.keys().next().value!);
+  }
+
+  /** A search is going: what is selected meanwhile doesn't replace it. */
+  get working(): boolean {
+    return this.busy;
+  }
+
+  /** Ring these atoms of the model (those selected in the drawing). */
+  mark(atoms: ReadonlySet<number>): void {
+    if (atoms.size === this.marked.size && [...atoms].every((i) => this.marked.has(i))) return;
+    this.marked = atoms;
+    this.draw();
+  }
+
+  /** Which of the structures selected this is ("2 of 3"); hidden for one alone. */
+  page(at: number, of: number): void {
+    this.pager.hidden = of < 2;
+    this.pager.querySelector('span')!.textContent = `${at + 1} of ${of}`;
+  }
+
+  private dock(on: boolean): void {
+    this.prefs.docked = on;
+    this.box.dock(on);
+    this.savePrefs();
+    this.draw();
+  }
+
+  /** The controls as the settings have them (read, or imported). */
+  showPrefs(): void {
+    for (const f of this.lookFields) f();
+    this.followBtn.setAttribute('aria-pressed', String(this.prefs.follow));
+    this.fold.setAttribute('aria-expanded', String(this.prefs.conformers));
+    this.box.el.classList.toggle('v3d-folded', !this.prefs.conformers);
+    this.box.el.classList.toggle('v3d-compact', this.prefs.compact);
+    this.compactBtn.setAttribute('aria-pressed', String(this.prefs.compact));
+    this.least.h = this.prefs.compact ? LEAST_COMPACT_H : LEAST_H;
+    this.paper();
+    this.box.el.style.width = `${this.prefs.w}px`;
+    this.box.el.style.height = `${this.prefs.h}px`;
+    if (this.box.open && this.prefs.docked !== this.box.docked) this.box.dock(this.prefs.docked);
+    this.draw();
+  }
+
+  /** Put the controls under the model away, or bring them back: the window grows or shrinks by their height, so the model stays as it is. */
+  private setCompact(on: boolean): void {
+    this.closeMenu?.();
+    const el = this.box.el, tall = el.offsetHeight;
+    // (all but the model, measured with room for everything: in a low window the rows run past its
+    // foot. Without the line a running search adds, which goes when it ends)
+    const rows = () => {
+      const was = el.style.height, busy = el.classList.contains('v3d-busy');
+      el.style.height = el.style.maxHeight = '2000px';
+      el.classList.remove('v3d-busy');
+      const n = el.offsetHeight - this.stage.offsetHeight;
+      el.style.height = was;
+      el.style.maxHeight = '';
+      el.classList.toggle('v3d-busy', busy);
+      return n;
+    };
+    const before = this.box.docked ? 0 : rows();
+    this.prefs.compact = on;
+    this.showPrefs();
+    if (tall && !this.box.docked) {
+      this.prefs.h = Math.max(this.least.h, Math.round(tall + rows() - before));
+      el.style.height = `${this.prefs.h}px`;
+      // (near the foot of the window it moves up, so the controls that come back can be reached)
+      const r = el.getBoundingClientRect();
+      this.box.moveTo(r.left, Math.min(r.top, windowFoot() - this.prefs.h - 8));
+      this.draw();
+    }
+    this.savePrefs();
+  }
+
+  /** The background, and words on it that can be read. */
+  private paper(): void {
+    this.canvas.style.background = BACKGROUNDS[this.prefs.background];
+    this.box.el.classList.toggle('v3d-dark', this.prefs.background === 'black');
+  }
+
+  private zoomBy(k: number): void {
+    this.zoom = Math.max(0.2, Math.min(8, this.zoom * k));
+    this.draw();
   }
 
   /** Whether the window still waits for the build showBusy gave this number: not once it is closed, or shows another structure. */
@@ -325,7 +594,7 @@ export class Viewer3d {
   }
 
   /**
-   * Another structure (or none): a search or xTB run still going is stopped, and what it finds is
+   * Another structure (or none): a search still going is stopped, and what it finds is
    * not shown, as it is of the structure that was showing before.
    */
   private abandon(): void {
@@ -333,7 +602,7 @@ export class Viewer3d {
     if (this.busy) { this.stopped = true; this.tools?.stop(); this.setBusy(false); }
   }
 
-  private drawn: ({ x: number; y: number } | null)[] | null = null;
+  private drawn: (() => ({ x: number; y: number } | null)[]) | null = null;
 
   private reset(): void {
     this.rot = this.model ? this.facing() : ident();
@@ -387,23 +656,26 @@ export class Viewer3d {
     const m = this.results[this.tier];
     const n = m?.conformers.length ?? 0;
     // what the method does is help, behind the "i"; the line under the switch only says what it found
-    setInfo(this.tierInfo, this.tier === 'quick' ? 'Quick: about a dozen likely shapes, each relaxed with the MMFF94s+ force field. Fast, but it can miss shapes: try Full Search.'
-      : this.tier === 'search' ? 'Full Search: hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed.'
-      : 'xTB Refine: re-optimizes the lowest few with GFN2-xTB, a fast quantum-chemical method (or, with "Optimize each conformer" cleared, only calculates their energies), using the xtb program on this computer (desktop app only), and ranks them again.');
+    const engine = ' With 3-D Engine on, the lowest 10 are then optimized by the built-in 3-D engine, a neural network trained on DFT, and ranked by its energies; turn it off for the force field\'s own shapes and energies.';
+    setInfo(this.tierInfo, this.tier === 'quick' ? `Quick: about a dozen likely shapes, each relaxed with the MMFF94s+ force field. Fast, but it can miss shapes: try Full Search.${engine}`
+      : `Full Search: hundreds of starting shapes, each relaxed with MMFF94s+, duplicates removed.${engine}`);
     const text = this.tier === 'search' ? (m ? `${n} distinct conformer${n === 1 ? '' : 's'} from ${m.starts} starting shapes.` : '')
-      : this.tier === 'xtb' ? (m ? xtbFoundText(n, m.method ?? 'GFN2-xTB') : this.tools?.xtb ? '' : 'xTB Refine needs the desktop app.')
       : '';
     // (the generator knows no metal's geometry: cis- and trans-PtCl2(NH3)2 come out alike)
     const rough = m?.atoms.some((a) => COMPLEX_METAL(a.z)) ? 'Geometry at the metal is approximate and doesn\'t show cis or trans.' : '';
     const hand = m?.otherHand ? OTHER_HAND : '';
-    this.note.textContent = [text, rough, hand].filter(Boolean).map((t) => t + ' ').join('');
+    this.note.textContent = [text, rough, hand, m?.unrefined].filter(Boolean).map((t) => t + ' ').join('');
     if (m && this.tier !== 'quick') this.note.append(this.again);
     this.note.hidden = !this.note.childNodes.length;
+    const caution = [m?.method === NOT_RELAXED ? UNRELAXED : '', rough, hand, m?.unrefined].filter(Boolean).join(' ');
+    this.warn.hidden = !caution;
+    this.warn.title = caution && `${caution} Click to leave Compact View.`;
+    this.warn.setAttribute('aria-label', caution);
   }
 
   /** The turn that makes the model look most like the drawing (or no turn, without one). */
   private facing(): M3 {
-    const d = this.drawn;
+    const d = this.drawn?.();
     if (!d) return ident();
     this.rot = ident();
     const v = this.viewCoords();
@@ -451,7 +723,7 @@ export class Viewer3d {
     const base = this.base(), sk = this.skeleton();
     const near = cleanerNearby(base, this.rot, sk, 45);
     if (!near) {
-      this.rot = cleanestView(base, sk, this.drawn);
+      this.rot = cleanestView(base, sk, this.drawn?.() ?? null);
       this.flash('From this angle atoms would land on top of each other, so the model was rotated to its cleanest view first.');
     } else if (near.deg) {
       this.rot = near.rot;
@@ -465,31 +737,61 @@ export class Viewer3d {
     const c = this.canvas;
     let last: { x: number; y: number } | null = null;
     let moving = false;
+    // (two fingers: pinch to zoom, and move the model with them)
+    const down = new Map<number, { x: number; y: number }>();
+    let pinch: { d: number; x: number; y: number } | null = null, pressed: { x: number; y: number } | null = null;
+    const fingers = () => { const [p, q] = [...down.values()]; return { d: Math.hypot(p.x - q.x, p.y - q.y) || 1, x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }; };
     c.addEventListener('pointerdown', (e) => {
       c.setPointerCapture(e.pointerId);
+      down.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      pinch = down.size === 2 ? fingers() : null;
+      pressed = down.size === 1 && e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
       last = { x: e.clientX, y: e.clientY };
       moving = e.shiftKey || e.button === 2;
       this.setSpin(false);
     });
     c.addEventListener('pointermove', (e) => {
       if (!last) return;
+      if (down.has(e.pointerId)) down.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch) {
+        if (down.size !== 2) return;
+        const now = fingers();
+        this.pan.x += now.x - pinch.x;
+        this.pan.y += now.y - pinch.y;
+        this.zoomBy(now.d / pinch.d);
+        pinch = now;
+        return;
+      }
+      // (a click that slips a pixel or two is still a click)
+      if (pressed) { if (Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 4) return; pressed = null; }
       const dx = e.clientX - last.x, dy = e.clientY - last.y;
       last = { x: e.clientX, y: e.clientY };
       if (moving) { this.pan.x += dx; this.pan.y += dy; }
       else this.turn(dx, dy);
       this.draw();
     });
-    const up = () => { last = null; };
-    c.addEventListener('pointerup', up);
+    const up = (e: PointerEvent) => {
+      down.delete(e.pointerId);
+      // (one finger left of two: it waits for the other, or to be lifted, rather than turning the model with a jump)
+      if (down.size) return;
+      last = null;
+      pinch = null;
+    };
+    c.addEventListener('pointerup', (e) => {
+      if (pressed) this.clickAt(e);
+      pressed = null;
+      up(e);
+    });
     c.addEventListener('pointercancel', up);
+    // (the window closed in the middle of a drag: no finger is left down)
+    c.addEventListener('lostpointercapture', up);
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
-      this.zoom = Math.max(0.2, Math.min(8, this.zoom * wheelFactor(e)));
-      this.draw();
+      this.zoomBy(wheelFactor(e));
     }, { passive: false });
     c.addEventListener('dblclick', () => { this.reset(); this.draw(); });
-    c.title = 'Drag to rotate, Shift+drag to move, wheel to zoom, double-click to go back to the drawing\'s view';
+    c.title = 'Drag to rotate, Shift+drag to move, wheel to zoom, click an atom to select it in the drawing, double-click to reset the view';
     c.addEventListener('keydown', (e) => {
       const step = 18;
       if (e.key === 'ArrowLeft') this.turn(-step, 0);
@@ -503,6 +805,17 @@ export class Viewer3d {
       e.preventDefault();
       this.draw();
     });
+  }
+
+  /** Select in the drawing the atom clicked (for a hydrogen that isn't drawn, the atom it is on). */
+  private clickAt(e: PointerEvent): void {
+    const m = this.model;
+    if (!m) return;
+    const b = this.canvas.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
+    const hit = this.spots.filter((s) => Math.hypot(s.x - x, s.y - y) <= Math.max(s.r, 7)).sort((p, q) => q.z - p.z)[0];
+    if (!hit) return;
+    const bond = m.atoms[hit.i].z === 1 && !this.drawn?.()[hit.i] ? m.bonds.find((k) => k.a === hit.i || k.b === hit.i) : undefined;
+    this.onPickAtom(bond ? (bond.a === hit.i ? bond.b : bond.a) : hit.i, e.shiftKey || e.ctrlKey || e.metaKey);
   }
 
   /** Turn by a drag of (dx, dy) screen pixels: about the axis at right angles to it. */
@@ -526,7 +839,6 @@ export class Viewer3d {
   /** Draw again with the depth shading setting as it now is (Format ▸ Rotate and Flip ▸ Depth Shading changed). */
   redraw(): void {
     this.fog = depthShadePrefs.on;
-    if (this.fogBox) this.fogBox.checked = this.fog;
     this.draw();
   }
 
@@ -542,12 +854,16 @@ export class Viewer3d {
     if (!ctx) return;
     const css = getComputedStyle(this.box.el);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = BACKGROUND;
+    const background = BACKGROUNDS[this.prefs.background], dark = this.prefs.background === 'black';
+    const colourOf = (z: number) => (z === 6 ? this.prefs.carbon : CPK[z] ?? '#b0b8c8');
+    // (a bond in a color hardly seen on the background, a hydrogen's white on white, has an edge)
+    const edgeOf = (colour: string) => (contrastRatio(colour, background) < 1.2 ? (dark ? '#8a94a3' : '#7d8794') : null);
+    ctx.fillStyle = background;
     ctx.fillRect(0, 0, w, h);
     const m = this.model;
     if (!m) return;
     const pts = this.viewCoords();
-    const shown = m.atoms.map((a) => this.showH || a.z !== 1);
+    const shown = this.shownAtoms(m);
     const radius = Math.max(2, ...pts.filter((_, i) => shown[i]).map(([x, y]) => Math.hypot(x, y)));
     const scale = (Math.min(w, h) / 2 / (radius + 1.6)) * this.zoom;
     // (the camera stands off by the whole model's radius, depth included: by the width seen alone, a long
@@ -594,16 +910,19 @@ export class Viewer3d {
           items.push({
             z: (S[2] + M[2]) / 2,
             draw: () => {
-              ctx.strokeStyle = colourOf(m.atoms[atom].z);
-              // a flat end at the ball, a round one where the two halves meet
-              ctx.lineCap = r > 0 ? 'butt' : 'round';
-              for (let k = 0; k < lines; k++) {
-                const o = (k - (lines - 1) / 2) * gap * 1.6;
-                ctx.lineWidth = lines > 1 ? stickW * 0.6 : stickW;
-                ctx.beginPath();
-                ctx.moveTo(from.x + nx * o, from.y + ny * o);
-                ctx.lineTo(to.x + nx * o, to.y + ny * o);
-                ctx.stroke();
+              const colour = colourOf(m.atoms[atom].z), edge = edgeOf(colour);
+              for (const pass of edge ? [edge, colour] : [colour]) {
+                ctx.strokeStyle = pass;
+                // a flat end at the ball, a round one where the two halves meet
+                ctx.lineCap = r > 0 || pass === edge ? 'butt' : 'round';
+                for (let j = 0; j < lines; j++) {
+                  const o = (j - (lines - 1) / 2) * gap * 1.6;
+                  ctx.lineWidth = (lines > 1 ? stickW * 0.6 : stickW) + (pass === edge ? 1.6 * k : 0);
+                  ctx.beginPath();
+                  ctx.moveTo(from.x + nx * o, from.y + ny * o);
+                  ctx.lineTo(to.x + nx * o, to.y + ny * o);
+                  ctx.stroke();
+                }
               }
             },
           });
@@ -643,17 +962,30 @@ export class Viewer3d {
       it.draw();
     }
     ctx.globalAlpha = 1;
-    if (this.labels || this.style === 'wire') {
+    // (the picture copied has the same rings: they say which atoms are meant)
+    if (this.prefs.mark && this.marked.size) {
+      ctx.strokeStyle = MARK[this.prefs.background];
+      ctx.lineWidth = 2 * k;
+      for (const i of this.marked) {
+        if (!shown[i]) continue;
+        ctx.beginPath();
+        ctx.arc(P[i].x, P[i].y, Math.max(6 * k, ballR(m.atoms[i].z) * P[i].f + 3 * k), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    if (!size) this.spots = m.atoms.flatMap((a, i) => (shown[i] ? [{ i, x: P[i].x, y: P[i].y, r: ballR(a.z) * P[i].f, z: pts[i][2] }] : []));
+    const labels = this.prefs.labels !== 'auto' ? this.prefs.labels : this.style === 'wire' ? 'hetero' : 'none';
+    if (labels !== 'none') {
       ctx.font = `600 ${Math.max(10 * k, Math.min(16 * k, 0.5 * scale))}px ${css.getPropertyValue('--ui-font') || 'sans-serif'}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       m.atoms.forEach((a, i) => {
-        if (!shown[i] || a.z === 6 || a.z === 1) return;
+        if (!shown[i] || (labels === 'hetero' && (a.z === 6 || a.z === 1))) return;
         const t = (SYMBOLS[a.z] ?? '?') + (a.charge ? (Math.abs(a.charge) > 1 ? Math.abs(a.charge) : '') + (a.charge > 0 ? '+' : '−') : '');
         ctx.lineWidth = 3 * k;
-        ctx.strokeStyle = ctx.fillStyle = BACKGROUND;
+        ctx.strokeStyle = background;
         ctx.strokeText(t, P[i].x, P[i].y);
-        ctx.fillStyle = '#1d2330';
+        ctx.fillStyle = dark ? '#f2f4f8' : '#1d2330';
         ctx.fillText(t, P[i].x, P[i].y);
       });
     }
@@ -683,12 +1015,13 @@ export class Viewer3d {
   /** While a method runs: the switch and Export off, Stop on, the progress shown. */
   private setBusy(on: boolean, text = ''): void {
     this.busy = on;
+    this.box.el.classList.toggle('v3d-busy', on);
     for (const el of this.tierBar.querySelectorAll<HTMLButtonElement>('[data-tier]')) el.disabled = on;
-    this.exportBtn.disabled = on;
+    this.exportBtn.disabled = on || !this.model;
     this.again.disabled = on;
     this.stopBtn.hidden = !on;
     if (on) { this.stopped = false; this.info.textContent = text; }
-    else if (this.model) this.pick(this.conf);
+    else { if (this.model) this.pick(this.conf); this.onIdle(); }
   }
 
   private replaceModel(m: Model3d, tier: Tier): void {
@@ -696,6 +1029,7 @@ export class Viewer3d {
     this.tier = tier;
     this.model = m;
     this.conf = 0;
+    this.keep();
     this.showTier();
     this.fillList();
     this.pick(0);
@@ -709,6 +1043,7 @@ export class Viewer3d {
       this.tier = t;
       this.model = got;
       this.conf = 0;
+      this.keep();
       this.showTier();
       this.fillList();
       this.pick(0);
@@ -717,13 +1052,86 @@ export class Viewer3d {
     await this.runTier(t);
   }
 
+  /** Whether another structure took the model's place since `run` (the window followed the selection while a dialog was open): said, as what was asked was for the one before. */
+  private replaced(run: number): boolean {
+    if (run === this.run) return false;
+    this.flash('The model in the window changed while this was open, so nothing was run. Choose the command again.');
+    return true;
+  }
+
   private async runTier(t: Tier): Promise<void> {
     if (this.busy) return;
     if (t === 'search') await this.searchConformers();
-    else if (t === 'xtb') await this.refineXtb();
   }
 
-  /** Export ▾: Gaussian/ORCA input, or every conformer as an XYZ or SD file. */
+  /** Which atoms are drawn: the hydrogens as Appearance has them. */
+  private shownAtoms(m: Model3d): boolean[] {
+    const how = this.prefs.hydrogens;
+    if (how === 'all') return m.atoms.map(() => true);
+    // (H2 and a lone hydride have nothing but hydrogens: they are always shown)
+    const lone = m.atoms.every((a) => a.z === 1);
+    const polar = new Set<number>();
+    if (how === 'polar') for (const b of m.bonds) for (const [h, x] of [[b.a, b.b], [b.b, b.a]]) if (m.atoms[h].z === 1 && m.atoms[x].z !== 6) polar.add(h);
+    return m.atoms.map((a, i) => lone || a.z !== 1 || polar.has(i));
+  }
+
+  /** Put a list up under `button` (again: takes it down); Esc, a click elsewhere and closing the window take it down too. */
+  private drop(button: HTMLButtonElement, menu: HTMLElement): void {
+    popupHost(button).append(menu);
+    const r = button.getBoundingClientRect(), mr = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(4, Math.min(r.right - mr.width, innerWidth - mr.width - 4))}px`;
+    menu.style.top = `${r.bottom + mr.height + 4 < innerHeight ? r.bottom + 2 : Math.max(4, r.top - mr.height - 2)}px`;
+    button.setAttribute('aria-expanded', 'true');
+    const close = () => { menu.remove(); button.removeAttribute('aria-expanded'); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esc, true); if (this.closeMenu === close) this.closeMenu = null; };
+    this.closeMenu = close;
+    const away = (e: Event) => { if (!menu.contains(e.target as Node) && !button.contains(e.target as Node)) close(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !keyForWindowOver(e, menu)) { e.preventDefault(); e.stopPropagation(); close(); button.focus(); } };
+    document.addEventListener('pointerdown', away, true);
+    document.addEventListener('keydown', esc, true);
+    menu.querySelector<HTMLElement>('button:not(:disabled), select')?.focus();
+  }
+
+  /** Appearance ▾: what is drawn and in which colors. */
+  private lookMenu(): void {
+    if (this.closeMenu) { this.closeMenu(); return; }
+    const p = this.prefs, menu = document.createElement('div');
+    menu.className = 'menu popup-menu v3d-look';
+    menu.setAttribute('role', 'dialog');
+    menu.setAttribute('aria-label', 'Appearance');
+    const changed = () => { this.paper(); this.savePrefs(); this.draw(); };
+    const field = (label: string, el: HTMLElement) => { const l = document.createElement('label'); const t = document.createElement('span'); t.textContent = label; l.append(t, el); menu.append(l); };
+    const choose = <T extends string>(label: string, now: T, of: [T, string][], set: (v: T) => void) => {
+      const s = document.createElement('select');
+      for (const [v, text] of of) s.add(new Option(text, v));
+      s.value = now;
+      s.addEventListener('change', () => { set(s.value as T); changed(); });
+      field(label, s);
+    };
+    const check = (label: string, title: string, on: boolean, set: (v: boolean) => void) => {
+      const l = document.createElement('label'), c = document.createElement('input');
+      l.className = 'check';
+      l.title = title;
+      c.type = 'checkbox';
+      c.checked = on;
+      c.addEventListener('change', () => { set(c.checked); changed(); });
+      l.append(c, label);
+      menu.append(l);
+    };
+    choose('Hydrogens', p.hydrogens, [['all', 'All'], ['polar', 'On Heteroatoms'], ['none', 'None']], (v) => { p.hydrogens = v; });
+    choose('Labels', p.labels, [['auto', 'Automatic'], ['none', 'None'], ['hetero', 'Heteroatoms'], ['all', 'All Atoms']], (v) => { p.labels = v; });
+    choose('Background', p.background, [['gray', 'Light Gray'], ['white', 'White'], ['black', 'Black']], (v) => { p.background = v; });
+    const carbon = document.createElement('input');
+    carbon.type = 'color';
+    carbon.value = p.carbon;
+    carbon.addEventListener('input', () => { p.carbon = carbon.value; this.draw(); });
+    carbon.addEventListener('change', changed);
+    field('Carbon Color', carbon);
+    check('Depth Shading', 'The back of the model fades, as Format ▸ Rotate and Flip ▸ Depth Shading fades structures on the page', this.fog, (v) => { this.fog = v; });
+    check('Mark Selected Atoms', 'Ring the atoms selected in the drawing, when only part of the structure is selected', p.mark, (v) => { p.mark = v; });
+    this.drop(this.lookBtn, menu);
+  }
+
+  /** Export ▾: the conformer as a molfile, Gaussian/ORCA input, or every conformer as an XYZ or SD file. */
   private exportMenu(): void {
     const t = this.tools, m = this.model;
     // (Export ▾ pressed again while its menu is open closes it, as a menu button does; closed
@@ -733,29 +1141,21 @@ export class Viewer3d {
     const menu = document.createElement('div');
     menu.className = 'menu popup-menu v3d-menu';
     menu.setAttribute('role', 'menu');
-    const item = (label: string, run: () => void, on = true) => {
+    const item = (label: string, run: () => void, on = true, title = '') => {
       const x = document.createElement('button');
       x.type = 'button';
       x.setAttribute('role', 'menuitem');
       x.textContent = label;
+      x.title = title;
       x.disabled = !on;
-      x.addEventListener('click', () => { close(); run(); });
+      x.addEventListener('click', () => { this.closeMenu?.(); run(); });
       menu.append(x);
     };
     item('Gaussian/ORCA Input…', () => void this.exportQm(), !!t && !!m);
     item('XYZ File, All Conformers…', () => void this.exportAll('xyz'), !!t && !!m);
     item('SD File, All Conformers…', () => void this.exportAll('sdf'), !!t && !!m);
-    popupHost(this.exportBtn).append(menu);
-    const r = this.exportBtn.getBoundingClientRect(), mr = menu.getBoundingClientRect();
-    menu.style.left = `${Math.max(4, Math.min(r.right - mr.width, innerWidth - mr.width - 4))}px`;
-    menu.style.top = `${r.bottom + mr.height + 4 < innerHeight ? r.bottom + 2 : Math.max(4, r.top - mr.height - 2)}px`;
-    const close = () => { menu.remove(); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esc, true); if (this.closeMenu === close) this.closeMenu = null; };
-    this.closeMenu = close;
-    const away = (e: Event) => { if (!menu.contains(e.target as Node) && e.target !== this.exportBtn) close(); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !keyForWindowOver(e, menu)) { e.preventDefault(); e.stopPropagation(); close(); this.exportBtn.focus(); } };
-    document.addEventListener('pointerdown', away, true);
-    document.addEventListener('keydown', esc, true);
-    menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    item('Copy MOL', () => void this.copyMol(), !!m, 'Copy this conformer as a 3-D molfile (with hydrogens), for Chem3D, Avogadro, PyMOL or a calculation');
+    this.drop(this.exportBtn, menu);
   }
 
   /** Every conformer listed, in one multi-structure XYZ or SD file (energies in the comment line or a data field). */
@@ -778,82 +1178,22 @@ export class Viewer3d {
     if (!t || !this.model) return;
     // (the window shown in the unit energies are shown in; left as shown, it is the default itself)
     const unit = conformerEnergyUnit(), asShown = (kcal: number) => String(Math.round(fromKcal(kcal, unit) * 10) / 10);
-    const got = await ask('Full Search', [
+    const run = this.run, got = await ask('Full Search', [
       { name: 'starts', label: 'Starting conformers', value: String(DEFAULT_SEARCH.starts), type: 'number', help: 'More finds more conformers but takes longer (each is relaxed with MMFF94s+).' },
       { name: 'window', label: 'Energy window', value: asShown(DEFAULT_SEARCH.window), type: 'number', unit, help: 'Conformers more than this above the lowest are discarded.' },
       { name: 'rmsd', label: 'Duplicate threshold (RMSD)', value: String(DEFAULT_SEARCH.rmsd), type: 'number', unit: 'Å', help: 'Heavy atoms, after fitting one onto the other.' },
     ], { ok: 'Search' });
-    if (!got) return;
+    if (!got || this.replaced(run)) return;
     const num = (v: string, d: number, lo: number, hi: number) => { const x = parseFloat(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
     const opts = { starts: Math.round(num(got.starts, DEFAULT_SEARCH.starts, 10, 2000)), window: got.window === asShown(DEFAULT_SEARCH.window) ? DEFAULT_SEARCH.window : num(String(parseFloat(got.window) / fromKcal(1, unit)), DEFAULT_SEARCH.window, 0.5, 50), rmsd: num(got.rmsd, DEFAULT_SEARCH.rmsd, 0.05, 2) };
     this.setBusy(true, `Searching… 0 of ${opts.starts}`);
-    const run = this.run;
     try {
-      const m = await t.search(opts, (done, total) => { if (this.busy && run === this.run) this.info.textContent = `Searching… ${done} of ${total}`; });
+      const m = await t.search(opts, (done, total, what) => { if (this.busy && run === this.run) this.info.textContent = what ?? `Searching… ${done} of ${total}`; });
       if (run !== this.run) return;
       this.replaceModel(m, 'search');
-      this.flash(`Found ${m.conformers.length} conformer${m.conformers.length === 1 ? '' : 's'} within ${asShown(opts.window)} ${unit} from ${m.starts} starting points.`);
+      this.flash(m.method === ENGINE_NAME ? `Found conformers within ${asShown(opts.window)} ${unit} from ${m.starts} starting points; the 3-D engine optimized the lowest ${m.conformers.length === 1 ? 'one' : m.conformers.length}.` : `Found ${m.conformers.length} conformer${m.conformers.length === 1 ? '' : 's'} within ${asShown(opts.window)} ${unit} from ${m.starts} starting points.`);
     } catch (e) {
       if (run === this.run) this.flash(this.stopped ? 'Search stopped.' : (e as Error).message);
-    } finally {
-      if (run === this.run) this.setBusy(false);
-    }
-  }
-
-  /** Refine with xTB…: the program, solvent and how many, then each conformer through xtb. */
-  private async refineXtb(): Promise<void> {
-    // refined from the force-field conformers (Full Search's if it has run), not from xTB's own
-    const t = this.tools, m = this.tier === 'xtb' ? (this.results.search ?? this.results.quick ?? this.model) : this.model;
-    if (!t || !m) return;
-    if (!t.xtb) {
-      this.flash('xTB runs in the desktop app, which starts the xtb program installed on your computer. Use Export ▸ Gaussian/ORCA Input… here instead.');
-      return;
-    }
-    const p = t.prefs.xtb;
-    // (a molecule with few conformers is offered fewer, but the saved number is the person's own)
-    const shown = Math.min(p.count, m.conformers.length);
-    // (the multiplicity the last xTB Refine ran at is offered, as the force-field conformers refined
-    // from don't carry it, else the model's own: 3 for a drawn triplet carbene, or the lowest for the electron count)
-    const kept = this.results.xtb && chargeAndMultiplicity(this.results.xtb).multiplicity;
-    const spun = kept !== undefined ? { ...m, multiplicity: kept } : m;
-    const { multiplicity: own } = chargeAndMultiplicity(spun);
-    const got = await ask('xTB Refine', [
-      { name: 'exe', label: 'xtb program', value: p.exe, type: 'text', placeholder: 'xtb', help: '"xtb" finds it on your PATH; otherwise the full path to xtb (xtb.exe on Windows). Install it from conda-forge (conda install -c conda-forge xtb) or github.com/grimme-lab/xtb/releases. xtb is free software (LGPL 3.0).' },
-      { name: 'solvent', label: 'Solvent (ALPB)', value: p.solvent, options: [{ value: '', label: 'Gas phase' }, ...XTB_SOLVENTS.map((s) => ({ value: s, label: s }))] },
-      { name: 'mult', label: 'Multiplicity', value: String(own), type: 'number', help: 'Spin multiplicity (2S + 1): 1 for a closed shell, 2 for a radical, 3 for a triplet. It starts as the one these conformers were refined at, 3 for a carbene drawn as a triplet, or the lowest one for the number of electrons.' },
-      { name: 'opt', label: 'Optimize each conformer (otherwise energies only)', value: String(p.opt), type: 'checkbox' },
-      { name: 'count', label: 'Lowest conformers to refine', value: String(shown), type: 'number', help: `Of the ${m.conformers.length} shown. Each takes seconds to minutes, depending on its size.` },
-    ], { ok: 'Refine', note: 'Runs on this computer: nothing is sent anywhere.' });
-    if (!got) return;
-    const typed = parseFloat(got.count);
-    // a number typed (0 too: at least 1) is the one wanted; one left as offered keeps the saved number
-    const asked = Number.isFinite(typed) ? Math.max(1, Math.round(typed)) : p.count;
-    const wanted = asked === shown ? p.count : asked;
-    const opts: XtbOptions = { exe: got.exe.trim() || 'xtb', solvent: got.solvent, opt: got.opt === 'true', count: Math.max(1, Math.min(m.conformers.length, wanted)) };
-    // (the multiplicity is the molecule's, not a setting: it isn't kept for the next one)
-    Object.assign(t.prefs.xtb, { ...opts, count: wanted });
-    t.prefs.save();
-    // (a multiplicity that can't be, 0, 1.5 or a singlet with an odd number of electrons, isn't run;
-    // the program, solvent and the rest typed are saved first, so they come back when it is reopened)
-    const spin = xtbMultiplicity(spun, got.mult);
-    if ('error' in spin) { this.flash(spin.error); return; }
-    opts.multiplicity = spin.multiplicity;
-    this.setBusy(true, 'Starting xtb…');
-    const run = this.run;
-    try {
-      if (t.xtbVersion) await t.xtbVersion(opts.exe);
-      const refined = await refineWithXtb(m, opts, t.xtb, (done, total) => { if (run === this.run) this.info.textContent = `xTB: ${done} of ${total} done…`; }, () => this.stopped || run !== this.run);
-      if (run !== this.run) return;
-      if (refined !== m) {
-        this.replaceModel(refined, 'xtb');
-        const n = refined.conformers.length;
-        this.flash(xtbDoneText(n, refined.method ?? 'GFN2-xTB', this.stopped));
-      } else if (this.stopped) this.flash('xTB stopped.');
-    } catch (e) {
-      if (run !== this.run) return;
-      const msg = String((e as Error)?.message ?? e);
-      if (this.stopped) { this.flash('xTB stopped.'); return; }
-      this.flash(/could not be started|No such file|not found|cannot find/i.test(msg) ? `xtb could not be started from "${opts.exe}". Install it, or give the full path to xtb.` : msg);
     } finally {
       if (run === this.run) this.setBusy(false);
     }
@@ -869,7 +1209,7 @@ export class Viewer3d {
     // the Method box's text for each program, while the window is open (see Method's follow)
     const kept: Partial<Record<QmProgram, string>> = {};
     let shown: QmProgram = program;
-    const got = await ask('Gaussian/ORCA Input', [
+    const run = this.run, got = await ask('Gaussian/ORCA Input', [
       { name: 'program', label: 'Program', value: program, options: [{ value: 'orca', label: 'ORCA (.inp)' }, { value: 'gaussian', label: 'Gaussian (.gjf)' }] },
       { name: 'method', label: 'Method', value: q.method ?? QM_METHODS[program][0], type: 'text', suggestions: [...QM_METHODS.orca, ...QM_METHODS.gaussian],
         // picking the other program swaps an ORCA spelling for Gaussian's usual method (and back) in the box itself; a method typed by hand after that is left alone
@@ -889,7 +1229,7 @@ export class Viewer3d {
       { name: 'memory', label: 'Memory', value: String(q.memory ?? 16), type: 'number', unit: 'GB' },
       { name: 'which', label: 'Conformers', value: 'this', options: [{ value: 'this', label: `This one (${this.conf + 1})` }, { value: 'all', label: `All ${m.conformers.length} shown (one file each, in a zip)` }] },
     ], { ok: 'Save', note: m.method ? `Geometries from ${m.method}.` : undefined });
-    if (!got) return;
+    if (!got || this.replaced(run)) return;
     const prog = got.program === 'gaussian' ? 'gaussian' : 'orca';
     // a method spelled for the other program is swapped for this one's usual one
     const method = methodFor(prog, got.method);
@@ -903,7 +1243,7 @@ export class Viewer3d {
     Object.assign(t.prefs.qm, { program: o.program, method: o.method, job: o.job, solvent: o.solvent, cores: o.cores, memory: o.memory });
     t.prefs.save();
     // (a charge and multiplicity that no molecule of these atoms can have: Gaussian and ORCA stop on them at the start;
-    // the other settings are kept first, as the xTB dialog keeps its own)
+    // the other settings are kept first)
     // (the charge and multiplicity as typed: 1.4 or "abc" is not rounded to a number, nor 0 to a singlet)
     const ion = qmCharge(m, got.charge);
     if ('error' in ion) { this.flash(`${ion.error} No file was written. Change Charge and save again; the other settings were kept.`); return; }
@@ -973,38 +1313,26 @@ function fadeAmount(): number {
 }
 
 /** A conformer's energy, or null when it has none or it is not a number. */
+/** What shapes the force field could not relax are. */
+const UNRELAXED = 'MMFF94s+ has no parameters for one of the atoms, so these shapes are the torsion library\'s own, not relaxed, with no energies or populations.';
 const finiteEnergy = (e: number | null | undefined): number | null => (typeof e === 'number' && Number.isFinite(e) ? e : null);
 
 /**
- * The conformer line's tip: what ΔE is, this conformer's ΔE, and its own energy named as that (in
- * hartrees for xTB, the unit of the table for the force field), never beside the ΔE wording as if it were one.
+ * The conformer line's tip: what ΔE is, this conformer's ΔE, and its own energy named as that (in the
+ * unit of the table, for the force field), never beside the ΔE wording as if it were one.
  */
 export function conformerTip(method: string, energy: number | null, least: number | null): string {
-  if (method === NOT_RELAXED) return 'MMFF94s+ has no parameters for one of the atoms, so these shapes are the torsion library\'s own, not relaxed, with no energies or populations.';
+  if (method === NOT_RELAXED) return UNRELAXED;
   // (an energy that is not a number, from a run that went wrong, is none: never "NaN kcal/mol")
   const e = finiteEnergy(energy), lowest = finiteEnergy(least);
-  const xtb = method.startsWith('GFN2');
   const de = e !== null && lowest !== null ? e - lowest : null;
   const unit = conformerEnergyUnit(), shown = (kcal: number) => `${fromKcal(kcal, unit).toFixed(2)} ${unit}`;
-  const own = e === null ? '' : xtb ? `${(e / KCAL_PER_HARTREE).toFixed(6)} Eh` : shown(e);
+  // (the 3-D engine's energies are from a reference of its own: only their differences mean anything)
+  const own = e === null || method === ENGINE_NAME ? '' : shown(e);
   const one = de !== null ? `; this one ${de > 0 ? '+' : ''}${shown(de)} (its own energy ${own})` : own ? `; this one's own energy ${own}` : '';
   return `ΔE: energy above the lowest (${method})${one}. Population: Boltzmann population at 25 °C among the conformers listed.`;
 }
 
 /** Said when none of the shapes found has the hand drawn at a hindered axis. */
 export const OTHER_HAND = 'No shape found has the axis with the hand it is drawn with: these show the other hand, or a flat one.';
-
-/** What xTB Refine says it did: re-optimized the lowest few, or only worked out their energies at the shapes they had. */
-export function xtbFoundText(n: number, method: string): string {
-  const single = method.includes('single points');
-  return single ? `Energies of the lowest ${n} from ${method}, with their shapes kept.` : `The lowest ${n} re-optimized with ${method}.`;
-}
-
-/** What the message says when xTB Refine ends (or is stopped): refined, or only their energies worked out. */
-export function xtbDoneText(n: number, method: string, stopped = false): string {
-  const single = method.includes('single points');
-  const s = n === 1 ? '' : 's';
-  if (stopped) return single ? `xTB stopped. Kept the energies of the ${n} conformer${s} calculated so far.` : `xTB stopped. Kept the ${n} conformer${s} refined so far.`;
-  return single ? `Calculated the energies of ${n} conformer${s} with ${method}; ranked again by them.` : `Refined ${n} conformer${s} with ${method}; ranked again by their xTB energies.`;
-}
 

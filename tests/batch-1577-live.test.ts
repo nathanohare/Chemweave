@@ -8,7 +8,8 @@ import { bondRotamers } from '../src/chem/torsion-scan';
 import { withBondRotamers } from '../src/chem/bond-rotamers';
 import { equivalentForm, fittedRmsd, formsMoved, mergeConformers, symmetryOps } from '../src/chem/conformer-rank';
 import { newmanConformers, torsion } from '../src/chem/newman';
-import { refineWithXtb, type XtbRunner } from '../src/chem/xtb';
+import { refineWithEngine } from '../src/chem/engine3d/engine-refine';
+import type { EngineRunner } from '../src/chem/engine3d/engine-client';
 import { readFileSync } from 'node:fs';
 import { resolve as path } from 'node:path';
 import { Doc } from '../src/model';
@@ -197,14 +198,20 @@ describe('conformer shares in the Newman Projection window', () => {
     expect(new Set(again.map((x) => handOf(x, 2, [1, O, D]))).size).toBe(1);
   }, 60000);
 
-  it('keeps both gauche rows and their shares after xTB optimizes the shapes', async () => {
+  it('keeps both gauche rows and their shares after the 3-D engine optimizes the shapes', async () => {
     const { model } = await rows('CCCC', 1, 2);
-    let n = 0;
-    // a stand-in for xtb that leaves the shapes and puts gauche 0.001 hartree above anti
-    const run: XtbRunner = async (job) => ({ xyz: job.xyz, energy: -10 + 0.001 * n++ });
-    const r = await refineWithXtb(model as Model3d, { exe: 'xtb', solvent: '', opt: true, count: 8 }, run);
+    // a stand-in for the engine that leaves the shapes (no pull on any atom) and puts gauche 0.6 kcal/mol above anti
+    const dihedral = (x: number[]) => {
+      const p = (i: number) => x.slice(3 * i, 3 * i + 3);
+      const sub = (a: number[], b: number[]) => a.map((v, k) => v - b[k]);
+      const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+      const n1 = cross(sub(p(1), p(0)), sub(p(2), p(1))), n2 = cross(sub(p(2), p(1)), sub(p(3), p(2)));
+      const dot = n1.reduce((s, v, k) => s + v * n2[k], 0) / Math.hypot(...n1) / Math.hypot(...n2);
+      return Math.acos(Math.max(-1, Math.min(1, dot))) * 180 / Math.PI;
+    };
+    const run: EngineRunner = async ({ shapes }) => ({ energies: shapes.map((x) => (dihedral(x) > 150 ? 0 : 0.6275)), gradients: shapes.map((x) => x.map(() => 0)) });
+    const r = await refineWithEngine(model as Model3d, 8, run);
     const list = newmanConformers(r, r.conformers, 1, 2);
-    // 0.001 hartree is 0.6275 kcal/mol (CODATA 2018)
     const want = boltzmann([0, 0.6275, 0.6275]);
     expect(list).toHaveLength(3);
     list.forEach((x, i) => expect(x.population!).toBeCloseTo(want[i], 3));
