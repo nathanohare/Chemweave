@@ -78,6 +78,8 @@ export class ChemClient {
   onReady: () => void = () => {};
   /** Called when the engine stopped (a crash, a hang) and was restarted, or was left stopped: a short message for the status bar. */
   onRestart: (message: string) => void = () => {};
+  /** pKa values that an analysis said were on their way are there: ask again (see analyze's `pka`). */
+  onPkaReady: () => void = () => {};
   private worker: WorkerLike | null = null;
   private nextId = 1;
   /** Requests sent or waiting to be, in the order made (a Map keeps it): the worker answers in order. */
@@ -93,10 +95,12 @@ export class ChemClient {
   private loading: ReturnType<typeof setTimeout> | null = null;
   private js = '';
   private wasm = '';
+  private pka = '';
 
   constructor(base: string, private makeWorker: () => WorkerLike = defaultWorker) {
     this.js = new URL('RDKit_minimal.js', base).href;
     this.wasm = new URL('RDKit_minimal.wasm', base).href;
+    this.pka = new URL('pka/', base).href;
     this.start();
   }
 
@@ -129,7 +133,7 @@ export class ChemClient {
       this.failLoad(ENGINE_LOAD_SLOW);
       this.onRestart(ENGINE_LOAD_SLOW);
     }, LOAD_MS);
-    w.postMessage({ type: 'init', js: this.js, wasm: this.wasm } satisfies ChemRequest);
+    w.postMessage({ type: 'init', js: this.js, wasm: this.wasm, pka: this.pka } satisfies ChemRequest);
   }
 
   private failLoad(message: string): void {
@@ -154,6 +158,7 @@ export class ChemClient {
       return;
     }
     if (m.type === 'alive') { this.arm(); return; }
+    if (m.type === 'pkaReady') { this.onPkaReady(); return; }
     if (m.type === 'error' && m.id === undefined) {
       this.failLoad(m.message);
       return;
@@ -286,8 +291,9 @@ export class ChemClient {
     });
   }
 
-  analyze(mols: { molblock: string; map: number[] }[]): Promise<{ results: FragmentResult[]; ms: number }> {
-    return this.request<Extract<ChemResponse, { type: 'analyze' }>>((id) => ({ type: 'analyze', id, mols }));
+  /** `pka`: with the acidic and basic sites, which take the longest by far, so only the Analysis panel asks. */
+  analyze(mols: { molblock: string; map: number[] }[], pka = false): Promise<{ results: FragmentResult[]; ms: number }> {
+    return this.request<Extract<ChemResponse, { type: 'analyze' }>>((id) => ({ type: 'analyze', id, mols, ...(pka ? { pka } : {}) }));
   }
 
   /** Only the SMILES of each molfile, or why it can't be read (for telling structures apart without the analysis). */
