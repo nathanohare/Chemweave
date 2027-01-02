@@ -3168,7 +3168,9 @@ function declaredBonds(mol: string): number {
 export function molfileToKeep(doc: Doc, ids: number[], species: MolfileOptions['species'] = [], flagOwners?: MolfileOptions['flagOwners'], mols?: MolNoteSource[], repeats?: RepeatToWrite[]): string {
   const v3000 = ids.length > 999 || doc.bonds.size > 999;
   const ex = toMolfile(doc, ids, '', { species, v3000, files: true, ...(flagOwners ? { flagOwners } : {}), ...(repeats?.length ? { repeats } : {}) });
-  mols?.push(ex);
+  // (this molfile is kept inside Chemweave, not written for another program: nothing is said about
+  // the bond types another program may not open, which is about a file that leaves the app)
+  mols?.push({ ...ex, dativeKept: undefined, haptoKept: undefined });
   return ex.molblock;
 }
 
@@ -3621,6 +3623,13 @@ const ionicPartialNote = (got: { ionicLeft?: number; partialLeft?: number }) => 
  * bond, and a hapto or variable attachment bond, which has its end atoms with it. The type is in the
  * standard, but a program that reads the older types only stops at a file that holds one.
  */
+/** The bonds a written structure holds as MDL's bond type 9, told apart: a coordination bond, and a hapto or variable attachment bond (ENDPTS). */
+const typeNineOf = (mols: readonly FMol[]): { dative: number; hapto: number } => {
+  const nine = mols.flatMap((m) => m.bonds.filter((b) => b.dative));
+  const hapto = nine.filter((b) => b.endpts).length;
+  return { dative: nine.length - hapto, hapto };
+};
+
 export const typeNineNote = (dative: number, hapto = 0): string[] => {
   const n = dative + hapto;
   if (!n) return [];
@@ -4110,8 +4119,8 @@ export function writeSdfFile(doc: Doc, o: CtabOptions = {}): WrittenChem {
   const { scene, unknown, quadrupleLeft, ...left } = docToScene(doc, { multicentres: true, textSpecies: true, repeatUnits: 'mol' });
   const recs = scene.mols.map((m, i) => molblockOf([m], m.name ?? `Structure ${i + 1}`, o.v3000));
   const because = [...new Set(recs.map((r) => r.because).filter((b): b is string => !!b))].join('; ');
-  const nine = scene.mols.flatMap((m) => m.bonds.filter((b) => b.dative));
-  return { text: recs.map((r) => r.text + '$$$$\n').join(''), unknown, notes: [...(because ? [`structures with ${because} written as V3000, since V2000 can't hold them`] : []), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left), ...unsaidNote(left.wedgesUnsaid), ...partialHaptoNote(left.partialAsHapto), ...numberedLeftNote(left.numberedLeft, GROUP_UNCLEAR), ...unitLabelsNote(left.unitLabelsLeft, UNIT_UNCLEAR), ...nestedNote(left.repeatsDrawnOut), ...typeNineNote(nine.filter((b) => !b.endpts).length, nine.filter((b) => b.endpts).length), ...textLeftNote(left.textLeft)] };
+  const nine = typeNineOf(scene.mols);
+  return { text: recs.map((r) => r.text + '$$$$\n').join(''), unknown, notes: [...(because ? [`structures with ${because} written as V3000, since V2000 can't hold them`] : []), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left), ...unsaidNote(left.wedgesUnsaid), ...partialHaptoNote(left.partialAsHapto), ...numberedLeftNote(left.numberedLeft, GROUP_UNCLEAR), ...unitLabelsNote(left.unitLabelsLeft, UNIT_UNCLEAR), ...nestedNote(left.repeatsDrawnOut), ...typeNineNote(nine.dative, nine.hapto), ...textLeftNote(left.textLeft)] };
 }
 
 /** Hidden text left out of a Marvin or Ketcher file, which can't hide text. */
@@ -4135,13 +4144,13 @@ export function writeRxnFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenC
   if (!step) throw new Error('There is no reaction to save as RXN: draw the starting materials, an arrow and the products.');
   const of = (role: FRole) => scene.mols.filter((m) => m.role === role);
   const r = of('reactant'), p = of('product'), a = of('agent');
-  const nine = [...r, ...p, ...a].flatMap((m) => m.bonds.filter((b) => b.dative));
+  const nine = typeNineOf([...r, ...p, ...a]);
   // (the file holds the first step alone: a structure drawn away from the reaction, and the arrow
   // being an equilibrium, have no place in it and are said)
   const outside = scene.mols.filter((m) => !m.role).length;
   const equilibrium = left.stepArrow !== undefined && scene.arrows[left.stepArrow]?.kind === 'equilibrium' ? 1 : 0;
   const stepLeft = [...molsOutsideNote(outside), ...equilibriumNote(equilibrium), ...plainArrowNote(left.arrowsPlainInStep),
-    ...typeNineNote(nine.filter((b) => !b.endpts).length, nine.filter((b) => b.endpts).length)];
+    ...typeNineNote(nine.dative, nine.hapto)];
   const i3 = (n: number) => String(n).padStart(3);
   const because = o.v3000 ? null : [...new Set([...r, ...p, ...a].map((m) => needsV3000(...ctabOf([m]).slice(0, 2) as [MAtom[], MBond[]])).filter((b): b is string => !!b))].join('; ') || null;
   // (the counts line has three columns for each number: V3000 for a step of 1000 species or more, as for a molecule of 1000 atoms or more)

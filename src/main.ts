@@ -6521,8 +6521,10 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
   const chosen = selectedSpecies();
   const lone = chosen.length ? null : loneAtomStructure();
   const picked = pickedWithFrames().atoms, any = picked.size > 0 || chosen.length > 0 || !!lone;
-  // (a frame picked holds what is written: where it holds no structure, because its own are hidden or
-  // it holds only text and shapes, the rest of the drawing isn't written in its place)
+  // (a frame selected holds what is written: where it holds no structure, because its own are hidden
+  // or it holds only text and shapes, the rest of the drawing isn't written in its place. Only text,
+  // a shape or an arrow selected still writes the whole drawing, although Copy as SMILES and Copy as
+  // Molfile Text ask for a structure: filed on the issue, the maintainer's call)
   if (!any && framePicked(doc, editor.sel)) return { atoms: [], species: [] };
   // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds)
   const atoms = [...(lone ?? (any ? picked : drawnAtomIds(doc)))];

@@ -13,7 +13,9 @@ import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { Doc, type Arrow } from '../src/model';
 import type { Selection } from '../src/editor/editor';
-import { molfileToSave, molNoteSentences, writeMolFile, writeRxnFile, writeSdfFile } from '../src/io/chem-formats';
+import { molfileToKeep, molfileToSave, molNoteSentences, writeMolFile, writeRxnFile, writeSdfFile, type MolNoteSource } from '../src/io/chem-formats';
+import { bondHapto } from '../src/chem/hapto';
+import { sdFile } from '../src/cli/ops';
 import { drawingFileLoses } from '../src/workspace';
 import { framePicked, withFrameMembers } from '../src/io/extract-drawing';
 
@@ -76,6 +78,19 @@ describe('a name too long for a file\'s title line', () => {
   });
 });
 
+describe('a name too long, said as a sentence', () => {
+  it('is in the message Export Molfile and Batch Convert show, and left out where a Full Name item holds the whole name', async () => {
+    const doc = new Doc();
+    doc.edit('Draw', () => ethane(doc, 0));
+    const long = 'Reaction of the starting material with the reagent, run again at room temperature, second try';
+    expect(molNoteSentences([molfileToSave(doc, [...doc.atoms.keys()], long)]).join(' ')).toMatch(/The name was shortened to the 80 characters/);
+    // (the command line's SD file writes the whole name in a Full Name item, so nothing is lost and nothing is said)
+    const sd = await sdFile([{ name: long, doc }]);
+    expect(sd.data).toContain('> <Full Name>');
+    expect(sd.notes.join(' ')).not.toMatch(/shortened/);
+  });
+});
+
 describe('a coordination bond kept in a saved file', () => {
   it('is said with a molfile, which another program may refuse', () => {
     const got = writeMolFile(etherateAdduct(), 'Adduct');
@@ -93,7 +108,8 @@ describe('a coordination bond kept in a saved file', () => {
     expect(writeRxnFile(doc, 'Adduct').notes ?? []).toContainEqual(expect.stringMatching(NOTE_ABOUT_DATIVE));
   });
   it('is said the same way by a molfile and an SD file of a metal label, and by the message Export Molfile shows', () => {
-    // a label standing for a metal with its carbonyls, which the file writes with a coordination bond for each (PubChem CID 11972370 is Cr(CO)6; here three of them on a carbon)
+    // a label standing for a metal with its carbonyls, which the file writes with a coordination bond for each
+    // (no source needed: how many bonds the file writes, not a chemistry answer)
     const doc = new Doc();
     doc.edit('Draw', () => {
       const a = doc.addAtom(0, 0, 6, { label: 'Cr(CO)3' }).id;
@@ -109,6 +125,33 @@ describe('a coordination bond kept in a saved file', () => {
     // (the note is about what the file keeps, not about something left out)
     expect(drawingFileLoses(etherateAdduct(), 'mol')).toBe(false);
     expect(drawingFileLoses(etherateAdduct(), 'sdf')).toBe(false);
+  });
+  it('names hapto bonds as hapto, not as coordination bonds', () => {
+    // azaferrocene, an iron between a cyclopentadienyl and a pyrrolyl ring, each bonded η⁵ (one hapto bond a ring)
+    // (no source needed: how the file writes the two bonds drawn, not a chemistry answer)
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    doc.edit('Draw', () => {
+      const fe = doc.addAtom(0, 0, 26).id;
+      for (const dy of [-30, 30]) {
+        const ring: number[] = [];
+        for (let i = 0; i < 5; i++) {
+          const t = (-90 + i * 72) * Math.PI / 180;
+          ring.push(doc.addAtom(Math.cos(t) * L * 0.85, Math.sin(t) * L * 0.34 + dy, dy < 0 && i === 0 ? 7 : 6).id);
+        }
+        for (let i = 0; i < 5; i++) doc.addBond(ring[i], ring[(i + 1) % 5], 1.5, 'solid', { circle: true });
+        bondHapto(doc, fe, ring);
+      }
+    });
+    const said = (writeMolFile(doc, 'Sandwich').notes ?? []).join(' ');
+    expect(said).toMatch(/the 2 hapto bonds are written as MDL bond type 9/);
+    expect(said).not.toMatch(/coordination bond/);
+  });
+  it('is not said of the molfile the Compound Library and an SI compound keep, which stays in the app', () => {
+    const doc = etherateAdduct(), ids = [...doc.atoms.keys()];
+    const mols: MolNoteSource[] = [];
+    molfileToKeep(doc, ids, [], undefined, mols);
+    expect(molNoteSentences(mols).join(' ')).not.toMatch(/bond type 9/);
   });
   it('is not said where there is none', () => {
     const doc = new Doc();
