@@ -169,6 +169,7 @@ const VC_K: number[][] = [
   [0.62, 0.41, 0.77, 0.80, 0.88, 0.70, 0.51, 0.34, 0.35, 0.55, 0.52, 0.59, 0.68],
 ];
 
+// duplicate-ok: the pKa network's features must stay exactly as it was trained, whatever the charge network's copy becomes
 function piType(z: number, coreE: number): string | null {
   const two = coreE >= 1.5;
   switch (z) {
@@ -187,12 +188,14 @@ function piType(z: number, coreE: number): string | null {
 }
 
 const hOf = (pt: string): number => (pt === 'Br' ? 1.50 : VC_H[(VC_ORDER as readonly string[]).indexOf(pt)]);
+// duplicate-ok: the pKa network's features must stay exactly as it was trained, whatever the charge network's copy becomes
 const kOf = (pt1: string, pt2: string): number => {
   if (pt1 === 'Br' || pt2 === 'Br') return 0.30;
   const i = (VC_ORDER as readonly string[]).indexOf(pt1), j = (VC_ORDER as readonly string[]).indexOf(pt2);
   return VC_K[Math.max(i, j)][Math.min(i, j)];
 };
 
+// duplicate-ok: the pKa network's features must stay exactly as it was trained, whatever the charge network's copy becomes
 const cmpNumArr = (a: readonly number[], b: readonly number[]): number => {
   const len = Math.min(a.length, b.length);
   for (let i = 0; i < len; i++) if (a[i] !== b[i]) return a[i] - b[i];
@@ -382,6 +385,7 @@ export function canonicalizeHeavyGraph(g: HeavyGraphInput): {
   return { canGraph, perm, invPerm, edgeMap };
 }
 
+// duplicate-ok: the pKa network's features must stay exactly as it was trained, whatever the charge network's copy becomes
 function eighSymmetricDesc(A: Float64Array, n: number): { evals: Float64Array; evecs: Float64Array } {
   const M = new Float64Array(A);
   const V = new Float64Array(n * n);
@@ -425,10 +429,12 @@ function eighSymmetricDesc(A: Float64Array, n: number): { evals: Float64Array; e
   return { evals, evecs };
 }
 
+// duplicate-ok: the pKa network's features must stay exactly as it was trained, whatever the charge network's copy becomes
 function smallestRings(nAtoms: number, edges: [number, number][], maxRing = 8): { atomRing: number[]; bondRing: number[] } {
   const adj: [number, number][][] = Array.from({ length: nAtoms }, () => []);
   edges.forEach(([u, v], bi) => { adj[u].push([v, bi]); adj[v].push([u, bi]); });
   const bondRing = new Array<number>(edges.length).fill(0);
+  // duplicate-ok: the pKa network's features must stay exactly as it was trained, whatever the charge network's copy becomes
   edges.forEach(([u, v], bi) => {
     const dist = new Map<number, number>([[v, 0]]);
     const q = [v];
@@ -502,6 +508,7 @@ function solveHuckelState(
     const H = new Float64Array(kLen * kLen);
     comp.forEach((_, idxA) => { H[idxA * kLen + idxA] = hOf(pts[idxA]); });
     const compBonds: [number, number, number, number][] = [];
+    // duplicate-ok: the pKa network's features must stay exactly as it was trained, whatever the charge network's copy becomes
     edges.forEach(([u, v], bi) => {
       const iu = loc.get(u), iv = loc.get(v);
       if (iu !== undefined && iv !== undefined) {
@@ -531,6 +538,7 @@ function solveHuckelState(
     const homoSet = occIdx.length ? Array.from({ length: kLen }, (_, i) => i).filter((i) => Math.abs(evals[i] - evals[occIdx[occIdx.length - 1]]) < 1e-6) : [];
     const lumoSet = virIdx.length ? Array.from({ length: kLen }, (_, i) => i).filter((i) => Math.abs(evals[i] - evals[virIdx[0]]) < 1e-6) : [];
 
+    // duplicate-ok: the pKa network's features must stay exactly as it was trained, whatever the charge network's copy becomes
     comp.forEach((a, idxA) => {
       let pop = 0;
       for (let k = 0; k < kLen; k++) pop += occ[k] * evecs[idxA * kLen + k] ** 2;
@@ -653,6 +661,7 @@ function extractCanonicalPkaFeatures(g: HeavyGraphInput) {
   };
 
   type Score = [number, number, number, number];
+  // duplicate-ok: the pKa network's features must stay exactly as it was trained, whatever the charge network's copy becomes
   const scoreState = (nbS: number[], piS: number[]): Score => {
     let octets = 0, sepPen = 0, enScore = 0;
     const totalPi = piS.reduce((t, x) => t + x, 0);
