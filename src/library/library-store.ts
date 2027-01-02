@@ -252,17 +252,20 @@ export function writePlaceChoice(store: KeepStore, c: PlaceChoice): Promise<void
  * library as written, and its text. `overBlank`: a file with nothing in it is taken for none and
  * written over (the person said so); otherwise it stops the save.
  */
-async function writeMerged(place: LibraryPlace, mine: LibraryData, overBlank = false, changed: ReadonlySet<string> = new Set(), clock = Date.now()): Promise<{ merged: LibraryData; text: string }> {
+async function writeMerged(place: LibraryPlace, mine: LibraryData, overBlank = false, changed: ReadonlySet<string> = new Set(), clock = Date.now(), seenAt?: ReadonlyMap<string, number>): Promise<{ merged: LibraryData; text: string }> {
   // what is there now; if it can't be read (a cloud folder not synced, a file half written),
   // nothing is written over it: the changes wait here, and are saved with the next change
   const read = () => place.read().catch((e: unknown) => { if (overBlank && e instanceof BlankLibraryError) return null; throw e; });
   let text = await read();
+  // (the stamps the file had when this save first read it: one that changes while this save runs was
+  // written by someone at that folder just now, and the merge keeps it, clock ahead or not)
+  const seen = seenAt ?? stampsSeen(text ? parseLibrary(text) : null);
   let merged: LibraryData, text2: string;
   for (let i = 0, last = false; ; i++) {
     const problem = text?.trim() ? libraryTextProblem(text) : null;
     if (problem) throw new Error(problem);
     const there: LibraryData | null = text ? parseLibrary(text) : null;
-    merged = pruneDeleted(there ? mergeLibraries(there, stampedPast(mine, there, changed, clock)) : mine);
+    merged = pruneDeleted(there ? mergeLibraries(there, stampedPast(mine, there, changed, clock, seen)) : mine);
     text2 = libraryText(merged);
     if (last) break;
     // another computer sharing the folder may have written since the read: read it again just
@@ -287,7 +290,7 @@ async function writeMerged(place: LibraryPlace, mine: LibraryData, overBlank = f
     const problem = libraryTextProblem(back);
     if (problem) throw new Error(problem);
     const there = parseLibrary(back);
-    merged = pruneDeleted(mergeLibraries(there, stampedPast(merged, there, changed, clock)));
+    merged = pruneDeleted(mergeLibraries(there, stampedPast(merged, there, changed, clock, seen)));
     const again = libraryText(merged);
     if (again === back) { text2 = again; break; }
     text2 = again;
@@ -325,6 +328,13 @@ async function settles(p: Promise<unknown>, ms: number): Promise<boolean> {
 /** When each reference, compound and collection of a library was last changed, by id. */
 const stampsOf = (lib: LibraryData): Map<string, number> =>
   new Map([...lib.references, ...lib.compounds, ...lib.collections].map((x) => [x.id, x.modified]));
+
+/** The same, deleted marks counted too: what a save or a move read before it ran (stampedPast's `seenAt`). */
+const stampsSeen = (lib: LibraryData | null): ReadonlyMap<string, number> => {
+  const out = lib ? stampsOf(lib) : new Map<string, number>();
+  for (const [id, at] of Object.entries(lib?.deleted ?? {})) if (!out.has(id)) out.set(id, at);
+  return out;
+};
 
 /**
  * The library while the app is open: loaded the first time it is needed, changed in memory
@@ -694,7 +704,7 @@ export class Library {
       try {
         const mine = this.data;
         unread = this.readWhy;
-        const { merged } = await writeMerged(place, asMoved(mine), false, new Set(inMove), now);
+        const { merged } = await writeMerged(place, asMoved(mine), false, new Set(inMove), now, stampsSeen(their));
         this.place = place;
         this.problem = '';
         this.unsaved = false;

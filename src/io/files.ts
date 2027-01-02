@@ -468,6 +468,17 @@ export async function askSaveChanges(name: string): Promise<'save' | 'discard' |
   }
 }
 
+/**
+ * Show something the person must read in the system's style: a message box, not a flash, so it is
+ * not hidden behind the window they are working in (the References window, when the library moves).
+ */
+export async function showNote(message: string): Promise<void> {
+  if (desktop) {
+    const { message: show } = await import('@tauri-apps/plugin-dialog');
+    await show(message, { title: 'Chemweave', kind: 'info' });
+  } else window.alert(message);
+}
+
 /** Show an error in the system's style. */
 export async function showError(message: string): Promise<void> {
   if (desktop) {
