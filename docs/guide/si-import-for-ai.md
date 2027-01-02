@@ -52,7 +52,7 @@ Chemweave older than 0.1.257 (**Help ▸ About Chemweave**) keeps projects as fo
 | Run code and exchange files, but not reach the chemist's disk | Have the chemist upload the sources and the `.chemsi` file (it is a zip). Build the project, run the [checks](#check-your-work), and return a new `.chemsi` file. The chemist opens it and sends you the Warnings page's text |
 | Only write text | See [Text-only assistants](#text-only-assistants) |
 
-**Insert ▸ Import SI…** in Chemweave reads a Word or PDF SI automatically: general procedures, compounds, text, figures, tables, references, and structures and spectra where it can. For a finished, regularly laid-out SI, suggest that the chemist runs it first, reviews what it found, and closes the project; you then check the result against the source and fill in what it missed (it keeps text it couldn't place in each compound's Notes). Build the files yourself when the data are spread over many files, the SI is a rough draft, or the import gets much of it wrong.
+**Insert ▸ Import SI…** in Chemweave reads a Word or PDF SI automatically: general procedures, compounds, text, figures, tables, references, and structures and spectra where it can. It is a work in progress: every compound must be compared with the original. For a finished, regularly laid-out SI, suggest that the chemist runs it first, reviews what it found, and closes the project; you then check the result against the source and fill in what it missed (it keeps text it couldn't place in each compound's Notes). Build the files yourself when the data are spread over many files, the SI is a rough draft, or the import gets much of it wrong.
 
 ## Working in the open project
 

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { beforeAll, expect, it } from 'vitest';
 import { predictPka, usePkaModel } from '../src/chem/pka/pka-model';
 import { panelProps } from '../src/chem/props';
+import { pkaTip } from '../src/ui/analysis-panel';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
 beforeAll(async () => {
@@ -24,4 +25,23 @@ it('gives an anilinium no N–H value of the neutral aniline’s', () => {
     expect(pka.map((x) => x.kind)).toEqual(['base']);
     expect(pka.every((x) => x.value < 15 && (x.dmso?.value ?? 0) < 15)).toBe(true);
   }
+});
+it.each([
+  // Ref: Hall, J. Am. Chem. Soc. 1957, 79, 5441: ethylenediamine's conjugate acid loses its first H⁺ at 7.52 and its second at 9.98
+  // Ref: Bjerrum et al., Stability Constants, Chemical Society, London, 1958: piperazine's, 5.68 and 9.82
+  ['NCCN', '[NH3+]CCN', '[NH3+]CC[NH3+].[Cl-].[Cl-]', 7.52, 9.98], ['C1CNCCN1', 'C1C[NH2+]CCN1', 'C1C[NH2+]CC[NH2+]1', 5.68, 9.82],
+])('tells the steps of %s in the order its drawn form goes through them', (neutral, one, two, low, high) => {
+  const steps = (s: string) => shown(s).pka.map((x) => [x.kind, x.value, ...(x.from.how === 'measured' ? x.from.later ?? [] : [])]);
+  expect([steps(neutral), steps(one), steps(two)]).toEqual([[['base', high, low]], [['base', high], ['base', low]], [['base', low, high]]]);
+  // (the neutral one takes them; the salt, whose preview has lost one, loses them)
+  expect(pkaTip(shown(neutral).pka[0])).toContain(`This is for the first H⁺ it takes. Once it has that one, the next has ${low}.`);
+  expect(pkaTip(shown(two).pka[0])).toContain(`This is for losing the first H⁺. Once it is gone, the next has ${high}.`);
+  // (the other nitrogen still has its H⁺ at the lower one, and not at the higher)
+  const why = (s: string, v: number) => [...shown(s).pka.find((x) => x.value === v)!.known!.reasons, ...shown(s).pka.find((x) => x.value === v)!.known!.against].map((f) => f.cls);
+  for (const s of [one, two]) expect([s, why(s, low)]).toEqual([s, ['charge']]);
+  for (const s of [neutral, one]) expect([s, why(s, high)]).toEqual([s, ['induction']]);
+});
+it('keeps the reasons of an amino acid’s ammoniums as they are however it is drawn', () => {
+  // no source needed: which effect only. Lysine's side chain has its H⁺ when the α-nitrogen loses its own, too far away to count
+  for (const s of ['[NH3+]CCCCC([NH3+])C(=O)O', '[NH3+]CCCCC([NH3+])C(=O)[O-]']) expect(shown(s).pka.find((x) => x.value === 8.95)!.known!.reasons.map((f) => f.cls)).toEqual(['induction']);
 });
