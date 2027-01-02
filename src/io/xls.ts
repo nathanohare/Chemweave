@@ -593,7 +593,9 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   let ansi = WIN1252, linkText = WIN1252;
   const sst: string[] = [];
   const formats = new Map<number, string>(Object.entries({ ...BUILTIN_FORMATS, ...MONEY_FORMATS }).map(([k, v]) => [Number(k), v]));
-  const said = new Set<number>(), excelStyles: ExcelStyles = {};
+  // (the number formats the cell looks use: a code written out for a format of no use here says nothing of them)
+  const used = new Set(globals.filter((g) => g.id === R.XF && g.data.length >= 4).map((g) => u16(g.data, 2)));
+  const said = new Set<number | string>(), excelStyles: ExcelStyles = {};
   const fonts: { bold: boolean; italic: boolean; underline: boolean }[] = [];
   const xfs: (CellStyle | undefined)[] = [];
   const sheets: { name: string; at: number; hidden: boolean }[] = [];
@@ -622,10 +624,19 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         for (let k = 0; k < n && r.at < d.length; k++) sst.push(r.rich());
         break;
       }
-      case R.FORMAT: case R.FORMAT_OLD:
-        said.add(u16(d, 0));
-        formats.set(u16(d, 0), biff8 ? xlString(d, 2, true, WIN1252, rec.breaks) : shortString(d, 2, false, ansi));
+      case R.FORMAT: case R.FORMAT_OLD: {
+        const id = u16(d, 0), code = biff8 ? xlString(d, 2, true, WIN1252, rec.breaks) : shortString(d, 2, false, ansi);
+        said.add(id);
+        // a code the file writes out is its own, whatever number it has, so it is saved as written
+        // rather than as a built-in number, whose currency or date is the reader's own (readStyles
+        // keeps an .xlsx file's the same way)
+        // (a cell on a built-in number of the same code follows it, since a style holds the code
+        // alone: the written-out one is what this program shows, so it is the one to keep)
+        if (used.has(id)) said.add(code);
+        if (used.has(id) && !(id in BUILTIN_FORMATS) && Object.values(BUILTIN_FORMATS).includes(code)) (excelStyles.numFmts ??= []).push(code);
+        formats.set(id, code);
         break;
+      }
       case R.FONT:
         fonts.push({ bold: u16(d, 6) >= 700, italic: (u16(d, 2) & 2) !== 0, underline: d[10] > 0 });
         break;
@@ -713,7 +724,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // another program's text is shown as it wrote it (Q1 stays Q1, not Q₁)
   book.autoChem = false;
   book.date1904 = date1904;
-  if (excelStyles.moneyFmts) book.excelStyles = excelStyles;
+  if (excelStyles.moneyFmts || excelStyles.numFmts) book.excelStyles = excelStyles;
   let unreadFormulas = 0;
   // rows of no record hidden by their sheet's setting that are still kept one by one
   let unlistedLeft = MAX_ROWS;
