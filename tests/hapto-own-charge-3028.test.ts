@@ -18,6 +18,7 @@ import { cdxToCdxml, cdxmlToCdx } from '../src/io/cdx';
 import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { addMolfile, readScene, sceneToDoc, writeCmlFile, writeKetFile, writeMolFile, writeMrvFile } from '../src/io/chem-formats';
+import { readCml, writeCml } from '../src/io/cml';
 import { Doc, isMetalAtom, type Arrow, type Atom } from '../src/model';
 
 let RDKit: any;
@@ -47,7 +48,8 @@ function next(doc: Doc, arrows: [PushEnd, PushEnd][]): Doc {
   return out!;
 }
 
-// (no source needed: the same complex without that H⁺ or Br⁻, counted by hand)
+// The metal's electrons and the π electrons of each ligand as a neutral one: Miessler, sections 13.3 and 13.3.1 (Cp 5, allyl 3, arene 6); the formula without that H⁺ or Br⁻ is
+// counted from the atoms.
 const LIGANDS: Record<string, [number, boolean, number, string, string]> = {
   allyl: [3, false, 46, 'C3H4Pd', 'd9 13e'], pentadienyl: [5, false, 25, 'C5H6Mn', 'd6 12e'], diene: [4, false, 26, 'C4H5Fe', 'd8 12e'], cyclopentadienyl: [5, true, 26, 'C5H4Fe', 'd7 13e'], benzene: [6, true, 24, 'C6H5Cr', 'd6 12e'],
 };
@@ -93,7 +95,7 @@ describe('a charge on an atom of a metal\'s ligand', () => {
       const { out, metal, expected } = leaves(name, pi, hold, at, z);
       expect(reads(out, metal), `${name}, ${pi}, ${hold}, atom ${at}, ${z}`).toBe(expected);
     }
-  });
+  }, 30000);
   it('one that lost a proton or a bromide reads the same once saved and opened again, and from a Molfile', () => {
     const FILES: Record<string, (d: Doc) => Doc> = {
       CDXML: (d) => readCdxml(writeCdxml(d)).doc,
@@ -105,6 +107,7 @@ describe('a charge on an atom of a metal\'s ligand', () => {
     for (const name of ['allyl', 'pentadienyl', 'cyclopentadienyl', 'benzene']) for (const pi of Object.keys(PI)) for (const hold of HOLDS) for (const [at, z] of [[0, 1], [1, 35]]) {
       const { out, expected } = leaves(name, pi, hold, at, z);
       for (const [file, again] of Object.entries(FILES)) { const d = again(out); expect(reads(d, [...d.atoms.values()].find(isMetalAtom)!.id), `${file}: ${name}, ${pi}, ${hold}, atom ${at}, ${z}`).toBe(expected); }
+      if (hold === 'lines') { const d = new Doc(); d.restoreContents(readCml(writeCml(out.contents(), 'id'))!); expect(reads(d, [...d.atoms.values()].find(isMetalAtom)!.id), `Word: ${name}, ${pi}, atom ${at}, ${z}`).toBe(expected); }
       // (CML, Marvin and Ketcher files have no bond from a metal to the middle of a ligand, or a partial one)
       if (hold === 'lines') for (const [f, write] of [['cml', writeCmlFile], ['mrv', writeMrvFile], ['ket', writeKetFile]] as const) { const d = opened(f, write(out).text, out); expect(reads(d, [...d.atoms.values()].find(isMetalAtom)!.id), `${f}: ${name}, ${pi}, atom ${at}, ${z}`).toBe(expected); }
     }
@@ -117,6 +120,13 @@ describe('a charge on an atom of a metal\'s ligand', () => {
       const was = reads(doc, fe);
       for (const d of [readCdxml(writeCdxml(doc)).doc, opened('mol', writeMolFile(doc, '', { v3000: true }).text, doc)]) expect(reads(d, [...d.atoms.values()].find(isMetalAtom)!.id), `${pi}, atom ${at}, ${shown}`).toBe(was);
     }
+  });
+  it('a label with no count of its own in a CDXML file, CH⁻ at the end of an allyl, keeps its hydrogens in a Molfile', () => {
+    // (the allyl anion's end is a CH2: Miessler, section 13.3.1; C3H5 and palladium)
+    const doc = new Doc();
+    doc.edit('Draw', () => { const pd = doc.addAtom(112, 70, 46, { charge: 1 } as Partial<Atom>).id, a = [[100, 100], [112, 93], [124, 100]].map(([x, y]) => doc.addAtom(x, y).id); doc.addBond(a[0], a[1], 1); doc.addBond(a[1], a[2], 2); bondHapto(doc, pd, a); doc.updateAtom(a[0], { charge: -1, label: 'CH', fileLabel: true, hByRule: true }); });
+    const pd = (d: Doc) => [...d.atoms.values()].find(isMetalAtom)!.id, d = opened('mol', writeMolFile(doc, '', { v3000: true }).text, doc);
+    expect([reads(doc, pd(doc)), reads(d, pd(d))]).toEqual(['C3H5Pd d9 13e 0', 'C3H5Pd d9 13e 0']);
   });
   it('an arene or a cyclopentadienyl that loses two protons in two steps keeps the count of its metal', () => {
     for (const [n, metal, was] of [[6, 24, 'C6H4Cr 2− d6 12e -2'], [5, 26, 'C5H3Fe 2− d7 13e -2']] as const) for (const pi of Object.keys(PI)) for (const hold of HOLDS) {

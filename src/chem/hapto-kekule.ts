@@ -151,7 +151,7 @@ export function metalLigandAtoms(doc: Doc): Set<number> {
  * with them written out: with no label the charge would be read as the ligand's. `ligand`: metalLigandAtoms.
  */
 export function saysOwnCharge(doc: Doc, a: Atom, hydrogens: number, ligand: () => ReadonlySet<number>): boolean {
-  if (a.z !== 6 || Math.abs(a.charge) !== 1 || a.radical || !ligand().has(a.id)) return false;
+  if (a.z !== 6 || Math.abs(a.charge) !== 1 || a.radical || (a.fileLabel && a.hByRule) || !ligand().has(a.id)) return false;
   return doc.neighbors(a.id).filter((n) => !isMetalAtom(n) && !n.multi && !outsideValence(doc.bondBetween(a.id, n.id)!)).length + hydrogens === 2;
 }
 

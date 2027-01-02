@@ -26,7 +26,7 @@
 // again, as Chem4Word writes only the attributes it knows.
 
 import type { Atom, Bond, Contents } from '../model';
-import { drawnHaptoKekule, lineLigands, type HaptoKekule } from '../chem/hapto-kekule';
+import { drawnHaptoKekule, lineLigands, metalLigandAtoms, saysOwnCharge, type HaptoKekule } from '../chem/hapto-kekule';
 import { Doc, isMetalAtom, outsideValence, oxideBond, PARTIAL } from '../model';
 import { toMolfile } from '../chem/molfile';
 import { drawnDepthWedges, drawnHand, keepShapeWedges } from '../chem/ring-views';
@@ -172,6 +172,7 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
   };
   let next = 1;
   const hTotal = new Map<number, number>();
+  const ownMark = new Set<number>();
   const singletMark = new Set<number>();
   // (the molecules and elements with an atom with no spinMultiplicity: such a file gives it only where it means something)
   // (keyed by molecule and element: an unmarked carbon beside a marked one says the file marks only
@@ -221,6 +222,7 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
     }
     const hc = parseInt(a.getAttribute('hydrogenCount') ?? '', 10);
     if (z !== undefined && hc >= 0) hTotal.set(id, hc);
+    if (z === 6 && hc >= 0 && a.hasAttribute('mrvValence')) ownMark.add(id);
     if (a.getAttribute('spinMultiplicity')?.trim() === '1') { singletMark.add(id); molOf.set(id, mol); }
     // (a heavy atom with neither mark, in this molecule: the file gives spin only where it means
     // something; a hydrogen atom left plain says nothing)
@@ -279,7 +281,8 @@ function readRoot(root: Element, notes: ReadNotes = { ids: new Map(), wedges: ne
   for (const [id, n] of hTotal) {
     const a = byId.get(id)!;
     const { sum, drawn } = stats.get(id) ?? NO_BONDS;
-    const label = statedHLabel(a.z, n - drawn, sum, a.charge, a.radical);
+    // (and a charge beside a metal ligand's own, ownCharges, with the hydrogens it has)
+    const label = statedHLabel(a.z, n - drawn, sum, a.charge, a.radical) ?? (ownMark.has(id) && a.charge && n >= drawn ? hLabel(a.z, n - drawn) : null);
     if (label) a.label = label;
   }
   // (an atom extremely far off is brought closer, as opening the file does: sceneToDoc. Half as far as may be when the
@@ -951,6 +954,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
   if (c.bonds.some((b) => multi.has(b.a1) || multi.has(b.a2))) warn?.(C4W_MULTICENTER_NOTE);
   // (of the drawing as it is, before its rings are charged: that tells the lines counted as no bond)
   const lines = ligandLines(c);
+  const beside = ownCharges(c);
   c = ionicHapto(c);
   const joined = new Map<number, number>();
   for (const b of c.bonds) if (!outsideValence(b)) for (const id of [b.a1, b.a2]) joined.set(id, (joined.get(id) ?? 0) + Math.max(1, Math.floor(b.order)));
@@ -996,8 +1000,9 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       // (a singlet's spinMultiplicity 1 is every ordinary atom's too: Marvin's radical="divalent1"
       // beside it says so on any atom, a nitrene or a silylene as well as a carbene)
       const spin = a.radical ? ` spinMultiplicity="${SPIN_OUT[a.radical]}"${a.radical === 'singlet' ? ' radical="divalent1"' : ''}` : '';
-      const n = hydrogenCount(a, stats);
-      const hc = n !== null ? ` hydrogenCount="${n}"` : '';
+      const { sum, drawn } = stats.get(a.id) ?? NO_BONDS, ownH = beside.get(a.id), n = ownH !== undefined ? ownH + drawn : hydrogenCount(a, stats);
+      // (beside a charge that is not the metal ligand's own, its valence too, as in a .cml file: what tells it from the ligand's)
+      const hc = `${n !== null ? ` hydrogenCount="${n}"` : ''}${ownH !== undefined ? ` mrvValence="${Math.round(sum) + ownH}"` : ''}`;
       const enh = a.enhStereo ? ` mrvStereoGroup="${enhOut(a.enhStereo)}"` : '';
       // (a group whose name is an element's symbol: the name, for this program to read back)
       const named = a.label?.trim(), said = named && named !== sym && elementNumber(named) !== undefined && groupType(named) === sym ? ` c4w:label="${xml(named)}"` : '';
@@ -1093,6 +1098,21 @@ function chairWedges(c: Contents): Map<number, ShapeWedge> {
       for (const [k, v] of drawnDepthWedges(d, f)) out.set(k, v);
     }
   } catch { /* written as drawn */ }
+  return out;
+}
+
+/** The carbons of a metal's ligands whose label says that their charge is their own beside the ligand's (saysOwnCharge), with the hydrogens it shows. */
+function ownCharges(c: Contents): Map<number, number> {
+  const out = new Map<number, number>();
+  const charged = c.atoms.filter((a) => a.z === 6 && a.charge && a.label);
+  if (!charged.length || !c.atoms.some(isMetalAtom)) return out;
+  const d = new Doc();
+  d.restoreContents(c);
+  let ligand: Set<number> | undefined;
+  for (const a of charged) {
+    const h = labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z);
+    if (h !== null && saysOwnCharge(d, a, h, () => (ligand ??= metalLigandAtoms(d)))) out.set(a.id, h);
+  }
   return out;
 }
 
