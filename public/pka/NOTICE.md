@@ -10,4 +10,4 @@ protonation energies the network learned from quantum-chemical calculations in i
 aqueous values from published compilations: R. Williams' compilation (as in the Knowledge Base's pKa
 table), the DataWarrior pKa set (drawn from ChEMBL), other published aqueous values, and textbook values for common inorganic and
 strong acids. Four held-out test sets were kept out of training. No data set's records are included in
-the file; the weights are distributed under the program's own license (GPL-3.0-or-later).
+the file; the weights are distributed under the program's own license (GPL-3.0-or-later). The data sets and their licenses are credited in THIRD-PARTY-NOTICES.md.
