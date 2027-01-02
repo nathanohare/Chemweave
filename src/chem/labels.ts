@@ -1313,6 +1313,80 @@ function isotopeToken(label: string, tokens: Token[], z: number): number {
 }
 
 /**
+ * A label's atoms and bonds as one string, for telling two spellings of the same group apart: each atom
+ * is named by its element, hydrogens and charge, then by the names of its neighbors and the bonds to
+ * them, again and again until a name stands for the whole of what is round the atom (Weisfeiler and
+ * Lehman, 1968, as chemical codes use it). Two labels print alike only if their atoms are joined alike,
+ * with the atom that joins the structure printed first. Null for a label that can't be read.
+ */
+function graphPrint(g: MiniGraph | null): string | null {
+  if (!g || !g.atoms.length || g.atoms.length > MAX_LABEL_ATOMS) return null;
+  const near: { at: number; order: number }[][] = g.atoms.map(() => []);
+  for (const b of g.bonds) {
+    if (!near[b.a] || !near[b.b]) return null;
+    near[b.a].push({ at: b.b, order: b.order });
+    near[b.b].push({ at: b.a, order: b.order });
+  }
+  let names = g.atoms.map((a) => `${a.z}h${a.hCount ?? ''}c${a.charge ?? 0}${a.dummy ? 'd' : ''}`);
+  // (as many rounds as there are atoms: by then a name holds the whole graph round its atom)
+  for (let round = 0; round < g.atoms.length; round++) {
+    names = names.map((name, i) => `${name}(${near[i].map((n) => `${n.order}${names[n.at]}`).sort().join('')})`.slice(0, 2000));
+  }
+  return `${names[0]}|${[...names].sort().join(',')}|${g.bonds.length}`;
+}
+
+/**
+ * A typed label respelled so that the atom joining it to the structure is written first: OMe for MeO,
+ * CN for NC, OCH3 for H3CO, NHBoc for BocHN, CO2Me for MeO2C, OH for HO. A label is laid out from its
+ * first token, which is the one its bond meets, so a label written to end at its joining atom meets
+ * the bond at its far end instead. The joining atom is the one the label reader joins by, not the
+ * atom's own element, which a typed label takes from its first token. Null where the label is read
+ * from its first token already, where its tokens can't be reordered with certainty (text that is not
+ * a formula, brackets, hyphens, a charge or a mass number written in it, a joining atom written
+ * anywhere but last), where the new spelling would start with the symbol of another element (NiPr2
+ * for iPr2N reads as nickel), or where it would not read as the same group.
+ */
+export function labelFromJoiningAtom(label: string): string | null {
+  const t = label.trim();
+  if (!t || t.length > 40 || !/^[A-Za-z][A-Za-z\d]*$/.test(t)) return null;
+  const was = labelGraph(t, 1);
+  const z = was?.atoms[0]?.z;
+  if (!z) return null;
+  const tokens = shownTokens(t);
+  const j = tokens.length > 1 ? isotopeToken(t, tokens, z) : 0;
+  // (only a label written to end at its joining atom: any other is laid out from that atom already)
+  if (j !== tokens.length - 1 || j < 1) return null;
+  if (tokens.some((x) => (x.kind !== 'el' && x.kind !== 'nick') || x.charge || x.mass !== undefined || x.far !== undefined || x.rNum)) return null;
+  const join = tokens[j];
+  if (join.kind !== 'el' || join.count > 1) return null;
+  const isH = (x: Token) => x.kind === 'el' && x.text === 'H';
+  // (hydrogens are written on one atom of an element that can have them: the H3 of CH3O or H3CO is the
+  // carbon's, while those beside an abbreviation or a pair of halogens, the H of BocHN or Cl2HC, are the
+  // joining atom's)
+  const takesH = (x: Token) => x.kind === 'el' && hasImplicitH(elementNumber(x.text) ?? 0);
+  const units: { el: Token; hs: Token[] }[] = [];
+  let waiting: Token[] = [];
+  const last = () => units[units.length - 1];
+  for (const x of tokens.slice(0, j)) {
+    if (isH(x)) { if (units.length && takesH(last().el) && last().el.count === 1 && !waiting.length) last().hs.push(x); else waiting.push(x); continue; }
+    if (waiting.length && takesH(x)) { units.push({ el: x, hs: waiting }); waiting = []; continue; }
+    units.push({ el: x, hs: [] });
+  }
+  const count = (x: Token) => (x.count > 1 ? String(x.count) : '');
+  const hs = (list: Token[]) => list.map((h) => `H${count(h)}`).join('');
+  const written = units.reverse().map((u) => u.el.text + count(u.el) + hs(u.hs)).join('');
+  // (the joining atom's own hydrogens go straight after it, NHBoc, CHCl2 and OH)
+  const out = join.text + hs(waiting) + written;
+  if (out === t) return null;
+  // (a spelling whose first two letters are another element's symbol is not written: NiPr2, CoMe)
+  const two = elementNumber(out.slice(0, 2));
+  if (two !== null && two !== undefined && two !== z && join.text.length === 1) return null;
+  // (and only where it is read as the group it was, the same atoms joined the same way)
+  const print = graphPrint(was);
+  return print && print === graphPrint(labelGraph(out, 1)) ? out : null;
+}
+
+/**
  * A bond as a label's layout sees it: the way it leaves the atom and, when known, its length,
  * how far its lines reach either side, and whether the atom at its far end shows a label too.
  */
