@@ -11,6 +11,7 @@ import { movedByHand, putThere } from '../chem/pi-labels';
 import { mapArrowPins, mapCurve, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
 import { arrowPoints, boxOf, shapeBox, unionRect, turnsIn } from '../objects';
 import { frameMembers } from './frames';
+import { keepLabelEnds } from '../chem/label-ends';
 import { atomStereoText, bondStereoText, placedStereoText } from '../chem/stereo';
 import { alignPoint, focalDefault, focalPoint, type AlignBy } from '../chem/focal';
 // (design/diagrams imports this file too: only its functions are used here, when called, so the
@@ -553,6 +554,8 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
       ...(a.stereoLabel ? { stereoLabel: labelOver(a.stereoLabel, labels.get(`a${a.id}`) ?? '', a, f) } : {}), ...(a.numberLabel ? { numberLabel: labelOver(a.numberLabel, a.atomNumber ?? '', a, f) } : {}) });
   }
   if (!mirror) dropChairDepths(doc, chairs);
+  // (an edit does this as it ends)
+  if (doc.inBulk) keepLabelEnds(doc, new Map(snap.atoms.map((a) => [`a${a.id}`, a])));
   const at = new Map(snap.atoms.map((a) => [a.id, a]));
   for (const b of snap.bonds) {
     const p = at.get(b.a1), q = at.get(b.a2);

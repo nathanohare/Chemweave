@@ -1,12 +1,13 @@
 // Expand Label for a label with a bond at each end, (CH2)2, CONH or OCH2: drawn out as the chain it stands for, one bond at
 // its first atom and the other at its last, with the smaller side of the structure moved along to make room.
 
-import type { Atom, Bond, Doc } from '../model';
+import { Doc, isWedge, type Atom, type Bond } from '../model';
 import { add, angleOf, dist, mul, norm, sub, type Vec } from '../geom';
 import { bondLength, sideOf, sproutDir } from './chemgeom';
-import { labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
-import { diatomicOrder } from './labels';
+import { endBonds, groupText, labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
+import { atomLabelGraph, diatomicOrder, type MiniGraph } from './labels';
 import { moveRigid } from './join';
+import { labelIsotopeAtom } from './label-own-marks';
 import { hasImplicitH } from './elements';
 import { plainWedges, tookPlace } from './expand';
 import { alongLink, bendSide } from './molfile';
@@ -70,7 +71,8 @@ function keepBridgeReadings(doc: Doc, readings: Map<number, number>, moved: { fr
 /** How a label with a bond at each end is drawn out: its atoms, which of them stays where the label is, and the bond that goes to `far` with the atoms past it. */
 interface Plan { link: LabelBridge; here: number; far: number; bond: Bond; side: Set<number> }
 
-function planOf(doc: Doc, a: Atom | undefined): Plan | null {
+/** `stay`: an atom whose side stays where it is (drawOutCut); else the larger side does. */
+function planOf(doc: Doc, a: Atom | undefined, stay?: number): Plan | null {
   if (!a?.label || a.group || a.xyz || a.depth !== undefined || a.isotope || diatomicOrder(a.label)) return null;
   const link = labelBridge(doc, a);
   // (nor one with an atom whose hydrogens a drawing doesn't add by itself, a charge, a radical or an isotope: CD2CH2)
@@ -82,13 +84,15 @@ function planOf(doc: Doc, a: Atom | undefined): Plan | null {
   const last = doc.bonds.get(link.second)!, first = doc.bonds.get((doc.adj.get(a.id) ?? []).find((id) => id !== link.second)!)!;
   // (nor one with a double bond that has an E or Z, in it or to it: the label says neither, or the drawing says which one, and a chain
   // laid out in a zigzag would answer for it)
-  const single = (k: number) => link.graph.bonds.filter((b) => b.a === k || b.b === k).length < 2 && k !== 0 && k !== link.at;
+  // (an end that lost its bond, CH=CH with one side erased, has none)
+  const lostEnd = stay === undefined ? undefined : sideOf(doc, last.a1 === a.id ? last.a2 : last.a1, a.id)?.has(stay) ? 0 : link.at;
+  const single = (k: number) => link.graph.bonds.filter((b) => b.a === k || b.b === k).length < 2 && (k === lostEnd || (k !== 0 && k !== link.at));
   if (last.order === 2 || first.order === 2 || link.graph.bonds.some((b) => b.order === 2 && !single(b.a) && !single(b.b))) return null;
   const past = (b: Bond) => sideOf(doc, b.a1 === a.id ? b.a2 : b.a1, a.id);
   const end = past(last), start = past(first);
   // (in a ring there is no side to move: the ring would have to be drawn again)
   if (!end || !start) return null;
-  const moves = end.size <= start.size;
+  const moves = stay === undefined ? end.size <= start.size : !end.has(stay);
   const side = moves ? end : start;
   // (a perspective drawing's atoms are kept as they are placed)
   if ([...side].some((id) => doc.atoms.get(id)?.xyz)) return null;
@@ -99,11 +103,11 @@ function planOf(doc: Doc, a: Atom | undefined): Plan | null {
 export const expandsBetween = (doc: Doc, a: Atom | undefined): boolean => planOf(doc, a) !== null;
 
 /** Draw the label out between its two bonds; the atoms it became (none where it can't be). Call inside an edit. */
-export function expandBetween(doc: Doc, id: number): number[] {
-  if (!planOf(doc, doc.atoms.get(id))) return [];
+export function expandBetween(doc: Doc, id: number, stay?: number): number[] {
+  if (!planOf(doc, doc.atoms.get(id), stay)) return [];
   // (a wedge at an end with two different groups, CMe(OH)CH2, shows no R or S, and none is made up)
   plainWedges(doc, id);
-  const a = doc.atoms.get(id), plan = planOf(doc, a);
+  const a = doc.atoms.get(id), plan = planOf(doc, a, stay);
   if (!a || !plan) return [];
   const { link, link: { graph }, here, far, bond, side } = plan, L = bondLength(doc, a);
   const past = (b: Bond) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!, second = doc.bonds.get(link.second)!;
@@ -178,6 +182,76 @@ export function expandBetween(doc: Doc, id: number): number[] {
   if (brackets) drawIn(doc, brackets, a, ids, bond);
   followBrackets(doc, brackets);
   return ids;
+}
+
+/** A label with one bond, at the `end` of its text it is at, given the bond it lost: to an atom where that went (`lost`, from the label), else across from the other. Returns that atom. */
+function capped(doc: Doc, id: number, end: 'L' | 'R', went?: Vec): { cap: Atom; lost: Bond; far: Atom } {
+  const a = doc.atoms.get(id)!, [b] = endBonds(doc, a), far = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
+  const to = went ?? sub(a, far), cap = doc.addAtom(a.x + to.x, a.y + to.y, 6);
+  return { cap, far, lost: doc.addBond(id, cap.id, 1, 'solid', { beginEnd: `${end === 'L' ? 'R' : 'L'}:${a.label}` }) };
+}
+
+/**
+ * Whether a label with one of its two bonds lost, read from its first atom as with any one bond, says another molecule than it is: CO2 with only the bond at
+ * its O left is a formate, not an acid. `end`: which end of its text the bond it has is at.
+ */
+export const cutSaysOther = (doc: Doc, a: Atom, end: 'L' | 'R'): boolean => readFromEnd(doc, a, end) === false;
+
+/** The end of its text the one bond of a label is at as it is read, from its first atom. Undefined for a label that isn't read by its ends. */
+export const endOfOne = (doc: Doc, a: Atom): 'L' | 'R' | undefined => (endBonds(doc, a).length === 1 ? (['L', 'R'] as const).find((end) => readFromEnd(doc, a, end)) : undefined);
+
+/** Whether a label with one bond, at this end of its text, is read as what it is there. Undefined where it has no two ends. */
+function readFromEnd(doc: Doc, a: Atom, end: 'L' | 'R'): boolean | undefined {
+  // (without its charge or radical, and a hydrogen or dative bond on it, which change nothing of which end is which)
+  const [b] = endBonds(doc, a), bare = { charge: 0, radical: undefined }, one = atomLabelGraph({ ...a, ...bare }), part = new Doc();
+  let fits: boolean | undefined;
+  part.bulk(() => {
+    for (const x of [b.a1, b.a2]) { const p = doc.atoms.get(x)!; part.addAtom(p.x, p.y, p.z, { ...structuredClone(p), ...(x === a.id ? bare : {}) }); }
+    part.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
+    part.reserveIds(doc.idMark);
+    const { lost } = capped(part, a.id, end), link = labelBridge(part, part.atoms.get(a.id));
+    // (the hydrogens left out: an end's own depend on its bonds)
+    const met = (g: MiniGraph, k: number) => groupText({ ...g, atoms: g.atoms.map((x) => ({ ...x, hCount: undefined })) }, -1, k, 0);
+    if (!link?.at || !one) return;
+    const at = link.second === lost.id ? 0 : link.at;
+    // (a mass number, a map number and the like are its first atom's, the bond at another that reads the same, NHNH)
+    fits = met(link.graph, at) === met(one, 0) && (!at || !(a.isotope || a.mapNo !== undefined || a.ownNumber || a.atomNumber));
+  });
+  return fits;
+}
+
+/**
+ * Draw out such a label, with hydrogens in place of the bond it lost: the atoms it became, none where its text says the same or it can't be drawn out. One with a
+ * wedge is drawn out in any case, as one bond fewer leaves nothing for its groups to be seen by. `went`: where the lost bond went, from the label. Call inside an edit.
+ */
+export function drawOutCut(doc: Doc, id: number, end: 'L' | 'R', went?: Vec): number[] {
+  // (a hydrogen or dative bond on it would have to follow one of the atoms, which the drawing doesn't say)
+  const wedged = doc.adj.get(id)!.some((b) => wedgeEnd(doc, doc.bonds.get(b)!)?.at === id);
+  // (nor one whose wedge is read by where the lost bond went, which isn't known)
+  if (doc.adj.get(id)!.length > 1 || !(wedged || cutSaysOther(doc, doc.atoms.get(id)!, end)) || (wedged && !went)) return [];
+  const { cap, far } = capped(doc, id, end, went), a = doc.atoms.get(id)!, { isotope } = a, g = labelBridge(doc, a)?.graph;
+  // (its mass number is one of its atoms')
+  const marked = isotope && g ? labelIsotopeAtom(a.label!, a.z, g.atoms.map((x) => x.z), isotope) : -1;
+  if (marked >= 0) doc.updateAtom(id, { isotope: 0 });
+  const ids = expandBetween(doc, id, far.id);
+  if (marked >= 0) doc.updateAtom(ids.length ? ids[marked] : id, { isotope });
+  doc.removeAtom(cap.id);
+  if (ids.length) clearOf(doc, id, ids, far);
+  return ids;
+}
+
+/** Turn the atoms a label became round the one that stayed, where they came out on others: the atom whose bond was erased may still be there. */
+function clearOf(doc: Doc, id: number, ids: readonly number[], far: Vec): void {
+  const made = ids.filter((x) => x !== id), own = new Set(ids), at = doc.atoms.get(id)!, near = 0.5 * doc.style.bondLength;
+  // (a wedge at it is read by the way its groups lie round it)
+  if (doc.adj.get(id)!.some((b) => isWedge(doc.bonds.get(b)!.display))) return;
+  const was = made.map((x) => sub(doc.atoms.get(x)!, at)), spin = (p: Vec, t: number): Vec => ({ x: at.x + p.x * Math.cos(t) - p.y * Math.sin(t), y: at.y + p.x * Math.sin(t) + p.y * Math.cos(t) });
+  const met = (t: number) => was.reduce((n, p) => { const q = spin(p, t); return n + [...doc.atomsNear(q, near)].filter((x) => !own.has(x.id)).length + (dist(q, far) < near ? 1 : 0); }, 0);
+  const turns = [0, 120, -120, 60, -60, 90, -90].map((d) => d * Math.PI / 180), best = turns.reduce((p, q) => (met(q) < met(p) ? q : p));
+  if (!best) return;
+  const brackets = bracketedCopy(doc, doc.fragmentOf(id));
+  moveRigid(doc, made, at, best, { x: 0, y: 0 });
+  followBrackets(doc, brackets);
 }
 
 /**
