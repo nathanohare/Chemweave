@@ -29,11 +29,11 @@ describe('Gaussian/ORCA Input for a molecule with iodine', () => {
   afterEach(() => { for (const d of document.querySelectorAll('dialog, .float-box, .v3d-menu')) d.remove(); vi.restoreAllMocks(); });
   const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
   /** The method offered, what was saved and what was said, with the method typed over it if one is given. */
-  const save = async (z: number, typed?: string, program = 'gaussian') => {
+  const save = async (z: number, typed?: string, program = 'gaussian', remembered?: string, qm: Record<string, unknown> = { program, method: remembered }) => {
     const said = vi.fn(), v = new Viewer3d(said);
     let text = '';
     const saveFiles = vi.fn(async (files: { text: string }[]) => { text = files[0].text; return 'a file'; });
-    const prefs = { xtb: { exe: 'xtb', solvent: '', opt: true, count: 10 }, qm: { program } as Record<string, unknown>, save: vi.fn() };
+    const prefs = { xtb: { exe: 'xtb', solvent: '', opt: true, count: 10 }, qm, save: vi.fn() };
     v.tools = { search: vi.fn(), stop: vi.fn(), prefs, saveFiles } as unknown as ConformerTools;
     const canvas = (v as unknown as { canvas: HTMLCanvasElement }).canvas;
     Object.defineProperty(canvas, 'clientWidth', { value: 300 });
@@ -45,7 +45,7 @@ describe('Gaussian/ORCA Input for a molecule with iodine', () => {
     if (typed) box.value = typed;
     document.querySelector<HTMLFormElement>('dialog.ask form')!.dispatchEvent(new Event('submit', { cancelable: true }));
     await tick(10);
-    return { offered, text, said: said.mock.calls.map((c) => String(c[0])).filter((t) => t.startsWith('Saved')).join() };
+    return { offered, text, kept: prefs.qm.method, said: said.mock.calls.map((c) => String(c[0])).filter((t) => t.startsWith('Saved')).join() };
   };
 
   it('offers the def2-SVP basis set, as 6-31G(d) ends at krypton', async () => {
@@ -58,12 +58,24 @@ describe('Gaussian/ORCA Input for a molecule with iodine', () => {
     expect((await save(35)).offered).toBe('B3LYP/6-31G(d) EmpiricalDispersion=GD3BJ');
     expect((await save(53, undefined, 'orca')).offered).toBe('B3LYP D3BJ def2-SVP');
   });
+  it('goes by this molecule’s elements, not by what was offered for the one before', async () => {
+    const prefs: Record<string, unknown> = { program: 'gaussian' };
+    await save(53, undefined, 'gaussian', undefined, prefs);
+    expect((await save(6, undefined, 'gaussian', undefined, prefs)).offered).toBe('B3LYP/6-31G(d) EmpiricalDispersion=GD3BJ');
+    const light = 'B3LYP/6-31G(d) EmpiricalDispersion=GD3BJ';
+    expect((await save(53, undefined, 'gaussian', light)).offered).toBe('B3LYP/def2SVP EmpiricalDispersion=GD3BJ');
+    // (a method of one's own is kept)
+    expect((await save(53, 'M062X/def2TZVP')).kept).toBe('M062X/def2TZVP');
+    expect((await save(6, undefined, 'gaussian', 'M062X/def2TZVP')).offered).toBe('M062X/def2TZVP');
+    expect((await save(63)).offered).toBe('B3LYP/SDD EmpiricalDispersion=GD3BJ');
+  });
   it('says so after saving one that doesn’t cover an element, and still saves it', async () => {
     const got = await save(53, 'M062X/6-311++G(d,p)');
     expect(got.text).toContain('#p M062X/6-311++G(d,p)');
     expect(got.said).toContain('don’t cover I,');
-    expect(got.said).toContain('B3LYP/def2SVP');
-    expect((await save(63, 'PBE1PBE/def2TZVP')).said).toContain('B3LYP/SDD');
+    expect(got.said).toContain('such as def2SVP');
+    expect((await save(63, 'PBE1PBE/def2TZVP')).said).toContain('such as SDD');
+    expect((await save(53, 'B3LYP/aug-cc-pVTZ')).said).toContain('don’t cover I,');
     for (const m of ['B3LYP/SDD', 'B3LYP/LANL2DZ', 'B3LYP/GenECP', 'PM6']) expect((await save(53, m)).said, m).not.toContain('cover');
     expect((await save(53, 'B3LYP D3BJ def2-SVP', 'orca')).said).not.toContain('cover');
   });

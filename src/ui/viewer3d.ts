@@ -25,7 +25,7 @@ import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
 import { DEFAULT_SEARCH, NOT_RELAXED, type SearchOptions } from '../chem/conformer-rank';
 import { ENGINE_NAME } from '../chem/engine3d/engine-refine';
-import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, basisGap, methodFor, usualMethod, type QmOptions, type QmProgram } from '../chem/qm-input';
+import { chargeAndMultiplicity, chargeProblem, qmInput, qmCharge, qmMultiplicity, qmUnwrittenIsotopes, xyzFile, QM_METHODS, basisGap, methodFor, offeredMethod, usualMethod, type QmOptions, type QmProgram } from '../chem/qm-input';
 import { keyForWindowOver } from './window-drop';
 import { conformerEnergyUnit, fromKcal } from '../energy-unit';
 import { onAnalysisPrefs } from '../chem/analysis-prefs';
@@ -45,7 +45,7 @@ export interface ConformerTools {
   /** Stop a search. */
   stop(): void;
   /** Settings kept between sessions. */
-  prefs: { qm: Partial<QmOptions>; save(): void };
+  prefs: { qm: Partial<QmOptions> & { /** The method remembered is only what was offered, so the next molecule is offered its own. */ isUsual?: boolean }; save(): void };
   /** Save these input files (one file, or several in a zip). */
   /** Saves the files (one, or several in a zip); the name saved as, or null when nothing was saved. */
   saveFiles(files: { name: string; text: string }[], ext: string): Promise<string | null>;
@@ -1211,7 +1211,7 @@ export class Viewer3d {
     let shown: QmProgram = program;
     const run = this.run, got = await ask('Gaussian/ORCA Input', [
       { name: 'program', label: 'Program', value: program, options: [{ value: 'orca', label: 'ORCA (.inp)' }, { value: 'gaussian', label: 'Gaussian (.gjf)' }] },
-      { name: 'method', label: 'Method', value: q.method ?? usualMethod(program, m), type: 'text', suggestions: [...QM_METHODS.orca, ...QM_METHODS.gaussian],
+      { name: 'method', label: 'Method', value: offeredMethod(program, m, q.isUsual ? undefined : q.method), type: 'text', suggestions: [...QM_METHODS.orca, ...QM_METHODS.gaussian],
         // picking the other program swaps an ORCA spelling for Gaussian's usual method (and back) in the box itself; a method typed by hand after that is left alone
         follow: (v, changed) => {
           if (changed !== 'program') return undefined;
@@ -1240,7 +1240,8 @@ export class Viewer3d {
       solvent: got.solvent.trim().replace(/[^\w,-]/g, ''), charge: 0, multiplicity: 1,
       cores: Math.max(1, Math.round(parseFloat(got.cores) || 1)), memory: Math.max(1, Math.round(parseFloat(got.memory) || 4)), title: '',
     };
-    Object.assign(t.prefs.qm, { program: o.program, method: o.method, job: o.job, solvent: o.solvent, cores: o.cores, memory: o.memory });
+    // (the usual method depends on the molecule's elements, so it isn't taken for one chosen)
+    Object.assign(t.prefs.qm, { program: o.program, method: o.method, isUsual: o.method === usualMethod(prog, m), job: o.job, solvent: o.solvent, cores: o.cores, memory: o.memory });
     t.prefs.save();
     // (a charge and multiplicity that no molecule of these atoms can have: Gaussian and ORCA stop on them at the start;
     // the other settings are kept first)
@@ -1266,8 +1267,8 @@ export class Viewer3d {
     // (a label neither table of nuclide masses has is written as a plain atom: said once saved)
     const plain = qmUnwrittenIsotopes(m), gap = basisGap(m, prog, method);
     // (said, not refused: a basis set of one's own may be added to the file by hand)
-    const offered = basisGap(m, prog, 'B3LYP/def2SVP') ? 'B3LYP/SDD' : 'B3LYP/def2SVP';
-    const stops = gap ? ` Gaussian’s ${gap.basis} basis sets don’t cover ${gap.elements.join(', ')}, so Gaussian will stop on this file. Choose another in Method, such as ${offered}.` : '';
+    const offered = basisGap(m, prog, 'B3LYP/def2SVP') ? 'SDD' : 'def2SVP';
+    const stops = gap ? ` Gaussian’s ${gap.basis} basis sets don’t cover ${gap.elements.join(', ')}, so Gaussian will stop on this file. Choose another basis set in Method, such as ${offered}.` : '';
     if (saved && gap && !plain.length) this.flash(`Saved ${saved}.${stops}`);
     if (saved && plain.length) this.flash(`Saved ${saved}. No mass is known for ${plain.join(', ')}, so ${plain.length > 1 ? 'they are' : 'it is'} written as ${plain.length > 1 ? 'plain atoms' : 'a plain atom'}.${stops}`);
   }

@@ -29,18 +29,20 @@ export interface QmOptions {
 
 /** The methods offered (each program's spelling), most used first. */
 export const QM_METHODS: Record<QmProgram, string[]> = {
-  gaussian: ['B3LYP/6-31G(d) EmpiricalDispersion=GD3BJ', 'B3LYP/def2SVP EmpiricalDispersion=GD3BJ', 'M062X/def2TZVP', 'wB97XD/def2TZVP', 'PBE1PBE/def2SVP EmpiricalDispersion=GD3BJ'],
+  gaussian: ['B3LYP/6-31G(d) EmpiricalDispersion=GD3BJ', 'B3LYP/def2SVP EmpiricalDispersion=GD3BJ', 'M062X/def2TZVP', 'wB97XD/def2TZVP', 'PBE1PBE/def2SVP EmpiricalDispersion=GD3BJ', 'B3LYP/SDD EmpiricalDispersion=GD3BJ'],
   orca: ['B3LYP D3BJ def2-SVP', 'r2SCAN-3c', 'B97-3c', 'M062X def2-TZVP', 'wB97X-D3 def2-TZVP', 'PBE0 D3BJ def2-TZVP'],
 };
 
 /**
  * Gaussian's basis sets offered here that stop before some elements: 6-31G and 6-311G are for H to Kr, the Def2
- * sets for H to La and Hf to Rn (https://gaussian.com/basissets/, "Basis Set" table, "Applies to"). Gaussian stops
+ * sets for H to La and Hf to Rn, cc-pVDZ and its like for H to Ar and Ca to Kr, SDD for all but Fr and Ra
+ * (https://gaussian.com/basissets/, "Basis Set" table, "Applies to"). Gaussian stops
  * at the start on an atom outside. (ORCA's def2 sets go from H to Rn.)
  */
 const GAUSSIAN_BASIS: [RegExp, string, (z: number) => boolean][] = [
   [/\/6-31{1,2}\+{0,2}G/i, '6-31G and 6-311G', (z) => z <= 36],
   [/\/def2/i, 'def2', (z) => z <= 57 || (z >= 72 && z <= 86)],
+  [/\/(?:aug-)?cc-pV/i, 'cc-pV', (z) => z <= 36 && z !== 19],
 ];
 
 /** Which basis set of a method has nothing for which of the model's elements, or null. */
@@ -53,6 +55,10 @@ export function basisGap(m: Model3d, program: QmProgram, method: string): { basi
 
 /** The program's usual method: the first offered whose basis set has all the model's elements. */
 export const usualMethod = (program: QmProgram, m?: Model3d): string => QM_METHODS[program].find((x) => !m || !basisGap(m, program, x)) ?? QM_METHODS[program][0];
+
+/** The method to offer for a model: the one remembered, unless it is one of the listed ones and lacks a basis set for an element here. */
+export const offeredMethod = (program: QmProgram, m: Model3d, remembered?: string): string =>
+  (!remembered || (QM_METHODS[program].includes(remembered) && basisGap(m, program, remembered)) ? usualMethod(program, m) : remembered);
 
 /** An ORCA auxiliary basis set (ORCA manual, "Basis Sets", auxiliary basis sets: name/J, /JK, /C). */
 const ORCA_AUX = /^[\w()+*,-]+\/(?:J|JK|C)$/i;
