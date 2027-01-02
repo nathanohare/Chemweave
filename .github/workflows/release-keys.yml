@@ -1,0 +1,150 @@
+name: Release keys
+
+# Tries the keys a release needs, without releasing anything: the updater's signing key and the key
+# that pushes CHANGELOG.md to main. Both are secrets of the "release" environment (Settings >
+# Environments), which only main may use, so they can't be tried on a pull request. This runs every
+# Monday, when this file changes on main, and by hand after a key was changed (Actions > Release keys
+# > Run workflow, on main). The pull request from staging into main reads how the last run ended
+# (main-from-staging.yml, "deploy key").
+#
+# What it can't try is the bypass list of main's ruleset, which GitHub reads only for a real push:
+# the deploy key's place on that list is first tried by the release.
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  push:
+    branches: [main]
+    paths: [.github/workflows/release-keys.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-keys-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  signing-key:
+    name: signing key
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: node scripts/retry.mjs -- npm ci
+      - name: Try the signing key
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::The release environment has no TAURI_SIGNING_PRIVATE_KEY secret, so a release can't be signed (docs/developers.md, How releases are made)."
+            exit 1
+          fi
+          node scripts/release.mjs try-key
+
+  # Neither key is safe if another branch can use the environment, or if a copy is a secret of the
+  # whole repository, which any branch can read and which takes the place of one missing from the
+  # environment. This job names no environment, so such a copy is all it can see.
+  only-main:
+    name: only main can use the keys
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # to read which branches may use the environment
+    steps:
+      - uses: actions/checkout@v7
+      - name: The environment is for main only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # (each try into a file of its own: what GitHub says to a failed one must not stay in the answer)
+          ask() { node scripts/retry.mjs -- bash -c "gh api 'repos/$GITHUB_REPOSITORY/environments/release$1' > '$RUNNER_TEMP/said.json'"; }
+          ask ""
+          allowed=$(jq -r '.deployment_branch_policy.custom_branch_policies // false' "$RUNNER_TEMP/said.json")
+          if [ "$allowed" = "true" ]; then
+            ask "/deployment-branch-policies?per_page=100"
+            allowed=$(jq -r '[.branch_policies[] | "\(.type // "branch") \(.name)"] | join(", ")' "$RUNNER_TEMP/said.json")
+          fi
+          if [ "$allowed" != "branch main" ]; then
+            echo "::error::The release environment is not for main only (found: $allowed). Under Settings > Environments > release > Deployment branches and tags, choose Selected branches and tags and keep one rule, the branch main. Then run this workflow again."
+            exit 1
+          fi
+      - name: Neither key is a secret of the whole repository
+        if: ${{ !cancelled() }}
+        env:
+          SIGNING: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          CHANGELOG: ${{ secrets.CHANGELOG_DEPLOY_KEY != '' }}
+        run: |
+          found=""
+          if [ "$SIGNING" = "true" ]; then found="TAURI_SIGNING_PRIVATE_KEY"; fi
+          if [ "$CHANGELOG" = "true" ]; then found="${found:+$found and }CHANGELOG_DEPLOY_KEY"; fi
+          if [ -n "$found" ]; then
+            echo "::error::$found can be read from any branch, as a secret of the whole repository. First see that Settings > Environments > release lists both keys, then remove the copy under Settings > Secrets and variables > Actions > Repository secrets, and run this workflow again."
+            exit 1
+          fi
+
+  # (not named "deploy key" like main's required check, which a skipped job of that name would pass)
+  deploy-key:
+    name: changelog key
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    # no checkout: the key is all this job needs
+    steps:
+      # the key's setup is as in desktop-publish.yml's "Update CHANGELOG.md" step (tests/ci-workflows.test.ts
+      # checks the two stay the same)
+      - name: The CHANGELOG.md push to main can authenticate
+        env:
+          DEPLOY_KEY: ${{ secrets.CHANGELOG_DEPLOY_KEY }}
+        run: |
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::The release environment has no CHANGELOG_DEPLOY_KEY secret, so a release can't push CHANGELOG.md to main (docs/developers.md, Only staging merges into main)."
+            exit 1
+          fi
+          key="$RUNNER_TEMP/changelog_key"
+          ( umask 077; printf '%s\n' "$DEPLOY_KEY" | tr -d '\r' > "$key" )
+          unset DEPLOY_KEY
+          trap 'rm -f "$key"' EXIT
+          if ! ssh-keygen -y -P '' -f "$key" > /dev/null; then
+            echo "::error::The CHANGELOG_DEPLOY_KEY secret is not a private key without a passphrase; paste the whole private key file again."
+            exit 1
+          fi
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=20 -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes"
+          url="git@github.com:${GITHUB_REPOSITORY}.git"
+          git init -q "$RUNNER_TEMP/probe"
+          cd "$RUNNER_TEMP/probe"
+          # Reading tells GitHub knows the key and it belongs to this repository; asking for a push
+          # tells it may write (GitHub refuses a read-only key as soon as git asks to push, before
+          # anything is sent). Only main's commit and its folders are fetched (no file contents), as
+          # the push needs it. Three tries, 15 s apart: a network hiccup, or main moving on between
+          # the read and the push (a release's own CHANGELOG.md commit), must not look like a bad key.
+          for try in 1 2 3; do
+            [ "$try" = 1 ] || sleep "${PAUSE:-15}"
+            main=$(git ls-remote "$url" refs/heads/main | awk '$2 == "refs/heads/main" { print $1 }') || main=
+            if [ -z "$main" ]; then
+              problem="GitHub refused the CHANGELOG_DEPLOY_KEY key, or could not be reached: add its public key under Settings > Deploy keys, with write access, or paste the private key into the secret again."
+              continue
+            fi
+            if ! git fetch -q --depth 1 --filter=blob:none "$url" "$main"; then
+              problem="Main's commit could not be fetched with the CHANGELOG_DEPLOY_KEY key (GitHub could not be reached?)."
+              continue
+            fi
+            if git push --dry-run "$url" "$main:refs/heads/main"; then
+              echo "The CHANGELOG_DEPLOY_KEY key can push to main."
+              exit 0
+            fi
+            problem="GitHub would not take a push with the CHANGELOG_DEPLOY_KEY key (git's message is above): if it says the key is read only, tick \"Allow write access\" for it under Settings > Deploy keys."
+          done
+          echo "::error::$problem"
+          exit 1

@@ -33,8 +33,10 @@ jobs:
     # a build takes 10 to 15 minutes, on an Intel Mac about 35, and notarizing can add 25 when Apple
     # is slow; this stops a stuck one long before GitHub's 6 hours
     timeout-minutes: 90
+    # its secrets are for main only (Settings > Environments); a try-out build has no environment
+    environment: ${{ github.ref == 'refs/heads/main' && 'release' || '' }}
     env:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ github.ref == 'refs/heads/main' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
       RELEASE: ${{ inputs.release }}
       # 0.1.<build number>: each build of main is newer than the one before
@@ -214,6 +216,11 @@ jobs:
       - name: Gather the installers
         shell: bash
         run: node scripts/release.mjs collect "$VERSION" ${{ inputs.platform }} out
+      - name: Check the signatures are by the key the app knows
+        # another key's would be refused by every copy already installed
+        if: env.RELEASE == 'true'
+        shell: bash
+        run: node scripts/release.mjs signed "$VERSION" out
       - uses: actions/upload-artifact@v7
         with:
           name: chem-illustrator-${{ inputs.platform }}

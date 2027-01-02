@@ -2,7 +2,8 @@ name: Desktop speed
 
 # Times the real Windows app (WebView2) on big drawings: start-up, open, save, drag. Builds this
 # version and an older one (main by default) the same way and prints both, for comparing.
-# Start it by hand from the Actions tab; it also runs when the timing script itself changes on a
+# Start it by hand from the Actions tab, on any branch but main (a run on main keeps caches that
+# releases are built with, and this one also builds the other version); it also runs when the timing script itself changes on a
 # working branch.
 
 on:
@@ -25,6 +26,7 @@ permissions:
 
 jobs:
   windows:
+    if: github.ref != 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 90
     env:

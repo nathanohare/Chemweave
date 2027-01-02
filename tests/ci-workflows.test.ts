@@ -34,8 +34,8 @@ const NOT_RETRIED: { file: string; match: RegExp; why: string }[] = [
   { file: 'staging-checks.yml', match: /curl -sf http:\/\/localhost/, why: 'as in ci.yml' },
   { file: 'staging-checks.yml', match: /staging-checks\.yml\/dispatches"/, why: 'only starts the batch on staging: a failure shows as a red run on main, and the next night covers what it left (the job checks nothing out, so no retry.mjs)' },
   { file: 'staging-checks.yml', match: /gh api "repos\/\$GITHUB_REPOSITORY\/issues(\/\$open\/comments)?" /, why: 'an issue or comment written twice would be noise; when it fails, the batch is not recorded and the next one reports it' },
-  { file: 'main-from-staging.yml', match: /gh api\b/, why: 'moving a pull request opened into main, and its comment: a failure leaves the check red on the pull request at once, and most failures (a fork\'s read-only token, a pull request into staging that already exists) would only fail again' },
-  { file: 'main-from-staging.yml', match: /git push --dry-run\b/, why: 'the deploy key check sends nothing, and a failure shows on the pull request into main at once, to re-run there (the job has no checkout, so no retry.mjs)' },
+  { file: 'main-from-staging.yml', match: /gh api\b/, why: 'moving a pull request opened into main, and its comment: a failure leaves the check red on the pull request at once, and most failures (a fork\'s read-only token, a pull request into staging that already exists) would only fail again. Likewise the read of the release keys\' last run: re-run that job (it has no checkout, so no retry.mjs)' },
+  { file: 'release-keys.yml', match: /git push --dry-run\b/, why: 'the deploy key check sends nothing and tries three times by itself (the job has no checkout, so no retry.mjs)' },
   { file: 'ci.yml', match: /gh api\b/, why: 'pull-request checks: a failure shows on the pull request at once and is re-run there (the first call runs before the checkout)' },
 ];
 
@@ -154,6 +154,43 @@ describe('main-only workflows are tried on their pull request without publishing
       const body = build.slice(at, build.indexOf('\n      - ', at + 1));
       expect(body, step).toMatch(/if: inputs\.platform == '\w+' && github\.ref == 'refs\/heads\/main'/);
     }
+  });
+
+  it('the updater key is read only by jobs of the release environment, and only on main', () => {
+    const KEY = 'secrets.TAURI_SIGNING_PRIVATE_KEY', ENV = "    environment: ${{ github.ref == 'refs/heads/main' && 'release' || '' }}\n";
+    expect(workflows.filter((f) => text(f).includes(KEY))).toEqual(['desktop-build.yml', 'desktop.yml', 'release-keys.yml']);
+    for (const [f, job] of [['desktop-build.yml', 'build'], ['desktop.yml', 'plan']]) {
+      expect(jobOf(text(f), job), f).toContain(ENV);
+      expect(jobOf(text(f), job).split(KEY).length, f).toBe(text(f).split(KEY).length);
+    }
+    expect(text('desktop.yml')).toContain(`SIGNED: \${{ github.ref == 'refs/heads/main' && ${KEY} != '' }}\n`);
+    expect(text('desktop-build.yml')).toContain(`TAURI_SIGNING_PRIVATE_KEY: \${{ github.ref == 'refs/heads/main' && ${KEY} || '' }}\n`);
+  });
+
+  it('a build of main without the updater key fails, and any other build goes on unpublished', () => {
+    const script = stepScript(text('desktop.yml'), 'See what to build');
+    const dir = mkdtempSync(join(tmpdir(), 'plan-'));
+    const plan = (ref: string, signed: string, repo = 'nathanohare/Chemweave') => {
+      const out = join(dir, 'out.txt');
+      writeFileSync(out, '');
+      const r = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { ...process.env, GITHUB_OUTPUT: out, GITHUB_REPOSITORY: repo, GITHUB_REF: ref, SIGNED: signed, PRIVATE: 'false', ALL: '' } });
+      return [r.status, /release=(\w+)/.exec(readFileSync(out, 'utf8'))?.[1]];
+    };
+    try {
+      expect(plan('refs/heads/main', 'true')).toEqual([0, 'true']);
+      expect(plan('refs/heads/main', 'false')).toEqual([1, 'false']);
+      expect(plan('refs/heads/main', 'false', 'someone/copy')).toEqual([0, 'false']);
+      expect(plan('refs/heads/staging', 'false')).toEqual([0, 'false']);
+      expect(plan('refs/pull/1/merge', 'true')).toEqual([0, 'false']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('the key is tried before anything is built or published', () => {
+    const src = text('desktop.yml'), job = jobOf(src, 'plan');
+    expect(job).toMatch(/- name: Try the signing key\n        if: steps\.pick\.outputs\.release == 'true'\n[\s\S]*run: node scripts\/release\.mjs try-key\n/);
+    for (const p of ['windows', 'macos', 'linux', 'command-line']) expect(jobOf(src, p), p).toContain('    needs: plan\n');
   });
 
   // Why (2026-12-23): GitHub had no Mac to give for hours, and the finished Windows and Linux
@@ -350,10 +387,80 @@ function stepScript(src: string, name: string): string {
   return body.join('\n');
 }
 
-// Why (2026-11-30): the CHANGELOG.md push with the deploy key (#867) runs only in the release on
-// main, so a missing or read-only key would first show after a merge into main.
-describe.skipIf(process.platform === 'win32')('the deploy key is tried on the pull request from staging (main-from-staging.yml)', () => {
+it('the speed comparison, which builds any version asked for, does not run on main, whose caches releases use', () => {
+  expect(jobOf(text('speed.yml'), 'windows')).toContain("    if: github.ref != 'refs/heads/main'\n");
+});
+
+describe.skipIf(process.platform === 'win32')('the release keys are for main only (release-keys.yml)', () => {
+  it('fails unless the environment has one rule, the branch main', () => {
+    const script = stepScript(text('release-keys.yml'), 'The environment is for main only').replaceAll('node scripts/retry.mjs -- ', '');
+    const look = (policy: { protected_branches: boolean; custom_branch_policies: boolean } | null, rules: { name: string; type?: string }[] = []) => {
+      const dir = mkdtempSync(join(tmpdir(), 'environment-'));
+      writeFileSync(join(dir, 'gh'), `#!/bin/sh\ncase "$2" in *deployment-branch-policies*) echo '${JSON.stringify({ branch_policies: rules })}';; *) echo '${JSON.stringify({ deployment_branch_policy: policy })}';; esac\n`, { mode: 0o755 });
+      const r = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/app', RUNNER_TEMP: dir } });
+      rmSync(dir, { recursive: true, force: true });
+      return r.status;
+    };
+    // the shapes of GitHub's REST API, "Get an environment" and "List deployment branch policies"
+    const chosen = { protected_branches: false, custom_branch_policies: true }, main = { name: 'main', type: 'branch' };
+    expect(look(chosen, [main])).toBe(0);
+    for (const rules of [[], [main, { name: 'staging', type: 'branch' }], [{ name: '*', type: 'branch' }], [{ name: 'main', type: 'tag' }]]) expect(look(chosen, rules), JSON.stringify(rules)).toBe(1);
+    expect(look({ protected_branches: true, custom_branch_policies: false })).toBe(1);
+    expect(look(null)).toBe(1);
+  });
+
+  it('fails while a key is a secret of the whole repository, and names it', () => {
+    const script = stepScript(text('release-keys.yml'), 'Neither key is a secret of the whole repository');
+    const look = (SIGNING: string, CHANGELOG: string) => {
+      const r = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { PATH: process.env.PATH, SIGNING, CHANGELOG } });
+      return [r.status, /::error::(.*) can be read/.exec(r.stdout)?.[1] ?? ''];
+    };
+    expect(look('false', 'false')).toEqual([0, '']);
+    expect(look('true', 'false')).toEqual([1, 'TAURI_SIGNING_PRIVATE_KEY']);
+    expect(look('false', 'true')).toEqual([1, 'CHANGELOG_DEPLOY_KEY']);
+    expect(look('true', 'true')).toEqual([1, 'TAURI_SIGNING_PRIVATE_KEY and CHANGELOG_DEPLOY_KEY']);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('the pull request from staging asks how the release keys last did (main-from-staging.yml)', () => {
   const src = text('main-from-staging.yml');
+  const script = stepScript(src, 'The release keys passed their last check on main');
+
+  /** Runs the step with a stand-in for gh that answers with these runs, newest first, or fails with `error`. */
+  function ask(runs: { status?: string; conclusion: string | null; event?: string }[], error = '') {
+    const dir = mkdtempSync(join(tmpdir(), 'release-keys-'));
+    writeFileSync(join(dir, 'runs.json'), JSON.stringify({ workflow_runs: runs.map((r) => ({ status: 'completed', event: 'schedule', ...r })) }));
+    // (called as: gh api <address> --jq <filter>)
+    writeFileSync(join(dir, 'gh'), error ? `#!/bin/sh\necho "${error}" >&2\nexit 1\n` : `#!/bin/sh\nexec jq -r "$4" "${dir}/runs.json"\n`, { mode: 0o755 });
+    const r = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'owner/app', GITHUB_SERVER_URL: 'https://github.com', RUNNER_TEMP: dir } });
+    rmSync(dir, { recursive: true, force: true });
+    return [r.status, /::(\w+)::/.exec(r.stdout)?.[1] ?? ''];
+  }
+
+  it('has no key and checks nothing out', () => {
+    expect(src).not.toMatch(/secrets\.|actions\/checkout/);
+    expect(src).toMatch(/\n  deploy-key:\n    name: deploy key\n(\s+#.*\n)*    if: github\.head_ref == 'staging' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository\n/);
+    expect(script).not.toContain('${{');
+  });
+
+  it('passes after a good run, fails after a bad one, and warns when there was none yet', () => {
+    const good = { conclusion: 'success' };
+    expect(ask([good, { conclusion: 'failure' }])).toEqual([0, '']);
+    // an older good run says nothing about a newer one that failed, was stopped or is still going
+    for (const newest of [{ conclusion: 'failure' }, { conclusion: 'cancelled' }, { conclusion: 'startup_failure' }, { status: 'in_progress', conclusion: null }, { status: 'queued', conclusion: null }]) expect(ask([newest, good]), JSON.stringify(newest)).toEqual([1, 'error']);
+    // (a fork's branch named main)
+    expect(ask([{ conclusion: 'success', event: 'pull_request' }, { conclusion: 'failure' }])).toEqual([1, 'error']);
+    expect(ask([])).toEqual([0, 'warning']);
+    // (the workflow is not on main yet)
+    expect(ask([], 'gh: Not Found (HTTP 404)')).toEqual([0, 'warning']);
+    expect(ask([], 'gh: Server Error (HTTP 502)')).toEqual([1, 'error']);
+  });
+});
+
+// Why (2026-11-30): the CHANGELOG.md push with the deploy key (#867) runs only in the release on
+// main, so a missing or read-only key would first show in a release.
+describe.skipIf(process.platform === 'win32')('the deploy key is tried on main without a release (release-keys.yml)', () => {
+  const src = text('release-keys.yml');
   const job = src.slice(src.indexOf('\n  deploy-key:'));
   const script = stepScript(src, 'The CHANGELOG.md push to main can authenticate');
   const release = stepScript(text('desktop-publish.yml'), 'Update CHANGELOG.md');
@@ -380,11 +487,17 @@ describe.skipIf(process.platform === 'win32')('the deploy key is tried on the pu
   }
   const KEY = '-----BEGIN OPENSSH PRIVATE KEY-----\r\nabc\r\n-----END OPENSSH PRIVATE KEY-----';
 
-  it('runs only on the pull request from this repository\'s staging, with the secret and no checkout', () => {
-    expect(job).toMatch(/\n    if: github\.head_ref == 'staging' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository\n/);
-    expect(job).toContain('DEPLOY_KEY: ${{ secrets.CHANGELOG_DEPLOY_KEY }}');
-    expect(src).not.toMatch(/actions\/checkout/);
+  it('each key is read only on main, by a job of the release environment, and nothing else reads the deploy key', () => {
+    expect(jobOf(src, 'only-main')).not.toMatch(/^    environment:/m);
+    for (const [name, key] of [['signing-key', 'TAURI_SIGNING_PRIVATE_KEY'], ['deploy-key', 'CHANGELOG_DEPLOY_KEY']]) {
+      expect(jobOf(src, name), name).toMatch(/\n    if: github\.ref == 'refs\/heads\/main'\n/);
+      expect(jobOf(src, name), name).toContain('\n    environment: release\n');
+      expect(jobOf(src, name), name).toContain(`: \${{ secrets.${key} }}\n`);
+    }
+    expect(job).not.toMatch(/actions\/checkout/);
     expect(script).not.toContain('${{');
+    expect(workflows.filter((f) => text(f).includes('secrets.CHANGELOG_DEPLOY_KEY'))).toEqual(['desktop-publish.yml', 'release-keys.yml']);
+    expect(jobOf(text('desktop-publish.yml'), 'publish')).toContain('\n    environment: release\n');
   });
 
   it('sets the key up as the release does (same checks, pinned host key and ssh options)', () => {
@@ -406,7 +519,7 @@ describe.skipIf(process.platform === 'win32')('the deploy key is tried on the pu
   it('fails with a clear message when the secret is missing, without calling git', () => {
     const r = check({ DEPLOY_KEY: '' });
     expect(r.code).toBe(1);
-    expect(r.out).toContain('CHANGELOG_DEPLOY_KEY secret is not set');
+    expect(r.out).toContain('no CHANGELOG_DEPLOY_KEY secret');
     expect(r.calls).toBe('');
   });
 
