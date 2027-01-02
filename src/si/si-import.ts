@@ -326,7 +326,13 @@ const ER_NEXT = `(?:${METHOD})?(?:,|(?:and|&)\\s)?\\s?(?:(?:[<≤>≥]\\s?)?\\d{
 const METHOD_FIRST = '\\s?(?:\\([^()[\\]%:\\/]{0,40}(?:HPLC|UPLC|SFC|GC|NMR)[^()[\\]%:\\/]{0,20}\\)\\s?[,;–—-]|\\[[^()[\\]%:\\/]{0,40}(?:HPLC|UPLC|SFC|GC|NMR)[^()[\\]%:\\/]{0,20}\\]\\s?[,;:–—-]?)\\s?[<≤>≥]?\\s?\\d';
 export const KEYS: [string, RegExp][] = [
   ['nmr', NMR_HEAD],
-  ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b')],
+  // (an SI that writes no head still gives the measurement, "m/z calcd for C8H11O [M+H]+ 123.0804, found 123.0801": a calculated mass AND a found one, both to three decimals, tell it from prose and from a low-resolution line)
+  ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b|\\bm\\s?/\\s?z\\b(?=\\s*(?:[:=]\\s*)?(?:\\[[^\\]]{1,20}\\]\\s*[+\\u207a\\-\\u2212\\u207b]?\\s*)?[Cc]alc(?:ulate)?d?\\.?[^;]{0,60}\\d\\.\\d{3,}[^A-Za-z]{0,20}(?:[Ff]ound|[Oo]bsd?|[Oo]bserved|[Mm]easured)\\b[^\\d]{0,20}\\d{1,6}\\.\\d{3,})', '',
+    // (only where a head is missing: after "HRMS (ESI):" or "Exact mass (EI):" the m/z belongs to the head before it, and a second start there would cut the item in two and lose its ionization)
+    // (the heads are matched as they are written, in capitals: a word that ends in "ms", such as "prisms" or "atoms", is no mass spectrum)
+    (m, t) => { if (!/^m/i.test(m[0])) return true;
+      const before = t.slice(Math.max(0, m.index - 200), m.index);
+      return !/\bm\s?\/\s?z\b|\b(?:mass spectr(?:um|ometry)|exact mass)\b/i.test(before) && !/\b[A-Z]{0,6}MS\b/.test(before); }, false)],
   ['ir', rx('\\b(?:FT-?)?IR\\b(?=\\s*[(:ν=]|\\s*\\(|\\s+\\d|\\s*ν)')],
   ['rf', rx('\\bR\\s?f\\b(?=\\s*[=:(]|\\s+\\d|\\s*\\()')],
   ['mp', rx('(?:m\\.\\s?p\\.|mp|Mp|M\\.p\\.|[Mm]elting\\s+point)(?=\\s*[=:(<>≤≥]|\\s+\\d|\\s*[–−-])', '', notFollowing(WORD_POINT))],
@@ -571,8 +577,8 @@ function ionAfterCalcd(text: string): string {
   // ("calc.", "calc.:" and "calc for" are "calcd"; not with the found mass after it, "calc. Found 148.0885")
   const t = text.replace(/\b([Cc]alc)(?:\.(?=[\s:=,]{0,4}(?:for\b|mass\b|(?!(?:Found|FOUND|Obs|OBS|Meas|MEAS|Exp|EXP))[[({A-Z\d]))|(?=\s(?:for|mass)\b))/g, '$1d')
     // ("C10H12O requires 148.0888", "C10H12O requires M+ 148.0888", "C10H13O requires [M+H]+ 149.0961")
-    .replace(/^(?![^\n]*\bcalc)([^\n]*?)\brequir(?:es?|ed)(?:\s(?:M([+⁺]?)|([[(]M[^\])]{0,20}[\])]\s?[+⁺\-−⁻]?))(?=[\s,:=]))?(?=[\s:=,]{0,3}\d{2,5}\.\d{3})/, (_m, before: string, charged: string | undefined, ion: string | undefined) => `${before}${ion ? `${ion} ` : charged ? '[M]+ ' : ''}calcd`);
-  const m = /\b(calc(?:ulate)?d\.?)(?:\s?for)?[\s:=,]{0,3}(?=\d{2,5}\.\d{3})/i.exec(t);
+    .replace(/^(?![^\n]*\bcalc)([^\n]*?)\brequir(?:es?|ed)(?:\s(?:M([+⁺]?)|([[(]M[^\])]{0,20}[\])]\s?[+⁺\-−⁻]?))(?=[\s,:=]))?(?=[\s:=,]{0,3}(?:\d{1,3}(?:,\d{3})+|\d{2,5})\.\d{3})/, (_m, before: string, charged: string | undefined, ion: string | undefined) => `${before}${ion ? `${ion} ` : charged ? '[M]+ ' : ''}calcd`);
+  const m = /\b(calc(?:ulate)?d\.?)(?:\s?for)?[\s:=,]{0,3}(?=(?:\d{1,3}(?:,\d{3})+|\d{2,5})\.\d{3})/i.exec(t);
   if (!m) return t;
   const from = Math.max(0, m.index - 90), named = search(ADDUCT, t);
   if (named) {
@@ -603,7 +609,7 @@ const hasMetal = (f: string): boolean => (f.replace(/\[\d+/g, '').match(/[A-Z][a
  * m/z is the calculated one printed after it, "C42H32+ [M]2+ 268.1247" (the first number with decimals); with none printed, the charge unless a count of 1 would be left.
  */
 function chargeNotCount(ion: string, q: string, after: string): boolean {
-  const printed = /\d{2,4}\.\d{2,6}/.exec(after)?.[0];
+  const printed = /(?:\d{1,3}(?:,\d{3})+|\d{2,4})\.\d{2,6}/.exec(after)?.[0].replace(/,/g, '');
   const off = (formula: string): number => { try { return Math.abs(chem.infoFromCounts(chem.labeledFormula(formula)).exact / Number(q) - Number(printed)); } catch { return Infinity; } };
   const [charge, count] = printed ? [off(ion), off(ion + q)] : [Infinity, Infinity];
   return Math.min(charge, count) < 0.1 ? charge < count : !/[A-Za-z]1$/.test(ion);
@@ -886,12 +892,15 @@ function foundBefore(text: string): string {
   return masses[0][0];
 }
 
+/** Thousands a comma apart inside a mass are taken out before it is read: "1,167.5789" is one number, not 167.5789. */
+const plainThousands = (text: string): string => text.replace(/(?<![A-Za-z\d.,+\-\u2212\u2013])\d{1,3}(?:,\d{3})+(?=\.\d)/g, (w) => w.replace(/,/g, ''));
+
 /** [{ionization, adduct, found}, the calculated m/z as printed, the ion's formula as printed, a charge of two or more as "²+" at its end] from an HRMS sentence. */
 export function parseHrms(textIn: string): [Values, string, string] {
   // (runs of spaces read as one: the patterns below would try every split of a run, taking seconds at thousands of spaces)
   // (a dimer in braces alone, {Rh(COD)Cl}₂⁺, as one in brackets too: its lowered 2 is how many, not the charge)
   // (a mass number typed below the line in an adduct is raised first, [M+₇Li]+: it is not how many)
-  const read = noLongDigits(oneSpace(subToDigits(countedOut(textIn).replace(/[[(]\s?\d?\s?M(?![a-z])[^\])]{0,40}[\])](?:\s?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}\s?[•·]?[+⁺\-−–⁻])?/g, (w) => raisedMassNumbers(w)).replace(/\bM\s?[+\-−–]\s?[₀-₉]{1,3}[A-Z][a-z]?(?:H[4₄])?(?![A-Za-z0-9₀-₉])/g, (w) => raisedMassNumbers(w)).replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻]|\d[+\-−–⁺⁻](?![A-Za-z0-9])))/g, '$1[{$2}$3]'))));
+  const read = plainThousands(noLongDigits(oneSpace(subToDigits(countedOut(textIn).replace(/[[(]\s?\d?\s?M(?![a-z])[^\])]{0,40}[\])](?:\s?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2}\s?[•·]?[+⁺\-−–⁻])?/g, (w) => raisedMassNumbers(w)).replace(/\bM\s?[+\-−–]\s?[₀-₉]{1,3}[A-Z][a-z]?(?:H[4₄])?(?![A-Za-z0-9₀-₉])/g, (w) => raisedMassNumbers(w)).replace(/(^|[^[{])\{([^{}]{1,120})\}([₂-₉])(?=\s?(?:[•·⁰¹²³⁴⁵⁶⁷⁸⁹+\-−–⁺⁻]|\d[+\-−–⁺⁻](?![A-Za-z0-9])))/g, '$1[{$2}$3]')))));
   // (no adduct stays none: adductIn('') would name one)
   const adduct = search(ADDUCT, read)?.[0];
   const calc = read.search(/\bcalc/i), from = calc < 0 ? read.length : calc, text = read.slice(0, from) + ionCharges(read.slice(from), adduct ? adductIn(adduct) : '');
