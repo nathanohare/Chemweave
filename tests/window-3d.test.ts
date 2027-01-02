@@ -810,4 +810,67 @@ describe('following the selection', () => {
     expect(builds).toHaveLength(0);
     expect(said[0]).toMatch(/large structure/);
   });
+
+  // Lows left by the outside review of the window's following (coordinators #3076).
+  it('brings a structure in when its repeat brackets are erased', () => {
+    const { d, a, b } = three();
+    const group = bracketsRound(d, a);
+    const { s, follow3d } = following(d);
+    s.editor.sel.atoms = new Set([b[0]]);
+    s.editor.lastEdited = b[0];
+    follow3d();
+    s.editor.sel.atoms = new Set();
+    follow3d();
+    expect(s.shows.at(-1)).toBe(b[0]);
+    // (the brackets taken off the first structure: its model is one unit's now, not the group's)
+    d.edit('e', () => d.removeShape(group));
+    follow3d();
+    expect(s.shows.at(-1)).toBe(a[0]);
+  });
+
+  it('shows the structure edited last when two are edited within the same moment', async () => {
+    const d = new Doc(), a = chain(0, 0, 3, d).ids, b = chain(0, 90, 4, d).ids, { s, builds, follow3dSoon, follow3d, window3d } = app(d);
+    await window3d();
+    s.editor.sel.atoms = new Set([b[0]]);
+    follow3d(true);
+    await later();
+    builds[0].done(water());
+    await later();
+    s.editor.sel.atoms = new Set();
+    // (two tools that say nothing about which atom they changed, the second on the first structure)
+    d.edit('x', () => d.updateAtom(b[1], { z: 7 }));
+    follow3dSoon();
+    d.edit('y', () => d.updateAtom(a[1], { z: 8 }));
+    follow3dSoon();
+    await new Promise((r) => setTimeout(r, 300));
+    await later();
+    // (the second tool's structure, the one with the oxygen in it)
+    expect(builds.at(-1)!.mb).toContain(' O ');
+  });
+
+  it('follows a structure selected while the window first loads', async () => {
+    const d = new Doc(), a = chain(0, 0, 3, d).ids, b = chain(0, 90, 4, d).ids, { s, builds, command3d } = app(d);
+    s.editor.sel.atoms = new Set([a[0]]);
+    command3d();
+    // (chosen while the window's code is still loading: nothing else asks for it, since there was
+    // no window to follow the selection with)
+    s.editor.sel.atoms = new Set([b[0]]);
+    for (let i = 0; i < 4; i++) await later();
+    expect(builds).toHaveLength(1);
+    // (the four-carbon chain, not the three-carbon one)
+    expect(builds[0].mb.split('\n')[3].trim().startsWith('4')).toBe(true);
+  });
+
+  it('drops the R-group note when the R group is replaced while the window first loads', async () => {
+    const d = new Doc(), a = chain(0, 0, 3, d).ids, b = chain(0, 90, 4, d).ids, { s, builds, said, command3d } = app(d);
+    d.edit('r', () => d.updateAtom(a[2], { label: 'R' }));
+    s.editor.sel.atoms = new Set([a[0], b[0]]);
+    command3d();
+    // (drawn out while the window's code is still loading)
+    d.edit('c', () => d.updateAtom(a[2], { label: undefined }));
+    await later();
+    await later();
+    expect(said).toEqual([]);
+    expect(builds).toHaveLength(1);
+  });
 });
