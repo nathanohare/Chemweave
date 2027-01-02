@@ -3,7 +3,7 @@
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { WHY_INACCURATE, WHY_UNPROVEN, WHY_WEAK, predictPka, usePkaModel, type PkaAnswer } from '../src/chem/pka/pka-model';
+import { WHY_INACCURATE, WHY_RADICAL, WHY_UNPROVEN, WHY_WEAK, predictPka, usePkaModel, type PkaAnswer } from '../src/chem/pka/pka-model';
 
 let RDKit: any;
 const answer = (smiles: string, withTables = true): PkaAnswer => {
@@ -65,6 +65,54 @@ describe('pKa values of a drawn molecule', () => {
     expect(hbr.from.how === 'measured' && hbr.from.approx).toBe(true);
     // hydrogen chloride drawn as a salt's acid: pyridinium chloride finds pyridine (5.14, Williams)
     expect(answer('c1cc[nH+]cc1.[Cl-]').sites.find((x) => x.kind === 'base')?.value).toBe(5.14);
+  });
+
+  it('uses a cited compilation value for a strong acid where one exists', () => {
+    // picric acid pKa 0.42 at 24 °C (CRC Handbook of Chemistry and Physics, 95th ed., p. 5-97, via PubChem CID 6954)
+    const s = answer('Oc1c([N+](=O)[O-])cc([N+](=O)[O-])cc1[N+](=O)[O-]').sites.find((x) => x.solvent === 'water')!;
+    expect(s.value).toBe(0.42);
+    expect(s.from.how === 'measured' && s.from.paper).toMatch(/CRC Handbook/);
+    // HF pKa 3.19 (The Merck Index, 2013, p. 888, via PubChem CID 14917)
+    expect(answer('F').sites.find((x) => x.solvent === 'water')?.value).toBe(3.19);
+  });
+
+  it('says so for a radical, and still gives its values', () => {
+    const a = answer('[CH2]C(=O)O');
+    expect(a.note).toBe(WHY_RADICAL);
+    expect(a.sites.length).toBeGreaterThan(0);
+  });
+
+  it('finds a table compound drawn with stereo the table leaves out', () => {
+    // alanine 2.35 and lactic acid 3.86 in water (Williams' pKa compilation, which draws neither with stereo)
+    const ala = answer('C[C@H](N)C(=O)O').sites.find((x) => x.kind === 'acid' && x.solvent === 'water')!;
+    expect(ala).toMatchObject({ value: 2.35, from: { how: 'measured' } });
+    expect(answer('C[C@@H](O)C(=O)O').sites.find((x) => x.kind === 'acid' && x.solvent === 'water')?.value).toBe(3.86);
+  });
+
+  it('shows measured values the network has no site for or disagrees with', () => {
+    // guanidinium 13.71 (Williams; the Key pKa Values), hydrazoic acid 4.72, nitroethane 8.6 (Williams)
+    expect(answer('NC(N)=N').sites.find((x) => x.kind === 'base' && x.solvent === 'water')?.value).toBe(13.71);
+    expect(answer('[N-]=[N+]=N').sites.find((x) => x.solvent === 'water')?.value).toBe(4.72);
+    expect(answer('CC[N+](=O)[O-]').sites.find((x) => x.solvent === 'water')?.value).toBe(8.6);
+    // ammonia's 9.24 is ammonium's: a base value, though the compilation files it as the N–H (Williams; the Key pKa Values)
+    const nh3 = answer('N').sites.filter((x) => x.solvent === 'water');
+    expect(nh3).toEqual([expect.objectContaining({ kind: 'base', value: 9.24 })]);
+    // DMAP-H⁺ 9.60 and acetaldehyde 16.7, which only the Key pKa Values give
+    expect(answer('CN(C)c1ccncc1').sites.find((x) => x.kind === 'base')).toMatchObject({ value: 9.6, atom: 6 });
+    expect(answer('CC=O').sites.find((x) => x.solvent === 'water')?.value).toBe(16.7);
+    // methanesulfonic acid: −0.6 (Key pKa Values) and −2.6 (Reich), both below 0, shown as a range
+    expect(answer('CS(=O)(=O)O').sites.find((x) => x.solvent === 'water')?.range).toEqual([-2.6, -0.6]);
+  });
+
+  it('gives a drawn ion its own step, and a row\'s later values at their sites', () => {
+    // oxalic acid 1.23, 4.19 (the Key pKa Values): hydrogen oxalate's own is 4.19
+    expect(answer('[O-]C(=O)C(=O)O').sites.find((x) => x.solvent === 'water')?.value).toBe(4.19);
+    // succinic acid 4.19, 5.48 (Williams): the neutral acid's is 4.19 alone
+    const suc = answer('O=C(O)CCC(=O)O').sites.filter((x) => x.kind === 'acid' && x.solvent === 'water' && x.group === 'carboxylic acid');
+    expect(suc.map((x) => x.value)).toEqual([4.19]);
+    // lysine 2.18, 8.95, 10.53 (Williams): the two amines measured too, not predicted
+    const lys = answer('NCCCCC(N)C(=O)O').sites.filter((x) => x.kind === 'base');
+    expect(lys.map((x) => [x.value, x.from.how])).toEqual([[10.53, 'measured'], [8.95, 'measured']]);
   });
 
   it('keeps water and DMSO values apart, water first', () => {
