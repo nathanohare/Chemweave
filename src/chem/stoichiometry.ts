@@ -102,7 +102,7 @@ function romanSteps(text: string): string {
  * NaBH4, MeOH and 0 °C. Commas (not those joining locants inside a name, as in 2,6-lutidine or
  * N,N-dimethylformamide, nor those in brackets), semicolons, new lines, "then" and numbered steps
  * ("1. NaH 2. MeI") part them; step labels ("1)", "(ii)", "a)") go. An amount in brackets after
- * a name is read: equivalents ("1.2 equiv", "1.2 eq."), mol % (as equivalents) and a solution's
+ * a name is read, and one before it or after it with no brackets: equivalents ("1.2 equiv", "1.2 eq."), mol % (as equivalents) and, in brackets, a solution's
  * molarity ("2.5 M in hexanes").
  */
 export function reagentPieces(textIn: string): ReagentPiece[] {
@@ -150,6 +150,13 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
         else if (molar) { piece.conc = Number(molar[1]); read = true; }
       }
       if (read) t = t.slice(0, amounts.index).trim();
+    }
+    // (an amount with no brackets, before the name or after it: "5 mol% Pd2(dba)3", "1.2 equiv of NaH", "K2CO3 2 equiv")
+    const first = /^(\d{1,3}(?:[.,]\d{1,3})?|\.\d{1,3}) ?(equiv(?:alents?|s)?|eq|mol ?%)\.? (?:of )?(?=\S)/i.exec(t), last = first ? null : / (\d{1,3}(?:[.,]\d{1,3})?|\.\d{1,3}) ?(equiv(?:alents?|s)?|eq|mol ?%)\.?$/i.exec(t);
+    const bare = first ?? last;
+    if (bare && piece.equiv === undefined) {
+      piece.equiv = Number(bare[1].replace(',', '.')) / (/%/.test(bare[2]) ? 100 : 1);
+      t = (first ? t.slice(first[0].length) : t.slice(0, last!.index)).trim();
     }
     piece.name = t;
     if (t) out.push(piece);

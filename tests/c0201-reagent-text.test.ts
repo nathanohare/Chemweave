@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { reagentPieces } from '../src/chem/stoichiometry';
 import { readReagent, readSpecies, speciesFormula } from '../src/chem/species';
 
 const plain = (t: string): string => t.replace(/[₀-₉]/g, (c) => String('₀₁₂₃₄₅₆₇₈₉'.indexOf(c)));
@@ -24,5 +25,12 @@ describe('reagents typed as text', () => {
     // (the ion and its salts stay as they were)
     expect(readSpecies('HMDS−')?.charge).toBe(-1);
     expect(formula('LiHMDS')).toBe('C6H18LiNSi2');
+  });
+  it('have their equivalents read before the name or after it, with no brackets', () => {
+    const pieces = (text: string) => reagentPieces(text).map((p) => [p.name, p.equiv]);
+    expect(pieces('5 mol% Pd2(dba)3, 10 mol % dppf, NaOtBu (1.4 equiv), toluene')).toEqual([['Pd2(dba)3', 0.05], ['dppf', 0.1], ['NaOtBu', 1.4], ['toluene', undefined]]);
+    expect(pieces('1,5 eq. NaH, 2 equivalents of MeI, K2CO3 2 equiv; 1. 1.2 equiv n-BuLi (2.5 M in hexanes)')).toEqual([['NaH', 1.5], ['MeI', 2], ['K2CO3', 2], ['n-BuLi', 1.2]]);
+    // (an amount alone, and a percentage that is no mol %)
+    expect(pieces('2 equiv, 5 mol%, 10% HCl, 10% Pd/C')).toEqual([['2 equiv', undefined], ['5 mol%', undefined], ['10% HCl', undefined], ['10% Pd/C', undefined]]);
   });
 });
