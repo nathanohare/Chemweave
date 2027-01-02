@@ -3,7 +3,7 @@
 // Suggestions: an HRMS adduct that isn't printed is settled by the structure, the name or the mass
 // when they leave one reading; otherwise its box stays empty, nothing is calculated or printed from
 // it, and it waits to be accepted, rejected or typed (src/si/suggestions.ts, hrms-evidence.ts).
-// Masses: IUPAC atomic masses (2021) less the electron's (CODATA 2018): C8H8Cl⁺ 139.0309,
+// Masses: atomic masses of AME2020 (doi:10.1088/1674-1137/abddaf) less the electron's (CODATA 2018): C8H8Cl⁺ 139.0309,
 // C8H10ClO⁺ 157.0415, C16H36N⁺ 242.2842, C8H9O⁺ 121.0648, C8H8NaO2⁺ 159.0417, C7H5Na2O2⁺ 167.0079,
 // C8H7O⁺ 119.0491, C8H9ClNaO⁺ 179.0234; neutral C8H9ClO 156.0342, C8H8O2 136.0524, C16H10 202.0783.
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -97,12 +97,14 @@ describe('an HRMS line with no adduct', () => {
   // the line, the structure on the page, the name's structure, and the adduct filled in (null: asked about)
   const PHENYL = 'CC(O)c1ccccc1', BENZOIC = 'O=C(O)c1ccccc1';
   it.each<[string, string, string, string, string | null, string[]]>([
+    // (masses: AME2020, doi:10.1088/1674-1137/abddaf, added up, less the electron’s; no source needed: the SMILES are inputs)
     ['the mass calculated is M’s own, and the one found tells the ion', 'HRMS (ESI) m/z: calcd for C8H9ClO 156.0342, found 157.0418.', CHLORO, '', '[M+H]+', []],
     ['the same, with nothing but the formula', 'HRMS (ESI) m/z: calcd for C8H8O2 136.0524, found 137.0599.', '', '', '[M+H]+', []],
     ['the found mass is the sodium ion’s, the calculated one the protonated', 'HRMS (ESI) m/z: calcd for C8H10ClO+ 157.0415, found 179.0236.', CHLORO, '', null, ['[M+H]+', '[M+Na]+']],
     ['a sodium ion of a compound without sodium', 'HRMS (ESI) m/z: calcd for C8H8NaO2+ 159.0417, found 159.0420.', 'COC(=O)c1ccccc1', '', '[M+Na]+', []],
     ['the same with no structure: both readings are asked about', 'HRMS (ESI) m/z: calcd for C8H8NaO2+ 159.0417, found 159.0420.', '', '', null, ['[M+Na]+', '[M+H]+']],
     ['an acid that lost its proton and took two sodium ions', 'HRMS (ESI) m/z: calcd for C7H5Na2O2+ 167.0079, found 167.0081.', BENZOIC, '', '[M−H+2Na]+', []],
+    // (masses: AME2020, doi:10.1088/1674-1137/abddaf, added up, less the electron’s; no source needed: the SMILES are inputs)
     ['a hydride lost: rare, so it is asked about', 'HRMS (ESI) m/z: calcd for C8H7O+ 119.0491, found 119.0493.', 'O=CCc1ccccc1', '', null, ['[M−H]+']],
     ['the name is used when there is no structure', 'HRMS (ESI) m/z: calcd for C8H8Cl 139.0309, found 139.0313.', '', CHLORO, '[M−H2O+H]+', []],
     ['the structure wins over the name', 'HRMS (ESI) m/z: calcd for C8H9O 121.0648, found 121.0650.', 'CC(=O)c1ccccc1', PHENYL, '[M+H]+', []],
