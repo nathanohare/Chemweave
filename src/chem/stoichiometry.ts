@@ -54,25 +54,28 @@ export function yieldRows(n: number, conditions = false): { conditions: number; 
 /** One thing named in a reagent text box: its name, with any amount written beside it. */
 export interface ReagentPiece { name: string; equiv?: number; conc?: number; purity?: number; percent?: string }
 
-/** Whether a text says a percentage other than a loading or an ee, "60% in oil", "50 wt%" (not "5 mol%", "98% ee"): it may be the reagent's strength. */
-export const saysPercent = (text: string): boolean => /[%％﹪‰]|percent|per cent|\bpct\b/i.test(text.replace(/\b([ed])\.\s?e\b\.?/gi, '$1e').replace(/mol(?:ar|e)?\.?[\s-]?(?:%|percent)|%\s?(?:ee|de)(?![A-Za-z])|\b(?:ee|de)\s?[:=]?\s?[<>≥≤~]?\s?\d+(?:\.\d+)?\s?%/gi, ''));
+/** Whether a text says a percentage other than a loading or an ee, "60% in oil", "50 wt%" (not "5 mol%", "98% ee", "99% D"): it may be the reagent's strength. */
+export const saysPercent = (text: string): boolean => /[%％﹪‰]|percent|per cent|\bpct\b/i.test(text.replace(/\b([ed])\.\s?e\b\.?/gi, '$1e').replace(/mol(?:ar|e)?\.?[\s-]?(?:%|percent)|[\d.]+\s?(?:at(?:om)?\.?\s?)?%\s?(?:D|T|[23]H|1[1348][CNO]|[¹²³][³⁴⁵⁸]?[CNOH])(?![A-Za-z\d])|%\s?(?:ee|de)(?![A-Za-z])|\b(?:ee|de)\s?[:=]?\s?[<>≥≤~]?\s?\d+(?:\.\d+)?\s?%/gi, ''));
 /** Strength wording without a percentage: "aq.", "conc.", "50 wt", "50 g/100 mL", "dispersion in oil". */
-const WORD_STRENGTH = /\b(?:aq|aqueous|conc|concentrated|dil|dilute|sat|satd|saturated|fuming|wt|w\/[wv]|dispersion|suspension|solution|soln|in (?:mineral |paraffin )?oil|mineral oil)\b|\d\s?m?g\s?\/\s?\d*\s?m?L\b/i;
+const WORD_STRENGTH = /\b(?:aq|aqueous|conc|concentrated|dil|dilute|sat|satd|saturated|fuming|wt|w\/[wv]|dispersion|suspension|solution|soln|in (?:mineral |paraffin )?oil|mineral oil)\b|\d\s?(?:m?g\s?\/\s?\d*\s?m?L|N|vol)\b/i;
 /** Whether a text beside a reagent, or in its name ("conc. HCl"), says a strength in any words. */
 export const saysStrength = (text: string): boolean => saysPercent(text) || WORD_STRENGTH.test(text);
+/** What a strength is said with beside its number, and which of these words make a percentage one: "85% in EtOH" or "85% in one pot" is a yield. */
+const STRENGTH_SAID = new Set('ca c approx approximately about as a an of by in the wt w v mass weight vol volume oil mineral paraffin dispersion suspension solution soln aq aqueous water h2o assay purity pure conc concentrated commercial'.split(' '));
+const MAKES_STRENGTH = /^(?:wt|w|mass|weight|oil|dispersion|suspension|solution|soln|aq|aqueous|water|h2o|assay|purity|pure|conc|concentrated)$/;
 /**
- * A piece that is only the strength of the reagent before it: "60% in mineral oil", "(30% aq.)", "50 wt%", "25 wt% in MeOH", "60% (mineral oil)",
- * "conc."; not "50% aq. EtOH", nor "85%" or "85% (2 steps)", which are a yield. Where a count of equivalents came with it, "60% (in oil, 1.2 equiv)",
- * it is no yield (`hasAmount`).
+ * A piece that is only the strength of the reagent before it: "60% in mineral oil", "(30% aq.)", "as a 60% dispersion in oil", "25 wt% in MeOH",
+ * "60% (mineral oil)", "60% NaH in oil" after NaH (`before`), "conc."; not "50% aq. EtOH", nor "85%" or "85% (2 steps)", which are a yield.
+ * Where a count of equivalents came with it, "60% (in oil, 1.2 equiv)", it is no yield (`hasAmount`).
  */
-export const isStrengthAlone = (text: string, hasAmount = false): boolean => {
+export const isStrengthAlone = (text: string, hasAmount = false, before: readonly string[] = []): boolean => {
   const t = plainDigits(oneSpace(text).trim()).replace(/^\(([^()]*)\)$/, '$1');
-  const m = /^(aq\.?\s)?[<>≥≤~]?\s?[\d.,–-]{1,12}\s?(wt\.?\s?|w\/[wv]\s?)?%\s?([^%]{0,60})$/i.exec(t), rest = m?.[3].trim() ?? '';
-  if (!m) return /^(?:(?:aq|aqueous|conc|concentrated|dil|dilute|sat|satd|saturated|fuming)\.?|(?:dispersion|suspension|solution|soln\.?)(?: in [^,;]{1,40})?|(?:in )?(?:mineral|paraffin) oil)$/i.test(t);
-  if (!rest) return hasAmount || !!(m[1] || m[2]);
-  // (brackets that say how the step went: "85% (2 steps)", "85% (isolated)", "85% (95:5 er)")
-  if (rest.startsWith('(')) return hasAmount || WORD_STRENGTH.test(rest) || /^\(in (?:water|H2O)\b/i.test(rest);
-  return /^(?:(?:wt|w\/[wv]|aq|aqueous|solution|soln|dispersion|suspension)\b\.? ?){0,4}(?:in (?!(?:\d|two|three|four|five|six)\b)[^,;()]{1,40})?$/i.test(rest);
+  if (!/\d\s?[a-z./]{0,6}\s?%/i.test(t)) return /^(?:(?:aq|aqueous|conc|concentrated|dil|dilute|sat|satd|saturated|fuming)\.?|(?:dispersion|suspension|solution|soln\.?)(?: in [^,;]{1,40})?|(?:in )?(?:mineral|paraffin) oil)$/i.test(t);
+  const known = new Set(before.map((x) => plainDigits(x).toLowerCase()));
+  // ("25 wt% in MeOH" is a solution; "85% in MeOH" may be a yield)
+  const said = /\bwt\b|\bw\/[wv]\b|\baq\b/i.test(t) ? t.replace(/\sin [A-Za-z][^\s,;()]{0,40}\)?$/, '') : t;
+  const words = (said.replace(/\d+(?:[.,]\d+)?/g, (d, at: number) => (/[A-Za-z]/.test(said[at - 1] ?? '') ? d : ' ')).toLowerCase().match(/[a-z][a-z\d]*/g) ?? []).filter((w) => !known.has(w));
+  return words.every((w) => STRENGTH_SAID.has(w)) && (hasAmount || words.some((w) => MAKES_STRENGTH.test(w)));
 };
 /** The only forms of a strength that are read, "60% in mineral oil" for NaH and KH and "30% aq." for the strengths H2O2 and HCl are sold at: of any other the person is asked ("28% aq." of NH4OH is its NH3). */
 function plainStrength(text: string, name: string): number | undefined {
@@ -177,7 +180,7 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
       for (const bit of amounts[1].replace(/(\d),(\d{1,2})(?!\d)/g, '$1.$2').replace(/(\d),(?=\d)/g, '$1\u0001').split(/[;,]/)) {
         const eq = /^\s*(\d*\.?\d+)\s*(?:(?:mol(?:ar|e)?\s+)?equiv(?:alent)?s?|eq)\.?\s*$/i.exec(bit);
         const pc = /^\s*(\d*\.?\d+)\s*mol\s*%\s*$/i.exec(bit);
-        const molar = /^\s*(\d*\.?\d+)\s*M\b/.exec(bit);
+        const molar = /^\s*(\d*\.?\d+)\s*(?:M|mol\s?\/\s?L)\b/.exec(bit);
         if (eq) { piece.equiv = Number(eq[1]); read = true; }
         else if (pc) { piece.equiv = Number(pc[1]) / 100; read = true; }
         else if (molar) { piece.conc = Number(molar[1]); read = true; if (saysPercent(bit)) unread.push(bit); }

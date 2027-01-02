@@ -11,7 +11,7 @@
 import type { Atom, Doc } from '../model';
 import { drawnOutMolfile, toMolfile } from './molfile';
 import { chargedWithRepeats, chargeWithRepeats, chemText, ionCharge, ionWithCount, NO_REAGENT, readReagent, typedIonCharge, withoutPhase, type StepMember } from './species';
-import { isCondition, isStepResult, isStrengthAlone, reagentPieces, saysStrength, strength, type ReagentPiece, type StoichRow } from './stoichiometry';
+import { isCondition, isStepResult, isStrengthAlone, reagentPieces, saysPercent, saysStrength, strength, type ReagentPiece, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
 import { isPolymer } from './polymer-smiles';
 import { REPEAT_COUNT_MAX, visibleRepeatGroups, withoutIons } from './polymer';
@@ -25,7 +25,8 @@ function strengthOf(p: ReagentPiece): Partial<StoichRow> {
 
 /** A starting material's strength as its text says it, beside its name or after a comma ("NaOH (1 equiv), 50 wt%"). */
 function beside(pieces: readonly ReagentPiece[]): Partial<StoichRow> {
-  const own = strengthOf({ ...pieces[0], name: '' }), after = pieces.slice(1).find((p) => isStrengthAlone(p.name, p.equiv !== undefined));
+  // (a percentage in its name may be its yield, "1 (92%)")
+  const own = strengthOf({ ...pieces[0], name: saysPercent(pieces[0].name) ? '' : pieces[0].name }), after = pieces.slice(1).find((p) => isStrengthAlone(p.name, p.equiv !== undefined, [pieces[0].name]));
   return after && own.purity === undefined && pieces[0].conc === undefined ? { percent: after.name, ...own } : own;
 }
 
@@ -74,9 +75,10 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         const counted = w.cap?.chem === false ? null : ionWithCount(bare);
         // ("NaH (1.2 equiv), 60% in mineral oil", "H2O2, 30% (aq., 5 equiv)": the strength of a reagent before it, and no row of its own.
         // Which of several is not said, so each is asked about)
-        if (named && !counted && (isStrengthAlone(piece.name, piece.equiv !== undefined) || strength(piece.name) === 'bare')) {
-          for (const row of rows.slice(first)) if (row.purity === undefined && row.conc === undefined) row.percent ??= [piece.name, piece.percent].filter(Boolean).join(' ');
-          rows[rows.length - 1].equiv ??= piece.equiv;
+        const asked = named ? rows.slice(first) : rows.filter((x) => x.role === 'Reagent');
+        if (asked.length && !counted && (isStrengthAlone(piece.name, piece.equiv !== undefined, asked.map((x) => x.name)) || strength(piece.name) === 'bare')) {
+          for (const row of asked) if (row.purity === undefined && row.conc === undefined) row.percent ??= [piece.name, piece.percent].filter(Boolean).join(' ');
+          asked[asked.length - 1].equiv ??= piece.equiv;
           conditions.push(piece.name);
           continue;
         }

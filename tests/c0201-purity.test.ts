@@ -25,6 +25,8 @@ describe('a reagent’s strength', () => {
       ['NaH (40 wt% mineral oil, 2 equiv)', '40 wt% mineral oil'], ['H2O2 (30%, w/v, 2 equiv)', '30%, w/v'], ['H2O2 (30% aq., w/v, 2 equiv)', '30% aq., w/v'], ['HCl (12 M / 37% aq., 2 equiv)', '12 M / 37% aq.'], ['NaOH (.5 wt%, 2 equiv)', '.5 wt%'], ['NaOH (50 wt\u2011%, 2 equiv)', '50 wt\u2011%'],
       ['EtOH (95% aq., 2 equiv)', '95% aq.'], ['HCl (35–37%, 2 equiv)', '35–37%'], ['H2O2 (2 equiv), 30% (aq.)', '30% (aq.)'], ['MeI (85%, 2 equiv)', '85%'], ['NaOH (50 weight percent, 2 equiv)', '50 weight percent'],
       ['NaH (2 equiv), 60% (in mineral oil)', '60% (in mineral oil)'], ['NaH (2 equiv), 60% (mineral oil)', '60% (mineral oil)'], ['H2O2, 30% (aq., 2 equiv)', '30% aq.'], ['NaH, 60% (in mineral oil, 2 equiv)', '60% in mineral oil'], ['NH4OH (28% aq., 2 equiv)', '28% aq.'],
+      ...['ca. 60% in mineral oil', '≈60% in mineral oil', 'as a 60% dispersion in mineral oil', '60% oil dispersion', '60% by weight in mineral oil', '60 mass% in oil', '60% NaH in mineral oil', 'purity 60%'].map((x) => [`NaH (2 equiv), ${x}`, x] as const), ['H2O2 (2 equiv), as a 30% aq. solution', 'as a 30% aq. solution'],
+      ['NH3 (7 N in MeOH, 2 equiv)', '7 N in MeOH'], ['H2O2 (100 vol, 2 equiv)', '100 vol'],
       ['HCl (2 equiv), conc.', 'conc.'], ['HCl (aq) (2 equiv)', 'HCl (aq)'], ['NaH (dispersion, 2 equiv)', 'dispersion'], ['NaH (dispersion in mineral oil, 2 equiv)', 'dispersion in mineral oil'], ['NaOMe (2 equiv), 25 wt% in MeOH', '25 wt% in MeOH'], ['HCl, 37% (aq.) (2 equiv)', '37% (aq.)'], ['NaOH (10% aq., 2 equiv)', '10% aq.'],
       ['HCl (conc., 2 equiv)', 'conc.'], ['HCl (aq., 2 equiv)', 'aq.'], ['NaOH (50 g/100 mL, 2 equiv)', '50 g/100 mL'], ['NaH (2 equiv), 60% in mineral oil', '60% in mineral oil'], ['NaH (2 equiv)\n(60% in mineral oil)', '(60% in mineral oil)'],
       ['H₂O₂ (2 equiv), 30% aq.', '30% aq.'], ['NaOH (2 equiv), 50 wt%', '50 wt%'], ['NaH, 60% in mineral oil (2 equiv)', '60% in mineral oil']] as const) {
@@ -51,6 +53,13 @@ describe('a reagent’s strength', () => {
     const r = await rows('NaH (2 equiv), MeI (2 equiv), 60% in mineral oil');
     expect(r.map((x) => x.percent)).toEqual(['60% in mineral oil', '60% in mineral oil', undefined]);
   });
+  it('is found at the start of the next text box, and a concentration in mol/L is read', async () => {
+    const at = (text: string) => ({ role: 'Conditions', cap: { runs: [{ text }], chem: true } as unknown as Caption, atoms: [], species: [] } as unknown as StepMember);
+    const r = await stoichRows(new Doc(), [at('NaH (2 equiv)'), at('60% in mineral oil, THF')], async (m) => ({ results: m.map(() => ({ formula: 'X', mw: 100 })) }));
+    expect(r.map((x) => [x.name, x.percent])).toEqual([['NaH', '60% in mineral oil'], ['THF', undefined], ['60% in mineral oil', undefined]]);
+    expect((await rows('HCl (2 mol/L, 2 equiv)'))[0]).toMatchObject({ conc: 2, equiv: 2 });
+    expect((await rows('HCl (aq)', 'Starting material'))[0].percent).toBe('HCl (aq)');
+  });
   it('is asked for once the weight of a row that couldn’t be read is typed', async () => {
     const sh = table([{ role: 'Reagent', name: 'H2O2 (30%)', equiv: 2, percent: '30%' }]);
     sh.setInput(2, 3, '100');
@@ -63,7 +72,7 @@ describe('a reagent’s strength', () => {
     for (const t of ['H2O2 (30%) (2 equiv)', '30% H2O2 (2 equiv)', 'H2O2 (30%)']) expect((await rows(t))[0].percent, t).toContain('30%');
   });
   it('is no loading, ee or plain amount', async () => {
-    for (const t of ['MeI (2 equiv)', 'MeI (200 mol%)', 'MeI (200 mol %)', 'MeI (2 equiv, 98% ee)', 'MeI (2 equiv, 98% de)', 'MeI (2 equiv, 98% e.e.)', 'MeI (2 equiv, ee 98%)', 'MeI (2 equiv), 85%', 'MeI (2 equiv), 85% (2 steps)', 'MeI (2 equiv), 85% (isolated)', 'MeI (2 equiv), 85% over 2 steps', 'MeI (2 equiv), 85% in 2 steps', 'MeI (2 equiv), (85%)', 'MeI (2 equiv), 50% aq. EtOH', 'MeI (2 equiv), 10% Pd/C']) {
+    for (const t of ['MeI (2 equiv)', 'MeI (200 mol%)', 'MeI (200 mol %)', 'MeI (2 equiv, 98% ee)', 'MeI (2 equiv, 98% de)', 'MeI (2 equiv, 98% e.e.)', 'MeI (2 equiv, ee 98%)', 'MeI (2 equiv), 85%', 'MeI (2 equiv), 85% (2 steps)', 'MeI (2 equiv), 85% (isolated)', 'MeI (2 equiv), 85% over 2 steps', 'MeI (2 equiv), 85% in 2 steps', 'MeI (2 equiv), (85%)', 'MeI (2 equiv), 85% in one pot', 'MeI (2 equiv), 72% in a single step', 'MeI (2 equiv), 85% in flow', 'MeI (2 equiv), 85% in EtOH', 'MeI (2 equiv), 85% in the dark', 'D2O (2 equiv, 99.9% D)', 'D2O (2 equiv, 99 atom % D)', 'MeI (2 equiv), 50% aq. EtOH', 'MeI (2 equiv), 10% Pd/C']) {
       const sh = table(await rows(t));
       expect(Number(sh.value(2, 6)), t).toBeCloseTo(200, 6);
       expect(sh.noteAt(2, 7), t).toBeFalsy();
