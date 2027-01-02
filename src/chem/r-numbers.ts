@@ -35,6 +35,9 @@ const GROUPS = new Set(['Ar', 'Het', 'Ph', 'Me', 'Et', 'Pr', 'iPr', 'nPr', 'Bu',
 // (each of NAMED, a name before any shorter one it starts with: Trt before Tr, Allyl before Al)
 const GROUP_OR_ATOM = /TBDMS|TBDPS|Alloc|Allyl|Fmoc|MTPA|TIPS|Troc|Boc|Cbz|Tos|TMS|TES|TBS|PMB|MPM|MOM|MEM|SEM|THP|Trt|Mes|Tol|PMP|Piv|Pv|Ns|Np|Tr|Ad|Het|[nist]?(?:Pr|Bu)|[A-Z][a-z]?/g;
 
+/** One of those groups where a text starts with it. */
+const GROUP_NEXT = /^(?:TBDMS|TBDPS|Boc|Cbz|Fmoc|Trt|TMS|TES|TBS|TIPS|Mes|Tol|Ph|Me|Et|Bn|Bz|Ac|Ts|Ms|Tf|Cy|Ar|[nist]?(?:Pr|Bu))(?![a-z])/;
+
 /** The groups written as letters in a formula, for every reader of formulas in text (the digits lowered in captions and the SI, Raise Charge Digits), so one list serves them all. */
 export const FORMULA_GROUP_NAMES: readonly string[] = [...GROUPS, 'Cp'];
 
@@ -108,6 +111,40 @@ export const rNumberPrefs = {
   plainText: false,
 };
 
+/** The bonds an uncharged atom of each element has in its plain compounds (the parent hydrides, IUPAC Red Book 2005, ch. IR-6 and IR-7, and the dialkyl metals; a cuprate's copper with its metal, R2CuLi), for a formula that starts with R groups. */
+const PLAIN_BONDS: Record<string, number> = { B: 3, Al: 3, Ga: 3, In: 3, C: 4, Si: 4, Ge: 4, Sn: 4, Pb: 4, N: 3, P: 3, As: 3, Sb: 3, O: 2, S: 2, Se: 2, Te: 2, Mg: 2, Zn: 2, Cd: 2, Hg: 2, Cu: 3 };
+/** What takes one bond of that atom after it: hydrogen, a halogen, OH, a lithium, or a group with a name. */
+const ONE_BOND = /^(?:OH|OMe|OEt|OTf|OAc|SH|NH2|CN|MgBr|MgCl|MgI|H|D|F|Cl|Br|I|Li|Na|K|X)(?![a-z])/;
+/**
+ * Whether the number after an R that a formula starts with counts R groups: R3SiCl, R2NH, R2C=O, R4N+. It does where that many groups
+ * give the atom after them its plain number of bonds and one group wouldn't; R2OH and R2NH2 are R²'s, and anything not read to its end
+ * (R2CO2H, R1MgBr) is left as it was.
+ */
+function countsLeading(n: number, rest: string): boolean {
+  const atom = /^(?:[A-Z][a-z]?)/.exec(rest)?.[0] ?? '', el = atom in PLAIN_BONDS ? atom : atom[0], bonds = PLAIN_BONDS[el];
+  if (!bonds || n < 2) return false;
+  let at = el.length, others = 0;
+  while (at < rest.length) { // bounded: each pass goes on in the formula
+    const group = ONE_BOND.exec(rest.slice(at, at + 5))?.[0] ?? GROUP_NEXT.exec(rest.slice(at, at + 6))?.[0];
+    if (!group) break;
+    at += group.length;
+    const many = /^[2-4](?!\d)/.exec(rest.slice(at, at + 2))?.[0];
+    if (many) at++;
+    others += Number(many ?? 1);
+  }
+  const onium = el === 'N' || el === 'P' || el === 'O' || el === 'S';
+  // (a quaternary salt: R4NBr, R4NOH)
+  if (n === 4 && bonds === 3 && /^(?:F|Cl|Br|I|X|OH|BF4|PF6|OTf)(?![A-Za-z\d])/.test(rest.slice(el.length))) return true;
+  // (an oxide, R3P=O, R3PO, R2SO or R2SO2, is beside the plain bonds; a ketone's or an imine's double bond takes two)
+  const double = /^(?:=(?:O|S|NH|NR\d?|CR2|CH2)|O2?)(?![A-Za-z\d])/.exec(rest.slice(at, at + 6))?.[0];
+  if (double) { others += el === 'P' || el === 'As' || el === 'S' || el === 'Se' ? 0 : 2; at += double.length; }
+  // (an onium's + gives it one place more; its anion may follow)
+  const charge = onium && /^[+⁺]/.test(rest.slice(at)) ? 1 : 0, after = rest.slice(at + charge);
+  if (after && !(charge && POSITIVE.test(rest.slice(at))) && !/^[\s,.;:)\]/]/.test(after)) return false;
+  const full = bonds + charge;
+  return n + others === full && 1 + others !== full;
+}
+
 /**
  * The places in `text` of the digits that number an R group: the 1 of R1, OR1, CO2R1, N(R1)R2.
  * Digits after an R that follows an atom able to carry that many R groups count them instead
@@ -125,6 +162,7 @@ export function rNumberDigits(text: string, formula = false): number[] {
     let from = at;
     while (from > 0 && /[A-Za-z]/.test(text[from - 1])) from--;
     const letters = text.slice(from, at);
+    if (!letters && formula && !/[\d)\]]/.test(text[at - 1] ?? '') && countsLeading(Number(m[1]), text.slice(at + 1 + m[1].length, at + 40))) continue;
     if (letters) {
       // (a group written before the atom, ArNHR2, PhNHR2, HetNHR2, is a group, not argon: Ar, Het,
       // Ph, Me and the like take one of that atom's places)
