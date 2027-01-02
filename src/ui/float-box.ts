@@ -95,6 +95,8 @@ export class FloatBox {
   private pinBtn: HTMLButtonElement;
   /** Pinned down the right side of the window (dock). */
   docked = false;
+  /** Watches the room under the ribbon while pinned. */
+  private underRibbon: ResizeObserver | null = null;
 
   /** `onClose` is told whenever it is closed (by ×, Esc or close()), for a window that must stop what it is doing. */
   constructor(title: string, private onPin: () => void, public onClose?: () => void) {
@@ -177,9 +179,16 @@ export class FloatBox {
     this.docked = on;
     this.el.classList.toggle('fb-docked', on);
     this.pinBtn.innerHTML = on ? PINNED_ICON : PIN_ICON;
+    this.underRibbon?.disconnect();
     this.pinBtn.title = on ? 'Unpin: float it over the window again' : 'Pin to the right side of the window';
     if (on) {
       this.stand();
+      // (the ribbon folded, changed to its other layout or to another mode's: its top goes with the ribbon's foot)
+      const side = document.querySelector('main');
+      if (side && typeof ResizeObserver !== 'undefined') {
+        this.underRibbon ??= new ResizeObserver(() => { if (this.open && this.docked) this.stand(); });
+        this.underRibbon.observe(side);
+      }
     } else {
       this.el.style.bottom = '';
       if (this.at) this.place(this.at.x, this.at.y);
