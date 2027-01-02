@@ -112,6 +112,11 @@ describe('words that must fit the group', () => {
     expect(words('OC=O', 3.75, 'acid', 'OC(=O)C')).toMatch(/alkyl group on the carboxylate/);
     expect(words('OCC', 15.9, 'acid', 'OC(C)(C)C')).toMatch(/sterically hindered/);
   });
+  it('calls a COOH on a chain CO₂⁻ beside a site that loses its H⁺ long after it', () => {
+    // no source needed: cysteine's and mercaptopropanoic acid's S–H, far above any carboxylic acid's pKa
+    for (const s of ['SCC(N)C(=O)O', 'SCCC(=O)O']) expect([s, all(explainPka(subject('SCC', 10.5), subject(s, 8.3), 'acid')).map((f) => f.text).join(' ')]).toEqual([s, expect.stringMatching(/^(?!.*COOH).*CO₂⁻ group \(the acid has lost its H⁺ at this pH\) already carries a negative charge/)]);
+    expect(words('OC(=O)C', 4.76, 'acid', 'OC(=O)CC(=O)O')).toMatch(/COOH group/);
+  });
   it('calls an ammonium NH₃⁺ only when it has three hydrogens', () => {
     // aspartic acid's two acids: the amine is nearer to one than to the other
     const near = (n: string) => [1, -1].map((d) => all(explainPka(subject(`OC(=O)CC(${n})C(=O)O`, 3), subject(`OC(=O)C(${n})CC(=O)O`, 3 - d), 'acid')).map((f) => f.text).join(' ')).join(' ');
