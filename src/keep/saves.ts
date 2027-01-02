@@ -90,6 +90,12 @@ export class Saves {
   async freed(ref: FileRef): Promise<void> {
     for (let g = this.going.find((x) => x.ref && isOne(x.ref, ref)); g; g = this.going.find((x) => x.ref && isOne(x.ref, ref))) await g.over; // bounded: until none is left
   }
+  /** The ends of the writes going on to a browser's file, by any tab but `not`: late ones and ones given up too, as they may still land. */
+  async writesTo(handle: FileHandle, not?: object): Promise<Promise<void>[]> {
+    const out: Promise<void>[] = [];
+    for (const g of [...this.going]) if (!(not && this.now(g.owner) === this.now(not)) && g.ref?.kind === 'handle' && await maybeSame(g.ref.handle, handle)) out.push(g.over);
+    return out;
+  }
   /** Whether something of the tab's, a copy or a look too, still waits for a drive that didn't answer in time. */
   hasLate(owner: object): boolean { return this.of(owner).some((g) => g.state === 'late'); }
   /** What is asked for last counts: saves of the tab that didn't end in time, to files other than these, change it no more. */
@@ -221,10 +227,10 @@ export class Saves {
 
 /** How long the browser has to say whether two of its handles are one file: every save waits for it. */
 const SAME_MS = 3000;
-/** Whether two handles are one file. No answer in time: they may be if their names are the same, and are then taken as one, as a write to one file while another goes on could put older work over newer. */
-export async function maybeSame(a: FileHandle, b: FileHandle): Promise<boolean> {
+/** Whether two handles are one file. No answer in time: they may be if their names are the same, and are then taken as one, as a write to one file while another goes on could put older work over newer. `isSure`: only where the browser says that they are, for what would be lost if they were not (whose file it is). */
+export async function maybeSame(a: FileHandle, b: FileHandle, isSure = false): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const named = () => a.name.toLowerCase() === b.name.toLowerCase();
+  const named = () => !isSure && a.name.toLowerCase() === b.name.toLowerCase();
   // (a browser that can't tell, by throwing or by not asking itself, is no answer either: sameFile
   // takes that for "not the same", which is the wrong side to err on where a save is waiting)
   const asked = async (): Promise<boolean> => {

@@ -48,8 +48,9 @@ export function pictureEmfWithPictures(p: Picture): Promise<Uint8Array> {
   return p.items.some((it) => it.kind === 'image') ? itemsToEmfWithPictures(p.items, p.box, imagePixels) : Promise.resolve(itemsToEmf(p.items, p.box));
 }
 
-export function pictureSvg(p: Picture): string {
-  return itemsToSvg(p.items, p.box);
+/** `left`, where the caller keeps it: counts the pictures left out because no viewer shows them (a Windows metafile with no copy). */
+export function pictureSvg(p: Picture, left?: { count: number }): string {
+  return itemsToSvg(p.items, p.box, false, left);
 }
 
 /**

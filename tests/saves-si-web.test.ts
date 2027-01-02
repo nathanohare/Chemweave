@@ -181,6 +181,22 @@ describe('an SI project in the browser saved through the one place that decides 
     await settle();
     expect(e.st.counter.dirty).toBe(false);
   });
+  it('a file of its own file’s name that the browser can’t tell from it isn’t written over when another program saves there meanwhile', async () => {
+    const e = siWebEnv(); let go = (): void => {};
+    e.it.packing = new Promise<void>((r) => { go = r; });
+    e.st.ref = { kind: 'handle', handle: { ...e.st.ref.handle!, isSameEntry: async () => { throw new Error('no'); } } as never };
+    e.it.target = 'One.chemsi';
+    edit(e);
+    const first = e.saveSiWeb(e.tab, 'saved', false);
+    await vi.waitFor(() => { expect(e.calls).toContain('pack'); });
+    const as = e.saveSiWeb(e.tab, 'saved', true);
+    await settle();
+    e.put('One.chemsi', 99);
+    go();
+    expect([await after(as), await after(first)]).toEqual([false, false]);
+    expect([e.files.get('One.chemsi'), e.st.counter.dirty]).toEqual([99, true]);
+    expect(e.said.at(-1)).toContain('was changed by another program just now');
+  });
   it('the same new file chosen twice gets the later changes', async () => {
     const d = drives(), e = siWebEnv({ drive: async (what, at) => { if (what === 'write') await d.drive(what, at); } });
     edit(e);

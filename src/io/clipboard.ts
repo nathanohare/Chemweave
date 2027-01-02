@@ -1165,7 +1165,7 @@ function turnedPicture(pic: Picture | null, turn: number, margin: number): Pictu
 }
 
 /** drawingSvg of a drawing already taken out of the document. */
-function partSvg(part: Doc, margin = 2, /** Told how many pictures were left out. */ told?: { missed: number }, turn = 0): string | null {
+function partSvg(part: Doc, margin = 2, /** Told how many pictures were left out; '' is given when they were all there was. */ told?: { missed: number }, turn = 0): string | null {
   if (isEmpty(part)) return null;
   const only = part.shapes.size === 1 && part.atoms.size + part.captions.size + part.arrows.size === 0 ? [...part.shapes.values()][0] : null;
   if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !turn && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx && !only.look) {
@@ -1182,8 +1182,11 @@ function partSvg(part: Doc, margin = 2, /** Told how many pictures were left out
     } catch { /* drawn below instead */ }
   }
   const pic = turnedPicture(recordPicture(part, margin), turn, margin);
-  if (pic && told) told.missed = pic.missed ?? 0;
-  return pic ? pictureSvg(pic) : null;
+  if (!pic) return null;
+  const left = { count: 0 }, svg = pictureSvg(pic, left);
+  if (told) told.missed = (pic.missed ?? 0) + left.count;
+  // (nothing in it but pictures that were left out: no picture to give, where the caller says so)
+  return told && left.count && left.count >= pic.items.length ? '' : svg;
 }
 
 /** `unlabeled`: some R/S and E/Z labels could not be worked out, so they are not in it. */
@@ -1206,7 +1209,7 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Roo
     // (a shape's picture fill that couldn't be worked in was left out: said too)
     const told = { missed: 0 };
     const svg = partSvg(part, margin, told, turn);
-    if (svg) return { svg, cropped: false, missed: told.missed, ...unlabeled };
+    if (svg !== null) return { svg, cropped: false, missed: told.missed, ...unlabeled };
     const unread = unreadFills(part);
     return unread ? { svg: '', cropped: false, missed: unread } : null;
   }

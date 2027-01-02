@@ -8,6 +8,10 @@ import { maybeSame } from '../src/keep/saves';
 import { objectFile } from '../src/ui/watch-object-file';
 import { itemsToSvg } from '../src/render/svg';
 import type { Item } from '../src/render/vector';
+import { Saves } from '../src/keep/saves';
+import { Doc } from '../src/model';
+import { drawingSvgToShare } from '../src/io/clipboard';
+import type { FileHandle, FileRef } from '../src/io/files';
 
 const bytes = (s: string) => new TextEncoder().encode(s);
 const handle = (name: string, same?: (other: unknown) => Promise<boolean>) => ({
@@ -36,6 +40,28 @@ describe('Whether two of the browser\u2019s handles are one file', () => {
   it('takes one handle for itself', async () => {
     const a = handle('Notes.cdxml', async () => { throw new Error('no'); });
     expect(await maybeSame(a, a)).toBe(true);
+  });
+
+  it('is sure of none the browser does not say are one, where that is what is asked', async () => {
+    const a = handle('Notes.cdxml', async () => { throw new DOMException('no', 'NotAllowedError'); });
+    expect(await maybeSame(a, handle('Notes.cdxml'), true)).toBe(false);
+    expect(await maybeSame(handle('Notes.cdxml'), handle('Notes.cdxml'), true)).toBe(false);
+    expect(await maybeSame(handle('Notes.cdxml', async () => true), handle('Notes.cdxml'), true)).toBe(true);
+  });
+
+  it('finds a save still going on to the file an export is about to write, one of the same tab left out', async () => {
+    const saves = new Saves(), tab = {}, a = handle('Notes.mol', async () => { throw new Error('no'); });
+    let land = (): void => {};
+    const ref = { kind: 'handle', handle: a as unknown as FileHandle } as FileRef;
+    const done = saves.save({ owner: tab, ref, prepare: () => 1, write: () => new Promise<void>((r) => { land = r; }), apply: () => {}, failed: () => {} });
+    await new Promise((r) => setTimeout(r, 5));
+    const at = handle('notes.mol') as unknown as FileHandle;
+    expect((await saves.writesTo(at)).length).toBe(1);
+    expect((await saves.writesTo(at, tab)).length).toBe(0);
+    expect((await saves.writesTo(handle('Other.mol') as unknown as FileHandle)).length).toBe(0);
+    land();
+    await done;
+    expect((await saves.writesTo(at)).length).toBe(0);
   });
 
   it('asks the browser first where it answers', async () => {
@@ -84,5 +110,14 @@ describe('A picture no SVG viewer can show', () => {
     const svg = itemsToSvg(picture('data:image/png;base64,iVBORw0KGgo='), box, false, left);
     expect(svg).toContain('data:image/png');
     expect(left.count).toBe(0);
+  });
+
+  it('is not copied as an empty SVG when it is all there is, cropped or not', async () => {
+    for (const crop of [undefined, { l: 0.1, t: 0, r: 0, b: 0 }]) {
+      const doc = new Doc();
+      doc.bulk(() => { doc.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 50, y2: 50, src: 'data:image/x-wmf;base64,AQAJAAA=', ...(crop ? { crop } : {}) } as never); });
+      const got = await drawingSvgToShare(doc, null);
+      expect([got?.svg, got?.missed]).toEqual(['', 1]);
+    }
   });
 });
