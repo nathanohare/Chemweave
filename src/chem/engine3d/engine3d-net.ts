@@ -9,6 +9,8 @@
 //  - Fast forward-only evaluateEnergyOnly() and evaluateBatchEnergies() for torsion scans and
 //    L-BFGS backtracking safeguards (driven by eInt).
 
+import { half } from '../half-float';
+
 /** Default shipped 3-D conformer engine weights (Stage-2 v1.2, 1.14 MB fp16). */
 export const DEFAULT_ENGINE3D_MODEL_FILE = 'engine3d-v1.2.dat';
 
@@ -131,15 +133,6 @@ interface Workspace {
   tmpF: Float32Array;     // [maxN * F]
   tmp3F: Float32Array;    // [maxN * 3 * F]
   forcesTmp: Float64Array; // [maxN * 3]
-}
-
-function f16ToF32(u: Uint16Array): Float32Array {
-  const out = new Float32Array(u.length);
-  for (let i = 0; i < u.length; i++) {
-    const h = u[i], s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 0x1f, f = h & 0x3ff;
-    out[i] = e === 0 ? s * 2 ** -14 * (f / 1024) : e === 31 ? (f ? NaN : s * Infinity) : s * 2 ** (e - 15) * (1 + f / 1024);
-  }
-  return out;
 }
 
 function transpose(w: Float32Array, rows: number, cols: number): Float32Array {
@@ -323,7 +316,7 @@ export class Engine3dNet {
     const map = new Map<string, { a: Float32Array; shape: number[] }>();
     for (const m of this.head.tensors) {
       const count = m.shape.reduce((a, b) => a * b, 1);
-      map.set(m.name, { a: f16ToF32(new Uint16Array(buf.slice(base + m.offset, base + m.offset + 2 * count))), shape: m.shape });
+      map.set(m.name, { a: half(new Uint16Array(buf.slice(base + m.offset, base + m.offset + 2 * count))), shape: m.shape });
     }
     const get = (nm: string) => {
       const t = map.get(nm);
