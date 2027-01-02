@@ -96,12 +96,39 @@ const JSON_DEFAULTS = { atom: { z: 6, impHs: 0, chg: 0, nRad: 0, isotope: 0, ste
 
 const first = (pka: string): number => Number.parseFloat(pka.replace(/^~/, '').replace('−', '-').split(',')[0]);
 
+/**
+ * Strong acids the Williams compilation lacks or gives one old value for, from Reich's water table
+ * (H. J. Reich, Equilibrium pKa Table (H2O Solvent), ACS Division of Organic Chemistry, updated
+ * 2024; the same compiler's DMSO table is src/kb/pka-dmso.json). [name, SMILES, pKa, the atom
+ * whose H comes off]. Values below 0 can't be measured directly in water, and published ones
+ * differ by a unit or more, so they are shown as approximate; where Williams has the acid too,
+ * both values are shown as a range.
+ */
+const REICH_WATER = 'Reich, Equilibrium pKa Table (H2O Solvent), ACS Division of Organic Chemistry, 2024';
+const STRONG: [string, string, number, number][] = [
+  ['Hydrogen iodide', 'I', -10.3, 0],
+  ['Hydrogen bromide', 'Br', -9.8, 0],
+  ['Hydrogen chloride', 'Cl', -7.3, 0],
+  ['Hydrogen fluoride', 'F', 3.2, 0],
+  ['Trifluoromethanesulfonic acid', 'OS(=O)(=O)C(F)(F)F', -14, 0],
+  ['Methanesulfonic acid', 'CS(=O)(=O)O', -2.6, 4],
+  ['Trifluoroacetic acid', 'OC(=O)C(F)(F)F', -0.3, 0],
+  ['Picric acid', 'Oc1c([N+](=O)[O-])cc([N+](=O)[O-])cc1[N+](=O)[O-]', 0.3, 0],
+];
+/** The atom of each strong-acid row (the tables' own rows have theirs in src/kb/pka-acidic.json). */
+const strongAtom = new WeakMap<PkaValue, number>();
+const STRONG_ROWS: PkaValue[] = STRONG.map(([name, smiles, pka, atom]) => {
+  const v: PkaValue = { name, smiles, pka: pka < 0 ? `~${pka}` : String(pka), solvent: 'Water', site: '', cls: 'Strong acids', notes: '', papers: [REICH_WATER], dois: [''], cid: null, from: 'reich' };
+  strongAtom.set(v, atom);
+  return v;
+});
+
 /** The measured tables by canonical SMILES (the engine's own, so a drawing matches), built once. */
 let measured: Map<string, PkaValue[]> | null = null;
 function measuredIndex(rd: PkaRdkit): Map<string, PkaValue[]> {
   if (measured) return measured;
   const m = new Map<string, PkaValue[]>();
-  for (const v of PKA_VALUES) {
+  for (const v of [...PKA_VALUES, ...STRONG_ROWS]) {
     if (v.solvent !== 'Water' && v.solvent !== 'DMSO') continue;
     if (!Number.isFinite(first(v.pka))) continue;
     const mol = rd.get_mol(v.smiles);
@@ -166,7 +193,8 @@ function lookUp(rd: PkaRdkit, json: string): Found[] {
     const rows = measuredIndex(rd).get(mol.get_smiles()) ?? [];
     const found: Found[] = [];
     for (const v of rows) {
-      const site = acidicSite(v as unknown as Record<string, string>);
+      const own = strongAtom.get(v);
+      const site: [number, 0 | 1] | null = own !== undefined ? [own, 0] : acidicSite(v as unknown as Record<string, string>);
       if (!site) continue;
       const q = rd.get_mol(v.smiles);
       try {

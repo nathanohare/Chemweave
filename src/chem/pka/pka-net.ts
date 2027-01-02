@@ -7,6 +7,7 @@
 // linear free-energy relation. No outside libraries.
 
 import { half } from '../half-float';
+import { rdkitJsonToHeavyGraph } from '../charge/charge-net';
 
 /** The network file, served from public/pka/. */
 export const PKA_MODEL_FILE = 'pka-net-clean.dat';
@@ -143,11 +144,13 @@ export const BASE_CLASSES = [
   'N-oxide/weak oxygen base',     // 10
 ] as const;
 
+// duplicate-ok: the trained network's own reader, kept as it was exported and checked against the PyTorch model
 const ELEMENTS = ['C', 'N', 'O', 'F', 'P', 'S', 'Cl', 'Br', 'I', 'B', 'Si', 'Se'] as const;
 const Z_TO_EL: Record<number, string> = { 6: 'C', 7: 'N', 8: 'O', 9: 'F', 15: 'P', 16: 'S', 17: 'Cl', 35: 'Br', 53: 'I', 5: 'B', 14: 'Si', 34: 'Se' };
 const VALENCE_E: Record<number, number> = { 1: 1, 5: 3, 6: 4, 7: 5, 8: 6, 9: 7, 14: 4, 15: 5, 16: 6, 17: 7, 34: 6, 35: 7, 53: 7 };
 const EN_PAULING: Record<number, number> = { 1: 2.20, 5: 2.04, 6: 2.55, 7: 3.04, 8: 3.44, 9: 3.98, 14: 1.90, 15: 2.19, 16: 2.58, 17: 3.16, 34: 2.55, 35: 2.96, 53: 2.66 };
 
+// duplicate-ok: the trained network's own reader, kept as it was exported and checked against the PyTorch model
 const VC_ORDER = ['C', 'B', 'N1', 'N2', 'O1', 'O2', 'F', 'Si', 'P1', 'P2', 'S1', 'S2', 'Cl'] as const;
 const VC_H = [0.0, -0.45, 0.51, 1.37, 0.97, 2.09, 2.71, 0.0, 0.19, 0.75, 0.46, 1.11, 1.48];
 const VC_K: number[][] = [
@@ -1158,6 +1161,7 @@ interface PkaModelWeights {
 const SPECTATOR_METAL_Z = new Set<number>([3, 11, 12, 19, 20, 30, 37, 47, 55, 56]);
 const SPECTATOR_HALIDE_Z = new Set<number>([9, 17, 35, 53]);
 
+// duplicate-ok: the trained network's own reader, as exported with it (the charge network's has its own copy)
 function connectedComponents(n: number, edges: [number, number][]): number[][] {
   if (n === 0) return [];
   const adj: number[][] = Array.from({ length: n }, () => []);
@@ -1291,8 +1295,10 @@ export class PkaNet {
     let base = 12 + len;
     base += (8 - (base % 8)) % 8;
 
+    // duplicate-ok: the trained network's own reader, kept as it was exported and checked against the PyTorch model
     this.models = this.head.models.map((m) => {
       const map = new Map(m.tensors.map((t) => [t.name, t]));
+      // duplicate-ok: the trained network's own reader (see above)
       const get = (name: string) => {
         const info = map.get(name);
         if (!info) throw new Error(`Missing tensor ${name}`);
@@ -1708,63 +1714,12 @@ export class PkaNet {
   }
 
   predictFromRdkitJson(rdkitJson: string, opts?: PkaPredictOptions): PkaRdkitPrediction {
-    const j = JSON.parse(rdkitJson) as {
-      defaults?: { atom?: { z?: number; impHs?: number; chg?: number; rad?: number; nRad?: number }; bond?: { bo?: number } };
-      molecules: {
-        atoms: { z?: number; impHs?: number; chg?: number; rad?: number; nRad?: number }[];
-        bonds?: { bo?: number; atoms: [number, number] }[];
-      }[];
-    };
-    const defs = j.defaults ?? {};
-    const mol = j.molecules?.[0];
-    if (!mol || !mol.atoms) {
+    // (the drawing read as the charge network reads it: explicit H folded into its heavy atom)
+    const { graph, heavyToRdkitAtom: heavyToRdkit } = rdkitJsonToHeavyGraph(rdkitJson);
+    if (!graph.z.length) {
       return { sites: [], chemweaveSites: [], pkaAcid: null, pkaBase: null, spectatorIons: [], unsupportedAtoms: [], atoms: [] };
     }
-    const nRaw = mol.atoms.length;
-    const zRaw = mol.atoms.map((a) => a.z ?? defs.atom?.z ?? 6);
-    const hRaw = mol.atoms.map((a) => a.impHs ?? defs.atom?.impHs ?? 0);
-    const qRaw = mol.atoms.map((a) => a.chg ?? defs.atom?.chg ?? 0);
-    const radRaw = mol.atoms.map((a) => a.nRad ?? a.rad ?? defs.atom?.nRad ?? defs.atom?.rad ?? 0);
-
-    const rawToHeavy = new Int32Array(nRaw).fill(-1);
-    const heavyToRdkit: number[] = [];
-    for (let i = 0; i < nRaw; i++) {
-      if (zRaw[i] !== 1) {
-        rawToHeavy[i] = heavyToRdkit.length;
-        heavyToRdkit.push(i);
-      }
-    }
-
-    const z = heavyToRdkit.map((ri) => zRaw[ri]);
-    const h = heavyToRdkit.map((ri) => hRaw[ri]);
-    const q = heavyToRdkit.map((ri) => qRaw[ri]);
-    const rad = heavyToRdkit.map((ri) => radRaw[ri]);
-    const edges: [number, number][] = [];
-    const bo: number[] = [];
-
-    for (const b of mol.bonds ?? []) {
-      const [p, s] = b.atoms;
-      const order = b.bo ?? defs.bond?.bo ?? 1;
-      if (zRaw[p] === 1 && zRaw[s] !== 1) {
-        const hs = rawToHeavy[s];
-        h[hs] += 1;
-        q[hs] += qRaw[p];
-        continue;
-      }
-      if (zRaw[s] === 1 && zRaw[p] !== 1) {
-        const hp = rawToHeavy[p];
-        h[hp] += 1;
-        q[hp] += qRaw[s];
-        continue;
-      }
-      const hp = rawToHeavy[p], hs = rawToHeavy[s];
-      if (hp >= 0 && hs >= 0) {
-        edges.push([hp, hs]);
-        bo.push(order);
-      }
-    }
-
-    const res = this.predict({ z, h, q, rad, edges, bo }, opts);
+    const res = this.predict(graph, opts);
     const sites = res.sites.map((s) => ({ ...s, atomIdx: heavyToRdkit[s.atomIdx] }));
     const chemweaveSites: ChemweavePkaSite[] = sites.map((s) => ({
       atom: s.atomIdx,
