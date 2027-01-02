@@ -79,6 +79,23 @@ describe('a reagent’s strength', () => {
     expect((await rows('HCl (2 mol/L, 2 equiv)'))[0]).toMatchObject({ conc: 2, equiv: 2 });
     expect((await rows('HCl (aq)', 'Starting material'))[0].percent).toBe('HCl (aq)');
   });
+  it('is never dropped: a concentration, a box of its own, and brackets that no one reads are asked about too', async () => {
+    const at = (text: string) => ({ role: 'Conditions', cap: { runs: [{ text }], chem: true } as unknown as Caption, atoms: [], species: [] } as unknown as StepMember);
+    const boxes = (...t: string[]) => stoichRows(new Doc(), t.map(at), async (m) => ({ results: m.map(() => ({ formula: 'X', mw: 100 })) }));
+    for (const t of ['NaOH (2 equiv, 500 mg mL⁻¹)', 'NaOH (500 mg/mL, 2 equiv)', 'HCl, 37% (d=1.19) (2 equiv)', 'HCl (2 equiv), 500 mM', 'NaH (2 equiv), 60% disp. in mineral oil', 'H2O2, 30% (aq., stabilized) (2 equiv)', 'NaOH (2 equiv), 1 N']) {
+      const r = await rows(t), sh = table(r);
+      expect([r.filter((x) => x.role === 'Reagent').length, r[0].equiv, sh.value(2, 6)], t).toEqual([1, 2, '']);
+      expect(sh.noteAt(2, 7)?.text, t).toMatch(/\d/);
+    }
+    // (with its concentration read, the table gives the volume: 2 mmol ÷ 1 M = 2000 µL)
+    for (const t of ['HCl (2 equiv, 1 M)', 'HCl (1 M, 2 equiv)', 'HCl (2 equiv, 1 mol/l)']) expect(Number(table(await rows(t)).value(2, 10)), t).toBeCloseTo(2000, 6);
+    expect((await boxes('H2O2', '(30% aq., 5 equiv)'))[0]).toMatchObject({ name: 'H2O2', equiv: 5, purity: 30 });
+    expect((await boxes('NaOH', '(50 wt%, 5 equiv), THF')).map((x) => [x.name, x.equiv, x.percent])).toEqual([['NaOH', 5, '50 wt%'], ['THF', undefined, undefined]]);
+    expect((await boxes('NaH (2 equiv)', '(0.1 M)')).map((x) => [x.name, x.conc, x.percent])).toEqual([['NaH', undefined, undefined]]);
+    // (after a solvent it is the mixture's: the reagent keeps its mass)
+    expect((await rows('NaH (2 equiv), THF, 0.1 M, 12 h')).map((x) => [x.name, x.percent])).toEqual([['NaH', undefined], ['THF', '0.1 M'], ['0.1 M, 12 h', undefined]]);
+    for (const t of ['reflux (85%)', 'rt (85%)', 'overnight (85 %)']) expect((await rows(`NaH (2 equiv), ${t}`))[0].percent, t).toBeUndefined();
+  });
   it('is asked for once the weight of a row that couldn’t be read is typed', async () => {
     const sh = table([{ role: 'Reagent', name: 'H2O2 (30%)', equiv: 2, percent: '30%' }]);
     sh.setInput(2, 3, '100');
