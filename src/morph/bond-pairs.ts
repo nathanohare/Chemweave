@@ -117,11 +117,16 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
   if (metathesis) {
     // (two bonds at a time, then all of them at once, for several metatheses in a step: one try is kept for that)
     const pairs = doubles.flatMap((a, i) => doubles.slice(i + 1).map((b) => [a, b])), all = doubles.length > 2 ? [doubles] : [];
+    // (the fewest of them: of three C=C bonds the one that stays can be paired with another that is made)
+    let fewest: ReturnType<typeof changes> | undefined;
     for (const cut of [...(isEnyne ? doubles.map((k) => [k]) : []), ...pairs].slice(0, Math.max(0, left - all.length)).concat(all)) {
       if (left-- <= 0) break;
       const c = changes(chemMap(doc, without(A, ...cut), B, hint, forced, held));
-      if (exchanged(c) && whole(c.m) && (c.all <= first.all || single.length > 0 || isEnyne)) return c.m;
+      if (!exchanged(c) || !whole(c.m) || c.all > (fewest?.all ?? Infinity) - 1 || !(c.all <= first.all || single.length > 0 || isEnyne)) continue;
+      fewest = c;
+      if (c.broken.length <= 2) break;
     }
+    if (fewest) return fewest.m;
     if (!first.several && !rearranged && !swapped) return own;
   }
   // (the two sides in turn, so that a large step has the nearest bonds of both tried)
