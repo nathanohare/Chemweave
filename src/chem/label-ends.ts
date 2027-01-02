@@ -49,20 +49,24 @@ function alike(doc: Doc, a: Atom, e: { left: number; right: number; link: LabelB
   return !onFirst(a) && doc.degree(a.id) === 2 && groupText(e.link.graph, -1, 0, 0) === groupText(e.link.graph, -1, e.link.at, 0);
 }
 
-/** Which end of a label a bond is at, as Bond.beginEnd says it: as it is read, or as it was said for one that isn't read by its ends for now. */
+/** Which end of a label a bond is at, as Bond.beginEnd says it: as it is read, or as it was said for one that isn't read by its ends for now: charged, or with one bond or three. */
 export function endOfBond(doc: Doc, a: Atom, bid: number): string | undefined {
   const e = endsOf(doc, a.id), b = doc.bonds.get(bid)!;
   if (e) return bid === e.left ? `L:${a.label}` : bid === e.right ? `R:${a.label}` : undefined;
-  const said = saidAndShown(doc, a) && (b.a1 === a.id ? b.beginEnd : b.endEnd);
-  return said || undefined;
+  const said = b.a1 === a.id ? b.beginEnd : b.endEnd;
+  return said?.slice(2) === a.label ? said : undefined;
 }
 
 /** Say on a label's two bonds which end each is at (Bond.beginEnd). */
 function say(doc: Doc, a: Atom, left: number, right: number): void {
-  for (const [bid, side] of [[left, 'L'], [right, 'R']] as const) {
-    const b = doc.bonds.get(bid)!, key = b.a1 === a.id ? 'beginEnd' : 'endEnd', said = `${side}:${a.label}`;
-    if (b[key] !== said) doc.updateBond(bid, { [key]: said });
-  }
+  sayOne(doc, a, left, 'L');
+  sayOne(doc, a, right, 'R');
+}
+
+/** The same for one of them, if the label still has it. */
+function sayOne(doc: Doc, a: Atom, bid: number, side: 'L' | 'R'): void {
+  const b = doc.bonds.get(bid), key = b?.a1 === a.id ? 'beginEnd' : 'endEnd', said = `${side}:${a.label}`;
+  if (b && b[key] !== said) doc.updateBond(bid, { [key]: said });
 }
 
 /**
@@ -97,7 +101,8 @@ function leftOfOne(doc: Doc, a: Atom, before: ReadonlyMap<string, unknown>, gone
   const text = (g: MiniGraph, k: number) => groupText({ ...g, atoms: g.atoms.map((x) => ({ ...x, hCount: undefined })) }, -1, k, 0);
   const g = atomLabelGraph(old!), met = g && text(g, 0), { graph, second, at } = e.link, other = one.id === e.left ? e.right : e.left;
   const meet = (bid: number) => text(graph, bid === second ? at : 0);
-  return meet(one.id) === meet(other) ? undefined : met === meet(one.id) ? e.left : met === meet(other) ? (one.id === e.left ? other : one.id) : undefined;
+  // (ends that read the same: a mass number is on the first atom)
+  return meet(one.id) === meet(other) ? one.id : met === meet(one.id) ? e.left : met === meet(other) ? (one.id === e.left ? other : one.id) : undefined;
 }
 
 /**
@@ -182,13 +187,12 @@ export function keepLabelEnds(doc: Doc, before: ReadonlyMap<string, unknown>, of
     if (!now.label) continue;
     if (!endsOf(doc, id)) {
       // (nothing said yet, as in a drawing just opened: as it was read before the step)
-      const own = bondsOf(doc, id), then = own.length > 1 && was?.label === now.label && !saysEnds(doc, now) ? endsOf(asItWas(doc, id, before, gone.get(id) ?? []), id) : null;
-      if (then && [then.left, then.right].every((bid) => own.some((b) => b.id === bid))) say(doc, now, then.left, then.right);
+      const own = bondsOf(doc, id), then = own.length && was?.label === now.label && !saysEnds(doc, now) ? endsOf(asItWas(doc, id, before, gone.get(id) ?? []), id) : null;
+      if (then) for (const [bid, side] of [[then.left, 'L'], [then.right, 'R']] as const) sayOne(doc, now, bid, side);
       // (one with two bonds that isn't read by its ends for now, for a charge, a bond's order or a dative bond, keeps what was said, for when it is again, and is shown so)
       const two = saidAndShown(doc, now);
       if (two && two.said !== two.shown) { if (!WAYS.some((just) => { doc.updateAtom(id, { just }); return saidAndShown(doc, doc.atoms.get(id)!)?.shown === two.said; })) doc.updateAtom(id, { just: now.just }); }
-      // (read from one atom now, with one bond left; with a third bond for a while, a slip, the two keep what was said)
-      if (!two && endBonds(doc, now).length < 2) for (const b of bondsOf(doc, id)) { const key = b.a1 === id ? 'beginEnd' : 'endEnd'; if (b[key]) doc.updateBond(b.id, { [key]: undefined }); }
+      // (with one bond left, read from its first atom, or a third for a while, each bond keeps what was said, for when it has two again: one erased and drawn anew)
       continue;
     }
     const kept = was?.label === now.label, old = (bid: number) => before.get(`b${bid}`) as Bond | null | undefined;
@@ -213,6 +217,7 @@ export function keepLabelEnds(doc: Doc, before: ReadonlyMap<string, unknown>, of
 export function readAsTyped(doc: Doc, id: number): void {
   doc.updateAtom(id, { just: 'auto' });
   const a = doc.atoms.get(id)!, e = endsOf(doc, id), left = leftOnPage(doc, a);
+  if (!e) for (const b of bondsOf(doc, id)) if (endOfBond(doc, a, b.id)) doc.updateBond(b.id, b.a1 === id ? { beginEnd: undefined } : { endEnd: undefined });
   if (e && left !== undefined) say(doc, a, left, left === e.left ? e.right : e.left);
 }
 

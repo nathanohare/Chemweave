@@ -939,13 +939,35 @@ describe('a label whose bonds or spelling change', () => {
   });
 
   it('keeps its ends with a third bond on it for a while', async () => {
-    for (const label of ['CO2', 'CONH']) for (const turn of ['flip', 'right']) for (const opened of [false, true]) {
-      const first = await made(label), { doc, id } = opened ? reopened(first.doc) : first, was = await inchi(doc), ed = editorOf(doc);
-      let bid = 0;
-      step(doc, () => { const a = doc.atoms.get(id)!, c = doc.addAtom(a.x, a.y + 20, 6); bid = doc.addBond(id, c.id, 1).id; });
-      if (turn === 'flip') ed.flip('h'); else step(doc, () => doc.updateAtom(id, { just: 'left' }));
+    for (const label of ['CO2', 'CONH']) for (const turn of ['flip', 'right', 'look', 'save']) for (const opened of [false, true]) {
+      const first = await made(turn === 'look' ? 'CON(iPr)' : label);
+      let { doc, id } = opened ? reopened(first.doc) : first, bid = 0;
+      const was = await inchi(doc);
+      step(doc, () => { const a = doc.atoms.get(id)!, c = doc.addAtom(a.x, a.y + 20, 17); bid = doc.addBond(id, c.id, 1).id; });
+      if (turn === 'right') step(doc, () => doc.updateAtom(id, { just: 'left' })); else editorOf(doc).flip('h');
+      if (turn === 'look') restyleAlkyl(doc, 'dash', true);
+      if (turn === 'save') { ({ doc, id } = reopened(doc)); bid = doc.adj.get(id)!.find((x) => { const b = doc.bonds.get(x)!; return [b.a1, b.a2].some((k) => doc.atoms.get(k)!.z === 17); })!; }
       step(doc, () => { const b = doc.bonds.get(bid)!; doc.removeAtom(b.a1 === id ? b.a2 : b.a1); });
       expect(await inchi(doc), `${label} ${turn} ${opened}`).toBe(was);
+    }
+  });
+
+  it('is the same again once one side of it is erased and drawn anew', async () => {
+    for (const label of ['CO2', 'CONH', 'OCH2', 'NHCO']) for (const side of [0, 1]) for (const state of ['drawn', 'flipped', 'opened', 'saved']) {
+      const first = await made(label, 'CCCCC');
+      if (state === 'flipped') editorOf(first.doc).flip('h');
+      let { doc, id } = state === 'opened' ? reopened(first.doc) : first;
+      const was = await inchi(doc), out = doc.neighbors(id)[side], more = doc.neighbors(out.id).filter((n) => n.id !== id).map((n) => n.id), at = { x: out.x, y: out.y };
+      step(doc, () => doc.removeAtom(out.id));
+      if (state === 'saved') {
+        // (the far carbon left over finds its place again by where it is)
+        const far = doc.atoms.get(more[0])!, d = readCdxml(writeCdxml(doc)).doc;
+        id = [...d.atoms.values()].find((a) => a.label)!.id;
+        const near = [...d.atoms.values()].sort((p, q) => Math.hypot(p.x - far.x, p.y - far.y) - Math.hypot(q.x - far.x, q.y - far.y))[0];
+        more[0] = near.id; doc = d;
+      }
+      step(doc, () => { const c = doc.addAtom(at.x, at.y, 6); doc.addBond(c.id, id, 1); doc.addBond(c.id, more[0], 1); });
+      expect(await inchi(doc), `${label} ${side} ${state}`).toBe(was);
     }
   });
 
