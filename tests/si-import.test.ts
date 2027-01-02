@@ -108,13 +108,28 @@ const OUT_FIX: Record<string, (o: any) => any> = {
   read_docx: (o) => ({ ...o, paras: groupsRelative(o.paras) }),
 };
 
+/**
+ * One planned difference: SI Assistant saves an HPLC's eluent, Chemweave never does, as a part of one often passed for the whole, and lists its line.
+ * Both results without it; where a compound's lines are in the result, the line must be listed.
+ */
+const withoutEluent = (want: any, got: any): [any, any] => {
+  const ee = want?.values?.ee ?? want;
+  if (typeof ee?.eluent !== 'string' || !('method' in ee || 'column' in ee)) return [want, got];
+  const { eluent, ...rest } = ee;
+  if (ee === want) return [rest, got];
+  const said = (u: string): boolean => u.includes(eluent);
+  expect(got.unrecognised.some(said), eluent).toBe(true);
+  return [{ ...want, values: { ...want.values, ee: rest } }, { ...got, unrecognised: got.unrecognised.filter((u: string) => !said(u)) }];
+};
+
 describe('Import SI: reading and recognising (parity with SI Assistant)', () => {
   for (const c of cases) {
     it(`${c.fn}(${JSON.stringify(c.args).slice(0, 90)})`, () => {
       const run = RUN[c.fn];
       expect(run, c.fn).toBeTypeOf('function');
       const want = (OUT_FIX[c.fn] ?? ((x: any) => x))(c.out);
-      expect(JSON.parse(JSON.stringify(run(...JSON.parse(JSON.stringify(c.args)))))).toEqual(want);
+      const [out, got] = withoutEluent(want, JSON.parse(JSON.stringify(run(...JSON.parse(JSON.stringify(c.args))))));
+      expect(got).toEqual(out);
     });
   }
 });
