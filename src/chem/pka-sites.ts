@@ -5,7 +5,7 @@
 
 import { neutralParent } from './pka';
 import { WHY_HBOND, WHY_WEAK } from './pka/pka-model';
-import type { PkaAnswer, PkaLeftOut, PkaSiteValue } from './pka-answer';
+import type { PkaAnswer, PkaCompound, PkaLeftOut, PkaSiteValue } from './pka-answer';
 import KEY from '../kb/pka-key.json';
 import { groupName } from './pka-groups';
 import { alkylOnly, explainPka, explainSites, geometryMatters, simplestLike, siteKind, type Explanation, type Factor } from './pka-why';
@@ -70,6 +70,8 @@ export interface PkaWhy {
   nextAt?: number;
   /** Of the atoms alike, those drawn without their H⁺ beside one that has it: HSO₄⁻'s O⁻. */
   ionized?: number[];
+  /** A base drawn as an anion: what its conjugate acid is called. */
+  anion?: string;
   /** Its form without the H⁺ isn't shown: the drawn structure would lose another first. */
   noPreview?: boolean;
 }
@@ -129,7 +131,7 @@ export function listedLeftOut(RDKit: any, json: string, out: readonly PkaLeftOut
   const idle = new Set(['C–H', 'aromatic C–H', 'acid α C–H']);
   const lines: ExplainedOut[] = [], big = JSON.parse(json).molecules[0].atoms.length > MOST_ATOMS, own = big ? json : neutralJson(json);
   for (const o of out.filter((x) => !(idle.has(x.group) && x.why === WHY_WEAK)).sort((p, q) => Number(p.kind === 'base') - Number(q.kind === 'base'))) {
-    const like = o.kind === 'acid' && !big ? simplestOf(own, o.atom) : null, says = like?.says ?? (big ? null : parentOf(RDKit, own, o)), why = says ? `${o.why}\n${says}` : o.why;
+    const like = o.kind === 'acid' && !big ? simplestOf(own, o.atom) : null, says = like?.says ?? (big || own !== json ? null : parentOf(RDKit, own, o)), why = says ? `${o.why}\n${says}` : o.why;
     const same = lines.find((x) => x.kind === o.kind && x.group === o.group && x.why === why);
     if (same) { same.alike = [...new Set([...same.alike, ...o.alike])]; continue; }
     const line: ExplainedOut = { ...o, why, ...(laterThanDrawn(json, o) ? { noPreview: true } : {}) };
@@ -200,25 +202,39 @@ export function withDrawnIons(json: string, answer: PkaAnswer): PkaAnswer {
 }
 
 /** The atoms on the atom that bears an acid's OH, its oxygens among them: of a hydrogen sulfate, all four. None on a charged atom, whose O⁻ (a nitric acid's) has lost no H⁺. */
-const acidOxygens = (m: { atoms: { chg?: number }[]; bonds: { atoms: [number, number] }[] }, atom: number): number[] => bondedTo(m, atom).filter((c) => !m.atoms[c].chg).flatMap((c) => bondedTo(m, c));
+const acidOxygens = (m: { atoms: { z?: number; chg?: number }[]; bonds: { atoms: [number, number] }[] }, atom: number): number[] => m.atoms[atom].z !== 8 ? [] : bondedTo(m, atom).filter((c) => !m.atoms[c].chg).flatMap((c) => bondedTo(m, c));
 
-/** What the ion left after an acid's first H⁺ is called: its pKa is not the acid's own. */
+/** What the ion left after an acid's first H⁺ is called, and after each later one: its pKa is not the acid's own. */
 const ION_NAMES: Record<string, string[]> = {
-  'sulfuric acid': ['hydrogen sulfate ion'], 'sulfurous acid': ['hydrogen sulfite ion'], 'carbonic acid': ['hydrogen carbonate ion'],
-  'phosphoric acid': ['dihydrogen phosphate ion', 'hydrogen phosphate ion'],
+  'sulfuric acid': ['hydrogen sulfate ion', 'sulfate ion'], 'sulfurous acid': ['hydrogen sulfite ion', 'sulfite ion'], 'carbonic acid': ['hydrogen carbonate ion', 'carbonate ion'],
+  'phosphoric acid': ['dihydrogen phosphate ion', 'hydrogen phosphate ion', 'phosphate ion'],
 };
-/** The answer with the name of each acid salt's site as the ion's: 1.99 is the hydrogen sulfate ion's, and sulfuric acid's is about −3. */
+/** What the conjugate base of a group is called. */
+const ANIONS: Record<string, string> = { 'carboxylic acid': 'carboxylate', 'phenol OH': 'phenoxide', 'alcohol OH': 'alkoxide', 'thiol SH': 'thiolate', 'thiophenol SH': 'thiophenolate' };
+/** The answer with the sites of a drawn anion named as the ion's: 1.99 is the hydrogen sulfate ion's, and sulfuric acid's is about −3. */
 export function withIonNames(json: string, answer: PkaAnswer): PkaAnswer {
-  const j = JSON.parse(json), m = j.molecules[0];
-  const named = <T extends { atom: number; group: string; ionized?: number[] }>(s: T): T => {
-    const names = ION_NAMES[s.group], near = acidOxygens(m, s.atom), lost = (s.ionized ?? []).filter((a) => near.includes(a));
-    if (!lost.length) return s;
+  const j = JSON.parse(json), m = j.molecules[0], chg = (a: number) => m.atoms[a].chg ?? 0;
+  if (!m.atoms.some((a: { chg?: number }) => (a.chg ?? 0) < 0)) return answer;
+  const own = neutralJson(json);
+  const named = <T extends { atom: number; kind: 'acid' | 'base'; group: string; ionized?: number[] }>(s: T): T & { anion?: string } => {
+    const anion = s.kind === 'base' && chg(s.atom) < 0;
+    if (!anion && !s.ionized) return s;
+    const acid = anion ? groupName(own, s.atom, 'acid', '', []) : s.group;
+    const near = acidOxygens(m, s.atom), lost = near.filter((a) => chg(a) < 0);
     // (an ester's or a phosphonic acid's has no such name of its own)
     const whole = near.every((a) => bondedTo(m, a).every((x) => (m.atoms[x].z ?? j.defaults?.atom?.z ?? 6) === 1 || bondedTo(m, s.atom).includes(x)));
-    return { ...s, group: (whole && names?.[lost.length - 1]) || `${s.group} (anion)` };
+    return { ...s, ...(anion ? { anion: acid } : {}), group: (whole && ION_NAMES[acid]?.[new Set(lost).size - 1]) || (anion && ANIONS[acid]) || `${acid} (anion)` };
   };
   return { ...answer, sites: answer.sites.map(named), leftOut: answer.leftOut.map(named) };
 }
+
+/** The sites without reasons where a value measured for the compound is nowhere near the one shown: they would explain a number that is likely wrong. */
+export const unlessDisproved = (sites: ExplainedSite[], compound: readonly PkaCompound[]): ExplainedSite[] => sites.map((s) => {
+  const rows = compound.filter((c) => !c.parent && c.solvent === s.solvent);
+  if (s.from.how === 'measured' || !rows.length || rows.some((c) => c.values.some((v) => v > (s.range?.[0] ?? s.value - 1) - 0.5 && v < (s.range?.[1] ?? s.value + 1) + 0.5))) return s;
+  const { known: _k, next: _n, nextAt: _a, ...rest } = s;
+  return rest;
+});
 
 /** Whether an ammonium (or the like) drawn in the same piece loses its H⁺ before this site does: its conjugate base as drawn is never there. */
 function laterThanDrawn(json: string, s: { kind: 'acid' | 'base'; atom: number }, value?: number): boolean {
@@ -284,8 +300,11 @@ export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => strin
   if (json === drawn) smiles = smilesOf();
   else { const m = RDKit.get_mol(json); if (m) { smiles = m.get_smiles(); m.delete(); } }
   const pieces = piecesOf(json);
-  return sites.map((s): ExplainedSite => {
-    const mates = sites.filter((x) => x.kind === s.kind && x.solvent === s.solvent && pieces[x.atom] === pieces[s.atom]), at = mates.indexOf(s);
+  return sites.map((s0): ExplainedSite => {
+    const s: ExplainedSite = s0;
+    // (the value is its conjugate acid's. The reasons compare neutral bases, so an anion gets none)
+    if (s.anion) return { ...s, caveat: `This is the pKa of the conjugate acid (${/^\S+ acid$/.test(s.anion) ? 'the ' : ''}${s.anion}).` };
+    const mates = sites.filter((x) => x.kind === s.kind && x.solvent === s.solvent && pieces[x.atom] === pieces[s.atom]), at = mates.indexOf(s0);
     if (at >= MOST_SITES) return s;
     try {
       const boron = (x: PkaSiteValue) => x.kind === 'acid' && siteKind(json, x.atom, 'acid') === 'boron';
@@ -296,9 +315,9 @@ export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => strin
       if (s.kind === 'acid' && s.solvent === 'water' && s.from.how !== 'measured' && first.value < 14 && s.value - first.value > 0.5 && !boron(first)) out.caveat = `Assumes site ${line(first)} still has its H⁺. In water, site ${line(first)} has lost it before this one would, and a second negative charge is harder to make, so the real value is higher (less acidic).`;
       if (s.solvent === 'water' && s.from.how !== 'measured' && geometryMatters(json, s.atom)) out.caveat = [out.caveat, CIS_TRANS].filter(Boolean).join('\n');
       const ranked = (x: PkaSiteValue) => ({ atom: x.atom, pka: x.value, group: x.group });
-      if (after && !boron(after)) { out.next = borneOut(explainSites(json, ranked(after), ranked(s), s.kind)); if (out.next) out.nextAt = line(after); }
+      if (after && !boron(after) && !(after as ExplainedSite).anion) { out.next = borneOut(explainSites(json, ranked(after), ranked(s), s.kind)); if (out.next) out.nextAt = line(after); }
       // (an acid salt's value is for its second H⁺, which the neutral compound says nothing of)
-      if (!(s as ExplainedSite).ionized) out.known = knownOf(RDKit, json, smiles, s.atom, s.kind, s.value, s.solvent);
+      if (!s.ionized) out.known = knownOf(RDKit, json, smiles, s.atom, s.kind, s.value, s.solvent);
       return out;
     } catch { return s; }
   });

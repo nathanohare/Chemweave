@@ -302,15 +302,22 @@ function pkaSitesHtml(sites: ExplainedSite[], i: number, out: readonly Explained
       return `<details class="pka-site"${n ? '' : ' open'} data-pka-site="${at}" data-keep-open="${i}:site:${all.indexOf(s)}"><summary>${head}</summary>${note}${next}${known}</details>`;
     });
     const est = l.some((s) => !('value' in s) || s.from.how !== 'measured') ? ' (est.)' : '';
-    return `<details class="pka-sites" open data-pka-kind="${i}:${kind}" data-keep-open="${i}:${kind}"><summary title="${esc(`${whyTip(kind)} Each value is for that group alone; later protons of a polyprotic compound are not calculated.`)}">${kind === 'acid' ? 'Acidic Sites, p<i>K</i><sub>a</sub>' : 'Basic Sites, p<i>K</i><sub>aH</sub>'}${est}</summary>${rows.join('')}</details>`;
+    return `<details class="pka-sites" open data-pka-kind="${i}:${kind}" data-keep-open="${i}:${kind}"><summary title="${esc(`${whyTip(kind)}${kind === 'base' ? ' pKaH is the pKa of the conjugate acid: the higher it is, the stronger the base.' : ''} Each value is for that group alone; later protons of a polyprotic compound are not calculated.`)}">${kind === 'acid' ? 'Acidic Sites, p<i>K</i><sub>a</sub>' : 'Basic Sites, p<i>K</i><sub>aH</sub>'}${est}</summary>${rows.join('')}</details>`;
   };
   return part('acid') + part('base');
 }
-/** What was measured for the whole compound, a line for each solvent: no source says which site a value belongs to, so the sites keep their predicted ones. */
-const pkaCompoundHtml = (l: readonly PkaCompound[] = []): string => l.map((c) => {
-  const values = c.values.map((v) => fmtMeasured(v, c.approx)), tip = `${c.name}, in ${c.solvent}.\n${c.paper}${c.note ? `\n${c.note}` : ''}\n${values.length > 1 ? 'These are the compound’s successive pKa values. The source does not say which site each belongs to' : 'The source does not say which site this belongs to'}, so the sites above keep their predicted values.`;
-  return `<div class="pka-whole"><span class="pka-g">Measured for this compound in ${c.solvent}:</span><span class="pka-v">${values.join(', ')}</span>${pkaInfo(tip)}</div>`;
-}).join('');
+/** What was measured for the whole compound, a line for each solvent: no source says which site a value belongs to, so the sites keep their predicted ones. Of several sources, the one with the most steps in order is listed and the others are behind the "i". */
+function pkaCompoundHtml(l: readonly PkaCompound[] = []): string {
+  const steps = (c: PkaCompound) => c.values.every((v, n) => !n || v > c.values[n - 1]), shown = (c: PkaCompound) => c.values.map((v) => fmtMeasured(v, c.approx)).join(', ');
+  const about = (c: PkaCompound) => `${c.paper}${(c.note ?? '').split('; ').filter((x) => x && !/^Printed/.test(x)).map((x) => `\n${x}`).join('')}`;
+  const groups = new Map<string, PkaCompound[]>();
+  for (const c of l) { const k = [c.name, c.solvent, !!c.parent].join('|'); groups.set(k, [...(groups.get(k) ?? []), c]); }
+  return [...groups.values()].map((g) => {
+    const [c, ...others] = [...g].sort((a, b) => Number(steps(b)) - Number(steps(a)) || b.values.length - a.values.length);
+    const tip = `${c.name}, in ${c.solvent}: ${shown(c)}.\n${about(c)}${others.map((o) => `\nAnother source: ${shown(o)}.\n${about(o)}`).join('')}\n${c.parent ? 'This is the neutral compound, not the ion drawn. ' : ''}The source does not say which site ${c.values.length > 1 ? 'each value' : 'the value'} belongs to, so none is given to a site above.`;
+    return `<div class="pka-whole"><span class="pka-g">Measured for ${c.parent ? `neutral ${esc(/^[A-Z][a-z]/.test(c.name) ? c.name[0].toLowerCase() + c.name.slice(1) : c.name)}` : 'the compound'}</span><span class="pka-v">${shown(c)}${c.solvent === 'DMSO' ? ' <small>in DMSO</small>' : ''}</span>${pkaInfo(tip)}</div>`;
+  }).join('');
+}
 
 /** Every line of the list, as data-pka-site counts them. */
 export const pkaListed = (sites: readonly ExplainedSite[], out: readonly ExplainedOut[] = []): ListedSite[] => [...sites, ...out];
@@ -333,7 +340,7 @@ export function pkaPreview(s: ListedSite, reason?: string): { form: SiteForm; sp
 }
 
 /** The words under it. */
-export const pkaPreviewLabel = (form: SiteForm, at: number, of: number): string => `${{ base: 'Conjugate Base', free: 'Free Base', acid: 'Conjugate Acid' }[form]}${of > 1 ? `, Structure ${at + 1} of ${of}` : ''}`;
+export const pkaPreviewLabel = (form: SiteForm, at: number, of: number, anion = false): string => `${{ base: 'Conjugate Base', free: anion ? 'Base' : 'Free Base', acid: 'Conjugate Acid' }[form]}${of > 1 ? `, Structure ${at + 1} of ${of}` : ''}`;
 
 /** The number each site of a kind has in the list, and "?" for one without a value, by RDKit's atom numbers: none for a lone site. */
 export function pkaNumbers(sites: readonly ListedSite[], kind: 'acid' | 'base'): { atom: number; text: string }[] {

@@ -2580,9 +2580,8 @@ div.pka-site::before { content: ''; width: 8px; }
 .pka-g { flex: 1; min-width: 0; }
 .pka-v { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pka-v small { font-weight: 400; font-size: var(--fs-xs); color: var(--muted); }
-.pka-whole { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; padding: 2px 0; font-size: var(--fs-sm); }
-.pka-whole .pka-g { flex: none; }
-.pka-whole .pka-v { white-space: normal; }
+.pka-whole { display: flex; align-items: center; gap: 0 6px; padding: 2px 0; font-size: var(--fs-sm); }
+.pka-whole .pka-v { white-space: normal; text-align: right; }
 .pka-n.pka-out { background: var(--muted); }
 .pka-bond { white-space: nowrap; }
 details.pka-site > :not(summary) { margin-left: 14px; }

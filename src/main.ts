@@ -21976,7 +21976,7 @@ async function showPka(site: HTMLElement, reason?: string, own?: number): Promis
   const ring = [...new Set(p.ring.flatMap(s.drawn))], of = v.views.length;
   const show = () => {
     const at = pkaShow.step;
-    editor.showInPlace({ doc: v.views[at].doc, atoms: v.atoms, shapes: v.shapes, glow: v.views[at].glow, ring, box: v.box, label: pkaPreviewLabel(v.form, at, of), paint: drawDrawing });
+    editor.showInPlace({ doc: v.views[at].doc, atoms: v.atoms, shapes: v.shapes, glow: v.views[at].glow, ring, box: v.box, label: pkaPreviewLabel(v.form, at, of, !!line!.anion), paint: drawDrawing });
   };
   const step = (by: number) => {
     // (the drawing, the selection or the analysis changed since: what was shown is of a structure that may be gone)

@@ -202,10 +202,34 @@ describe('values from a source of their own', () => {
   it('shows what was measured for the whole compound on its own line, and no site as measured', () => {
     // no source needed: made-up values
     const html = htmlFor('NCC(=O)O', { ...answer([['acid', [4], 'x', 2.1], ['base', [0], 'x', 9.5]]), compound: [{ name: 'Glycine', solvent: 'water', values: [2.25, 9.75], paper: 'A paper', approx: false }] });
-    expect(html).toContain('Measured for this compound in water:</span><span class="pka-v">2.25, 9.75</span>');
-    expect(tipsIn(html).at(-1)).toMatch(/Glycine, in water\.\nA paper\n.*does not say which site/);
+    expect(html).toContain('Measured for the compound</span><span class="pka-v">2.25, 9.75</span>');
+    expect(tipsIn(html).at(-1)).toMatch(/Glycine, in water: 2\.25, 9\.75\.\nA paper\n.*does not say which site/);
     expect(shownIn(html).slice(0, 2)).toEqual(['2.1', '9.5']);
     expect(htmlFor('NCC(=O)O', answer([['acid', [4], 'x', 2.1]]))).not.toContain('Measured for');
+  });
+  it('says what is the neutral parent’s, and lists one source for it with the others behind the i', () => {
+    // no source needed: made-up values
+    const row = (values: number[], paper: string, parent = true) => ({ name: 'Carbonic acid', solvent: 'water' as const, values, paper, approx: false, note: 'Printed as X; a note', parent });
+    const html = htmlFor('OC(=O)[O-]', { ...answer([]), compound: [row([6.4, 6.3, 3.6], 'One'), row([6.3, 10.3], 'Two')] });
+    expect(html).toContain('Measured for neutral carbonic acid</span><span class="pka-v">6.3, 10.3</span>');
+    expect(tipsIn(html).at(-1)).toMatch(/6\.3, 10\.3\.\nTwo\na note\nAnother source: 6\.4, 6\.3, 3\.6\.\nOne\na note\nThis is the neutral compound/);
+  });
+  it('names a drawn anion’s own atom as the anion, and explains nothing by it', () => {
+    // no source needed: made-up values, names only
+    for (const [smiles, atom, group, acid] of [['CC(=O)[O-]', 3, 'carboxylate', 'the carboxylic acid'], ['[O-]c1ccccc1', 0, 'phenoxide', 'phenol OH'], ['CC[S-]', 2, 'thiolate', 'thiol SH'], ['O=S(=O)([O-])[O-]', 3, 'sulfate ion', 'the sulfuric acid']] as const) {
+      const [s] = given(smiles, answer([['base', [atom], 'x', 5]])).pka;
+      expect([s.group, s.known, s.next]).toEqual([group, undefined, undefined]);
+      expect(s.caveat).toContain(`conjugate acid (${acid})`);
+    }
+    expect(given('[NH3+]CC(=O)[O-]', answer([['acid', [0], 'x', 9.6], ['base', [4], 'x', 2.4]])).pka.map((s) => [s.kind, s.group, s.next])).toEqual([['base', 'primary amine', undefined], ['base', 'carboxylate', undefined]]);
+    // (a C–H beside a carboxylate has lost no H⁺ of its own)
+    expect(given('CC(=O)[O-]', answer([['acid', [0], 'x', 25]])).pka[0].group).not.toContain('anion');
+  });
+  it('gives no reasons for a value that one measured for the compound disproves', () => {
+    // no source needed: made-up values
+    const at = (v: number) => given('OC(=O)CCl', { ...answer([['acid', [0], 'x', 4.5]]), compound: [{ name: 'X', solvent: 'water', values: [v], paper: 'A paper' }] }).pka[0];
+    expect(at(4.2).known).toBeDefined();
+    expect(at(2.8).known).toBeUndefined();
   });
   it('numbers the site compared with by its place in the list, across a salt’s two ions', () => {
     // no source needed: made-up values
@@ -351,6 +375,7 @@ describe('sites of one molecule in order', () => {
     expect(pkaPreview(sitesOf('Nc1ccccc1').find((x) => x.kind === 'base')!).form).toBe('free');
     const ala = sitesOf('CC(N)C(=O)O').find((x) => x.kind === 'acid')!, n = ala.known!.reasons.findIndex((f) => f.cls === 'charge');
     expect(pkaPreview(ala, `known:reasons:${n}`)).toMatchObject({ form: 'base', ions: [2] });
+    expect([pkaPreviewLabel('free', 0, 1), pkaPreviewLabel('free', 0, 1, true)]).toEqual(['Free Base', 'Base']);
     expect([pkaPreviewLabel('base', 0, 1), pkaPreviewLabel('base', 1, 4)]).toEqual(['Conjugate Base', 'Conjugate Base, Structure 2 of 4']);
   });
 

@@ -11,7 +11,7 @@ import { joback, esolLogS, vapourPressure, fishtine, henryConstant, oneCompound,
 import { estimatePka, type PkaSite } from './pka';
 import { answerFromRules, type PkaAnswer, type PkaCompound, type PkaSource } from './pka-answer';
 import { withGroupNames } from './pka-groups';
-import { withDrawnIons, explainAllSites, listedLeftOut, listedSites, neutralJson, withIonNames, withoutCounterions, type ExplainedOut, type ExplainedSite } from './pka-sites';
+import { withDrawnIons, explainAllSites, listedLeftOut, listedSites, neutralJson, unlessDisproved, withIonNames, withoutCounterions, type ExplainedOut, type ExplainedSite } from './pka-sites';
 import type { MolProps } from '../sheet/properties';
 
 /**
@@ -283,7 +283,7 @@ export function panelProps(RDKit: any, mol: any, pkaOf?: PkaSource): PanelProps 
     const valued = pka;
     answer.leftOut = answer.leftOut.filter((o) => !valued.some((s) => s.kind === o.kind && s.alike.includes(o.atom)));
     try { pkaLeftOut = listedLeftOut(RDKit, json, answer.leftOut); } catch { pkaLeftOut = answer.leftOut; }
-    pka = explainAllSites(RDKit, json, () => mol.get_smiles() as string, pka);
+    pka = unlessDisproved(explainAllSites(RDKit, json, () => mol.get_smiles() as string, pka), pkaCompound);
   } catch { /* none, or the sites without their reasons */ }
   let density: number | null = null;
   try {
