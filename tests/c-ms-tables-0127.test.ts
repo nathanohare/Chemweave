@@ -59,6 +59,15 @@ describe('a table’s columns', () => {
     for (const h of ['Yield (%) (1 mmol substrate)', 'Yield (%) from substrate 1a', 'Yield (%) with Sm(OTf)3']) expect(read(['Entry', 'Product', h], ['1', '3a', '85']), h).toEqual([{ ids: ['3a'], yield: '85' }]);
     for (const h of ['NMR yield (%) from substrate 1a', 'GC yield (%) (0.2 mmol substrate)', 'NMR yield of recovered SM (%)', 'NMR yield (%) (unreacted SM by difference)']) expect(headerField(h), h).toBe('yield_nmr');
   });
+  it('keeps its values where the first row has no entry and tells of recovered material', () => {
+    for (const note of ['no reaction (SM recovered)', 'complex mixture, SM recovered', 'failed (SM recovered)', 'n.r. (SM recovered)']) for (const f of ['yield', 'ee'] as const) {
+      const rows = [['Entry', 'Product', f === 'yield' ? 'Yield (%)' : 'ee (%)'], ['', '3a', note], ['2', '3b', '85'], ['3', '3c', '91']];
+      expect(records(wordTable(rows)).slice(1), `${f}: ${note}`).toEqual([{ ids: ['3b'], [f]: '85' }, { ids: ['3c'], [f]: '91' }]);
+      // (a PDF's rows are told by their entries, so the first one isn't a row of its own there)
+      const lines = rows.flatMap((row, r) => row.flatMap((text, c): Line[] => (text ? [{ text, bbox: [20 + 200 * c, 100 + 15 * r, 30 + 200 * c + 4 * text.length, 110 + 15 * r], size: 10, bold_parts: [], starts_with_marker: false }] : [])));
+      expect(records(findTables(lines)[0]).at(-1), `${f}: ${note}`).toEqual({ ids: ['3c'], [f]: '91' });
+    }
+  });
   it('has no ee of the starting material left over', () => {
     for (const h of ['ee (recovered SM)', 'ee (SM) (%)', 'ee of recovered starting material (%)', '% ee (remaining substrate)', 'ee (%) of rec. 1a', 'ee (%) (s.m.)', 'ee of recovery (%)', 'ee (%), SM', 'ee (%) (SM 1a)', 'ee (%) of starting alcohol', 'ee (%) of unconsumed 1a']) expect(read(['Entry', 'Product', 'Yield (%)', 'ee (%)', h], ['1', '3a', '45', '97', '40']), h).toEqual([{ ids: ['3a'], yield: '45', ee: '97' }]);
   });

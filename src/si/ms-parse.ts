@@ -783,7 +783,8 @@ function lineOver(above: Row | undefined, c: Line): string {
 export function withWordsOver(over: string, title: string, under = ''): string {
   if (!['yield', 'yield_nmr', 'ee', 'er', 'dr'].includes(headerField(title))) return title;
   if (/quantum/i.test(over)) return `Quantum ${title}`;
-  return [over, /^(?:\W?\d|n\.?\s?[rd]\b|trace|quant|[-–—])/i.test(under.trim()) ? '' : under].some((x) => NOT_THE_PRODUCTS.test(x) || LEFT_OVER.test(x)) || /^substrate$/i.test(over) ? `${title} (recovered)` : title;
+  // (under it only a note in brackets or one that starts so, "Recovered 1": "no reaction (SM recovered)" is the first row's value)
+  return [over, /^(?:[([]\s?[^\d\s]|recov|remaining|unreacted|unconsumed|residual|reisolated|of\s|SM\b|starting)/i.test(under.trim()) ? under : ''].some((x) => NOT_THE_PRODUCTS.test(x) || LEFT_OVER.test(x)) || /^substrate$/i.test(over) ? `${title} (recovered)` : title;
 }
 export function findTables(lines: Line[]): Table[] {
   const tables: Table[] = [];
