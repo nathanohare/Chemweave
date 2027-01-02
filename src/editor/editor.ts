@@ -1878,7 +1878,7 @@ export class Editor {
   }
 
   /** Can this atom be picked: not through Lock Structures, nor in a hidden PowerPoint object or a hidden or locked figure (atomPickable). */
-  private pickableAtom = (id: number): boolean => !this.lockHolds(id) && atomPickable(this.doc, id);
+  readonly pickableAtom = (id: number): boolean => !this.lockHolds(id) && atomPickable(this.doc, id);
 
   /** Does Lock Structures hold this atom? (Not one of a structure drawn since it was turned on.) */
   lockHolds(id: number): boolean { return this.structuresLocked && !this.drawnSinceLock().has(id); }
