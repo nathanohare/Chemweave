@@ -1406,6 +1406,8 @@ function readRotation(textIn: string): { value: Values; left: string } {
   // (nor is the number before a power of ten, "−1.2 × 10²", before an arrow, "+112 → +52.7", or with a comma that can be the thousands', "−1,250")
   if (/^\s?°?\s?[×x·∙⋅•*]\s?10(?!\d?[.,]\d)|^\s?°?\s?(?:→|⟶|->|(?:to|and|or|\/)\s?[+\-−–]?\s?\d)/.test(rest) || /[1-9]\d{0,2},\d{3}$/.test(m.group('v')!)) return none;
   const line = oneSpace(text.slice(m.index + text.slice(m.index).indexOf(']') + 1, m.end - m.group('v')!.length).replace(/<\/?su[bp]>|[_^{}=:()]/g, ' ')).trim();
+  // (nor is a number cut in two, "−12·5", "+12 .5", "+1 250", or the first of a mutarotation, "+112 (10 min) → +52.7 (24 h)")
+  if (/^\s?[.·∙⋅•]\s?\d|^\s\d/.test(rest) || /^[^[\]]{0,60}(?:→|⟶|->)/.test(rest)) return none;
   if (!ROTATION_LINE.test(line) || VALUE_AGAIN.test(rest) || PUBLISHED_ALONE.test(rest)) return none;
   const value: Values = { value: m.group('v')!.replaceAll(' ', '').replaceAll('−', '-').replaceAll('–', '-').replace(',', '.') };
   // (with no D, a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", and so is one from 200 up to
@@ -1424,7 +1426,7 @@ function readRotation(textIn: string): { value: Values; left: string } {
   if (high.length) value.wavelength = high[0];
   if (temps.length) value.temperature = temps[0];
   // ("−12.5 ± 0.5 (c 1.0, CHCl3)": the error has no box; "+12.5 at 20 °C (c 1.0, CHCl3)")
-  const unit = rest.replace(ROTATION_UNIT, '').replace(/^\s?(?:°|º|deg\b\.?)/, ''), spread = /^\s?(?:±|\+\/[-−–])\s?\d{1,3}(?:[.,]\d{1,3})?\s?°?(?=\s?\()/.exec(unit)?.[0] ?? '';
+  const unit = rest.replace(ROTATION_UNIT, '').replace(/^\s?(?:[°º◦˚∘]|deg(?:rees?)?\b\.?|o(?=\s?(?:[([,;.]|$)))/, ''), spread = /^\s?(?:±|\+\/[-−–])\s?\d{1,3}(?:[.,]\d{1,3})?\s?°?(?=\s?\()/.exec(unit)?.[0] ?? '';
   const warm = temps.length ? null : /^\s?(?:,\s)?at\s(\d{1,3}(?:\.\d)?)\s?°\s?C(?=\s?\()/.exec(unit);
   if (warm) value.temperature = warm[1];
   const after = lstrip(unit.slice(spread.length || (warm?.[0].length ?? 0)).replace(/^(\s?)\[(c\s?[=:]?\s?\d[^()[\]]{2,80})\]/, '$1($2)'), ' ,');
@@ -2444,19 +2446,22 @@ export function parseCompound(cid: string, name: string, paras: Para[]): Importe
   c.original = paras.map(paraMarkup).join('\n');
   let dataSeen = false;
   const procedure: string[] = [];
+  // (a paragraph that ends "Literature data:" says whose the next one's are)
+  let last = '';
   for (const p of paras) {
-    const text = paraText(p);
+    const text = paraText(p), led = /:\s*$/.test(last) ? last.slice(-120) : '';
     if (!text) continue;
+    last = text;
     if (!dataSeen) {
       const cut = dataStart(text);
       if (cut) {     // the procedure, then the data, in one paragraph
         procedure.push(runsMarkup(splitRuns(p.runs, cut)[0]));
         dataSeen = true;
-        parseData(text.slice(cut), c, text.slice(0, cut));
+        parseData(text.slice(cut), c, `${led} ${text.slice(0, cut)}`);
         continue;
       }
     }
-    if (isData(text)) { dataSeen = true; parseData(text, c); } else if (!dataSeen) procedure.push(paraMarkup(p));
+    if (isData(text)) { dataSeen = true; parseData(text, c, led); } else if (!dataSeen) procedure.push(paraMarkup(p));
     else c.unrecognised.push(text);
   }
   c.procedure = procedure.join('\n');
