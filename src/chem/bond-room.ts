@@ -9,7 +9,7 @@ import type { Atom, Doc } from '../model';
 import { arialWidth } from '../text-metrics';
 import { atomMargin } from '../style';
 import { inkReach, labelInk, type Ink } from './label-ink';
-import { labelBonds, labelLook, labelSpec, layoutLabel, type LabelSpec } from './labels';
+import { labelBonds, labelDir, labelLook, labelSpec, layoutLabel, type LabelSpec } from './labels';
 import { cisTrans3d, IN_LINE_SINE, type V3 } from './perspective';
 import { spaceOf } from './atom-place';
 
@@ -20,6 +20,10 @@ export const bondRoomPrefs = { on: true };
 const SHOWN = 0.28;
 /** A bond foreshortened to less than this part of its length points nearly at the reader: its room shrinks to none at end-on, so atoms never jump as it swings past. */
 const END_ON = 0.3;
+/** A bond drawn within this part of its length is as good as flat: its room grows from none over that part, rather than starting with a step. */
+const NEARLY_FLAT = 0.08;
+/** Smooth from 0 at 0 to 1 at 1, flat at both ends. */
+const easeIn = (t: number): number => t * t * (3 - 2 * t);
 
 /**
  * What a drag needn't work out again at each step, as turning a structure changes neither its labels' text nor its
@@ -28,20 +32,49 @@ const END_ON = 0.3;
 export interface RoomMemo { specs: Map<number, LabelSpec | null>; sides: Map<number, { ids: Set<number>; out: boolean } | null> }
 export const roomMemo = (): RoomMemo => ({ specs: new Map(), sides: new Map() });
 
-/** The letters of an atom's label (its charge left out), relative to the atom; none for a bare atom. */
-function lettersOf(doc: Doc, a: Atom, memo: RoomMemo): Ink[] {
-  if (a.multi || a.attach) return [];
+/** How far a label's bonds have to lean before it will not swing round: nearer than that, both sides are allowed for. */
+const SWINGS_AT = 0.3;
+
+/** The letters of an atom's label (its charge left out), relative to the atom. */
+interface Letters {
+  /** As they are drawn now; none for a bare atom. */
+  drawn: Ink[];
+  /** Were the label to run the other way (Me3Si for SiMe3); the same letters where it will not (put on one side, stacked, or its bonds leaning far enough). */
+  other: Ink[];
+  /** 1 where the label will not swing round, falling to 0 as its bonds come to the lean that turns it over. */
+  steady: number;
+}
+
+/**
+ * What an atom's label covers, as it is drawn and as it would be the other way round. A turn swings a label
+ * round as its bonds lean the other way (SiMe3 is written Me3Si), which would move the room its bond needs in
+ * one step; near that lean the room allows for the letters either way, so that it changes smoothly instead.
+ */
+function lettersOf(doc: Doc, a: Atom, memo: RoomMemo): Letters {
+  const none: Letters = { drawn: [], other: [], steady: 1 };
+  if (a.multi || a.attach) return none;
   let spec = memo.specs.get(a.id);
   if (spec === undefined) {
     spec = labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon);
     if (spec) Object.assign(spec, labelLook(a));
     memo.specs.set(a.id, spec);
   }
-  if (!spec) return [];
-  // (the signs beside it place only its own sign, which is left out)
-  const layout = layoutLabel(spec, labelBonds(doc, a, false), doc.style.labelSize * (a.s ?? 1), (t, s) => arialWidth(t, s), a.just);
-  const sign = layout.charge ?? layout.typedCharge;
-  return labelInk(layout).filter((ink, i): ink is Ink => !!ink && i !== sign);
+  if (!spec) return none;
+  const bonds = labelBonds(doc, a, false), size = doc.style.labelSize * (a.s ?? 1);
+  const ink = (just: 'auto' | 'left' | 'right'): Ink[] => {
+    // (the signs beside it place only its own sign, which is left out)
+    const layout = layoutLabel(spec!, bonds, size, (t, s) => arialWidth(t, s), just);
+    const sign = layout.charge ?? layout.typedCharge;
+    return labelInk(layout).filter((ink, i): ink is Ink => !!ink && i !== sign);
+  };
+  const drawn = ink(a.just ?? 'auto');
+  const way = a.just && a.just !== 'auto' ? a.just : labelDir(spec, bonds, 'auto');
+  // (a label stacked above or below its atom, or one the user has put on a side, does not swing round here)
+  if (way !== 'left' && way !== 'right') return { drawn, other: drawn, steady: 1 };
+  // (labelDir turns the label over as the lean of its bonds crosses nothing)
+  const lean = Math.abs(bonds.reduce((sum, d) => sum + d.x, 0));
+  if (a.just === 'left' || a.just === 'right' || lean >= SWINGS_AT) return { drawn, other: drawn, steady: 1 };
+  return { drawn, other: ink(way === 'left' ? 'right' : 'left'), steady: lean / SWINGS_AT };
 }
 
 /** The atoms on b's side of the bond a–b; null when a ring joins the two sides. */
@@ -98,8 +131,15 @@ export function bondRoom(doc: Doc, ids: Iterable<number>, memo = roomMemo()): Ma
   if (!bondRoomPrefs.on) return updates;
   const on = new Set(ids), by = new Map<number, { dx: number; dy: number }>();
   const labeled = (a: Atom) => !a.multi && !a.attach && (!!a.label || a.z !== 6 || !!a.showCarbon || !!a.isotope || !!a.charge);
-  const letters = new Map<number, Ink[]>();
+  const letters = new Map<number, Letters>();
   const inkOf = (a: Atom) => { let l = letters.get(a.id); if (!l) letters.set(a.id, (l = lettersOf(doc, a, memo))); return l; };
+  /** How far the letters stand out along `d`, allowing for the label swinging round where it is about to. */
+  const reach = (at: Atom, l: Letters, d: { x: number; y: number }) => {
+    const gap = atomMargin(doc.style, at), now = inkReach({ x: 0, y: 0 }, d, l.drawn, gap);
+    return l.other === l.drawn ? now : now + (1 - l.steady) * Math.max(0, inkReach({ x: 0, y: 0 }, d, l.other, gap) - now);
+  };
+  /** Whether every atom of a side has a place in space to be moved from (a ring's middle on a metal follows its ring). */
+  const canMove = (ids: Iterable<number>) => { for (const k of ids) { const at = doc.atoms.get(k); if (at && !at.multi && at.depth === undefined) return false; } return true; };
   const seen = new Set<number>();
   for (const id of on) for (const bid of doc.adj.get(id) ?? []) {
     if (seen.has(bid)) continue;
@@ -108,15 +148,19 @@ export function bondRoom(doc: Doc, ids: Iterable<number>, memo = roomMemo()): Ma
     const a = doc.atoms.get(bond.a1)!, b = doc.atoms.get(bond.a2)!;
     if (!on.has(a.id) || !on.has(b.id) || bond.spokes || a.depth === undefined || b.depth === undefined || !labeled(a) || !labeled(b)) continue;
     const p = spaceOf(a), q = spaceOf(b), d = minus(q, p), len = Math.hypot(...d), r = Math.hypot(d[0], d[1]);
-    if (r < 1e-6 || r > 0.98 * len) continue;
+    if (r < 1e-6 || r >= len) continue;
     const side = moverOf(doc, bid, a.id, b.id, memo);
     if (!side) continue;
     const la = inkOf(a), lb = inkOf(b);
-    if (!la.length || !lb.length) continue;
-    const u = { x: d[0] / r, y: d[1] / r }, o = { x: 0, y: 0 };
-    const need = Math.min(len, inkReach(o, u, la, atomMargin(doc.style, a)) + inkReach(o, { x: -u.x, y: -u.y }, lb, atomMargin(doc.style, b)) + SHOWN * len);
+    if (!la.drawn.length || !lb.drawn.length) continue;
+    const u = { x: d[0] / r, y: d[1] / r };
+    const need = Math.min(len, reach(a, la, u) + reach(b, lb, { x: -u.x, y: -u.y }) + SHOWN * len);
     if (need <= r) continue;
-    const t = Math.min(1, r / (END_ON * len)), more = (need - r) * t * t * (3 - 2 * t);
+    // (an atom with no place in space, drawn since the turn, is left where it is: its side stays whole, bond
+    // lengths and all, rather than be pulled apart round it. A ring's middle on a metal follows its ring.)
+    if (!canMove(side.ids)) continue;
+    const endOn = easeIn(Math.min(1, r / (END_ON * len))), flat = easeIn(Math.min(1, (len - r) / (NEARLY_FLAT * len)));
+    const more = (need - r) * endOn * flat;
     if (!sameShape(doc, a, b, bond.order === 2, u.x * more, u.y * more)) continue;
     for (const k of side.ids) {
       const had = by.get(k) ?? { dx: 0, dy: 0 }, s = side.out ? more : -more;
@@ -126,7 +170,10 @@ export function bondRoom(doc: Doc, ids: Iterable<number>, memo = roomMemo()): Ma
   for (const [id, n] of by) {
     const a = doc.atoms.get(id)!;
     // (an atom with no place in space, drawn on since or a ligand's middle, is not one the turn moved)
-    if (on.has(id) && a.depth !== undefined && Math.hypot(n.dx, n.dy) > 1e-3) updates.set(id, { x: a.x + n.dx, y: a.y + n.dy, nudge: n });
+    if (a.depth === undefined || Math.hypot(n.dx, n.dy) <= 1e-3) continue;
+    // (room it was already given adds to this, so that its place in space is the same either way)
+    const had = a.nudge ?? { dx: 0, dy: 0 };
+    updates.set(id, { x: a.x + n.dx, y: a.y + n.dy, nudge: { dx: had.dx + n.dx, dy: had.dy + n.dy } });
   }
   return updates;
 }

@@ -1,0 +1,1 @@
+Fixed: 3-D Model: Gaussian/ORCA Input offers a basis set that covers iodine, tin, palladium and other elements after krypton, where Gaussian stopped on the file before. A basis set typed by hand that doesn't cover an element is named once the file is saved.

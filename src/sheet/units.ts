@@ -113,21 +113,26 @@ export function numberWithUnit(s: string): boolean {
  */
 const SIZES: Record<string, { of: string; size: number }> = {
   'µL': { of: 'volume', size: 1 }, 'mL': { of: 'volume', size: 1e3 }, 'L': { of: 'volume', size: 1e6 },
-  'mg': { of: 'mass', size: 1 }, 'g': { of: 'mass', size: 1e3 },
-  'mM': { of: 'concentration', size: 1 }, 'M': { of: 'concentration', size: 1e3 },
+  'µg': { of: 'mass', size: 1 }, 'mg': { of: 'mass', size: 1e3 }, 'g': { of: 'mass', size: 1e6 },
+  'µM': { of: 'concentration', size: 1 }, 'mM': { of: 'concentration', size: 1e3 }, 'M': { of: 'concentration', size: 1e6 },
+  'µmol': { of: 'amount', size: 1 }, 'mmol': { of: 'amount', size: 1e3 }, 'mol': { of: 'amount', size: 1e6 },
   'min': { of: 'time', size: 1 }, 'h': { of: 'time', size: 60 },
   'mol%': { of: 'loading', size: 1 }, 'mol %': { of: 'loading', size: 1 },
   '%': { of: 'percent', size: 1 }, '% ee': { of: 'percent', size: 1 },
 };
 
 /**
- * Units read only to convert into a cell that shows them (a template's g, L or mM column): typed
+ * Units read only to convert into a cell that shows them, or another size of them (a template's g, L, mM or mmol column): typed
  * into a cell with no unit of its own they stay text, as before.
  */
 const MORE: Unit[] = [
   { name: 'Mass', unit: 'g', decimals: 2, typed: /^g$/ },
   { name: 'Volume', unit: 'L', decimals: 1, typed: /^[lL]$/ },
   { name: 'Concentration', unit: 'mM', decimals: 2, typed: /^mM$/ },
+  { name: 'Concentration', unit: 'µM', decimals: 0, typed: /^[µμu]M$/ },
+  { name: 'Mass', unit: 'µg', decimals: 0, typed: /^[µμu]g$/ },
+  { name: 'Amount', unit: 'µmol', decimals: 0, typed: /^[µμu]mol$/i },
+  { name: 'Amount', unit: 'mol', decimals: 2, typed: /^mol$/ },
 ];
 
 /** A unit as written in a format ("ml", "uL", "μL", "hr", "mol %"), as the unit it is; unknown text as it is. */
@@ -160,6 +165,18 @@ export function formatUnit(code: string): string | null | undefined {
   if (!num) return undefined;
   const t = lit.trim();
   return t ? unitNamed(t) : null;
+}
+
+/**
+ * What a person types as the cell shows it, as a plain number: "−78" with a true minus sign where the cell has a unit (`unit`, of its format or
+ * heading), and "$1,250.50" in a cell that shows dollars. Anything else is as it was; what a file holds doesn't come here.
+ */
+export function typedAsShown(input: string, numFmt: string | undefined, unit: string | null): string {
+  const s = input.trim();
+  if (unit !== null && /^−(?:\d+(?:\.\d*)?|\.\d+)$/.test(s)) return `-${s.slice(1)}`;
+  // ([$€-407] and [$-409] in a format are a euro sign and a language)
+  const money = /^([+\-−]?)\$\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?$/.exec(s);
+  return money && numFmt?.split(';')[0].replace(/\[\$([^\]-]{0,9})[^\]]{0,20}\]/g, '$1').includes('$') ? `${money[1].replace('−', '-')}${money[2].replace(/,/g, '')}${money[3] ?? ''}` : input;
 }
 
 /**

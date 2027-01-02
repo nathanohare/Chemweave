@@ -13,7 +13,7 @@ import { cleanUpOptions } from '../src/chem/cleanup';
 import { countElectrons } from '../src/chem/electrons';
 import { readVaporPressure } from '../src/chem/source-values';
 import { molfileToSave } from '../src/io/chem-formats';
-import { withFrameMembers } from '../src/io/extract-drawing';
+import { framePicked, withFrameMembers } from '../src/io/extract-drawing';
 import { densityCell, tempCell } from '../src/kb/compounds';
 import { Doc } from '../src/model';
 
@@ -168,7 +168,7 @@ describe('commands on a picked frame and beside locked structures', () => {
     const asked = (shapes: number[]) => {
       const sel = { ...none(), shapes: new Set(shapes) };
       return (runnable('function chemistryInSelection(', 'chemistryInSelection', {
-        doc, editor: { sel, measure: () => null }, withFrameMembers, pickedWithFrames: () => withFrameMembers(doc, sel, true), selectedSpecies: () => [], loneAtomStructure: () => null,
+        doc, editor: { sel, measure: () => null }, withFrameMembers, framePicked, pickedWithFrames: () => withFrameMembers(doc, sel, true), selectedSpecies: () => [], loneAtomStructure: () => null,
         drawnAtomIds: () => [other], drawingSpecies: () => [], groupedIons: () => [], placeSpecies: () => [],
       })() as { atoms: number[] }).atoms;
     };

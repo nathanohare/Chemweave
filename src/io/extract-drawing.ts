@@ -408,13 +408,16 @@ export function copiedIds(doc: Doc, sel: Selection | null): Selection {
   return { atoms, bonds, captions, arrows: new Set(sel ? sel.arrows : doc.arrows.keys()), shapes, ...(leftOut?.size ? { leftOut } : {}) };
 }
 
+/** Whether a frame (an energy diagram or any framed group) is picked: what it holds is what a copy or a saved file takes. */
+export const framePicked = (doc: Doc, sel: Selection): boolean => [...sel.shapes].some((id) => doc.shapes.get(id)?.frame);
+
 /**
  * A selection with what its frames hold: an energy diagram (or any framed group) picked by its
  * frame copies as the diagram, not as its invisible frame alone. `shown`: without what is hidden in it, as a SMILES
  * or a molfile of what the person sees leaves it out.
  */
 export function withFrameMembers(doc: Doc, sel: Selection, shown = false): Selection {
-  if (![...sel.shapes].some((id) => doc.shapes.get(id)?.frame)) return sel;
+  if (!framePicked(doc, sel)) return sel;
   const out: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
   const todo = [...sel.shapes];
   while (todo.length) {

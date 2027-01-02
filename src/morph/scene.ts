@@ -90,6 +90,8 @@ export interface MNode {
   multi?: string[];
   /** A 3-D position (a pose ChemDraw built from a crystal file): x and y are where it is drawn. */
   xyz?: [number, number, number];
+  /** How far along the page the atom is drawn from where it is in space, to let its bond show (Atom.nudge, bond-room.ts). */
+  room?: { x: number; y: number };
   /** ChemDraw's own atom number on such a pose (AtomNumber), which survives a change of pose. */
   anum?: string;
 }
@@ -468,6 +470,7 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
   if (a.hDot && !a.showCarbon && !lay) out.hDot = { kind: a.hDot === 'dot' ? 'dot' : 'dash', lw: doc.style.lineWidth * (a.s ?? 1), over: hDotOver(doc, a) };
   if (kind.attach) out.at = kind.attach;
   if (a.xyz) out.xyz = a.xyz;
+  if (a.nudge && a.depth !== undefined) out.room = { x: a.nudge.dx, y: a.nudge.dy };
   return out;
 }
 

@@ -13,7 +13,7 @@ import { chemDrawNotes, readCdxml } from '../io/cdxml';
 import { nestedDeeperThan, partNestingLimit, partTooDeep } from '../io/xml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxmlToCdx, chemDrawText } from '../io/cdx';
-import { addMolfile, chemFormatOf, drawnLeftOut, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat, flattenScene, SOLID_FORMATS, type FScene } from '../io/chem-formats';
+import { addMolfile, chemFormatOf, drawnLeftOut, queryNotes, quadrupleNote, titleCutNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat, flattenScene, SOLID_FORMATS, type FScene } from '../io/chem-formats';
 import { fileLines, splitSmilesList, molblockEnd, smilesNamed, barName, BAR_NAME_NOTE } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
@@ -699,7 +699,8 @@ export async function sdFile(all: Drawing[], v3000 = false): Promise<Written> {
       else notes.push(`${d.name}: the atoms of this record could not be kept in the record's own order, so data fields numbered by atom may no longer match its atoms`);
     }
     const w = kept ?? (d.record || d.doc.fragments().length === 1 ? writeMolFile(d.doc, d.name, { v3000 }) : writeSdfFile(d.doc, { v3000 }));
-    notes.push(...unknownNote(w.unknown), ...(w.notes ?? []));
+    // (the whole name is written below in a Full Name item, so a shortened title line loses nothing here)
+    notes.push(...unknownNote(w.unknown), ...(w.notes ?? []).filter((n) => !titleCutNote(true).includes(n)));
     const recs = d.record || d.doc.fragments().length === 1 ? [w.text] : w.text.split(/^\$\$\$\$\n/m).filter((r) => r.trim());
     recs.forEach((r, i) => {
       // (the record's first line is its name: BIOVIA CTfile Formats, molfile header block)
