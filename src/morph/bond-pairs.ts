@@ -77,7 +77,6 @@ function leastChanged(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: Nod
   const whole = (m: NodeMap) => m.size === Math.min(A.nodes.size, B.nodes.size);
   const metathesis = !isomers && doubles.length > 1 && !(exchanged(first) && whole(own)) && first.broken.some((k) => carbons(A.bonds.get(k)!)) && first.made.some((k) => carbons(B.bonds.get(k)!));
   const swapped = !known && first.cc === 0 && first.broken.length > 0 && first.made.length > 0 && (first.ch > 0 || (first.broken.length > 1 && first.made.length > 1));
-  (globalThis as any).LOG?.push(`first b=${first.broken.map((k)=>double(A,k))} m=${first.made.map((k)=>double(B,k))} bonds=${first.bonds} all=${first.all} unp=${A.nodes.size-own.size} several=${first.several} rearr=${rearranged} meta=${metathesis} sw=${swapped}`);
   if (!first.several && !rearranged && !metathesis && !swapped) return own;
   const without = (sc: MScene, ...keys: string[]) => {
     const cut = new MScene(sc.style);

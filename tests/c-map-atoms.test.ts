@@ -90,7 +90,7 @@ describe('Map Atoms where a structure comes apart in its middle', () => {
   }));
 
   it('breaks two C=C bonds of a triene, and not the third, whichever atom was drawn first', arial(() => {
-    // Clayden, Greeves and Warren: Organometallic chemistry: alkene metathesis by the Chauvin mechanism (3-vinylhepta-1,6-diene, and one CH2 more)
+    // Clayden, Greeves and Warren: Organometallic chemistry: alkene metathesis by the Chauvin mechanism (the mechanism; no source needed for the trienes: counted from it)
     const two = { made: 'C1=C1 C2=C2', broken: 'C1=C2 C1=C2', unmatched: 0 };
     for (const from of ['C(CCC(C=C)C=C)=C', 'C=CC(C=C)CCC=C', 'C=CCCC(C=C)C=C', 'C(C=C)(C=C)CCC=C']) for (const to of ['C1C(CCC=1)C=C', 'C=CC1CCC=C1']) for (const out of [[to, 'C=C'], ['C=C', to]]) {
       expect(mapped([from], out, true), `${from} ${out}`).toEqual(two);
