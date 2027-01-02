@@ -39,7 +39,7 @@ import { drawingBeside } from './extract-drawing';
 import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
 import { isFigureFrame } from '../editor/frames';
-import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, szOf, MediaFiles, structureAltText, isMadeAlt, bytesHash, sameBytes, runTextXml, MAX_COORD } from './ooxml';
+import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, szOf, MediaFiles, structureAltText, isMadeAlt, bytesHash, sameBytes, runTextXml, MAX_COORD, marginEmu, indentEmu, alphaPct } from './ooxml';
 import { SLIDE_SIZE_TYPES, TEXT_VERTS, hasItems, boxFrame, type Frame } from '../deck/deck';
 import { templateName } from '../deck/templates';
 import { masterBoxes } from '../deck/master-view';
@@ -285,6 +285,13 @@ export function tagLooksCut(value: string): boolean {
  * A box PowerPoint can be given a length for: each side and each length is a number, and still a number once it
  * is in EMU (a width of 1e305 pt is a number, but 12,700 times it is not), no longer than the largest one it reads (MAX_COORD).
  */
+/**
+ * A box whose sides are all numbers: one of something that paints nothing, such as a hidden thing or one
+ * with no size, has none (its sides are ±Infinity), and nothing asks PowerPoint for a length for it.
+ */
+const knownBox = (box: { x1: number; y1: number; x2: number; y2: number }): boolean =>
+  [box.x1, box.y1, box.x2, box.y2].every(Number.isFinite);
+
 const fitsEmu = (box: { x1: number; y1: number; x2: number; y2: number }): boolean =>
   [box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1].every((v) => Number.isFinite(v) && Math.abs(emu(v)) <= MAX_COORD);
 
@@ -358,13 +365,13 @@ function targetGroup(doc: Doc, t: AnimTarget): number | undefined {
 }
 
 /** The box round everything in each group, roughly (PowerPoint works it out again when it is moved). */
-function groupBoxes(doc: Doc, left: ReadonlySet<number>): Map<number, Rect> {
+function groupBoxes(doc: Doc, left: ReadonlySet<number>, leftText: ReadonlySet<number> = new Set()): Map<number, Rect> {
   const out = new Map<number, Rect>();
   for (const it of stackItems(doc)) {
     const id = it.ids[0];
     const g = it.kind === 'structure' ? doc.atoms.get(id)?.grp : it.kind === 'caption' ? doc.captions.get(id)?.grp : it.kind === 'arrow' ? doc.arrows.get(id)?.grp : doc.shapes.get(id)?.grp;
-    // (a picture that could not be written is no part of what the group is round)
-    if (g === undefined || it.kind === 'shape' && left.has(id)) continue;
+    // (a picture that could not be written, and a shape or text left out as too large, are no part of what the group is round)
+    if (g === undefined || it.kind === 'shape' && left.has(id) || it.kind === 'caption' && leftText.has(id)) continue;
     const b = roughBox(doc, it), box = out.get(g);
     if (b) out.set(g, unionRect(box ?? null, b));
   }
@@ -656,7 +663,7 @@ import { splitSlide, arialMeasure, roughBox, type SlideParts } from '../deck/spl
 import { runKept, keptNow, paraKept, frameNow, pptUnderline } from './pptx-keep';
 import { stackItems, usesStacking, type StackItem } from '../editor/stacking';
 import { stepsTag } from './step-tag';
-import { OBJECT_LOST_NOTE, PICTURE_EFFECTS_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_FLAT_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
+import { ITEM_TOO_LARGE_NOTE, OBJECT_LOST_NOTE, PICTURE_EFFECTS_NOTE, PICTURE_LOST_NOTE, PICTURE_STANDIN_FLAT_NOTE, PICTURE_STANDIN_NOTE, PICTURE_STANDIN_OBJECT_NOTE } from './picture-note';
 import { isPlaceholderPng, placeholderBox, placeholderPng, placeholderSvg } from './picture-placeholder';
 import { RepeatCache, textKey } from './repeat-cache';
 export { splitSlide, slideDiagrams, arialMeasure, type SlideParts, type SlideDiagram } from '../deck/split-slide';
@@ -719,7 +726,7 @@ function runXml(r: TextRun, explicit: ExplicitLook | null, hlink?: LinkXml, clr:
     else if (p.pos === 'sup') attrs.push('baseline="30000"');
     attrs.push('dirty="0"');
     const color = r.color ?? ((explicit && explicit.color !== null) || r.transparency ? '#000000' : undefined);
-    const alpha = r.transparency ? `<a:alpha val="${Math.round((1 - r.transparency) * 100000)}"/>` : '';
+    const alpha = r.transparency ? `<a:alpha val="${alphaPct(1 - r.transparency)}"/>` : '';
     const fill = click && now.plainLink ? '' : now.fill ?? (r.noFill ? '<a:noFill/>' : color ? `<a:solidFill>${clr(color, alpha)}</a:solidFill>` : '');
     // the Font box's text effects: an outline round the letters (a:ln comes first) and a shadow
     const ln = r.outline ? `<a:ln w="${Math.round((r.outlineW ?? 0.75) * 12700)}"><a:solidFill>${clr(r.outline)}</a:solidFill></a:ln>` : '';
@@ -866,7 +873,7 @@ export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, default
       const m = markers[i];
       const markW = m ? measure(m, em, FONT_STACK, '') : 0;
       const textLeft = Math.max(markLeft + (ps.list === 'number' ? 1.6 : 1.1) * em, markLeft + markW + 0.3 * em);
-      attrs.push(`marL="${emu(textLeft)}"`, `indent="${ps.cont ? 0 : emu(markLeft - textLeft)}"`);
+      attrs.push(`marL="${marginEmu(textLeft)}"`, `indent="${ps.cont ? 0 : indentEmu(markLeft - textLeft)}"`);
       if (level) attrs.push(`lvl="${level}"`);
       if (ps.cont || unseen) inner += '<a:buNone/>';
       else if (ps.list === 'bullet') inner += bulletXml(m ?? '•');
@@ -879,7 +886,7 @@ export function paragraphsXml(c: Caption, explicit: ExplicitLook | null, default
         inner += `<a:buFont typeface="+mj-lt"/>${autoNum(i, group[group.length - 1], NUMBER_TYPES[level % 3], level, lists[i].n ?? 1)}`;
       }
     } else {
-      attrs.push(`marL="${emu(indent)}"`, 'indent="0"');
+      attrs.push(`marL="${marginEmu(indent)}"`, 'indent="0"');
       if (same && kept?.lvl) attrs.push(`lvl="${kept.lvl}"`);
       inner += '<a:buNone/>';
     }
@@ -1552,6 +1559,22 @@ class Writer {
     const spids = new Map<string, number[]>();
     // pictures that could not be written (their shapes are no part of a group)
     const lostPics = new Set<number>();
+    // (shapes, lines and text so large or so far out that no length PowerPoint reads can be written
+    // for them, as only a damaged file has: left out, and no part of a group either, so the group
+    // round them is not written that large instead. Found before anything is written, because a
+    // group's box is worked out while the things in it are still being written.)
+    const tooLarge = new Set<number>(), tooLargeText = new Set<number>();
+    for (const p of [...parts.pictures, ...parts.shapes]) {
+      if (p.kind === 'picture') continue;
+      const b = { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) };
+      if (knownBox(b) && !fitsEmu(b)) tooLarge.add(p.id);
+    }
+    for (const c of parts.texts) {
+      const at = paintedRect(doc, { kind: 'caption', ids: [c.id] });
+      if (at && knownBox(at) && !fitsEmu(at)) tooLargeText.add(c.id);
+    }
+    for (const id of tooLarge) lostPics.add(id);
+    if (tooLarge.size || tooLargeText.size) this.pictureLost(ITEM_TOO_LARGE_NOTE);
     const mark = (sel: Partial<Selection>, ...ids: number[]) => {
       const add = (k: string) => spids.set(k, [...(spids.get(k) ?? []), ...ids]);
       for (const a of sel.atoms ?? []) add(`atom ${a}`);
@@ -1570,8 +1593,10 @@ class Writer {
     const title = parts.texts.find((c) => c.ph === 'title' && c.runs.some((r) => r.text.trim()));
     if (title && !titleOverlaps(doc, title, roughCaptionBox(title, styles.title?.size ?? 32))) {
       parts.texts.splice(parts.texts.indexOf(title), 1);
-      mark({ captions: new Set([title.id]) }, id);
-      out.push(this.text(path, title, id++, s.layout, styles, phCount, doc));
+      if (!tooLargeText.has(title.id)) {
+        mark({ captions: new Set([title.id]) }, id);
+        out.push(this.text(path, title, id++, s.layout, styles, phCount, doc));
+      }
     }
     // the other placeholders next, at the back: things put on the slide go in front of them, so in
     // PowerPoint a click on a picture over an empty one picks the picture (laptop bench
@@ -1587,6 +1612,7 @@ class Writer {
     const back = (c: Caption) => empty(c) || !titleOverlaps(doc, c, roughCaptionBox(c, (c.ph === 'title' ? styles.title?.size : c.ph === 'subtitle' ? styles.subtitle?.size : styles.body?.size) ?? 24));
     for (const c of parts.texts.filter((x) => x.ph && back(x))) {
       parts.texts.splice(parts.texts.indexOf(c), 1);
+      if (tooLargeText.has(c.id)) continue;
       mark({ captions: new Set([c.id]) }, id);
       out.push(this.text(path, c, id++, s.layout, styles, phCount, doc));
     }
@@ -1623,12 +1649,21 @@ class Writer {
       }
       const sid0 = id;
       mark({ shapes: new Set([p.id]) }, id);
+      const box = { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) };
+      // (a shape or line as large as a damaged file can make one, said above: left out, as a picture
+      // that large is, so that the file is not one PowerPoint can't open)
+      if (tooLarge.has(p.id)) {
+        id = sid0;
+        const key = `shape ${p.id}`;
+        const left = (spids.get(key) ?? []).filter((x) => x !== sid0);
+        if (left.length) spids.set(key, left); else spids.delete(key);
+        return;
+      }
       if (p.kind !== 'picture') {
         spOf.set(p.id, id);
         out.push(p.kind === 'geo' ? this.geo(path, p, id++, doc, styles.body?.size ?? doc.style.captionSize) : this.plainShape(path, p, id++, doc.style.lineWidth));
         return;
       }
-      const box = { x1: Math.min(p.x1, p.x2), y1: Math.min(p.y1, p.y2), x2: Math.max(p.x1, p.x2), y2: Math.max(p.y1, p.y2) };
       // (a box whose width or height is no number, from a damaged file: no length PowerPoint reads can be written
       // for it, so the picture, video or object is left out and said so, as one whose bytes can't be read is)
       if (!p.chart && !p.math && (p.src || p.video || p.embed) && !fitsEmu(box)) {
@@ -1696,6 +1731,8 @@ class Writer {
     for (const d of drawings) job(d.rank, () => this.drawingJob(path, doc, d.sel, parts, s.anims, mark, out, () => id++, spids), () => selBox(doc, d.sel), { grp: selGroup(doc, d.sel) });
     // text on top
     parts.texts.forEach((c, k) => job(rank ? rank.of('caption', c.id) : 6e6 + k, async () => {
+      // (text as large or as far out as a damaged file can make it: left out, as a shape is)
+      if (tooLargeText.has(c.id)) return;
       mark({ captions: new Set([c.id]) }, id);
       out.push(this.text(path, c, id++, s.layout, styles, phCount, doc));
     }, boxed('caption', c.id), { grp: c.ph ? undefined : c.grp }));
@@ -1754,7 +1791,7 @@ class Writer {
       const g = grpOf[k];
       let e = k + 1;
       while (g !== undefined && e < out.length - first && grpOf[e] === g) e++;
-      const box = g !== undefined && e - k > 1 && !animated.has(g) ? (boxes ??= groupBoxes(doc, lostPics)).get(g) : undefined;
+      const box = g !== undefined && e - k > 1 && !animated.has(g) ? (boxes ??= groupBoxes(doc, lostPics, tooLargeText)).get(g) : undefined;
       if (box) { (this.splitGroups.has(g!) ? partly : whole).add(g!); wrapped.push(groupXml(id++, groupName(doc, g!) ?? `Group ${id - 2}`, box, out.slice(first + k, first + e).join(''))); } else pushAll(wrapped, out.slice(first + k, first + e));
       k = e;
     }
@@ -2450,7 +2487,7 @@ class Writer {
       svg = `<a:extLst><a:ext uri="${SVG_EXT}"><asvg:svgBlip xmlns:asvg="${NS_SVG}" r:embed="${this.addMedia(path, pic.bytes, 'svg')}"/></a:ext></a:extLst>`;
     } else id = this.addMedia(path, pic.bytes, ext, pic.mime);
     const clear = Math.max(0, Math.min(1, f.transparency ?? 0));
-    const alpha = clear ? `<a:alphaModFix amt="${Math.round((1 - clear) * 100000)}"/>` : '';
+    const alpha = clear ? `<a:alphaModFix amt="${alphaPct(1 - clear)}"/>` : '';
     return `<a:blipFill dpi="0" rotWithShape="1"><a:blip r:embed="${id}">${alpha}${svg}</a:blip><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill>`;
   }
 
@@ -3052,7 +3089,7 @@ export function geoGeomXml(geo: string | undefined, w: number, h: number, adjust
 }
 
 /** How see-through an outline is, as its color's alpha ('' when solid; ECMA-376 Part 1, 20.1.2.3.1). */
-const lineAlpha = (s: Shape): string => (lineClear(s) ? `<a:alpha val="${Math.round((1 - lineClear(s)) * 100000)}"/>` : '');
+const lineAlpha = (s: Shape): string => (lineClear(s) ? `<a:alpha val="${alphaPct(1 - lineClear(s))}"/>` : '');
 
 /** An orbital's lobe shaded from its light to its rim, as a gradient out from the light: PowerPoint's runs on to the box's farthest corner, ours stops before it. */
 function lobeGradient(s: Shape, w: number, h: number, srgb: (hex: string) => string): string | null {
@@ -3083,7 +3120,7 @@ export function geoSpPr(s: Shape, lw: number, clr: ColourXml = srgbXml): { box: 
   const geom = geoGeomXml(s.geo, w, h, s.adjust);
   const fc = hex6(s.fillColor ?? s.color ?? '#000000');
   const clear = Math.max(0, Math.min(1, s.transparency ?? 0));
-  const alpha = clear ? `<a:alpha val="${Math.round((1 - clear) * 100000)}"/>` : '';
+  const alpha = clear ? `<a:alpha val="${alphaPct(1 - clear)}"/>` : '';
   const fill = patternOrGradient(s, fc, alpha, clr) ?? lobeGradient(s, w, h, (c) => srgbXml(c, alpha)) ?? (!s.filled ? '<a:noFill/>'
     : s.fill === 'faded' ? `<a:solidFill><a:srgbClr val="${hex6(tint('#' + fc, FADE))}">${alpha}</a:srgbClr></a:solidFill>`
     : s.fill === 'shaded' ? `<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:srgbClr val="${hex6(tint('#' + fc, SHADE))}">${alpha}</a:srgbClr></a:gs><a:gs pos="100000"><a:srgbClr val="${fc}">${alpha}</a:srgbClr></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill>`
@@ -3091,7 +3128,7 @@ export function geoSpPr(s: Shape, lw: number, clr: ColourXml = srgbXml): { box: 
   const dash = s.dotted ? '<a:prstDash val="sysDot"/>' : s.dashed ? '<a:prstDash val="dash"/>' : '';
   const ln = width > 0 ? `<a:ln w="${emu(width)}"><a:solidFill>${clr(s.color ?? '#000000', lineAlpha(s))}</a:solidFill>${dash}<a:round/></a:ln>` : '<a:ln><a:noFill/></a:ln>';
   const sl = shadowLook(s, s.shadowSize ?? Math.max(2, 0.04 * Math.min(w, h)));
-  const outer = s.shadow ? `<a:outerShdw${sl.blur ? ` blurRad="${emu(sl.blur)}"` : ''} dist="${emu(sl.distance)}" dir="${Math.round((((sl.angle % 360) + 360) % 360) * 60000)}" algn="tl" rotWithShape="0"><a:srgbClr val="${hex6(sl.colour)}"><a:alpha val="${Math.round(sl.opacity * 100000)}"/></a:srgbClr></a:outerShdw>` : '';
+  const outer = s.shadow ? `<a:outerShdw${sl.blur ? ` blurRad="${emu(sl.blur)}"` : ''} dist="${emu(sl.distance)}" dir="${Math.round((((sl.angle % 360) + 360) % 360) * 60000)}" algn="tl" rotWithShape="0"><a:srgbClr val="${hex6(sl.colour)}"><a:alpha val="${alphaPct(sl.opacity)}"/></a:srgbClr></a:outerShdw>` : '';
   // (the shadow with the glow, reflection and soft edges, and the bevel)
   const shadow = effectsXml(s, outer);
   return { box, geom, fill, ln, shadow };
@@ -3256,7 +3293,7 @@ export function pictureLookXml(look: PictureLook | undefined, fx?: PictureFx): s
   const ln = look?.line ? `<a:ln w="${emu(look.line)}"><a:solidFill><a:srgbClr val="${hex6(look.lineColor ?? '#000000')}"/></a:solidFill></a:ln>` : '';
   const sh = look?.shadow ? PICTURE_SHADOWS[look.shadow] : null;
   // down and to the right: the distance along 45 degrees
-  const fxl = sh ? `<a:effectLst><a:outerShdw blurRad="${emu(sh.blur)}" dist="${emu(sh.off * Math.SQRT2)}" dir="2700000" algn="tl" rotWithShape="0"><a:srgbClr val="000000"><a:alpha val="${Math.round(sh.alpha * 100000)}"/></a:srgbClr></a:outerShdw></a:effectLst>` : '';
+  const fxl = sh ? `<a:effectLst><a:outerShdw blurRad="${emu(sh.blur)}" dist="${emu(sh.off * Math.SQRT2)}" dir="2700000" algn="tl" rotWithShape="0"><a:srgbClr val="000000"><a:alpha val="${alphaPct(sh.alpha)}"/></a:srgbClr></a:outerShdw></a:effectLst>` : '';
   return geom + ln + fxl;
 }
 
@@ -3291,7 +3328,7 @@ function patternOrGradient(s: Shape, fc: string, alpha: string, clr: ColourXml =
   if (prst) {
     const fg = hex6(patternInk(s));
     const pc = patternClear(s);
-    const fgAlpha = pc ? `<a:alpha val="${Math.round((1 - pc) * 100000)}"/>` : '';
+    const fgAlpha = pc ? `<a:alpha val="${alphaPct(1 - pc)}"/>` : '';
     const bg = s.filled ? (s.fill === 'faded' ? srgbXml(tint('#' + fc, FADE), alpha) : clr(fc, alpha)) : '<a:srgbClr val="FFFFFF"><a:alpha val="0"/></a:srgbClr>';
     return `<a:pattFill prst="${prst}"><a:fgClr>${clr(fg, fgAlpha)}</a:fgClr><a:bgClr>${bg}</a:bgClr></a:pattFill>`;
   }
@@ -3331,7 +3368,7 @@ function shapeXml(s: Shape, id: number, lw: number, clr: ColourXml = srgbXml, cl
   const fc = hex6(s.fillColor ?? s.color ?? '#000000');
   // (see-through: its colours' alpha, as Format Shape's Transparency writes it, ECMA-376 Part 1, 20.1.2.3.1)
   const clear = Math.max(0, Math.min(1, s.transparency ?? 0));
-  const alpha = clear ? `<a:alpha val="${Math.round((1 - clear) * 100000)}"/>` : '';
+  const alpha = clear ? `<a:alpha val="${alphaPct(1 - clear)}"/>` : '';
   const srgb = (v: string) => (alpha ? `<a:srgbClr val="${v}">${alpha}</a:srgbClr>` : `<a:srgbClr val="${v}"/>`);
   const fill = patternOrGradient(s, fc, alpha, clr) ?? lobeGradient(s, box.x2 - box.x1, box.y2 - box.y1, (c) => srgbXml(c, alpha)) ?? (!s.filled ? '<a:noFill/>'
     : s.fill === 'faded' ? `<a:solidFill>${srgb(tint('#' + fc, FADE).slice(1).toUpperCase())}</a:solidFill>`
@@ -3463,7 +3500,7 @@ function bodyLevels(m: Master): string {
   for (let l = 0; l < 9; l++) {
     const markLeft = l * 1.6 * em, textLeft = markLeft + 1.1 * em;
     // (the master's bullets and spacing, from Slide Master view; bullets on every level as they come)
-    out.push(`<a:lvl${l + 1}pPr marL="${emu(textLeft)}" indent="${emu(markLeft - textLeft)}" algn="${algn}" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1">` +
+    out.push(`<a:lvl${l + 1}pPr marL="${marginEmu(textLeft)}" indent="${indentEmu(markLeft - textLeft)}" algn="${algn}" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1">` +
       `<a:lnSpc><a:spcPct val="${spacingPct(f.lineSpacing ?? 1)}"/></a:lnSpc>${spacingXml(f.spaceBefore, f.spaceAfter, false)}${levelBulletXml(f.bullet ?? 'bullet', l)}` +
       `<a:defRPr sz="${levelSizes(m)[l]}"${f.bold ? ' b="1"' : ''}${f.italic ? ' i="1"' : ''} kern="1200"><a:solidFill><a:srgbClr val="${hex6(m.textColor)}"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl${l + 1}pPr>`);
   }
