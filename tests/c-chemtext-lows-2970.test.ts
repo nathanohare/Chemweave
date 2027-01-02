@@ -14,6 +14,7 @@ import { chemRuns, findIssues, formulaDigits, isFormula, nameFormats, stereoLett
 import { parseSmiles } from '../src/chem/labels';
 import { implicitHydrogens } from '../src/chem/elements';
 import { groupLabel, type NewmanMol } from '../src/chem/newman';
+import { chemPieces } from '../src/sheet/cell-text';
 
 const plain = () => ({ pos: 'base' as const, italic: false });
 const shown = (t: string) => chemRuns(t).map((r) => (r.sup ? `^${r.text}` : r.sub ? `_${r.text}` : r.text)).join('');
@@ -106,10 +107,35 @@ describe('the charge of a projection’s label (#2970)', () => {
     expect([shown('NH3+'), shown('CO2\u2212'), shown('NMe3+')]).toEqual(['NH_3^+', 'CO_2^\u2212', 'NMe_3^+']);
     // (a hyphen after a count may be a bond or a dash, as the maintainer's table of ions has it in
     // tests/b-ink-1676.test.ts, and an ion whose digits may be its charge is left as it was written)
-    expect([shown('C12F25-'), shown('INT23-'), shown('NO31−'), shown('VO2+')]).toEqual(['C_12F_25-', 'INT23-', 'NO_31−', 'VO_2+']);
+    expect([shown('C12F25-'), shown('INT23-'), shown('NO31−'), shown('VO2+')]).toEqual(['C_12F_25-', 'INT23-', 'NO31−', 'VO2+']);
+    // (a plus with another word after it may stand between two reagents; with an anion after it, it is a charge)
+    expect([shown('K2CO3+ MeI'), shown('NH3+ HCl')]).toEqual(['K_2CO_3+ MeI', 'NH_3+ HCl']);
+    expect([shown('NH4+ NO3\u2212'), shown('Na+ + Cl\u2212')]).toEqual(['NH_4^+ NO_3^\u2212', 'Na^+ + Cl^\u2212']);
     // (a dash in front makes the sign at the end one too: a linker drawn in a scheme)
     expect(shown('−C6H4−')).toBe('−C_6H_4−');
     // (an atom of its own keeps its charge raised: the O− of an alkoxide on a projection)
     expect([shown('O−'), shown('Na+')]).toEqual(['O^−', 'Na^+']);
+  });
+});
+
+describe('the charge typed after a count (#2970)', () => {
+  /** The digits that typing lowers, key by key, in `t`, where those at `sub` are lowered already. */
+  const lowered = (t: string, sub: number[] = []) => {
+    const down = new Set(sub);
+    for (let end = 1; end <= t.length; end++) if (end === t.length || /[\s,.-]/.test(t[end])) for (const e of typingFormats(t.slice(0, end + 1), end, (i) => ({ pos: down.has(i) ? 'sub' : 'base', italic: false }))) if (e.pos === 'sub') down.add(e.start);
+    return [...down].sort((a, b) => a - b);
+  };
+  it('leaves the digit of a charge on the line as it is typed', () => {
+    // dichromate, pasted with its counts lowered and typed whole; thiosulfate; sulfate; dodecaborate
+    expect([lowered('Cr2O72-', [2, 4]), lowered('Cr2O72- '), lowered('S2O32-'), lowered('SO42-'), lowered('B12H122-')]).toEqual([[2, 4], [2, 4], [1, 3], [2], [1, 2, 4, 5]]);
+    // (the 31 of NO31- may be its count or a count and a charge)
+    expect(lowered('NO31-')).toEqual([]);
+    // (one digit before a hyphen is a count, as in "Al2O3-supported", and so are an alkyl group's two)
+    expect([lowered('Al2O3-'), lowered('BF4-'), lowered('C12H25-')]).toEqual([[2, 4], [2], [1, 2, 4, 5]]);
+  });
+  it('raises it in a cell, and leaves one that may be a count as it was typed', () => {
+    const cell = (t: string) => chemPieces(t).map((p) => (p.pos === 'sub' ? '_' : p.pos === 'sup' ? '^' : '') + p.text).join('');
+    expect(['Cr2O72-', 'S2O82-', 'SO42-', 'B12H122-'].map(cell)).toEqual(['Cr_2O_7^2-', 'S_2O_8^2-', 'SO_4^2-', 'B_12H_12^2-']);
+    expect(['NO31-', 'BF4-', 'C60-', 'C8H11N4O2+'].map(cell)).toEqual(['NO31-', 'BF_4^-', 'C_60^-', 'C_8H_11N_4O_2^+']);
   });
 });

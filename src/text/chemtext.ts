@@ -8,7 +8,7 @@ import { ALKYL_MARKS, MARKS, PIN_MARK, markFormulaLetters } from './formula-mark
 import { guardedAt, notAfter, guarded } from '../regex-behind';
 import { AFTER_NUCLEUS, NUCLEUS } from './nucleus';
 import { formulaUnits } from '../chem/r-numbers';
-import { bracketCharge, chargeDigitEdits, chargeNote, dimerUnit, leftAsTyped, sureCharges } from './charge-digits';
+import { bracketCharge, chargeDigitEdits, chargeNote, dimerUnit, ionsAsTyped, leftAsTyped, sureCharges } from './charge-digits';
 import { descriptorLetters } from '../chem/stereo-descriptors';
 
 // Element symbols: IUPAC Periodic Table of the Elements (https://iupac.org/what-we-do/periodic-table-of-elements/),
@@ -434,6 +434,16 @@ export function findIssues(text: string, look: (i: number) => CharLook, leave: R
 /** Keys that end a word, so the word before them is looked at. */
 export const WORD_ENDS = ' ,.;:!?)]}/–-\t\r\n ';
 
+/** The places of the digits of a formula with two or more before its sign that are its charge, or that may be: the 2 of Cr2O72-, the 31 of NO31-. */
+export function notCounts(word: string): Set<number> {
+  const out = new Set<number>();
+  if (!/\d\d[+\-−–]/.test(word)) return out;
+  for (const i of sureCharges(word)) if (/\d/.test(word[i])) out.add(i);
+  // (not a cluster's of one element, C60-)
+  for (const { start, end, text } of ionsAsTyped(word)) if (end - start > 2 && /[A-Z].*[A-Z]/.test(text)) for (let i = start; i < end; i++) out.add(i);
+  return out;
+}
+
 /**
  * The formatting to give the word that ends at `end` (just before a word-ending key): its
  * formula digits go down, a nucleus before "NMR" goes up, a deuterated solvent's d goes italic
@@ -457,7 +467,9 @@ export function typingFormats(text: string, end: number, look: (i: number) => Ch
     }
     // (the sign that ends the word says what the number after a bracket is: [SO4]2-)
     const charge = end - bracketCharge(text, end);
-    for (const i of digits) if (i < charge && look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
+    // (nor is the 2 of Cr2O72- or S2O32- a count, nor the 31 of NO31-, which may be either: they stay as typed, for Raise Charge Digits)
+    const word = text.slice(wordStart, /[+\-−–]/.test(text[end] ?? '') ? end + 1 : end), typed = notCounts(word);
+    for (const i of digits) if (i < charge && !typed.has(i - wordStart) && look(i).pos === 'base') out.push({ start: i, end: i + 1, pos: 'sub' });
   }
   // a nucleus in this word ("13C{1H}"), just before an "NMR" typed now ("1H NMR", "1H–NMR"), or before or in the braces typed now ("13C {1H}", "{1H, 19F}")
   if (rules?.nucleus !== false) {
@@ -660,8 +672,14 @@ export function chemRuns(text: string): { text: string; sub?: boolean; sup?: boo
       const word = w[0], at = w.index!, sign = at + word.length - 1, head = word.slice(0, -1);
       if (!/[+−]$/.test(word) || /^[-−–]/.test(word) || up.has(sign) || leftAsTyped(word).has(word.length - 1)) continue;
       if (!/[A-Za-z)\]]$/.test(head) && !digits.has(sign - 1)) continue;
+      // (a plus with another word after it may stand between two reagents, "K2CO3+ MeI": only one whose partner is an ion too,
+      // "NH4+ NO3−", or that has a plus or an arrow of its own after it, "Na+ + Cl−", is surely a charge)
+      const next = /^\s+(\S+)/.exec(t.slice(sign + 1))?.[1];
+      if (word.endsWith('+') && next !== undefined && !/^(?:[+→⇌]|[-=]{1,3}>)$|[-−–]$/.test(next)) continue;
       if (formulaPart(head, true)) up.add(sign);
     }
+    // (an ion whose digits may be its count or its charge, VO2+ or NO31−, keeps them as they were typed, as converted ink does)
+    for (const { start, end } of ionsAsTyped(t)) for (let i = start; i < end; i++) { digits.delete(i); up.delete(i); }
     // (the 2 of (SO4)2-, 2(SO4)2- and (SO4)2-(aq) may be its charge: as it was typed)
     for (const m of t.matchAll(/(?:^|[^A-Za-z0-9)\]])\d{0,3}\((?:[A-Z][a-z]?\d*){2,}\)\d[+\-−](?![A-Za-z0-9[]|\([A-Z])/g)) digits.delete(m.index! + m[0].length - 2);
     const pos = (i: number) => (up.has(i) ? 'sup' : digits.has(i) ? 'sub' : undefined);
