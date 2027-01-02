@@ -16,8 +16,11 @@ export function stepPairs(doc: Doc, arrow: number, r: Renderer): Map<number, num
     const plan = planOf(doc, { arrow }), i = plan.arrows.indexOf(arrow);
     if (i < 0) return out;
     const nums = atomNumbers(doc), A = sceneOf(doc, plan.groups[i], r, nums), B = sceneOf(doc, plan.groups[i + 1], r, nums);
-    const { pairs, exact } = configOf(doc.arrows.get(arrow)?.morph, A, B);
-    for (const [a, b] of resolve({ ...(pairs ? { pairs } : {}), ...(exact ? { exact } : {}) }, A, B).nmap) out.set(Number(a), Number(b));
+    const cfg = configOf(doc.arrows.get(arrow)?.morph, A, B), { pairs, exact } = cfg;
+    // (a shift or a double bond's move has its place in the pairing Animate Reaction finds with it, which can be another than without it)
+    const whole = () => { try { return resolve(cfg, A, B, false, doc); } catch { return null; } };
+    const found = whole() ?? resolve({ ...(pairs ? { pairs } : {}), ...(exact ? { exact } : {}) }, A, B, false, doc);
+    for (const [a, b] of found.nmap) out.set(Number(a), Number(b));
   } catch { /* (a step that can't be paired has no pairs) */ }
   return out;
 }
