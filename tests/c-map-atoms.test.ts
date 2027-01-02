@@ -427,3 +427,46 @@ describe('Map Atoms on metatheses of more than one pair of C=C bonds, or with on
     expect(mapped(['C=CC1CC1'], ['C1=CCCC1'], true)).toEqual({ made: 'C2–C2', broken: 'C2–C3', unmatched: 0 });
   }));
 });
+
+/** What the atom of the starting materials at `at` (in SMILES order) is in the products of the step mapped last: its element with those of its neighbors, and = before a double bond. */
+function becomes(at: number): string {
+  const { doc, numbers } = last, id = [...doc.atoms.keys()][at], to = [...numbers].find(([k, n]) => k !== id && n === numbers.get(id))![0];
+  const around = [...doc.bonds.values()].filter((b) => b.a1 === to || b.a2 === to).map((b) => (b.order === 2 ? '=' : '') + SYMBOL[doc.atoms.get(b.a1 === to ? b.a2 : b.a1)!.z]);
+  return `${SYMBOL[doc.atoms.get(to)!.z]}(${around.sort().join(' ')})`;
+}
+
+describe('Map Atoms on rearrangements that counting bonds cannot decide', () => {
+  it('turns the allyl group round in a Claisen, Overman, Carroll or [2,3] Wittig rearrangement', arial(() => {
+    // The carbon that leaves the heteroatom ends up in the new C=C, its far end in the new bond. Clayden, Greeves and Warren: Sigmatropic and electrocyclic
+    // reactions; the Overman rearrangement: Overman, J. Am. Chem. Soc. 1974, 96, 597; the Carroll: Carroll, J. Chem. Soc. 1940, 704
+    for (const [start, product, left, far] of [
+      ['C=CCOc1ccccc1', ['C=CCc1ccccc1O'], 2, 0], ['C=COCC=C', ['O=CCCC=C'], 3, 5], ['ClC(Cl)(Cl)C(=N)OCC=C', ['ClC(Cl)(Cl)C(=O)NCC=C'], 7, 9],
+      ['CC(=O)CC(=O)OCC=C', ['CC(=O)CCC=C', 'O=C=O'], 7, 9], ['C=CCOCc1ccccc1', ['C=CCC(O)c1ccccc1'], 2, 0]] as const) {
+      const m = mapped([start], [...product]);
+      expect([start, m.unmatched, becomes(left)]).toEqual([start, 0, 'C(=C)']);
+      expect([start, becomes(far)]).toEqual([start, start.startsWith('ClC') ? 'C(C N)' : 'C(C C)']);
+    }
+    // (Animate Reaction pairs them alike)
+    mapped(['C=CCOc1ccccc1'], ['C=CCc1ccccc1O']);
+    const { doc, numbers } = last, pairs = buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas))[0].map.nmap;
+    for (const a of [...doc.atoms.keys()].slice(0, 3)) expect(numbers.get(Number(pairs.get(String(a))))).toBe(numbers.get(a));
+  }));
+
+  it('moves the group beside the C=O in the Wolff rearrangement, and leaves the C=O its oxygen', arial(() => {
+    // Clayden, Greeves and Warren: the chapter on radicals and carbenes: the Wolff rearrangement (Arndt–Eistert)
+    for (const [with_, product] of [['O', 'OC(=O)Cc1ccccc1'], ['CO', 'COC(=O)Cc1ccccc1'], ['NC', 'CNC(=O)Cc1ccccc1']] as const) {
+      expect(mapped(['[N-]=[N+]=CC(=O)c1ccccc1', with_], [product, 'N#N']).unmatched).toBe(0);
+      expect([product, becomes(2), becomes(4)]).toEqual([product, 'C(C C)', 'O(=C)']);
+    }
+  }));
+
+  it('puts the nitrogen on the carbon of the C=O in the Fischer indole synthesis', arial(() => {
+    // Clayden, Greeves and Warren: the chapter on the synthesis of aromatic heterocycles: the Fischer indole synthesis. (Carbon 9 of the two starting materials is cyclohexanone's C=O)
+    for (const ring of ['O=C1CCCCC1', 'O=C1CCCC1']) {
+      expect(mapped(['NNc1ccccc1', ring], [ring.length > 9 ? 'C1CCc2[nH]c3ccccc3c2C1' : 'C1Cc2[nH]c3ccccc3c2C1', 'N', 'O']).unmatched).toBe(0);
+      expect([ring, /N/.test(becomes(9))]).toEqual([ring, true]);
+    }
+    expect(mapped(['C1CCCCC1=NNc1ccccc1'], ['C1CCc2[nH]c3ccccc3c2C1', 'N']).unmatched).toBe(0);
+    expect(/N/.test(becomes(5))).toBe(true);
+  }));
+});
