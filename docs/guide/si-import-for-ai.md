@@ -561,7 +561,7 @@ This project opens with no reading problems and three warnings that it should ha
 | `yield` | `{"percent", "mass", "mass_unit", "note"}`: mg, g, µg |
 | `physical_state` | `{"text"}` |
 | `nmr` | list of `{"id", "nucleus", "label", "text"}`; nucleus 1H, 13C, 19F, 31P, 11B, 15N, 29Si, 2H, 77Se, 119Sn, 195Pt |
-| `hrms` | `{"ionization", "adduct", "found", "species", "formula", "reports"}`; `"adduct_typed": true` is kept beside an adduct that was typed or chosen in Chemweave, so nothing fills over it (leave it as it is) |
+| `hrms` | `{"ionization", "adduct", "found", "species", "formula", "reports"}`; `"adduct_typed": true` is kept beside an adduct that was typed or chosen in Chemweave, so nothing fills over it (leave it as it is). `"undecided"` holds what Import SI read but wasn’t sure of, and counts only while its box is empty: leave it as it is too, and fill in the box only when you know the value |
 | `spectra` | list of `{"file", "type", "title", "struct_caption"}` in `spectra/` |
 | `files` | list of `{"file", "caption", "placement", "label"}` in `files/`; placement `inline`, `appendix` or `exclude` |
 | `mp` | `{"value": "113–115", "solvent": ""}` |
@@ -582,7 +582,7 @@ This project opens with no reading problems and three warnings that it should ha
 
 A custom field is `{"key": "custom_purity", "custom": {"label": "Purity", "type": "short_text"}}`. Types and values: `short_text` → `{"text"}`; `number_unit` → `{"value", "unit"}`; `long_text` → `<key>.txt`; `file` → as `files`.
 
-Units and fixed words are added in print ("mg", "%", "°C", "mL/min", "nm", "min", "d.r. =", "calcd for"): don't type them in the boxes. `ee`'s value is typed "94%" or "97:3" ("ee" and "er" are added) or with them. An `hrms` field with a structure and no found value still prints the calculated m/z (when no adduct is given, for [M+H]+, or [M−H]− for negative-mode ESI and [M]+• for EI): flag it. Don't put data that has a field (NMR, HRMS, yield) in `procedure.txt` too. Use `si_text` only if the chemist wants the original wording kept exactly.
+Units and fixed words are added in print ("mg", "%", "°C", "mL/min", "nm", "min", "d.r. =", "calcd for"): don't type them in the boxes. `ee`'s value is typed "94%" or "97:3" ("ee" and "er" are added) or with them. An `hrms` field with a structure and no found value still prints the calculated m/z (when no adduct is given, for [M+H]+, or [M−H]− for negative-mode ESI and [M]+• for EI; not while the adduct waits under `"undecided"`): flag it. Don't put data that has a field (NMR, HRMS, yield) in `procedure.txt` too. Use `si_text` only if the chemist wants the original wording kept exactly.
 
 ## Importing each kind of data
 

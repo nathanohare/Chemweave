@@ -12,6 +12,7 @@
 //
 // Numbers are kept as the text typed ("0.20", not 0.2), so they print as entered.
 
+import { isUndecided } from './suggestions';
 import { plainDigits } from '../chem/nmr/peak-details';
 
 export type FieldKind = 'parts' | 'richtext' | 'nmr' | 'attachments' | 'structure' | 'notes' | 'private' | 'citations';
@@ -348,6 +349,8 @@ const MINUS_BEFORE = /(?:^|[([])\s?[-‐‑−–⁻]\s?(?:hr|nano|n)?-?(?:esi?|
 // (after a comma, "ESI, −", "ESI, 3 kV, −")
 const MINUS_AFTER_COMMA = /[,;]\s?[-‐‑−–⁻]\s?(?:$|[,;)\]])/;
 const POSITIVE = /[+⁺±]|(?:^|[^a-z])pos(?:itive)?(?![a-z])/i;
+/** Whether an ionization says positive mode, and not both: "ESI+", "positive". */
+export const saysPositive = (ion: string): boolean => { const t = ion.slice(0, 200); return POSITIVE.test(t) && !/[-−–⁻±]\s?(?:$|[)\],;])|neg/i.test(t); };
 /**
  * Whether an ionization says negative-mode electrospray: "ESI−", "ESI (−)", "(−)-ESI", "ESI, negative", "HRESIMS neg.",
  * "ESI NI"; or "negative" with no method named. Not one that names another method, or positive mode too ("ESI+/−").
@@ -374,6 +377,8 @@ export function defaultAdduct(ionization: string): string {
  * stored [M+H]+ in every new item: a typed one is never taken for that default, so nothing fills over it.
  */
 export const ADDUCT_TYPED_KEY = 'adduct_typed';
+/** Whether two adducts are one, however their charges and minus signs are typed: "[M-H]-", "[M−H]⁻". */
+export const sameAdduct = (a: string, b: string): boolean => { const [x, y] = [a, b].map((t) => t.normalize('NFKC').replace(/[−–‐‑]/g, '-').replace(/[\s•·]/g, '')); return x === y; };
 /** Mark (or, emptied, unmark) the adduct just set in an HRMS value as typed. */
 export function markAdductTyped(value: Record<string, unknown>): void {
   if (partText(value.adduct).trim()) value[ADDUCT_TYPED_KEY] = true; else delete value[ADDUCT_TYPED_KEY];
@@ -385,8 +390,9 @@ export function typedPart(def: FieldDef, part: Part | undefined, value: Record<s
   return t !== partText(part?.default).trim() ? t : '';
 }
 
-/** An HRMS item's adduct: the one typed, else the default for its ionization (defaultAdduct). */
+/** An HRMS item's adduct: the one typed, else the default for its ionization (defaultAdduct); '' while it isn't decided (suggestions.ts): nothing is calculated or printed for it then. */
 export function hrmsAdduct(value: Record<string, unknown>): string {
+  if (isUndecided(value, 'adduct')) return '';
   return partText(value.adduct).trim() || defaultAdduct(partText(value.ionization).trim());
 }
 
