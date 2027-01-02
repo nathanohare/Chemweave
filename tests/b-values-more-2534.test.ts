@@ -75,10 +75,10 @@ describe('physical data', () => {
 });
 
 describe('Import SI', () => {
-  it('an eluent of two parts joined by “and” is read whole', () => {
-    expect(parseEe('97% ee (HPLC, 5% iPrOH and 95% hexane, 1.0 mL/min)')).toMatchObject({ value: '97% ee', eluent: '5% iPrOH and 95% hexane', flow: '1.0' });
-    for (const e of ['5% MeOH and 95% CO2', '10% CH3CN and 90% CH2Cl2', '5% iPrOH and 95% hexane', '5% iPrOH and 94% hexane and 1% DEA']) for (const x of [' at 3.0 mL/min', ', flow rate 1.0 mL/min', ' (v/v)', ', 1.0 mL/min']) expect(parseEe(`97% ee (HPLC, ${e}${x})`).eluent, e + x).toBe(e);
-    for (const x of ['90% yield', '90% isolated yield', '95% recovery', '3% minor enantiomer', '95% of the product', '95% major', '95% recovered', '5% of the other']) expect(parseEe(`99% ee, 5% iPrOH and ${x}`).eluent, x).toBe('5% iPrOH');
+  it('an eluent is not saved, in part or whole', () => {
+    expect(parseEe('97% ee (HPLC, 5% iPrOH and 95% hexane, 1.0 mL/min)')).toEqual({ value: '97% ee', method: 'HPLC', flow: '1.0' });
+    for (const e of ['5% MeOH and 95% CO2 at 3.0 mL/min', '10% iPrOH and hexane']) expect(parseEe(`97% ee (SFC, ${e})`), e).not.toHaveProperty('eluent');
+    for (const x of ['90% yield', '90% isolated yield', '95% recovery', '3% minor enantiomer', '95% of the product', '95% major', '95% recovered', '5% of the other']) expect(parseEe(`99% ee, 5% iPrOH and ${x}`), x).toEqual({ value: '99% ee' });
   });
   it('what a melting point’s brackets say of the melting is not its solvent', () => {
     for (const [t, solvent] of [['CH2Cl2, melts', 'CH2Cl2'], ['from EtOH, melts to a red oil', 'from EtOH'], ['EtOH and melts to a red oil', 'EtOH'], ['CH2Cl2/hexane', 'CH2Cl2/hexane']]) {
