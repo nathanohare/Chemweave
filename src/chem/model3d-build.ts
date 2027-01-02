@@ -3,8 +3,8 @@
 //
 // Two tiers here: Quick (a dozen likely conformers, the default) and Conformer Search (hundreds
 // of starting points, each relaxed, duplicates dropped by their fitted heavy-atom RMSD, ranked
-// within an energy window with Boltzmann populations). xTB refining and Gaussian/ORCA input are
-// in xtb.ts and qm-input.ts.
+// within an energy window with Boltzmann populations). Refining with the 3-D engine and
+// Gaussian/ORCA input are in engine3d/engine-refine.ts and qm-input.ts.
 
 import { Molecule, ConformerGenerator, ForceFieldMMFF94 } from 'openchemlib';
 import { axisSenses, keepsHand, readMol, type AxisRanks, type AxisSense } from './axial';
@@ -144,10 +144,10 @@ export interface Model3d {
   /** Single bonds drawn as a chiral axis (a hindered biaryl's), by their two atoms. */
   axes?: [number, number][];
   conformers: Conformer[];
-  /** What the shapes and energies are from: 'MMFF94s+' (the default), 'GFN2-xTB' (refined with xTB), or NOT_RELAXED (no energies). */
+  /** What the shapes and energies are from: 'MMFF94s+' (the default), '3-D engine' (refined by it), or NOT_RELAXED (no energies). */
   method?: string;
   /**
-   * The spin multiplicity (2S+1) the conformers were refined at, when chosen (xTB Refine), or 3 for a
+   * The spin multiplicity (2S+1) the conformers were refined at, when chosen, or 3 for a
    * structure drawn as a triplet carbene (drawnMultiplicity); left out, the lowest for the electron count.
    */
   multiplicity?: number;
@@ -467,7 +467,7 @@ function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape:
     const c = alike ? { ...as, xyz: alike(as.xyz) } : as, core = how instanceof Map ? how.get(as.xyz) : undefined;
     if (core && how instanceof Map) how.set(c.xyz, core);
     const close = (k: Conformer) => k.energy === null || c.energy === null || Math.abs(k.energy - c.energy) < 0.1;
-    // (`refined`: conformers optimized again (xTB) that come out as one shape keep the most equivalent
+    // (`refined`: conformers optimized again (by the 3-D engine) that come out as one shape keep the most equivalent
     // forms any of them was found in: each one's degeneracy may already count the others' forms,
     // so they aren't added)
     const same = kept.find((k) => close(k) && alikeAll(k.xyz, c.xyz));
@@ -491,7 +491,7 @@ function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape:
 }
 
 /**
- * Conformers of a model optimized again (by xTB), each shape once, by the search's own test (the
+ * Conformers of a model optimized again (by the 3-D engine), each shape once, by the search's own test (the
  * same shape within its RMSD, a mirror image or equivalent atoms swapped), lowest energy first, with
  * their shares worked out again. The threshold is the search's (DEFAULT_SEARCH.rmsd), as for the
  * conformers the search itself lists: these are its conformers, moved by the new optimization.

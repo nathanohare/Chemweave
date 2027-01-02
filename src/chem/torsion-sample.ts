@@ -4,8 +4,8 @@
 import type { Extremum, Profile } from './torsion-profile';
 
 /** The sample's curve and its minima and maxima: syn, gauche, eclipsed and anti (kcal/mol). */
-export function sampleButane(xtb: boolean): { profile: Profile; extrema: Extremum[] } {
-  const [syn, gauche, eclipsed] = xtb ? [4.6, 0.7, 3.4] : [4.9, 0.9, 3.6];
+export function sampleButane(): { profile: Profile; extrema: Extremum[] } {
+  const [syn, gauche, eclipsed] = [4.9, 0.9, 3.6];
   // (a0 + a1 cos φ + a2 cos 2φ + a3 cos 3φ through 0, 60, 120 and 180°, with 0 at 180°)
   const a3 = (syn - 2 * (gauche - eclipsed)) / 6, a1 = syn / 2 - a3, a0 = (syn + 2 * (gauche + eclipsed)) / 6, a2 = syn / 2 - a0;
   return {

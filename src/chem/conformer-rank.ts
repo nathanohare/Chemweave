@@ -1,6 +1,6 @@
 // Ranking conformers without the 3-D library: the conformer search's settings, Boltzmann
 // populations and the fitted RMSD that tells two conformers apart. Kept apart from
-// model3d-build.ts (which loads OpenChemLib) so the window and xTB code can use them cheaply.
+// model3d-build.ts (which loads OpenChemLib) so the window and the 3-D engine's code can use them cheaply.
 
 import type { Conformer } from './model3d-build';
 import { det3, type V3 } from './crystal';

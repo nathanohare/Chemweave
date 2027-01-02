@@ -217,7 +217,5 @@ describe('the helpers of this batch are used where the program shows their text'
     expect(src('src/ui/sheet-view.ts')).toMatch(/if \(sheet !== this\.sheet \|\| widths\?\.size\) return clearOfChartsOn\(c, sheet, /);
     const v3d = src('src/ui/viewer3d.ts');
     expect(v3d).toMatch(/this\.info\.title = conformerTip\(/);
-    expect(v3d).toMatch(/xtbFoundText\(n, /);
-    expect(v3d).toMatch(/this\.flash\(xtbDoneText\(/);
   });
 });
