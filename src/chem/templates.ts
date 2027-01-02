@@ -222,10 +222,12 @@ export function parseOwnTemplates(raw: unknown, unread: unknown[] = []): Templat
     const idx = (i: unknown) => Number.isInteger(i) && (i as number) >= 0 && (i as number) < n;
     // (a character the label at that end has)
     const n0 = (v: unknown, atom: number) => Number.isInteger(v) && (v as number) >= 0 && ((v as number) === 0 || (v as number) < (typeof t.atoms![atom][4] === 'string' ? t.atoms![atom][4]!.length : 0));
-    const joins = Array.isArray(t.joins) ? t.joins.filter((j) => Array.isArray(j) && Number.isInteger(j[0]) && !!t.bonds![j[0]] && n0(j[1], t.bonds![j[0]][0]) && n0(j[2], t.bonds![j[0]][1])) : [];
+    /** What a list says of bonds, [the bond, its first atom, its second], where each says it in a way `ok` knows. */
+    const perBond = <T>(list: [number, T, T][] | undefined, ok: (v: unknown, atom: number) => boolean) => (Array.isArray(list) ? list.filter((j) => Array.isArray(j) && Number.isInteger(j[0]) && !!t.bonds![j[0]] && ok(j[1], t.bonds![j[0]][0]) && ok(j[2], t.bonds![j[0]][1])) : []);
+    const joins = perBond(t.joins, n0);
     if (joins.length) joinsOf.set(out.length, joins);
     const e0 = (v: unknown, atom: number) => v === '' || v === `L:${t.atoms![atom][4]}` || v === `R:${t.atoms![atom][4]}`;
-    const ends = Array.isArray(t.ends) ? t.ends.filter((j) => Array.isArray(j) && Number.isInteger(j[0]) && !!t.bonds![j[0]] && e0(j[1], t.bonds![j[0]][0]) && e0(j[2], t.bonds![j[0]][1])) : [];
+    const ends = perBond(t.ends, e0);
     if (ends.length) endsOf.set(out.length, ends);
     const hapto = Array.isArray(t.hapto) ? t.hapto.filter((h) => Array.isArray(h) && idx(h[0]) && Array.isArray(h[1]) && h[1].length >= 2 && h[1].every(idx)) : [];
     // (a variable attachment: its group's atom, outside the ring; the atoms it may be on, each once and
