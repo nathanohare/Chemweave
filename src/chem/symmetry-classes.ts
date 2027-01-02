@@ -64,11 +64,23 @@ export function slowPairs(atoms: ClassAtom[], nb: [number, number][][], cls: num
  * their like there (both of each pair).
  */
 export function signalClasses(g: JGraph): { classes: number[]; onDouble: Set<number> } {
-  const atoms = g.atoms.map((a) => ({ z: elementNumber(a.el) ?? 0, isotope: a.iso ?? 0, impHs: a.h, chg: a.q ?? 0 }));
-  const bonds = g.bonds.map((b): [number, number, number] => [b.u, b.v, g.atoms[b.u].arom && g.atoms[b.v].arom ? AROMATIC : b.o]);
+  const { atoms, bonds } = classGraph(g);
   const nb = neighbors(atoms, bonds), plain = symmetryClasses(atoms, bonds, new Set(), false);
   const onDouble = new Set(slowPairs(atoms, nb, plain).onDouble.flatMap((i) => atoms.flatMap((_a, j) => (plain[j] === plain[i] ? [j] : []))));
   return { classes: symmetryClasses(atoms, bonds, new Set(g.atoms.flatMap((a, i) => (a.legacy ? [i] : [])))), onDouble };
+}
+
+function classGraph(g: JGraph): { atoms: ClassAtom[]; bonds: [number, number, number][] } {
+  return {
+    atoms: g.atoms.map((a) => ({ z: elementNumber(a.el) ?? 0, isotope: a.iso ?? 0, impHs: a.h, chg: a.q ?? 0 })),
+    bonds: g.bonds.map((b): [number, number, number] => [b.u, b.v, g.atoms[b.u].arom && g.atoms[b.v].arom ? AROMATIC : b.o]),
+  };
+}
+
+/** Each atom's class in the NMR panel's graph as drawn, and as the spectrum averages it (averagedForm); null where the two are one. */
+export function averagedClasses(g: JGraph): { drawn: number[]; averaged: number[] } | null {
+  const { atoms, bonds } = classGraph(g), mean = averagedForm(atoms, bonds);
+  return mean && { drawn: symmetryClasses(atoms, bonds, new Set(), false), averaged: symmetryClasses(mean.atoms, mean.bonds, new Set(), false) };
 }
 
 function neighbors(atoms: ClassAtom[], bonds: [number, number, number][]): [number, number][][] {

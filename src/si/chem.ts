@@ -711,7 +711,7 @@ export interface MolFacts {
   pieces: Piece[];
   /**
    * Symmetry-distinct carbons, stereochemistry left out (≈ ¹³C signals, as SI Assistant counts):
-   * the fewest signals expected.
+   * the fewest signals expected, but for uniqueCarbonsAveraged.
    */
   uniqueCarbons: number;
   /**
