@@ -1326,6 +1326,8 @@ export class Sheet {
   unitEntryAt(row: number, col: number, input: string, numFmt = this.styleAt(row, col)?.numFmt): { input: string; numFmt?: string } {
     const plainNumber = /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*$/.test(input);
     const own = numFmt ? formatUnit(numFmt) : null, heading = !plainNumber && (!numFmt || own === null) ? this.headerUnit(row, col) : null;
+    // (a ratio, "1:10", in a cell of numbers with a unit: a time of day there would show, and count, as 0.049 M)
+    if (numFmt && !/^general$/i.test(numFmt) && own !== undefined && (own ?? heading) !== null && /^\s*\d{1,4}(?::\d{1,4}){1,2}\s*$/.test(input)) return { input: `'${input}` };
     return unitEntry(typedAsShown(input, numFmt, own ?? heading), numFmt, heading);
   }
 

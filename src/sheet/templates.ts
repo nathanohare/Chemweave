@@ -209,8 +209,8 @@ function kinetics(): Workbook {
   wb.build(() => {
     const sh = wb.sheets[0];
     heads(sh, 0, ['Time (min)', '[A] (M)', 'ln[A]'], [80, 80, 80], 0, 15);
-    // (a concentration of 0, all of A gone, has no logarithm and is left out of the fit; one that is no number, "0.320 mol/L", is an error here and in k)
-    for (let r = 1; r <= 15; r++) sh.setInput(r, 2, `=IF(OR(B${r + 1}="",B${r + 1}=0),"",LN(B${r + 1}))`);
+    // (a concentration of 0, all of A gone, has no logarithm and is left out of the fit; one that is no number, "0.320 mol/L" or "2:1", is an error here and in k, and so is a time that is none, which the fit would skip: LN alone would read "2:1" as a time of day)
+    for (let r = 1; r <= 15; r++) sh.setInput(r, 2, `=IF(OR(B${r + 1}="",B${r + 1}=0),"",IF(OR(ISTEXT(A${r + 1}),ISNUMBER(FIND(":",B${r + 1}))),NA(),LN(B${r + 1})))`);
     // concentrations to three places (0.335 M), times whole minutes
     sh.patchStyle({ r1: 1, c1: 1, r2: 15, c2: 2 }, { numFmt: '0.000' });
     const at = 17;
@@ -263,13 +263,14 @@ function stockSolution(): Workbook {
   wb.build(() => {
     const sh = wb.sheets[0];
     sh.setInput(0, 0, 'From a solid');
+    // (the places a small amount needs: 0.0016 mL of a stock shown as 0.002 is a quarter too much)
     labelled(sh, 1, [
       ['Compound', ''],
       ['Structure or MW', ''],
       ['MW (g/mol)', '=IF(B3="","",IF(ISNUMBER(B3),B3,MW(B3)))', '0.00'],
-      ['Target concentration (M)', '0.1'],
-      ['Target volume (mL)', '10'],
-      ['Mass to weigh (mg)', '=IF(B4="","",B4*B5*B6)', '0.0'],
+      ['Target concentration (M)', '0.1', '0.0###'],
+      ['Target volume (mL)', '10', '0.0###'],
+      ['Mass to weigh (mg)', '=IF(B4="","",B4*B5*B6)', '0.0####'],
     ]);
     sh.setInput(8, 0, 'From a neat liquid');
     labelled(sh, 9, [
@@ -278,15 +279,15 @@ function stockSolution(): Workbook {
       // a number over 1 put there another way (pasted, set from the command line or by an AI
       // assistant) can't be a fraction, so the formula reads it as a percentage
       ['Purity', '100%', '0.0##%'],
-      ['Volume to measure (µL)', '=IF(OR(B7="",B10=""),"",B7/(B10*IF(B11>1,B11/100,B11)))', '0.0'],
+      ['Volume to measure (µL)', '=IF(OR(B7="",B10=""),"",B7/(B10*IF(B11>1,B11/100,B11)))', '0.0####'],
     ]);
     sh.setInput(13, 0, 'Diluting a stock');
     labelled(sh, 14, [
-      ['Stock concentration (M)', ''],
-      ['Target concentration (M)', ''],
-      ['Final volume (mL)', ''],
-      ['Stock volume needed (mL)', '=IF(OR(B15="",B15=0,B16="",B17=""),"",B16*B17/B15)', '0.000'],
-      ['Solvent to add (mL)', '=IF(B18="","",IF(B18>B17,"The stock is too dilute",B17-B18))', '0.000'],
+      ['Stock concentration (M)', '', '0.0###'],
+      ['Target concentration (M)', '', '0.0###'],
+      ['Final volume (mL)', '', '0.0###'],
+      ['Stock volume needed (mL)', '=IF(OR(B15="",B15=0,B16="",B17=""),"",B16*B17/B15)', '0.000###'],
+      ['Solvent to add (mL)', '=IF(B18="","",IF(B18>B17,"The stock is too dilute",B17-B18))', '0.000###'],
     ]);
     for (const r of [0, 8, 13]) sh.patchStyle({ r1: r, c1: 0, r2: r, c2: 1 }, { bold: true, size: 12, borders: { bottom: { style: 'thin' } } });
     for (const r of [6, 11, 17]) sh.patchStyle({ r1: r, c1: 1, r2: r, c2: 1 }, { bold: true, fill: '#e2efda' });
