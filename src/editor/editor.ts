@@ -12491,7 +12491,7 @@ export class Editor {
       for (const b of doc.neighbors(id)) { const d = Math.hypot(a.x - b.x, a.y - b.y) || 1; dx += (a.x - b.x) / d; dy += (a.y - b.y) / d; }
       // (up or down, clear of a label that runs sideways)
       const y = a.y + (dy > 0.2 ? 1 : -1) * L * 0.62, x = a.x + Math.sign(dx) * L * 0.12, r = Math.max(L * 0.2, 7 * px);
-      ctx.fillStyle = color;
+      ctx.fillStyle = text === '?' ? '#6b7280' : color; // (gray: a site without a value)
       ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#ffffff';
       ctx.font = `600 ${r * 1.35}px "IBM Plex Sans", sans-serif`;

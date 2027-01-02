@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { panelProps } from '../src/chem/props';
 import { pkaDrawingAtoms, pkaMarks, pkaPreview, pkaPreviewLabel, analysisHtml } from '../src/ui/analysis-panel';
 import type { ExplainedSite } from '../src/chem/pka-sites';
+import type { PkaAnswer, PkaFrom, PkaLeftOut, PkaSiteValue } from '../src/chem/pka-answer';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -42,105 +43,113 @@ describe('the measured compound each site is compared with', () => {
   });
 });
 
-describe('weak acids in the same list', () => {
-  const htmlOf = (smiles: string) => { const m = RDKit.get_mol(smiles); try { const d = JSON.parse(m.get_descriptors()); return analysisHtml({ formula: 'C', exact: d.exactmw, mw: d.amw, charge: 0, smiles, props: panelProps(RDKit, m) }, 0, '[M+H]+', {}); } finally { m.delete(); } };
-  const acids = (smiles: string) => sitesOf(smiles).filter((s) => s.kind === 'acid');
-  // Ref: acetone 19.16, Chiang, Kresge, Tang and Wirz, J. Am. Chem. Soc. 1984, 106, 460; ethyl acetate 25.6,
-  // Amyes and Richard, J. Am. Chem. Soc. 1996, 118, 3129; acetamide's N–H 25.5 in DMSO, Bordwell et al.,
-  // J. Org. Chem. 1978, 43, 3095; methane about 56, propene about 44, Bordwell, Acc. Chem. Res. 1988, 21, 456
-  it('puts them after the stronger acids in water, and those in DMSO last', () => {
-    expect(acids('CC(=O)c1ccc(O)cc1').map((s) => s.group)).toEqual(['phenol OH', 'ketone α C–H']);
-    expect(acids('CC(=O)CCC(=O)OCC').map((s) => s.group)).toEqual(['ketone α C–H', 'ester α C–H']);
-    expect(acids('CC(N)=O').map((s) => [s.group, s.weak?.solvent])).toEqual([['amide α C–H', 'water'], ['amide N–H', 'DMSO']]);
-  });
-  it('never compares a site in water with one in DMSO', () => {
-    const [ch, nh] = acids('CC(N)=O');
+// What a source gives for one molecule, written by hand: [kind, atoms by their place in the SMILES, group, value] and what else is known.
+type Row = [kind: 'acid' | 'base', atoms: number[], group: string, value: number, more?: Partial<PkaSiteValue>];
+const answer = (rows: Row[], leftOut: PkaLeftOut[] = []): PkaAnswer => ({
+  sites: rows.map(([kind, alike, group, value, more]) => ({ kind, atom: alike[0], alike, group, value, solvent: 'water', range: [value - 1, value + 1], from: { how: 'predicted' }, ...more })), leftOut,
+});
+const given = (smiles: string, a: PkaAnswer) => { const m = RDKit.get_mol(smiles); try { return panelProps(RDKit, m, () => a); } finally { m.delete(); } };
+const htmlFor = (smiles: string, a: PkaAnswer) => analysisHtml({ formula: 'C', exact: 1, mw: 1, charge: 0, smiles, props: given(smiles, a) }, 0, '[M+H]+', {});
+const measured = (name: string, paper: string, approx = false): { from: PkaFrom } => ({ from: { how: 'measured', name, paper, approx } });
+const shownIn = (html: string) => [...html.matchAll(/class="pka-v">(.*?)<\/span>/g)].map((m) => m[1].replace(/<[^>]*>/g, ''));
+const tipsIn = (html: string) => [...html.matchAll(/class="info-icon info-lines" title="([^"]*)"/g)].map((m) => m[1]);
+
+describe('values from a source of their own', () => {
+  // no source needed for the values here, unless one is cited: they are made up, to see how they are listed and told
+  it('orders acids in water, then in DMSO, then bases, and never compares the solvents', () => {
+    const a = answer([['base', [2], 'amide N', -1], ['acid', [2], 'amide N–H', 25.5, { solvent: 'DMSO' }], ['acid', [0], 'amide α C–H', 25]]);
+    const [ch, nh, n] = given('CC(N)=O', a).pka;
+    expect([ch, nh, n].map((s) => [s.group, s.solvent])).toEqual([['amide α C–H', 'water'], ['amide N–H', 'DMSO'], ['amide N', 'water']]);
     expect(ch.next).toBeUndefined();
-    expect(ch.known).toMatchObject({ name: 'methane', pka: null, solvent: 'water' });
-    expect(nh.known).toMatchObject({ name: 'ammonia', solvent: 'DMSO' });
-    expect(nh.note).not.toMatch(/site 1/);
-    const html = htmlOf('CC(N)=O');
+    expect(ch.known).toMatchObject({ name: 'methane', pka: null });
+    expect(nh.known).toMatchObject({ name: 'ammonia', pka: 41 });
+    expect(nh.note).toBeUndefined();
+    const html = htmlFor('CC(N)=O', a);
     expect(html).toContain('too weak an acid to measure in water');
-    expect(html.indexOf('In DMSO')).toBeGreaterThan(html.indexOf('amide α C–H'));
-    expect(html.indexOf('In DMSO')).toBeLessThan(html.indexOf('amide N–H'));
+    expect(shownIn(html)).toEqual(['25.0', '26 in DMSO', '−1.0']);
+    expect(tipsIn(html)[1]).toContain('Don’t rank it against values in water');
   });
-  it('gives the textbook reason for each kind', () => {
-    const cls = (smiles: string) => acids(smiles)[0].known!.classes;
-    expect(cls('CC(C)=O')).toEqual(['resonance']);
-    expect(cls('C#Cc1ccccc1')).toEqual(['orbital']);
-    expect(cls('C1=CCC=C1')).toEqual(['aromaticity']);
-    expect(cls('Cn1cc[n+](C)c1')).toEqual(['charge', 'orbital']);
+  it('compares no site in DMSO with a compound measured in water', () => {
+    expect(given('Oc1ccccc1', answer([['acid', [0], 'phenol OH', 18, { solvent: 'DMSO' }]])).pka[0].known).toBeUndefined();
   });
-  it('shows a range, a rough value, or the measured value of the parent itself', () => {
-    const shown = (smiles: string) => [...htmlOf(smiles).matchAll(/class="pka-v"[^>]*>([^<]*)</g)].map((m) => m[1]);
-    expect(shown('CCC(C)=O')).toEqual([expect.stringMatching(/^\d+\.\d–\d+\.\d$/)]);
-    expect(shown('CC(C)=O')).toEqual(['19.2']);
-    expect(shown('CCOC(C)=O')).toEqual(['25.6']);
-    expect(shown('CCOC(=O)CC')).toEqual(['~26']);
-    expect(shown('C=CC')).toEqual(['~44']);
-    expect(acids('CCC(C)=O')[0].note).toContain('Estimated from acetone (measured: 19.16 in water)');
-    expect(acids('CC(C)=O')[0].note).toBe('Measured: 19.16 in water.');
+  it('gives the textbook reason for each kind of carbon acid', () => {
+    const cls = (smiles: string, atom: number, value: number) => given(smiles, answer([['acid', [atom], 'C–H', value]])).pka[0].known!.classes;
+    expect(cls('CC(C)=O', 0, 19)).toEqual(['resonance']);
+    expect(cls('C#Cc1ccccc1', 0, 23)).toEqual(['orbital']);
+    expect(cls('C1=CCC=C1', 2, 15)).toEqual(['aromaticity']);
+    expect(cls('Cn1cc[n+](C)c1', 6, 23)).toEqual(['charge', 'orbital']);
+    expect(cls('CS(C)(=O)=O', 0, 28)).toEqual(['induction']);
   });
-  it('gives atoms of one class one line, and numbers all of them on the drawing', () => {
-    const s = sitesOf('CC(=O)CCO'), at = s.findIndex((x) => x.weak);
-    expect(s[at].weak!.alike).toEqual([0, 3]);
-    expect(pkaMarks(s, at)).toEqual({ atoms: [0, 3], numbers: [{ atom: 5, text: '1' }, { atom: 0, text: '2' }, { atom: 3, text: '2' }] });
-    expect(htmlOf('CC(=O)CCO')).toContain('(2 positions)');
+  it('shows one number: whole above 25, and a measured one as measured, with its paper behind the "i"', () => {
+    // Ref: acetone 19.16, Chiang, Kresge, Tang and Wirz, J. Am. Chem. Soc. 1984, 106, 460; propene about 44 in DMSO, Bordwell, Acc. Chem. Res. 1988, 21, 456
+    const acetone = htmlFor('CC(C)=O', answer([['acid', [0, 2], 'ketone α C–H', 19.16, { range: undefined, ...measured('acetone', 'Chiang et al., J. Am. Chem. Soc. 1984, 106, 460') }]]));
+    expect(shownIn(acetone)).toEqual(['19.16 measured']);
+    expect(acetone).toContain('(2 positions)');
+    expect(acetone).not.toMatch(/Acidic Sites[^<]*<i>K<\/i><sub>a<\/sub> \(est\.\)/);
+    expect(tipsIn(acetone)).toEqual(['Measured for acetone: 19.16 in water.\nChiang et al., J. Am. Chem. Soc. 1984, 106, 460']);
+    expect(shownIn(htmlFor('C=CC', answer([['acid', [2], 'allylic C–H', 44, { solvent: 'DMSO', ...measured('propene', 'Bordwell', true) }]])))).toEqual(['~44 in DMSO, measured']);
+    const far = htmlFor('CCOC(=O)CC', answer([['acid', [5], 'ester α C–H', 25.62, { range: [23.4, 27.8] }]]));
+    expect(shownIn(far)).toEqual(['26']);
+    expect(tipsIn(far)[0]).toContain('Likely range: 23 to 28 (about 4 in 5 values fall inside).');
   });
-  // no source needed from here on: which reasons are told and how, not a value
+  it('names the measured compound a predicted value can be compared with', () => {
+    // Ref: phenol 9.94, Brown, McDaniel and Häfliger 1955, as above
+    expect(tipsIn(htmlFor('Oc1ccc(C)cc1', answer([['acid', [0], 'phenol OH', 10.2]])))[0]).toMatch(/For comparison, phenol is 9\.94, measured in water\.\nBrown, McDaniel/);
+  });
+  it('says nothing where the reasons do not bear the value out', () => {
+    // no source needed: a nitrophenol given a value above phenol's, and then one below it
+    expect(given('O=[N+]([O-])c1ccc(O)cc1', answer([['acid', [7], 'phenol OH', 12]])).pka[0].known).toBeUndefined();
+    expect(given('O=[N+]([O-])c1ccc(O)cc1', answer([['acid', [7], 'phenol OH', 7]])).pka[0].known?.verdict).toBe('explained');
+    // (a real effect that way, outweighed by a larger one against it: 4-methoxyphenol far below phenol)
+    expect(given('COc1ccc(O)cc1', answer([['acid', [6], 'phenol OH', 7]])).pka[0].known).toBeUndefined();
+    // (and between two sites: a carboxylic acid given a higher value than the phenol beside it)
+    expect(given('O=C(O)c1ccc(O)cc1', answer([['acid', [2], 'carboxylic acid', 12], ['acid', [7], 'phenol OH', 9]])).pka[0]).toMatchObject({ group: 'phenol OH', next: undefined });
+  });
+  it('numbers equivalent atoms alike, and a site without a value with a "?"', () => {
+    const out: PkaLeftOut[] = [{ kind: 'acid', atom: 2, alike: [2], group: 'ketone α C–H', why: 'Too unlike the measured compounds.' }];
+    const a = answer([['acid', [5], 'alcohol OH', 15], ['acid', [0], 'ketone α C–H', 19]], out), p = given('CC(=O)CCO', a);
+    expect(pkaMarks(p.pka, 0, undefined, p.pkaLeftOut)).toEqual({ atoms: [5], numbers: [{ atom: 5, text: '1' }, { atom: 0, text: '2' }, { atom: 2, text: '?' }] });
+    const html = htmlFor('CC(=O)CCO', a);
+    expect(html).toMatch(/data-pka-out="0:0">.*not estimated/);
+    expect(tipsIn(html)).toContain('Too unlike the measured compounds.');
+    // (one line for those of one group left out for one reason)
+    expect(given('CC(=O)CCO', answer([], [out[0], { ...out[0], atom: 0, alike: [0] }])).pkaLeftOut).toMatchObject([{ alike: [2, 0] }]);
+    // (and a lone one is listed too)
+    expect(htmlFor('CC(=O)CCO', answer([], out))).toContain('Acidic Sites');
+  });
+  it('falls back on the rules, and says so, where the source has no answer or fails', () => {
+    const m = RDKit.get_mol('Oc1ccccc1');
+    try {
+      for (const source of [() => null, () => { throw new Error('x'); }]) expect(panelProps(RDKit, m, source).pka[0]).toMatchObject({ group: 'phenol OH', from: { how: 'rules' } });
+      // (an answer with no sites is an answer)
+      expect(panelProps(RDKit, m, () => answer([])).pka).toEqual([]);
+    } finally { m.delete(); }
+  });
   it("does not tell one site's own group as a substituent on the other", () => {
-    const all = (smiles: string) => acids(smiles).flatMap((s) => [...(s.next?.reasons ?? []), ...(s.next?.against ?? [])].map((f) => f.text)).join(' ');
-    for (const smiles of ['C#CCN', 'NCCS(C)(=O)=O', 'NC(Cc1ccccc1)C(=O)O']) expect(all(smiles), smiles).not.toMatch(/has an? .*doesn't/);
+    const first = given('C#CCN', answer([['acid', [0], 'alkyne C–H', 23], ['acid', [3], 'amine N–H', 35]])).pka[0];
     // an alkyne against an amine: the orbital outweighs the atom (the usual exception to the ARIO order)
-    expect(acids('C#CCN')[0].next).toMatchObject({ verdict: 'explained', classes: ['orbital'], against: [{ cls: 'atom' }] });
+    expect(first.next).toMatchObject({ verdict: 'explained', classes: ['orbital'], against: [{ cls: 'atom' }] });
+    expect([...first.next!.reasons, ...first.next!.against].map((f) => f.text).join(' ')).not.toMatch(/has an? .*doesn't/);
   });
-  it('says site 1 has lost its H⁺ only where water would take it', () => {
-    // no source needed: these are structures given to it, and only the wording is checked
-    expect(acids('CC(=O)c1ccc(O)cc1')[1].note).toMatch(/Assumes site 1/);
-    for (const smiles of ['NCCS(C)(=O)=O', 'CC(=O)Nc1ccc(C)cc1', 'COC(=O)CCC(C)=O']) for (const s of acids(smiles)) expect(s.note ?? '', smiles).not.toMatch(/Assumes/);
-  });
-  it('knows a parent compound beside its counterion, but not mixed with another of its class', () => {
-    expect(acids('Cn1cc[n+](C)c1.[I-]')[0].weak?.measured).toBe(true);
-    expect(acids('CC(C)=O.CCC(C)=O')[0].weak?.measured).toBeUndefined();
-  });
-  it('names the parent of a weak site in a molecule too large to explain', () => {
-    expect(acids(`${'C'.repeat(125)}C(C)=O`)[0].note).toContain('Estimated from acetone');
-  });
-  it('tells the pull of a sulfonyl group and the polarizability of sulfur, not a C=S bond', () => {
-    expect(acids('CS(C)(=O)=O')[0].known!.classes).toEqual(['induction']);
-    expect(acids('CS(C)=O')[0].known!.classes).toEqual(['induction']);
-    expect(acids('C1CSCSC1')[0].known!.reasons[0].text).toMatch(/large and polarizable/);
-  });
-  it('names a parent as it is written inside a sentence', () => {
-    expect(acids('CCn1cc[n+](C)c1')[0].note).toContain('from 1,3-dimethylimidazolium');
-    expect(acids('CCNC(C)=O').find((s) => s.weak?.solvent === 'DMSO')!.note).toContain('from N-methylacetamide');
+  it('says site 1 has lost its H⁺ only where water would take it, and not of a measured value', () => {
+    const two = (first: number, more?: Partial<PkaSiteValue>) => given('CC(=O)c1ccc(O)cc1', answer([['acid', [7], 'phenol OH', first], ['acid', [0], 'ketone α C–H', 18, more]])).pka[1].note;
+    expect(two(8)).toMatch(/Assumes site 1/);
+    expect(two(15)).toBeUndefined();
+    expect(two(8, measured('x', 'y'))).toBeUndefined();
   });
   it("keeps a ketone on a phenol's ring among what spreads its charge, against the ketone's own C–H", () => {
-    for (const smiles of ['CC(=O)c1ccc(O)cc1', 'CC(=O)c1ccc(S)cc1']) {
-      const e = acids(smiles)[0].next!;
+    for (const [smiles, group, value] of [['CC(=O)c1ccc(O)cc1', 'phenol OH', 8], ['CC(=O)c1ccc(S)cc1', 'thiophenol SH', 5]] as const) {
+      const e = given(smiles, answer([['acid', [7], group, value], ['acid', [0], 'ketone α C–H', 18]])).pka[0].next!;
       expect(e.reasons.some((f) => f.cls === 'resonance' && /para to the/.test(f.text)), smiles).toBe(true);
       expect(e.against.filter((f) => f.cls === 'resonance'), smiles).toEqual([]);
       expect(e.verdict, smiles).toBe('explained');
     }
   });
-  it('lists two sites of one class apart where their charge spreads differently, however drawn', () => {
-    for (const smiles of ['CC(=O)Cc1ccccc1', 'c1ccc(CC(C)=O)cc1']) {
-      const l = acids(smiles);
-      expect(l.map((s) => s.weak!.alike.length), smiles).toEqual([1, 1]);
-      expect(l[0].known!.reasons[0].text, smiles).toContain('three ring carbons');
-      expect(l[1].known!.reasons[0].text, smiles).not.toContain('ring carbons');
-      // (its CH₂ is the more acidic, which the class value can't tell: not "about the same")
-      expect(l[0].next!.summary, smiles).toMatch(/too rough to tell which is more acidic/);
-    }
-  });
-  it('gives no order to two sites whose estimates overlap', () => {
-    // 5-hydroxy-2-pentanone: no source needed, the wording for overlapping ranges only
-    const first = acids('CC(=O)CCCCCO')[0];
-    expect(first.group).toBe('alcohol OH');
-    expect(first.next).toMatchObject({ verdict: 'same', summary: expect.stringContaining('too rough to tell') });
-  });
-  it('keeps the most acidic proton row to values of their own', () => {
-    expect(htmlOf('CC(C)=O')).toMatch(/p<i>K<\/i><sub>a<\/sub> \(est\.\)<\/th><td><span class="muted">—/);
+  it('tells a benzylic ketone C–H by the ring its charge reaches', () => {
+    const l = given('CC(=O)Cc1ccccc1', answer([['acid', [0], 'ketone α C–H', 19], ['acid', [3], 'benzylic ketone α C–H', 16]])).pka;
+    expect(l.map((s) => s.atom)).toEqual([3, 0]);
+    expect(l[0].next!.reasons[0].text).toContain('ring carbons');
+    expect(l[1].known!.reasons[0].text).not.toContain('ring carbons');
   });
 });
 

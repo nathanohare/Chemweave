@@ -510,6 +510,7 @@ html.touch-ui :is(.info-icon, .info-i)::after { content: ''; position: absolute;
 :is(.info-icon, .info-i)[hidden], .has-info > .info-icon[hidden] { display: none; }
 :is(h2, h3).has-info > .info-icon { vertical-align: 0.15em; }
 .info-pop { position: fixed; z-index: 2147483000; max-width: 320px; margin: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); font: var(--fs-sm)/1.4 var(--ui-font); font-style: normal; font-weight: normal; text-align: left; white-space: normal; box-shadow: var(--sh-float, 0 4px 14px rgb(0 0 0 / 0.18)); pointer-events: auto; }
+.info-pop.info-lines { white-space: pre-line; }
 .tb-head > .tb-title { flex: 0 1 auto; }
 .tb-head > .tb-lock { margin-left: auto; }
 .gt-info { display: none; margin-left: 4px; }
@@ -2577,9 +2578,10 @@ dialog.periodic-table { position: fixed; inset: max(64px, var(--dlg-top, 0px)) 1
 div.pka-site::before { content: ''; width: 8px; }
 .pka-n { min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box; border-radius: 8px; background: var(--accent); color: var(--on-accent, #fff); font-size: var(--fs-xs); font-weight: 600; line-height: 15px; text-align: center; }
 .pka-g { flex: 1; min-width: 0; }
-.pka-v { font-variant-numeric: tabular-nums; }
+.pka-v { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pka-v small { font-weight: 400; font-size: var(--fs-xs); color: var(--muted); }
+.pka-out .pka-n { background: var(--muted); }
 .pka-bond { white-space: nowrap; }
-.pka-solvent { margin: 2px 0 0; font-size: var(--fs-xs); }
 .pka-site > :not(summary) { margin-left: 14px; }
 .pka-site h4 { margin-top: 4px; margin-bottom: 0; font-size: var(--fs-xs); font-weight: 500; color: var(--muted); }
 .pka-site p { margin-top: 0; margin-bottom: 2px; }

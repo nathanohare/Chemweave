@@ -25,8 +25,6 @@ export interface PkaSubject {
   /** The atom that loses or takes the hydrogen. */
   atom: number;
   pka: number;
-  /** An estimate's range. A shift that may be zero within it is not explained as if it were certain. */
-  range?: { low: number; high: number };
 }
 
 export interface Factor {
@@ -393,6 +391,28 @@ function siteOf(s: PkaSubject, kind: Kind): Site {
   return { g, a, kind, own, ring, reach, groups, core, family };
 }
 
+/** What kind of acid or base a site is, from the structure alone: it picks the simple compound to compare it with. */
+export function siteKind(json: string, atom: number, kind: Kind): string {
+  const s = siteOf({ name: '', json, atom, pka: 0 }, kind), { g, a } = s, z = g.z[a], ring = g.rings.some((r) => r.includes(a));
+  if (kind === 'base') {
+    if (s.family === 'amine') return g.hs[a] >= 2 ? 'primary amine' : g.hs[a] ? (ring ? 'cyclic amine' : 'secondary amine') : 'tertiary amine';
+    if (s.family === 'pyridine' || s.family === 'aniline') return s.family;
+    if (z !== 7) return 'other';
+    if (g.arom.has(a)) return g.rings.some((r) => r.length === 5 && r.includes(a)) ? 'azole' : 'pyridine';
+    const c = g.nb[a].find((b) => b.bo === 2 && g.z[b.to] === 6)?.to, amino = c === undefined ? 0 : to(g, c).filter((x) => x !== a && g.z[x] === 7).length;
+    return amino === 2 ? 'guanidine' : amino === 1 ? 'amidine' : 'other';
+  }
+  if (s.family === 'COOH') return to(g, a).flatMap((c) => to(g, c)).some((x) => g.arom.has(x)) ? 'aromatic acid' : 'COOH';
+  if (s.family !== 'other') return s.family;
+  // (an O–H on a three-bonded boron takes a hydroxide ion at the boron rather than losing its H⁺)
+  if (z === 8 && to(g, a).some((x) => g.z[x] === 5 && !g.chg[x])) return 'boron';
+  if (z === 7) return 'N–H';
+  if (z !== 6) return 'other';
+  const next = to(g, a);
+  if (next.some((x) => g.z[x] === 7 && terminalO(g, x).length > 1)) return 'nitro C–H';
+  return next.filter((x) => isCarbonyl(g, x)).length > 1 ? 'dicarbonyl C–H' : 'C–H';
+}
+
 // ----------------------------------------------------------------------------- the wording
 
 const list = (items: string[]) => (items.length < 2 ? items.join('') : items.length === 2 ? items.join(' and ') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
@@ -405,12 +425,6 @@ function atomsInWords(g: Graph, atoms: number[]): string {
     count.set(w, (count.get(w) ?? 0) + 1);
   }
   return list([...count].map(([w, n]) => `${NUMBER[n] ?? n} ${w}${n > 1 && !w.endsWith('s') ? 's' : ''}`));
-}
-
-/** The atoms that share an acid site's charge, in words, for telling two sites of one class apart; and how many. */
-export function chargeSpread(json: string): (atom: number) => { words: string; count: number } {
-  const g = graphOf(json);
-  return (atom) => { const l = [atom, ...reachOfPair(g, atom)]; return { words: atomsInWords(g, l), count: l.length }; };
 }
 
 /** How good a set of atoms is at sharing charge: electronegative atoms far ahead of carbon, each further one adding less. */
@@ -446,7 +460,7 @@ export function explainPka(ref: PkaSubject, target: PkaSubject, kind: Kind): Exp
 }
 
 /** A site of one molecule, as src/chem/pka.ts gives it. */
-export interface RankedSite { atom: number; pka: number; group: string; range?: { low: number; high: number } }
+export interface RankedSite { atom: number; pka: number; group: string }
 
 /**
  * Why one site of a molecule is more (or less) acidic or basic than another of the same molecule.
@@ -455,7 +469,7 @@ export interface RankedSite { atom: number; pka: number; group: string; range?: 
  */
 export function explainSites(json: string, other: RankedSite, site: RankedSite, kind: Kind): Explanation {
   const same = other.group === site.group;
-  const sub = (x: RankedSite, name: string): PkaSubject => ({ name, json, atom: x.atom, pka: x.pka, range: x.range });
+  const sub = (x: RankedSite, name: string): PkaSubject => ({ name, json, atom: x.atom, pka: x.pka });
   return explain(sub(other, `the ${same ? 'other ' : ''}${other.group}`), sub(site, `this ${site.group}`), kind, true);
 }
 
@@ -802,14 +816,11 @@ function verdictOf(ref: PkaSubject, target: PkaSubject, kind: Kind, all: Factor[
   const reasons = sorted.filter((f) => f.effect === wanted), against = sorted.filter((f) => f.effect !== wanted);
   const classes = (l: Factor[]) => [...new Set(l.map((f) => f.cls))];
   const word = d < 0 ? 'lower' : 'higher';
-  // (two rough values differ when they are further apart than their errors taken together, which add as squares)
-  const half = (x: PkaSubject) => (x.range ? (x.range.high - x.range.low) / 2 : 0);
-  const unsure = (!!target.range || !!ref.range) && Math.abs(d) <= Math.hypot(half(target), half(ref));
   const factors = (l: FactorClass[]) => list(l.map((c) => CLASS_WORDS[c]));
-  if (Math.abs(d) < 0.1 || unsure) {
+  if (Math.abs(d) < 0.1) {
     // (reasons all one way would explain a difference that isn't there)
     const both = reasons.length > 0 && against.length > 0;
-    return { verdict: 'same', classes: both ? classes(sorted) : [], reasons: both ? reasons : [], against: both ? against : [], shared, summary: `${unsure && (Math.abs(d) >= 0.1 || (target.range && ref.range)) ? `These estimates are too rough to tell which is more ${kind === 'acid' ? 'acidic' : 'basic'}, this site or ${ref.name}.` : `About the same as ${ref.name}.`}${both ? ' These effects work against each other:' : ''}` };
+    return { verdict: 'same', classes: both ? classes(sorted) : [], reasons: both ? reasons : [], against: both ? against : [], shared, summary: `About the same as ${ref.name}.${both ? ' These effects work against each other:' : ''}` };
   }
   // (a lower pKa is a stronger acid, which is easily mixed up, so both are said)
   const than = (much: string) => `${kind === 'acid' ? 'pKa' : 'pKaH'} (${much}${(kind === 'acid') === (d < 0) ? 'more' : 'less'} ${kind === 'acid' ? 'acidic' : 'basic'}) than ${ref.name}.`, far = `${cap(word)} ${than('')}`;

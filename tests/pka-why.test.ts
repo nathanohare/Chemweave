@@ -155,12 +155,6 @@ describe('when the rules do not settle it', () => {
     // no source needed: the wording only, at a made-up value further off
     expect(base(pyridine, ['', 'n1cccc2ccccc12', 3]).summary).toBe("Lower pKaH (less basic) than pyridine. The common effects don't account for the difference.");
   });
-  it('does not explain a difference smaller than the estimate can tell', () => {
-    const t = { ...subject(['4-chlorophenol', 'Oc1ccc(Cl)cc1', 9.38]), range: { low: 8.4, high: 10.4 } };
-    const e = explainPka(subject(phenol), t, 'acid');
-    expect(e.verdict).toBe('same');
-    expect(e.summary).toMatch(/too rough to tell which is more acidic/);
-  });
 });
 
 describe('a ring or C=C of carbons beside the site', () => {

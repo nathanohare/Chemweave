@@ -6,7 +6,7 @@ import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
 import { elementalAnalysis, ionCounts, isotopePattern, peakWindow, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, jobackTb, type IsotopePeak, type JobackResult } from '../chem/analysis';
-import type { PkaSite } from '../chem/pka';
+import type { PkaFrom, PkaLeftOut } from '../chem/pka-answer';
 import type { ExplainedSite } from '../chem/pka-sites';
 import type { Explanation, Factor, FactorClass } from '../chem/pka-why';
 import type { SiteForm } from '../chem/conjugate-base';
@@ -212,7 +212,11 @@ export function electronsHtml(counts: MetalCount[], notes: string[] = []): strin
 const SUBS = '₀₁₂₃₄₅₆₇₈₉';
 const sub = (n: number) => String(n).replace(/\d/g, (d) => SUBS[Number(d)]);
 
-const PKA_TIP = 'Estimated in water by Perrin, Dempsey and Serjeant\'s rules (Hammett and Taft constants). Typical error 0.5–1 unit.';
+const PKA_TIPS: Record<PkaFrom['how'], string> = {
+  rules: "Estimated in water by Perrin, Dempsey and Serjeant's rules (Hammett and Taft constants). Typical error 0.5–1 unit.",
+  predicted: "Predicted by Chemweave's own model, trained on measured values.",
+  measured: 'Measured.',
+};
 
 /** Solubility in words a chemist reads at a glance: mg/mL, or µg/mL when small. */
 export function solubility(logS: number, mw: number): string {
@@ -229,16 +233,23 @@ export function solubility(logS: number, mw: number): string {
 
 /** The most acidic proton and the most basic atom. */
 function pkaRows(sites: ExplainedSite[]): string {
-  const acid = sites.find((s) => s.kind === 'acid' && !s.weak), base = sites.find((s) => s.kind === 'base');
-  const row = (label: string, title: string, s: PkaSite | undefined) =>
-    `<tr><th title="${esc(title)}">${label}</th><td>${s ? `${fmtPka(s.pka)} <span class="muted">(${esc(s.group)})</span>` : '<span class="muted">—</span>'}</td></tr>`;
-  return row('p<i>K</i><sub>a</sub> (est.)', `Most acidic proton. ${PKA_TIP}`, acid) + row('p<i>K</i><sub>aH</sub> (est.)', `pKa of the conjugate acid of the most basic atom. ${PKA_TIP}`, base);
+  const row = (kind: 'acid' | 'base') => {
+    const s = sites.find((x) => x.kind === kind);
+    return `<tr><th title="${esc(pkaRowTip(kind, s))}">p<i>K</i><sub>${kind === 'acid' ? 'a' : 'aH'}</sub>${s?.from.how === 'measured' ? '' : ' (est.)'}</th><td>${s ? pkaWithGroup(s) : '<span class="muted">—</span>'}</td></tr>`;
+  };
+  return row('acid') + row('base');
 }
+const pkaRowTip = (kind: 'acid' | 'base', s: ExplainedSite | undefined): string => `${kind === 'acid' ? 'Most acidic proton' : 'pKa of the conjugate acid of the most basic atom'}.${s ? ` ${pkaTip(s)}` : ''}`;
+const pkaWithGroup = (s: ExplainedSite): string => `${pkaShown(s)} <span class="muted">(${esc(s.group)}${s.solvent === 'DMSO' ? ', in DMSO' : ''})</span>`;
 
 /** "C–H" kept on one line. */
 const bondsWhole = (html: string) => html.replace(/\b[CN]–H\b/g, '<span class="pka-bond">$&</span>');
 
-const fmtPka = (x: number) => x.toFixed(1).replace('-', '−');
+const minus = (x: string) => x.replace('-', '−');
+/** A value to one decimal, and above 25, where none is known that well, to a whole number. */
+const fmtPka = (x: number, of = x) => minus(x.toFixed(of > 25 ? 0 : 1).replace(/^-(0(\.0)?)$/, '$1'));
+/** A measured value as its source gives it, to two decimals at most. */
+const fmtMeasured = (x: number, approx?: boolean) => (approx ? `~${minus(String(Math.round(x)))}` : minus(String(Math.round(x * 100) / 100)));
 
 const CLASS_NAMES: Record<FactorClass, string> = {
   atom: 'Atom Bearing the Charge', resonance: 'Resonance', induction: 'Induction', orbital: 'Orbital', aromaticity: 'Aromaticity',
@@ -253,33 +264,42 @@ function reasonsHtml(e: Explanation, of: 'next' | 'known'): string {
   return `<p class="pka-sum">${bondsWhole(esc(e.summary).replace(/pKa(H?)/g, 'p<i>K</i><sub>a$1</sub>'))}</p>${e.reasons.length ? list(e.reasons, 'reasons') : ''}${e.against.length ? `${e.reasons.length && e.verdict !== 'close' ? '<p class="muted">Opposing effects:</p>' : ''}${list(e.against, 'against')}` : ''}`;
 }
 
-/** A site's value as it is listed: a weak acid's is a range, or rough. */
-function pkaShown(s: ExplainedSite): string {
-  const w = s.weak;
-  if (w && (w.measured ? w.parent?.approx : w.approx)) return `~${Math.round(s.pka)}`;
-  return w && !w.measured ? `${fmtPka(w.range[0])}–${fmtPka(w.range[1])}` : fmtPka(s.pka);
+/** A site's value as it is listed: one number. */
+const pkaShown = (s: ExplainedSite): string => (s.from.how === 'measured' ? fmtMeasured(s.value, s.from.approx) : fmtPka(s.value));
+
+/** What the "i" beside a value says: where it comes from, and how far off it may be. */
+export function pkaTip(s: ExplainedSite): string {
+  const range = s.range && s.range[1] - s.range[0] >= 0.1 ? `${fmtPka(s.range[0], s.value)} to ${fmtPka(s.range[1], s.value)}` : '';
+  const f = s.from;
+  const first = f.how === 'measured' ? `Measured for ${f.name}: ${f.approx ? 'about ' : ''}${fmtMeasured(s.value)} in ${s.solvent}.\n${f.paper}${range ? `\nOther measurements: ${range}` : ''}`
+    : `${PKA_TIPS[f.how]}${range ? `\nLikely range: ${range} (about 4 in 5 values fall inside).` : ''}`;
+  const k = f.how !== 'measured' && s.known && s.known.pka !== null ? `\nFor comparison, ${s.known.name} is ${s.known.approx ? `about ${Math.round(s.known.pka)}, extrapolated` : `${fmtMeasured(s.known.pka)}, measured`} in ${s.solvent}.\n${s.known.paper}` : '';
+  return `${first}${k}${s.solvent === 'DMSO' ? '\nDon’t rank it against values in water. The same acid usually has a higher pKa in DMSO.' : ''}`;
 }
 
-/** The sites in order, each opening to why it comes where it does, and how many (`left`) have no estimate. */
-function pkaSitesHtml(sites: ExplainedSite[], i: number, left = 0): string {
+const pkaInfo = (tip: string) => `<span class="info-icon info-lines" title="${esc(tip)}" aria-label="Where this comes from">i</span>`;
+const positions = (x: { alike: readonly number[] }) => (x.alike.length > 1 ? ` <span class="muted">(${x.alike.length} positions)</span>` : '');
+
+/** The sites in order, each opening to why it comes where it does, and after them those with no value (`out`). */
+function pkaSitesHtml(sites: ExplainedSite[], i: number, out: readonly PkaLeftOut[] = []): string {
   const part = (kind: 'acid' | 'base') => {
-    const l = sites.filter((s) => s.kind === kind);
-    if (!l.length) return '';
+    const l = sites.filter((s) => s.kind === kind), none = out.filter((s) => s.kind === kind);
+    if (!l.length && !none.length) return '';
     const rows = l.map((s, n) => {
-      // (numbered on, to be told apart on the drawing, but no order is meant between the two solvents)
-      const dmso = s.weak?.solvent === 'DMSO' && l[n - 1]?.weak?.solvent !== 'DMSO' ? `<p class="muted pka-solvent" title="${esc('Values in DMSO are not compared with those in water: for most acids they are higher.')}">In DMSO</p>` : '';
-      const head = `${l.length > 1 ? `<span class="pka-n">${n + 1}</span>` : ''}<span class="pka-g">${esc(s.group)}${s.weak && s.weak.alike.length > 1 ? ` <span class="muted">(${s.weak.alike.length} positions)</span>` : ''}</span><span class="pka-v"${s.likely ? ` title="${esc(`Probably between ${fmtPka(s.likely[0])} and ${fmtPka(s.likely[1])}`)}"` : ''}>${pkaShown(s)}</span>`;
+      const at = sites.indexOf(s), tag = [s.solvent === 'DMSO' ? 'in DMSO' : '', s.from.how === 'measured' ? 'measured' : ''].filter(Boolean).join(', ');
+      const head = `${l.length + none.length > 1 ? `<span class="pka-n">${n + 1}</span>` : ''}<span class="pka-g">${bondsWhole(esc(s.group))}${positions(s)}</span><span class="pka-v">${pkaShown(s)}${tag ? ` <small>${tag}</small>` : ''}</span>${pkaInfo(pkaTip(s))}`;
       // (nothing to open, but it can still be pointed at to see its conjugate base)
-      if (!s.next && !s.known && !s.note) return `${dmso}<div class="pka-site" tabindex="0" data-pka-site="${i}:${sites.indexOf(s)}">${head}</div>`;
+      if (!s.next && !s.known && !s.note) return `<div class="pka-site" tabindex="0" data-pka-site="${i}:${at}">${head}</div>`;
       const note = s.note ? `<p class="muted">${esc(s.note)}</p>` : '';
       const next = s.next ? `<h4>Compared with site ${n + 2}</h4>${reasonsHtml(s.next, 'next')}` : '';
-      const known = s.known ? `<h4>Compared with ${esc(s.known.name)} ${s.known.pka === null ? '<span>(too weak an acid to measure in water)</span>' : `<span title="${esc(`${s.known.approx ? 'Extrapolated' : 'Measured'} in ${s.known.solvent}: ${s.known.paper}`)}">(${s.known.approx ? `~${Math.round(s.known.pka)}, extrapolated` : `${fmtPka(s.known.pka)}, measured`}${s.known.solvent === 'DMSO' ? ' in DMSO' : ''})</span>`}</h4>${reasonsHtml(s.known, 'known')}` : '';
-      return `${dmso}<details class="pka-site" data-pka-site="${i}:${sites.indexOf(s)}" data-keep-open="${i}:site:${sites.indexOf(s)}"><summary>${head}</summary>${note}${next}${known}</details>`;
+      const known = s.known ? `<h4>Compared with ${esc(s.known.name)} ${s.known.pka === null ? '<span>(too weak an acid to measure in water)</span>' : `<span title="${esc(`${s.known.approx ? 'Extrapolated' : 'Measured'} in ${s.solvent}: ${s.known.paper}`)}">(${s.known.approx ? `~${Math.round(s.known.pka)}, extrapolated` : `${fmtMeasured(s.known.pka)}, measured`}${s.solvent === 'DMSO' ? ' in DMSO' : ''})</span>`}</h4>${reasonsHtml(s.known, 'known')}` : '';
+      return `<details class="pka-site"${n ? '' : ' open'} data-pka-site="${i}:${at}" data-keep-open="${i}:site:${at}"><summary>${head}</summary>${note}${next}${known}</details>`;
     });
-    return `<details class="pka-sites" open data-keep-open="${i}:${kind}"><summary title="${esc(`${whyTip(kind)} ${PKA_TIP} Each value is for that group alone; later protons of a polyprotic compound are not calculated.${l.some((x) => x.weak) ? ' Weak C–H and N–H acids show a range, or ~ and a rough value, from the simplest compound of their kind.' : ''}`)}">${kind === 'acid' ? 'Acidic Sites, p<i>K</i><sub>a</sub>' : 'Basic Sites, p<i>K</i><sub>aH</sub>'} (est.)</summary>${rows.join('')}</details>`;
+    const left = none.map((s) => `<div class="pka-site pka-out" tabindex="0" data-pka-out="${i}:${out.indexOf(s)}"><span class="pka-n">?</span><span class="pka-g">${bondsWhole(esc(s.group))}${positions(s)}</span><span class="muted">not estimated</span>${pkaInfo(s.why)}</div>`);
+    const est = l.some((s) => s.from.how !== 'measured') ? ' (est.)' : '';
+    return `<details class="pka-sites" open data-pka-kind="${i}:${kind}" data-keep-open="${i}:${kind}"><summary title="${esc(`${whyTip(kind)} Each value is for that group alone; later protons of a polyprotic compound are not calculated.`)}">${kind === 'acid' ? 'Acidic Sites, p<i>K</i><sub>a</sub>' : 'Basic Sites, p<i>K</i><sub>aH</sub>'}${est}</summary>${rows.join('')}${left.join('')}</details>`;
   };
-  const none = left ? `<p class="muted small" title="${esc('These atoms could lose or gain an H⁺, but no rule covers them, so the list may not be complete.')}">${left === 1 ? '1 site' : `${left} sites`} not estimated</p>` : '';
-  return part('acid') + part('base') + none;
+  return part('acid') + part('base');
 }
 
 const reasonOf = (s: ExplainedSite, reason?: string): Factor | undefined => {
@@ -302,17 +322,22 @@ export function pkaPreview(s: ExplainedSite, reason?: string): { form: SiteForm;
 /** The words under it. */
 export const pkaPreviewLabel = (form: SiteForm, at: number, of: number): string => `${{ base: 'Conjugate Base', free: 'Free Base', acid: 'Conjugate Acid' }[form]}${of > 1 ? `, Structure ${at + 1} of ${of}` : ''}`;
 
+/** The number each site of a kind has in the list, and "?" for one without a value, by RDKit's atom numbers: none for a lone site. */
+export function pkaNumbers(sites: readonly ExplainedSite[], out: readonly PkaLeftOut[], kind: 'acid' | 'base'): { atom: number; text: string }[] {
+  const l = sites.filter((x) => x.kind === kind), none = out.filter((x) => x.kind === kind);
+  if (l.length + none.length < 2) return [];
+  return [...l.flatMap((x, n) => x.alike.map((atom) => ({ atom, text: String(n + 1) }))), ...none.flatMap((x) => x.alike.map((atom) => ({ atom, text: '?' })))];
+}
+
 /**
  * What to mark on the drawing for an open site, or for one of its reasons ("known:reasons:0"): the
  * atoms (RDKit's numbers) and the numbered sites of the same kind.
  */
-export function pkaMarks(sites: readonly ExplainedSite[], at: number, reason?: string): { atoms: number[]; numbers: { atom: number; text: string }[] } {
+export function pkaMarks(sites: readonly ExplainedSite[], at: number, reason?: string, out: readonly PkaLeftOut[] = []): { atoms: number[]; numbers: { atom: number; text: string }[] } {
   const s = sites[at];
   if (!s) return { atoms: [], numbers: [] };
-  const l = sites.filter((x) => x.kind === s.kind);
-  const numbers = l.length > 1 ? l.flatMap((x, n) => (x.weak?.alike ?? [x.atom]).map((atom) => ({ atom, text: String(n + 1) }))) : [];
   const f = reasonOf(s, reason);
-  return { atoms: f?.atoms.length ? f.atoms : s.weak && s.weak.alike.length > 1 ? s.weak.alike : (s.known ?? s.next)?.shared ?? [s.atom], numbers };
+  return { atoms: f?.atoms.length ? f.atoms : s.alike.length > 1 ? s.alike : (s.known ?? s.next)?.shared ?? [s.atom], numbers: pkaNumbers(sites, out, s.kind) };
 }
 
 /**
@@ -498,9 +523,9 @@ function propertyCell(key: string, r: FragmentResult): { value: string; plain: s
       return { value: `${t} <span class="muted">(${solubility(p.logS, r.mw)})</span>`, plain: solubility(p.logS, r.mw), title: "Water solubility at 25 °C by Delaney's ESOL equation (J. Chem. Inf. Comput. Sci. 2004, 44, 1000), log mol/L; estimated, typical error 0.8 log units" };
     }
     case 'pka': case 'pkah': {
-      const s = p.pka.find((x) => !x.weak && x.kind === (key === 'pka' ? 'acid' : 'base'));
+      const kind = key === 'pka' ? 'acid' : 'base', s = p.pka.find((x) => x.kind === kind);
       if (!s) return null;
-      return { value: `${fmtPka(s.pka)} <span class="muted">(${esc(s.group)})</span>`, plain: fmtPka(s.pka), title: `${key === 'pka' ? 'Most acidic proton' : 'pKa of the conjugate acid of the most basic atom'}. ${PKA_TIP}` };
+      return { value: pkaWithGroup(s), plain: pkaShown(s), title: pkaRowTip(kind, s) };
     }
   }
   return null;
