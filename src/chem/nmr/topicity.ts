@@ -30,8 +30,10 @@ function parity(from: number[], to: number[]): 1 | -1 {
 export function equivalentCH2(g: JGraph): (c: number) => boolean {
   const at = g.atoms, nb: number[][] = at.map(() => []), key = new Map<string, string>();
   for (const b of g.bonds) { nb[b.u].push(b.v); nb[b.v].push(b.u); }
-  // (the =O and O- of a phosphate, sulfonate or carboxylate are alike, whichever way it is drawn)
-  const oxo = at.map((a, i) => /^[OS]$/.test(a.el) && !a.h && nb[i].length === 1 && nb[nb[i][0]].some((x) => x !== i && at[x].el === a.el && !at[x].h && nb[x].length === 1 && (at[x].q ?? 0) !== (a.q ?? 0)));
+  // (the =O and O- of a phosphate, sulfonate or carboxylate are alike, whichever way it is drawn, and so are the =O and
+  //  the O-H of the acid itself: its hydrogen moves from one to the other far faster than a spectrum is measured)
+  const oxo = at.map((a, i) => /^[OS]$/.test(a.el) && a.h <= 1 && nb[i].length === 1
+    && nb[nb[i][0]].some((x) => x !== i && at[x].el === a.el && at[x].h <= 1 && nb[x].length === 1 && ((at[x].q ?? 0) !== (a.q ?? 0) || at[x].h !== a.h)));
   for (const b of g.bonds) {
     const k = `${at[b.u].arom && at[b.v].arom ? 'a' : oxo[b.u] || oxo[b.v] ? 'o' : b.o}${b.ez ?? ''}`;
     key.set(`${b.u},${b.v}`, k); key.set(`${b.v},${b.u}`, k);
@@ -60,7 +62,8 @@ export function equivalentCH2(g: JGraph): (c: number) => boolean {
   if (unsure) return () => false;
 
   // atoms that can be changed for one another: refined until no class splits
-  let cls = at.map((a, i) => `${a.el},${a.iso ?? 0},${oxo[i] ? 'o' : a.q ?? 0},${a.h},${a.arom},${nb[i].length}`), kinds = 0;
+  // (an oxygen of such a group is written with its charge or its hydrogen in one place and without it in the other: neither counts)
+  let cls = at.map((a, i) => `${a.el},${a.iso ?? 0},${oxo[i] ? 'o' : a.q ?? 0},${oxo[i] ? 'o' : a.h},${a.arom},${nb[i].length}`), kinds = 0;
   for (let round = 0; round < at.length; round++) {
     const next = cls.map((s, i) => `${s}(${nb[i].map((n) => key.get(`${i},${n}`)! + cls[n]).sort().join(';')})`);
     const ids = new Map<string, string>();
@@ -101,9 +104,15 @@ export function equivalentCH2(g: JGraph): (c: number) => boolean {
       if (!centre[v] || !to.has(v) || !nb[v].every((n) => to.has(n))) return true;
       const w = to.get(v)!;
       if (w === v) return parity(nb[v], nb[v].map((n) => to.get(n)!)) === hand;
-      // (a centre that goes to another one: R to R, or R to S in the mirror; without labels, as a ring's cis and trans ones, only in a mirror
+      // (a pseudo-asymmetric center, written r or s, keeps its label in a mirror as well as in a turn, which is what sets
+      //  it apart from R and S (Prelog & Helmchen, Angew. Chem. Int. Ed. Engl. 1982, 21, 567): an r center can only go to
+      //  another r one, so two groups written r and s are changed over by no symmetry. This is read before the R and S
+      //  labels below, which RDKit's older perception puts on the same atoms and which would allow the mirror)
+      const pseudo = [v, w].map((x) => (/^[rs]$/.test(at[x].cip ?? '') ? at[x].cip : null));
+      if (pseudo.every(Boolean) && pseudo[0] !== pseudo[1]) return false;
+      // (a center that goes to another one: R to R, or R to S in the mirror; without labels, as a ring's cis and trans ones, only in a mirror
       // and where two of its groups are alike: an axis would need the two on opposite faces, which isn't known here)
-      if (at[v].legacy && at[w].legacy) return (at[v].legacy === at[w].legacy) === (hand === 1);
+      if (!pseudo.some(Boolean) && at[v].legacy && at[w].legacy) return (at[v].legacy === at[w].legacy) === (hand === 1);
       return hand === -1 && new Set(nb[v].map((n) => cls[n])).size < nb[v].length;
     };
     const place = (k: number): boolean => {
