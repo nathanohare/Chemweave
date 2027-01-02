@@ -68,8 +68,17 @@ describe('the eluent of an HPLC line in Import SI', () => {
       expect(c.unrecognised.join(' '), paras.join(' | ')).toContain('10% iPrOH in hexanes');
     }
     expect(parseEe(line('10% dichloromethane')).eluent).toBe('10% dichloromethane');
+    for (const t of ['97:3 er (SFC, AD-H, CO2/MeOH 85:15)', '97:3 er (HPLC, OD-H, heptane/EtOH 95:5)', '97:3 er (chiral SFC, IG, isocratic MeOH/CO2)']) {
+      const c = parseCompound('1', 'x', [para(`White solid. ${t}.`)] as never);
+      expect([c.values.ee.eluent, c.unrecognised.join(' ')], t).toEqual([undefined, expect.stringContaining(t)]);
+    }
+  });
+  it('is saved beside a column with a number or its size, and a purity of its own', () => {
+    for (const col of ['Chiralpak IA-3', 'Chiralcel OD-3', 'Lux Cellulose-1', 'Lux 5u Amylose-2', '(S,S)-Whelk-O1', 'Chiralpak AD-H (4.6 × 250 mm)', 'Chiralpak AD-H 4.6 × 250 mm', 'Chiralpak AD-H 250 mm column']) expect(parseEe(`95% ee (HPLC, ${col}, 10% iPrOH in hexanes, 1.0 mL/min, 254 nm, rt)`).eluent, col).toBe('10% iPrOH in hexanes');
+    for (const t of ['Purity 99% (HPLC, C18, MeCN/H2O).', 'Rf = 0.35 (hexanes/EtOAc 4:1).']) expect(parseCompound('1', 'x', [{ runs: [{ text: `White solid. 95% ee (HPLC, Chiralpak IA, 10% iPrOH in hexanes, 1.0 mL/min). ${t}` }], page: 1 }] as never).values.ee?.eluent, t).toBe('10% iPrOH in hexanes');
   });
   it('is listed where it is written another way', () => {
+    expect(parseEe('95% ee (HPLC, Chiralpak IA 20 mM NH4OAc, 10% iPrOH in hexanes, 1.0 mL/min)').eluent).toBeUndefined();
     for (const e of ['.5% MeCN', '10% aq. MeCN', '10% Et2O in hexanes', 'hexanes/iPrOH 90:10', '5% MeCN, 95% MeCN', '10% iPrOH-hexanes', '10% i‑PrOH in hexanes', '10% isopropyl alcohol in hexanes', '10% (v/v) iPrOH in hexanes', '10 vol% iPrOH in hexanes', '10% co-solvent MeOH', '90/10 hexanes/iPrOH', '10 v/v% iPrOH in hexanes']) {
       const c = newCompound('1', 'x');
       parseData(`White solid. ${line(e)}.`, c);
