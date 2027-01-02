@@ -403,7 +403,7 @@ interface Placed { atom: number; kind: 'acid' | 'base'; solvent: 'water' | 'DMSO
  * of several values gives the one nearest the network's there. DMSO values, which the network
  * doesn't predict, stay as the table has them.
  */
-function place(found: Found[], keys: KeyFound[], net: Map<string, number>, sites: PkaSitePrediction[], z: (atom: number) => number): Placed[] {
+function place(found: Found[], keys: KeyFound[], net: Map<string, number>, sites: PkaSitePrediction[], z: (atom: number) => number, amides: Set<number>): Placed[] {
   const out: Placed[] = [];
   const nearest = (vals: number[], p: number) => vals.reduce((a, b) => (Math.abs(b - p) < Math.abs(a - p) ? b : a));
   const fit = (atom: number, kind: 'acid' | 'base', vals: number[]): number | null => {
@@ -422,13 +422,14 @@ function place(found: Found[], keys: KeyFound[], net: Map<string, number>, sites
     let kind = f.kind, value = fit(f.atom, kind, vals);
     if (value === null && (value = fit(f.atom, other(kind), vals)) !== null) kind = other(kind);
     if (value === null && vals.length === 1 && !sites.some((x) => x.atomIdx !== f.atom && Math.abs(x.pka - vals[0]) <= MOST_OFF)) value = vals[0];
-    if (value === null) continue;
+    // (never on a plain amide N–H, far too weak an acid for any water value: a peptide's row lists its side chains' and ends' steps)
+    if (value === null || (kind === 'acid' && amides.has(f.atom))) continue;
     out.push({ atom: f.atom, kind, solvent: 'water', value, row });
     // (a row's other values, each at the network's site in the piece nearest it, if close enough:
     // lysine's 8.95 and 10.53 at its two amines; only at a group the network is proven on, nearest pairs first)
     const rest = vals.filter((_, i) => i !== vals.indexOf(value!));
     const taken = new Set([`${f.atom}|${kind}`]);
-    const pairs = rest.flatMap((v) => sites.filter((x) => f.atoms?.includes(x.atomIdx) && PROVEN.has(x.groupName) && Math.abs(x.pka - v) <= MOST_SPREAD_OTHER).map((x) => ({ v, x, d: Math.abs(x.pka - v) })));
+    const pairs = rest.flatMap((v) => sites.filter((x) => f.atoms?.includes(x.atomIdx) && PROVEN.has(x.groupName) && !(x.kind === 'acid' && amides.has(x.atomIdx)) && Math.abs(x.pka - v) <= MOST_SPREAD_OTHER).map((x) => ({ v, x, d: Math.abs(x.pka - v) })));
     pairs.sort((a, b) => a.d - b.d);
     const done = new Set<number>();
     for (const { v, x } of pairs) {
@@ -451,7 +452,7 @@ function place(found: Found[], keys: KeyFound[], net: Map<string, number>, sites
     const dmso = key.row.solvent === 'DMSO';
     const score = (x: PkaSitePrediction) => (dmso ? (key.kind === 'acid' ? x.pka : -x.pka) : Math.abs(x.pka - v));
     let best: PkaSitePrediction | null = null;
-    for (const x of firm.length ? firm : can) if (!best || score(x) < score(best)) best = x;
+    for (const x of firm.length ? firm : can) if ((dmso || key.kind !== 'acid' || !amides.has(x.atomIdx)) && (!best || score(x) < score(best))) best = x;
     if (best) out.push({ atom: best.atomIdx, kind: key.kind, solvent: dmso ? 'DMSO' : 'water', value: v, row: key.row, key: true });
   }
   return out;
@@ -580,7 +581,7 @@ function answerFor(net: PkaNet, json: string, rd?: PkaRdkit): PkaAnswer {
   const zOf: number[] = [];
   { const j = JSON.parse(json), z0 = j.defaults?.atom?.z ?? 6; let h = 0; for (const a of j.molecules?.[0]?.atoms ?? []) { const z = a.z ?? z0; zOf.push(z); heavyOf.push(z === 1 ? -1 : h++); } }
   const netAt = new Map(all.sites.map((x) => [`${x.atomIdx}|${x.kind}`, x.pka] as [string, number]));
-  const placed = place(found, keys, netAt, all.sites, (a) => zOf[a]);
+  const placed = place(found, keys, netAt, all.sites, (a) => zOf[a], amides);
   const sites: PkaSiteValue[] = [];
   const leftOut: PkaAnswer['leftOut'] = [];
   const used = new Set<Placed>();
