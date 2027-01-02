@@ -43,9 +43,9 @@ describe('a general procedure cited by a compound', () => {
     const plan = linked('**General Procedure A**', BODY, '**Toluene (1)**', first('1.0'), DATA, '**Ethylbenzene (2)**', first('1.0'), DATA, '**Cumene (3)**', late, DATA);
     const [one, two, three] = plan.compounds;
     expect([one.gp_key, two.gp_key, three.gp_key, three.procedure]).toEqual([plan.gps[0].key, plan.gps[0].key, '', late]);
-    // (the amount differs in the three sentences, so it is a blank of the shared one, filled for each)
-    expect(plan.gps[0].sentence).toMatch(/the bromide \(\{value\} mmol\) and K2CO3 \(2\.0 equiv\)/);
-    expect([one, two, three].map((c) => c.gp_values)).toEqual([{ value: '1.0' }, { value: '1.0' }, {}]);
+    // (the amount differs in the three sentences, so it is a blank of the shared one, filled for each: the reaction scale)
+    expect(plan.gps[0].sentence).toMatch(/the bromide \(\{scale\}\) and K2CO3 \(2\.0 equiv\)/);
+    expect([one, two, three].map((c) => c.values.scale)).toEqual([{ value: '1.0', unit: 'mmol' }, { value: '1.0', unit: 'mmol' }, undefined]);
   });
   it('is told where its name in the text is no longer the procedure’s', async () => {
     const p = await SiProject.create(new JournalFolder(new MemoryFolder('P')), 'P');
