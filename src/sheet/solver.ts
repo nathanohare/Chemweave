@@ -580,7 +580,7 @@ const UNCONVERGED = 'Solver stopped before it converged, with the best solution 
  * of a can), every slope is 0 with all of them at 0: a search that starts there stays there, and one whose first steps
  * are far too long ends there. So an answer that keeps no limits, that is worse than a point the search has passed, or that
  * has a variable on its bound with nothing pushing it there, is searched for again with careful steps (bfgs), from a start
- * off the bounds. A straight model has no such false stops, and is not searched again.
+ * off the bounds and the limits it stands on.
  *
  * The best point that kept the limits is remembered through all of it, and no worse answer is ever given: the search goes
  * on from that point, and where even that ends no better, the point itself is the answer, as one not known to be the best.
@@ -591,36 +591,49 @@ function grg(p: Problem, ctr: Counter): SolveResult {
   ctr.watch = (x, at) => {
     if (Number.isNaN(start)) start = at.f;
     // (fully kept: what any tolerance lets through can be far off where the numbers are small)
-    if (at.f < seen.at.f && violation(p, x, at.g) === 0) { seen.x = x.slice(); seen.at = at; }
+    if (at.f < seen.at.f && Number.isFinite(at.f) && violation(p, x, at.g) === 0) { seen.x = x.slice(); seen.at = at; }
   };
   try {
     const first = search(p, ctr);
     const settled = (r: SolveResult) => r.status === 'optimal' || r.status === 'converged';
     const kept = (r: SolveResult) => (settled(r) || r.status === 'limit') && !r.broken;
-    // (next to how far the search has come: a large constant in the objective would hide any gain)
+    // (next to how far the search has come: a large constant in the objective would hide any gain. A search that has hardly
+    // moved has nothing to be measured by but rounding)
     const worse = (f: number, than: number) => {
       const size = Math.max(Math.abs(f), Math.abs(than)), come = Math.max(Math.abs(f - start), Math.abs(than - start));
-      return f - than > Math.max(1e-4 * Math.min(size, come), 1e-8 * size, 1e-15 * come);
+      return f - than > Math.max(1e-4 * Math.min(size, come), 1e-12 * size, 1e-15 * come, come < 1e-8 * size ? come : 0);
     };
+    const passed = (r: SolveResult) => Number.isFinite(seen.at.f) && (!kept(r) || worse(r.f, seen.at.f));
+    const near = (): SolveResult => ({ status: 'limit', x: seen.x, f: seen.at.f, g: seen.at.g, evaluations: ctr.evaluations, ...(ctr.out ? {} : { message: UNCONVERGED }) });
+    const broken = (r: SolveResult) => violation(p, r.x, r.g) > p.precision;
+    // a variable the objective is flat along that stands on its bound, or on a limit
     const idle = () => {
-      const on = first.x.map((v, j) => p.upper[j] > p.lower[j] && (v === p.lower[j] || v === p.upper[j]));
-      return on.some(Boolean) && !!slopesAt(p, first.x, first, ctr)?.df.some((d, j) => on[j] && d === 0);
+      const s = slopesAt(p, first.x, first, ctr);
+      return !!s && first.x.some((v, j) => s.df[j] === 0 && p.upper[j] > p.lower[j]
+        && (v === p.lower[j] || v === p.upper[j] || p.limits.some((l, i) => l.rel !== '=' && s.dg[i][j] !== 0 && Math.abs(first.g[i]) <= p.precision)));
     };
-    const suspect = first.status === 'infeasible' || (kept(first) && (!settled(first) || worse(first.f, seen.at.f) || idle()));
-    if (!suspect || ctr.out) return first;
+    const suspect = first.status === 'infeasible' || (kept(first) && (passed(first) || !settled(first) || broken(first) || idle()));
+    if (!suspect) return first;
+    if (ctr.out) return passed(first) ? near() : first;
+    // which way is off the limits the start stands on
+    const at0 = ctr.eval(p.x0), s0 = slopesAt(p, p.x0, at0, ctr);
+    const way = p.x0.map((_, j) => (s0 ? p.limits.reduce((t, l, i) => {
+      const g = l.rel === '<=' ? -at0.g[i] : at0.g[i];
+      return l.rel === '=' || Math.abs(g) > p.precision ? t : t + Math.sign(l.rel === '<=' ? -s0.dg[i][j] : s0.dg[i][j]);
+    }, 0) : 0));
+    // (and off a place where nothing at all changes)
+    const flat = (j: number) => !!s0 && s0.df[j] === 0 && s0.dg.every((d) => d[j] === 0);
     // (as far off the bounds as the formulas still give numbers)
-    let off = p.x0, there: At | null = null;
-    for (let room = 1; room > 1e-7 && !there; room /= 8) {
+    let off = p.x0;
+    for (let room = 1; room > 1e-7; room /= 8) {
       const y = p.x0.map((v, j) => {
         const by = Math.min(room, (p.upper[j] - p.lower[j]) / 2);
-        return v <= p.lower[j] ? p.lower[j] + by : v >= p.upper[j] ? p.upper[j] - by : v;
+        return v <= p.lower[j] ? p.lower[j] + by : v >= p.upper[j] ? p.upper[j] - by : v + (way[j] < 0 ? -Math.min(by, (v - p.lower[j]) / 2) : way[j] > 0 || flat(j) ? Math.min(by, (p.upper[j] - v) / 2) : 0);
       });
       const at = ctr.eval(y);
-      if (Number.isFinite(at.f) && at.g.every(Number.isFinite)) { off = y; there = at; }
+      if (Number.isFinite(at.f) && at.g.every(Number.isFinite)) { off = y; break; }
     }
-    const passed = (r: SolveResult) => Number.isFinite(seen.at.f) && (!kept(r) || worse(r.f, seen.at.f));
-    if (there && !passed(first) && settledStraight(p, first, off, there, ctr)) return first;
-    const better = (a: SolveResult, b: SolveResult) => (kept(b) && (!kept(a) || worse(a.f, b.f) || (!settled(a) && settled(b) && !worse(b.f, a.f))) ? b : a);
+    const better = (a: SolveResult, b: SolveResult) => (kept(b) && (!kept(a) || (broken(a) && !broken(b)) || worse(a.f, b.f) || (!settled(a) && settled(b) && !worse(b.f, a.f))) && !(broken(b) && kept(a) && !broken(a)) ? b : a);
     let best = first;
     for (let round = 0, from = off; round < MORE_SEARCHES && !ctr.out; round++) {
       const careful = search({ ...p, x0: from }, ctr, true);
@@ -632,7 +645,7 @@ function grg(p: Problem, ctr: Counter): SolveResult {
       if (!passed(best) || from === seen.x) break;
       from = seen.x;
     }
-    if (passed(best)) return { status: 'limit', x: seen.x, f: seen.at.f, g: seen.at.g, evaluations: ctr.evaluations, ...(ctr.out ? {} : { message: UNCONVERGED }) };
+    if (passed(best)) return near();
     // (stopped while it was still being looked for: not known to be the best)
     const open = best === first && ctr.out && kept(first) && (!settled(first) || first.f - seen.at.f > p.precision || idle());
     return { ...best, ...(open ? { status: 'limit' as const } : {}), evaluations: ctr.evaluations };
@@ -641,23 +654,6 @@ function grg(p: Problem, ctr: Counter): SolveResult {
 
 /** How often a search that fell away from a better point goes on from it. */
 const MORE_SEARCHES = 6;
-
-/**
- * Whether what a first answer rests on is straight: the slopes at the answer are those at another point. Without a place that
- * keeps the limits that is the limits only, and with one the objective too.
- */
-function settledStraight(p: Problem, r: SolveResult, x: number[], at: At, ctr: Counter): boolean {
-  // (one point, or two next to each other, show nothing)
-  if (r.status === 'limit' || !x.some((v, j) => Math.abs(v - r.x[j]) > 1e-3 * Math.max(1, Math.abs(v)))) return false;
-  const a = slopesAt(p, x, at, ctr), b = slopesAt(p, r.x, r, ctr);
-  if (!a || !b) return false;
-  const rows = (s: { df: number[]; dg: number[][] }) => (r.status === 'infeasible' ? s.dg : [s.df, ...s.dg]), other = rows(b);
-  return rows(a).every((row, i) => {
-    const most = row.reduce((m, v, j) => Math.max(m, Math.abs(v), Math.abs(other[i][j])), 0);
-    // (each slope by itself, down to the noise of slopes taken by differences)
-    return row.every((v, j) => Math.abs(v - other[i][j]) <= Math.max(1e-4 * Math.max(Math.abs(v), Math.abs(other[i][j])), 1e-7 * most));
-  });
-}
 
 /**
  * One search of a smooth model: an augmented Lagrangian (limits folded into the objective with multipliers

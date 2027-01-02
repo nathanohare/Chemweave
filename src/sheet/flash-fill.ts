@@ -17,8 +17,10 @@ interface Atom {
   from: number;
   to: number;
   change: Change;
-  /** Has figures, and was taken out of brackets or quotes: a row with neither there isn't filled. */
-  figures?: true;
+  /** What stood in brackets or quotes in the example, all of it, and whether it has figures. */
+  enclosed?: 'figures' | 'letters';
+  /** Has both of each pair of brackets, in the example. */
+  paired?: true;
 }
 
 type Piece = { text: string } | { atoms: Atom[] };
@@ -77,8 +79,29 @@ function changed(t: string, ch: Change): string {
   }
 }
 
-/** Whether a part of a text has a bracket or quote right before or after it. */
-const enclosed = (text: string, from: number, to: number): boolean => (from > 0 && OPENERS.includes(text[from - 1])) || (to < text.length && CLOSERS.includes(text[to]));
+/** Whether a part of a text is all that stands in a pair of brackets or quotes. */
+const enclosed = (text: string, from: number, to: number): boolean => from > 0 && to < text.length && OPENERS.includes(text[from - 1]) && CLOSERS[OPENERS.indexOf(text[from - 1])] === text[to];
+const BRACKET = /[()[\]{}“”«»"]/;
+
+/** Whether each bracket of a text has its partner. */
+function paired(t: string): boolean {
+  const open: string[] = [];
+  for (const ch of t) {
+    if ('([{'.includes(ch)) open.push(ch);
+    else if (')]}'.includes(ch) && open.pop() !== '([{'[')]}'.indexOf(ch)]) return false;
+  }
+  return !open.length;
+}
+
+/**
+ * Whether a part of a row is of the kind the example's was. What was in brackets there is all that is in brackets here, or the
+ * row has none, and then figures are still figures. A part that had its brackets whole has them whole.
+ */
+function fits(a: Atom, text: string, from: number, to: number): boolean {
+  const part = text.slice(from, to);
+  if (a.enclosed && !enclosed(text, from, to) && (BRACKET.test(text) || (a.enclosed === 'figures' && !/\d/.test(part)))) return false;
+  return !a.paired || paired(part);
+}
 
 /** What an atom gives for a row (null when the row hasn't that many pieces). */
 function evalAtom(a: Atom, row: string[], memo?: Map<string, [number, number][]>): string | null {
@@ -88,7 +111,7 @@ function evalAtom(a: Atom, row: string[], memo?: Map<string, [number, number][]>
   if (!sp) { sp = spans(text, a.cut); memo?.set(key, sp); }
   const i = a.from < 0 ? sp.length + a.from : a.from, j = a.to < 0 ? sp.length + a.to : a.to;
   if (i < 0 || j < i || j >= sp.length) return null;
-  if (a.figures && !enclosed(text, sp[i][0], sp[j][1]) && !/\d/.test(text.slice(sp[i][0], sp[j][1]))) return null;
+  if (!fits(a, text, sp[i][0], sp[j][1])) return null;
   const t = changed(text.slice(sp[i][0], sp[j][1]), a.change);
   return t || null;
 }
@@ -100,7 +123,9 @@ function atomCost(a: Atom, row: string[]): number {
   const counted = (x: number) => Math.min(pos(x), x < 0 ? n + x : n - 1 - x);
   // an index from the end is chosen when the piece is nearer the end (a surname after any middle names)
   const fromEnd = (x: number) => (x < 0 ? (n + x < -x - 1 ? 0.5 : 0) : (n - 1 - x < x ? 0.5 : 0));
-  return CUTS.indexOf(a.cut) * 0.3 + CHANGES.indexOf(a.change) * 0.4 + (a.from !== a.to ? 1 : 0) + counted(a.from) * 0.05 + fromEnd(a.from) + fromEnd(a.to) + a.col * 0.01;
+  return CUTS.indexOf(a.cut) * 0.3 + CHANGES.indexOf(a.change) * 0.4 + (a.from !== a.to ? 1 : 0) + counted(a.from) * 0.05 + fromEnd(a.from) + fromEnd(a.to) + a.col * 0.01
+    // (what stands in brackets mostly comes after a name of any number of words)
+    + (a.enclosed ? (a.from < 0 ? 0 : 0.01) + (a.to < 0 ? 0 : 0.01) : 0);
 }
 
 /** Every atom giving some non-empty text for a row, with the text each gives. */
@@ -115,11 +140,12 @@ function atomsFor(row: string[]): { atom: Atom; text: string }[] {
       for (let i = 0; i < n; i++) {
         for (let j = i; j < n; j++) {
           const part = text.slice(cuts[i][0], cuts[j][1]);
+          const kind: Partial<Atom> = { ...(cut === 'bare' && enclosed(text, cuts[i][0], cuts[j][1]) ? { enclosed: /\d/.test(part) ? 'figures' : 'letters' } : {}), ...(paired(part) ? { paired: true } : {}) };
           // each piece counted from the start and from the end
           for (const from of [i, i - n]) for (const to of [j, j - n]) {
             for (const change of CHANGES) {
               if ((change === 'initial' || change === 'initial-upper') && i !== j) continue;
-              const atom: Atom = { col, cut, from, to, change, ...(cut === 'bare' && /\d/.test(part) && enclosed(text, cuts[i][0], cuts[j][1]) ? { figures: true as const } : {}) };
+              const atom: Atom = { col, cut, from, to, change, ...kind };
               const t = evalAtom(atom, row, memo);
               if (!t) continue;
               const id = `${col}|${cut}|${from}|${to}|${change}`;
@@ -137,10 +163,6 @@ function atomsFor(row: string[]): { atom: Atom; text: string }[] {
 
 const MAX_PROGRAMS = 4000;
 const MAX_PIECES = 9;
-/** First figures of numbers in one way, at most. */
-const MOST_FIRST_FIGURES = 2;
-/** Typed figures beside one, at most. */
-const MOST_TYPED_FIGURES = 4;
 
 /** The ways of making `out` from a row: pieces of fixed text and atoms, no two fixed texts in a row. */
 function programs(row: string[], out: string): Piece[][] {
@@ -257,12 +279,12 @@ export function flashFill(examples: FlashExample[], rows: string[][]): FlashResu
   // one example that takes nothing from its row shows no pattern (a column heading, copied down every row)
   if (ex.length === 1 && ranked[0].prog.every((p) => 'text' in p)) return null;
   const prog = ranked[0].prog.map((p) => ('text' in p ? p : { atoms: [best(p)!] }));
-  // (a number put together from the first figures of others, or from one of them and a row of typed ones, is no pattern: a phone
-  // number made from ten plain digits)
-  const figures = prog.filter((p) => 'atoms' in p && p.atoms[0].change.startsWith('initial') && /^\p{N}/u.test(evalAtom(p.atoms[0], ref) ?? ''));
-  const once = ex.every((e) => e.out === ex[0].out && e.row.join('\n') === ex[0].row.join('\n'));
-  const typed = prog.reduce((n, p) => n + ('text' in p ? (p.text.match(/\p{N}/gu)?.length ?? 0) : 0), 0);
-  if (figures.length > MOST_FIRST_FIGURES || (once && figures.length && typed > MOST_TYPED_FIGURES)) return null;
+  // (a number cut up is no pattern: one put together from the first figures of others or from one of them and typed figures, or
+  // typed figures that are a part of a longer number in the row, as in a phone number made from ten plain digits)
+  const first = prog.filter((p) => 'atoms' in p && p.atoms[0].change.startsWith('initial') && /^\p{N}/u.test(evalAtom(p.atoms[0], ref) ?? ''));
+  const typed = prog.flatMap((p) => ('text' in p ? p.text.match(/\p{N}+/gu) ?? [] : []));
+  const numbers = ref.flatMap((t) => t.match(/\p{N}+/gu) ?? []);
+  if (first.length > 1 || (first.length && typed.length) || typed.some((t) => t.length > 1 && numbers.some((n) => n.length > t.length && n.includes(t)))) return null;
   const values = rows.map((row) => {
     let s = '';
     for (const p of prog) {

@@ -9,12 +9,12 @@ import { goalSeek } from '../src/sheet/what-if';
 import { flashFill } from '../src/sheet/flash-fill';
 import { rig, stubBrowser } from './review-batch12-harness';
 
-interface Model { x0: number[]; rel?: SolverRel[]; f: (x: number[]) => number; g?: (x: number[]) => number[]; upper?: number; whole?: boolean }
+interface Model { x0: number[]; rel?: SolverRel[]; f: (x: number[]) => number; g?: (x: number[]) => number[]; upper?: number; lower?: number; whole?: boolean }
 
-const run = ({ x0, rel = [], f, g = () => [], upper = Infinity, whole = false }: Model) => {
+const run = ({ x0, rel = [], f, g = () => [], upper = Infinity, lower = 0, whole = false }: Model) => {
   const each = <T,>(v: T) => x0.map(() => v);
   const p: Problem = {
-    n: x0.length, x0, lower: each(0), upper: each(upper), integer: each(whole), allDifferent: [],
+    n: x0.length, x0, lower: each(lower), upper: each(upper), integer: each(whole), allDifferent: [],
     limits: rel.map((r) => ({ rel: r as '<=' | '=' | '>=' })),
     evaluate: (x) => ({ f: f(x), g: g(x) }),
     precision: 1e-6, intTolerance: 0, convergence: 1e-4, deadline: Date.now() + 30000, maxEvaluations: 200000, population: 100, seed: 1,
@@ -77,6 +77,21 @@ describe('Solver (GRG Nonlinear) where the objective or a limit is a product of 
     expect([acid.status, acid.x[0].toPrecision(4)]).toEqual(['optimal', ((-1e-8 + Math.sqrt(1e-16 + 1e-10)) / 2).toPrecision(4)]);
     const both = run({ x0: [0, 0, 0], rel: ['<=', '<='], f: (x) => -(50000 * x[2] + x[0] * x[1]), g: (x) => [x[0] + x[1] - 30, x[2] - 2] });
     expect([both.status, Math.round(-both.f)]).toEqual(['optimal', 100225]);
+  });
+
+  it('takes no zeros for a small product, and leaves limits that are set as constraints', () => {
+    // (no source needed: a product of 5e-6 is not 0; the largest parcel again)
+    for (const lower of [0, -Infinity]) {
+      const small = run({ x0: [0, 0], lower, rel: ['='], f: () => 0, g: (x) => [x[0] * x[1] - 5e-6] });
+      expect(small.status).toBe('optimal');
+      expect(Math.abs(small.x[0] * small.x[1] - 5e-6)).toBeLessThanOrEqual(1e-6);
+    }
+    for (const x0 of [[0, 0, 0], [1, 1, 1], [0, 1, 0]]) {
+      const r = run({ x0, lower: -Infinity, rel: ['<=', '>=', '>=', '>='], f: (x) => -product(x), g: (x) => [x[0] + 2 * x[1] + 2 * x[2] - 72, ...x] });
+      expect([r.status, Math.round(r.f)]).toEqual(['optimal', -3456]);
+      const large = run({ x0, rel: ['<='], f: (x) => 1e9 - product(x), g: (x) => [x[0] + 2 * x[1] + 2 * x[2] - 72] });
+      expect([large.status, Math.round(1e9 - large.f)]).toEqual(['optimal', 3456]);
+    }
   });
 
   it('searches a branch of a whole-number model again too', () => {
@@ -168,6 +183,9 @@ describe('Flash Fill from one example', () => {
     expect(fill(['Benzene (71-43-2)'], '71-43-2', [['Toluene (108-88-3)'], ['Acetic acid (64-19-7)']])).toEqual(['108-88-3', '64-19-7']);
     expect(fill(['Smith, J. (2020)'], '2020', [['Roe, B. (2022).']])).toEqual(['2022']);
     expect(fill(['Yield: (85%)'], '85%', [['Yield: 72%']])).toEqual(['72%']);
+    // (all that stands in the brackets, or nothing)
+    expect(fill(['HCl (1 M)'], '1 M', [['Acetic acid (2 M)'], ['Nitric acid (about 2 M)']])).toEqual(['2 M', null]);
+    expect(fill(['Benzene (71-43-2)'], '71-43-2', [['Acetic acid (2 M)'], ['Acetic acid (64-19-7)']])).toEqual([null, '64-19-7']);
     // (a name with no number has none to give)
     expect(fill(['Benzene (71-43-2)'], '71-43-2', [['Sodium chloride'], ['Acetic acid (64-19-7)']])).toEqual([null, '64-19-7']);
   });
@@ -183,6 +201,8 @@ describe('Flash Fill from one example', () => {
     expect(fill(['5551234567'], '(555) 123-4567', [['4449876543']])).toBeNull();
     expect(fill(['1234567890'], '(123) 456-7890', [['9876543210']])).toBeNull();
     expect(fill(['555 1234567'], '(555) 123-4567', [['444 9876543']])).toBeNull();
+    expect(fill(['555 1234567'], '(555) 123-4567', [['44 12']])).toBeNull();
+    expect(fill(['5551234'], '555-1234', [['5559876']])).toBeNull();
     const same = { row: ['1234567890'], out: '(123) 456-7890' };
     expect(flashFill([same, { ...same }], [['9876543210']])).toBeNull();
   });
