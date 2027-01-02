@@ -37,11 +37,13 @@ export interface SiPreviewLook {
   whiteSpace: boolean;
   /** View ▸ Ruler over the Live Preview. */
   ruler: boolean;
+  /** Import SI first says that it is a work in progress (ui/si-import-notice.ts), until Don't show this again is ticked there. */
+  importNotice: boolean;
 }
-export const DEFAULT_SI_PREVIEW: SiPreviewLook = { dim: true, link: 'tint', custom: 'underline', whiteSpace: true, ruler: false };
+export const DEFAULT_SI_PREVIEW: SiPreviewLook = { dim: true, link: 'tint', custom: 'underline', whiteSpace: true, ruler: false, importNotice: true };
 export function parseSiPreviewLook(v: unknown): SiPreviewLook {
   const r = v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
-  return { dim: r.dim !== false, link: r.link === 'bracket' ? 'bracket' : 'tint', custom: r.custom === 'fill' ? 'fill' : 'underline', whiteSpace: r.whiteSpace !== false, ruler: r.ruler === true };
+  return { dim: r.dim !== false, link: r.link === 'bracket' ? 'bracket' : 'tint', custom: r.custom === 'fill' ? 'fill' : 'underline', whiteSpace: r.whiteSpace !== false, ruler: r.ruler === true, importNotice: r.importNotice !== false };
 }
 /** `changed`: the preview drawn again in the look chosen; `save`: the settings stored (white space hidden or shown by a double-click). */
 export const siPreviewPrefs: SiPreviewLook & { changed?: () => void; save?: () => void } = { ...DEFAULT_SI_PREVIEW };

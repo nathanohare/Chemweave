@@ -51,13 +51,23 @@ export interface PkaValue {
   from: 'reich' | 'williams';
 }
 
+/**
+ * Rows flagged as uncertain, by name and value, with the note shown beside them: still shown, with
+ * their source, in the table and the pKa panel. Threonine's 2.63 and 10.43 (Dawson et al.), which
+ * the outside reviewers doubted and no independent measurement confirms yet.
+ */
+const UNCERTAIN: Record<string, string> = {
+  'Threonine|2.63, 10.43': 'Uncertain: one measurement, not yet confirmed by another; other sources may give different values.',
+};
+const flagged = (name: string, pka: string, notes: string) => { const u = UNCERTAIN[`${name}|${pka}`]; return u ? (notes ? `${notes}; ${u}` : u) : notes; };
+
 export const PKA_VALUES: PkaValue[] = [
   ...D.rows.map(([name, smiles, pka, approx, site, cls, papers, cid]): PkaValue => ({
     name, smiles, pka: approx === 1 ? `~${pka}` : pka, solvent: 'DMSO', site, cls, notes: '',
     papers: papers.map((i) => D.papers[i]), dois: papers.map((i) => D.dois[i]), cid: cid || null, from: 'reich',
   })),
   ...W.rows.map(([name, smiles, pka, site, cls, solvent, notes, papers, cid]): PkaValue => ({
-    name, smiles, pka, solvent, site, cls, notes,
+    name, smiles, pka, solvent, site, cls, notes: flagged(name, pka, notes),
     papers: papers.map((i) => W.papers[i]), dois: papers.map((i) => W.dois[i]), cid: cid || null, from: 'williams',
   })),
 ];

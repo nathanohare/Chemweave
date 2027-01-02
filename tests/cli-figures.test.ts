@@ -122,7 +122,7 @@ describe('figures made without a window', () => {
 
   it('says plainly what can\'t be made', async () => {
     const doc = new Doc();
-    await expect(addFigure(doc, 'torsion', { smiles: 'CCCC', method: 'xtb' })).rejects.toThrow(/desktop app/);
+    await expect(addFigure(doc, 'torsion', { smiles: 'CCCC', method: 'xtb' })).rejects.toThrow(/no longer part of Chemweave/);
     await expect(addFigure(doc, 'torsion', { smiles: 'C1CCCCC1' })).rejects.toThrow(/bond/);
     await expect(addFigure(doc, 'mo', { atoms: ['N', 'Xx'] })).rejects.toThrow(/"atoms"/);
     await expect(addFigure(doc, 'crystal', { cif: 'data_x\n_cell_length_a 5\n' })).rejects.toThrow(/CIF/);

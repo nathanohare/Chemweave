@@ -11,7 +11,7 @@
 //   an average error of about 13 K for Tb and 23 K for Tm, worse for large molecules), so the
 //   panel calls these estimates.
 
-import { ELECTRON, unalias, type Adduct } from './hrms';
+import { ELECTRON, labelMayLeave, unalias, type Adduct } from './hrms';
 import { chargeText } from './formula';
 
 /** Element counts of a neutral formula such as C9H8O4, CH2Cl2, C2H5D or an adduct's NH4. */
@@ -190,6 +190,12 @@ export function labeledLoss(mol: Map<string, number>, ion: Map<string, number>, 
   return extra;
 }
 
+/** Whether a group the adduct loses by name can take a labeled atom with it, the ¹³C of a Boc group: which atoms leave isn't worked out. */
+export function groupTakesLabel(counts: Map<string, number>, adduct: Adduct, smiles = ''): boolean {
+  const marks = [...(smiles ? labeledElements(smiles) : []), ...[...counts.keys()].flatMap((k) => labelElement(hydrogenLabelKey(k)) ?? [])];
+  return !!labelMayLeave(adduct.parts.flatMap((p) => (p.sign < 0 ? [p.formula] : [])), marks);
+}
+
 /**
  * An ion with its isotope labels placed, for the Analysis panel and the sheet alike. `base`: the
  * molecule's element counts (D apart); `smiles` places the labels ([13CH3]); `labeled` says that
@@ -200,6 +206,7 @@ export function labeledLoss(mol: Map<string, number>, ion: Map<string, number>, 
  * ion's mass; null when that can't be known (labels not placed, and the ion loses atoms).
  */
 export function labeledIon(base: Map<string, number>, adduct: Adduct, smiles: string, labeled = false): { counts: Map<string, number> | null; loss: number | null } | null {
+  if (groupTakesLabel(base, adduct, smiles)) return { counts: null, loss: null };
   // (the labels placed first: an adduct that takes away a labeled atom, [M+H-H2[18O]]+, finds it
   // only among the placed labels, not in the unlabeled counts)
   const placed = smiles ? labeledCounts(base, smiles) : labeled ? null : base;
@@ -774,8 +781,11 @@ export function joback(json: string): JobackResult {
   // up to one large molecule's, and a mixture has no one boiling point)
   if (pieceCount(j) > 1) return { tb: null, tm: null, groups: {}, missing: 'Joback\'s method is for one molecule: this structure has more than one molecule or ion.' };
   // (a radical has a carbon or O with a bond missing, which no group of the method is)
-  // (a sulfur one is told below)
-  if (mol.atoms.some((a, k) => z[k] !== 16 && (a.nRad ?? defs.atom?.nRad ?? 0))) return { tb: null, tm: null, groups: {}, missing: 'Joback\'s method is for molecules without unpaired electrons: this structure is a radical.' };
+  // (a thiyl radical, RS with one bond and a dot, is told below in the sulfur's own words; a dot on a
+  // sulfur that still has its two bonds is this radical, since -S- would otherwise be counted for it)
+  const radical = (k: number): number => mol.atoms[k].nRad ?? defs.atom?.nRad ?? 0;
+  const thiyl = (k: number): boolean => z[k] === 16 && nb[k].length === 1 && nb[k][0][1] === 1 && !hs[k];
+  if (mol.atoms.some((_a, k) => radical(k) && !thiyl(k))) return { tb: null, tm: null, groups: {}, missing: 'Joback\'s method is for molecules without unpaired electrons: this structure is a radical.' };
   const groups: Record<string, number> = {};
   const done = new Set<number>();
   const add = (g: string, ...atoms: number[]) => { groups[g] = (groups[g] ?? 0) + 1; for (const a of atoms) done.add(a); };

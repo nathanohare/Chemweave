@@ -10,7 +10,7 @@ import type { Json } from './project';
 const BY_KEY: Record<string, WarningId> = {
   'structure:generic': 'si.generic-atom', 'structure:charge': 'si.structure-charge',
   'hrms:ppm': 'si.hrms-mass', 'hrms:identical': 'si.hrms-identical', 'hrms:formula-differs': 'si.hrms-formula-differs', 'hrms:report-differs': 'si.hrms-report-differs', 'hrms:formula-unreadable': 'si.hrms-unread',
-  'hrms:typed-cation': 'si.hrms-adduct', 'hrms:counter-ion': 'si.hrms-adduct', 'hrms:charged': 'si.hrms-adduct', 'hrms:chosen-piece': 'si.hrms-adduct',
+  'hrms:typed-cation': 'si.hrms-adduct', 'hrms:counter-ion': 'si.hrms-adduct', 'hrms:charged': 'si.hrms-adduct', 'hrms:radical': 'si.hrms-adduct', 'hrms:chosen-piece': 'si.hrms-adduct',
   'gp:scale-differs': 'si.procedure-scale', 'gp:purification-sentence': 'si.purification-unprinted',
 };
 /** By the check it comes from (dashboard.ts CHECK_LABELS). */
