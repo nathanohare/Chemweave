@@ -6189,6 +6189,72 @@ body.floating-drawing #si-pane { opacity: 0.55; pointer-events: none; }
 .si-field[data-key="rotation"] .si-part[data-part="wavelength"] ~ .si-part input.si-num { width: 3.6em; }
 .si-field[data-key="rotation"] .si-part[data-part="wavelength"] ~ .si-part[data-part="solvent"] input { width: 8.5em; }
 .si-plabel { color: var(--muted); }
+/* Suggestions: values read but not certain, beside their empty box and on the Review Suggestions page (ui/si-suggestions.ts) */
+.si-sug-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; max-width: 100%; padding: 1px 3px 1px 7px; border: 1px dashed var(--warn); border-radius: var(--r-control); background: color-mix(in srgb, var(--warn) 7%, transparent); font-size: var(--fs-sm); }
+.si-sug-chip.is-rejected { border-color: var(--line); background: none; }
+.si-sug-why { color: var(--warn); }
+.is-rejected .si-sug-why { color: var(--muted); }
+.si-sug-chip .si-link, .si-sug .si-link { margin-left: 0; }
+.si-sug-ib { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); cursor: pointer; }
+.si-sug-ib:hover { border-color: var(--accent); background: var(--accent-soft); }
+.si-sug-ib.is-yes, .si-sug-checks .is-yes > svg, .si-sug-tick { color: var(--ok); }
+.si-sug-ib.is-no, .si-sug-checks .is-no > svg, .si-sug-row small.is-no { color: var(--slow); }
+.si-sug-edit { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.si-sug-edit input { flex: 1 1 110px; min-width: 0; padding: 1px 4px; font-size: var(--fs-sm); }
+.si-btn.si-sug-main { border-color: var(--tab-si); background: var(--tab-si); color: #fff; }
+.si-btn.si-sug-main:hover { background: color-mix(in srgb, var(--tab-si) 85%, #000); }
+.si-sug-n { display: inline-block; min-width: 16px; padding: 0 4px; border: 1px solid var(--warn); border-radius: 9px; color: var(--warn); font-size: var(--fs-xs); line-height: 14px; text-align: center; }
+.si-sug { padding-bottom: 0; }
+.si-sug-count { margin-left: auto; font-size: var(--fs-sm); }
+.si-sug-body { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr) minmax(220px, 290px); border-top: 1px solid var(--line); font-size: var(--fs-sm); outline: none; }
+.si-sug-body > * { min-width: 0; }
+.si-sug-list { position: relative; max-height: calc(100vh - 260px); min-height: 220px; overflow: auto; border-right: 1px solid var(--line); padding-bottom: 6px; }
+.si-sug-kind { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 6px 8px 2px; color: var(--muted); font-weight: 600; }
+.si-sug-item { display: flex; align-items: center; gap: 7px; width: 100%; padding: 3px 8px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.si-sug-item:hover { background: var(--accent-soft); }
+.si-sug-item.on { background: color-mix(in srgb, var(--tab-si) 12%, transparent); box-shadow: inset 3px 0 0 var(--tab-si); }
+.si-sug-item > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.si-sug-item.done > span { color: var(--muted); }
+.si-sug-source, .si-sug-decide, .si-sug-group { padding: 8px 10px; }
+.si-sug-source { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.si-sug-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 6px; }
+.si-sug-group .si-sug-what { margin-right: auto; }
+.si-sug-text, .si-sug-line { color: #1c2027; background: #fff; font-family: "Times New Roman", Tinos, serif; overflow-wrap: anywhere; }
+.si-sug-text { padding: 14px 16px; border: 1px solid var(--line); font-size: 15px; line-height: 1.5; }
+.si-sug-line { padding: 2px 6px; font-size: 14px; line-height: 1.35; }
+.si-sug mark { background: #ffe066; color: inherit; box-shadow: 0 0 0 1px #ffe066; }
+.si-sug-lines { display: block; max-width: 100%; margin: 0 0 10px; }
+.si-sug-mol { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; padding: 8px; border: 1px solid var(--line); background: var(--panel); }
+.si-sug-pic { flex: none; width: 150px; height: 100px; padding: 4px; background: #fff; }
+.si-sug-pic > svg { width: 100%; height: 100%; }
+.si-sug-about { display: flex; flex-direction: column; align-items: flex-start; }
+.si-sug-about .si-link { padding: 0; }
+.si-sug .si-btn:disabled { opacity: 0.5; cursor: default; }
+.si-sug-decide { display: flex; flex-direction: column; gap: 7px; border-left: 1px solid var(--line); }
+.si-sug-what { font-size: 15px; }
+.si-sug-reading { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 5px 7px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.si-sug-reading:hover:not(:disabled) { border-color: var(--tab-si); }
+.si-sug-reading small, .si-sug-row small { display: block; font-size: var(--fs-xs); }
+.si-sug-reading small { color: var(--muted); }
+.si-sug kbd { flex: none; padding: 1px 4px; border: 1px solid currentColor; border-radius: 3px; font: 11px/1.1 ui-monospace, monospace; opacity: 0.75; }
+.si-sug-checks { margin: 0; padding: 0; list-style: none; }
+.si-sug-checks li { display: flex; gap: 6px; margin-bottom: 2px; }
+.si-sug-checks li > svg { flex: none; margin-top: 2px; }
+.si-sug-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.si-sug-wide { grid-column: 1 / -1; }
+.si-sug-done { display: flex; flex-wrap: wrap; gap: 8px; color: var(--ok); font-weight: 600; }
+.si-sug-foot { display: flex; gap: 5px; margin-top: auto; padding-top: 6px; }
+.si-sug-group { grid-column: 2 / -1; }
+.si-sug-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) minmax(90px, 200px) auto; gap: 8px; align-items: center; padding: 5px 0; border-top: 1px solid var(--line); }
+.si-sug-row-acts { display: flex; gap: 4px; }
+/* (a narrower page, with the Live Preview beside it: the list above, then the original and the decision) */
+.si-mid .si-sug-body { grid-template-columns: minmax(0, 1fr) minmax(200px, 250px); }
+.si-mid .si-sug-list { grid-column: 1 / -1; max-height: 130px; min-height: 0; border-right: 0; border-bottom: 1px solid var(--line); }
+.si-mid .si-sug-group { grid-column: 1 / -1; }
+.si-narrow .si-sug-body { grid-template-columns: minmax(0, 1fr); }
+.si-narrow .si-sug-decide { border-left: 0; border-top: 1px solid var(--line); }
+.si-narrow .si-sug-row { grid-template-columns: 44px minmax(0, 1fr) auto; }
+.si-narrow .si-sug-row > .si-sug-line { grid-column: 1 / -1; grid-row: 2; }
 /* SI checks: warnings under their field, the Warnings page, the HRMS line */
 .si-fwarn[hidden], .si-chip[hidden], .si-part[hidden] { display: none; }
 .si-fwarn { display: flex; flex-direction: column; gap: 2px; }

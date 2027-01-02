@@ -1764,7 +1764,7 @@ class Compiler {
     try {
       charge = parseAdduct(hrmsAdduct(v) || '[M+H]+').charge;
       const sp = hrmsSpecies(this.facts.get(c.id) ?? null, v);
-      if (sp) { const peaks = hrmsCalc(sp.info, hrmsAdduct(v), '', hrmsTolerance(this.p.settings)).peaks; centre = (peaks.find((x) => x.mono) ?? peaks[0])?.mz ?? null; }
+      if (sp && hrmsAdduct(v)) { const peaks = hrmsCalc(sp.info, hrmsAdduct(v), '', hrmsTolerance(this.p.settings)).peaks; centre = (peaks.find((x) => x.mono) ?? peaks[0])?.mz ?? null; }
     } catch { centre = null; }
     const rows = peaksNear(data, centre, charge);
     if (!rows.length) { this.para([R(!data.readable ? data.message : centre === null ? 'No peaks were found in this file.' : 'No peaks were found near the expected m/z in this file.')], {}, where, { size: 9 }); return; }

@@ -11,6 +11,8 @@
 // text outside the compounds and procedures is kept as `other`. Values are kept as printed
 // (significant figures, dashes) so that the SI prints them as before; only spacing is evened out.
 
+import type { AdductDoubt } from './hrms-evidence';
+import type { Reading } from './suggestions';
 import { withoutOuterSquares } from '../chem/nmr/shift-labels';
 import { findSolvent, isSolventName } from '../chem/nmr/solvents';
 import { parseMarkup, type Run } from './markup';
@@ -66,6 +68,8 @@ export interface ImportedCompound {
   cites: string[];        // citation numbers
   hrms_calcd: string;     // the calculated m/z as printed (checked, not stored)
   warnings: string[];
+  /** Its HRMS adduct, when none is printed: settled from what else is known, or left to ask (hrms-evidence.ts). */
+  adduct_doubt?: AdductDoubt;
   keep: boolean;
   /** Its structure (SPEC §13u.7): a MOL block, how it was found, the ChemDraw picture (EMF) when the drawing shows just this structure. */
   structure: string;
@@ -2172,12 +2176,23 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     const charges = Number(superToPlain(/([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})[+\-−]$/.exec(printed)?.[1] ?? '')) || 1;
     const shown = (f: string) => chem.hillFormula(chem.labeledFormula(f)).replace(/\d/g, (d) => String.fromCharCode(0x2080 + Number(d)));
     // (a formula alone can't tell a protonated compound from a quaternary ion, so it is said)
+    // (and is settled by the structure or the name when they are known, else asked after the import: hrms-evidence.ts)
+    const calcAt = piece.search(/calc/i), calcEnd = calcd ? piece.indexOf(calcd, Math.max(0, calcAt)) + calcd.length : 0;
+    const doubt = (why: string, readings: Reading[], more: Partial<AdductDoubt> = {}): void => {
+      const minus = '-−'.includes((formula ?? '').slice(-1) || 'x'), plus = (formula ?? '').endsWith('+');
+      into.adduct_doubt = { why, readings, ion: rstrip(rstrip(formula ?? '', '+-−'), SUP_DIGITS), sign: minus ? -1 : plus ? 1 : 0, calcd: calcd ?? '', text: piece,
+        mark: calcAt >= 0 && calcEnd > calcAt ? piece.slice(calcAt, calcEnd) : calcd || piece, warnings: into.warnings.slice(said), ...more };
+    };
+    const said = into.warnings.length;
+    const reading = (adduct: string, f: string, note: string): Reading => ({ label: chem.adductDisplay(adduct), note, set: { adduct, formula: f } });
     const warnQuaternary = (bare: string) => {
       const either = maybeQuaternary(bare, charges, into.name);
       if (!either) return;
       const q = charges > 1 ? '²⁺' : '⁺', took = charges > 1 ? '[M+2H]²⁺' : '[M+H]⁺', ion = shown(bare) + q;
       into.warnings.push(`HRMS: no adduct is printed, and the ion ${ion} can be ${took} of the ${either[0]} ${shown(value.formula!)} or ${either[1]}, [M]${q}. ${took} was taken; if the compound is a salt of such an ion, change the adduct to [M]${q} and the formula to ${ion}.`);
+      doubt('No adduct is printed', [reading(value.adduct!, value.formula!, `M is the ${either[0]} ${shown(value.formula!)}`), reading(charges > 1 ? '[M]2+' : '[M]+', plainOf(bare) + (charges > 1 ? '²⁺' : '+'), `M is ${either[1]}, ${ion}`)]);
     };
+    const plainOf = (bare: string): string => chem.hillFormula(chem.labeledFormula(bare));
     if (!value.found && !calcd) return false;
     // (isotope labels that only name a natural peak, unless the name or line says it is labeled)
     const labeled = saysLabeled(into.name, line), natural: string[] = [], kept: string[] = [];
@@ -2244,13 +2259,21 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
           if (g && (adduct.startsWith('[M]') || chem.hillFormula(chem.labeledFormula(bare)) !== g)) { value.adduct = adduct; value.formula = mFormula(bare, adduct, calcd, { labeled, natural, kept }); break; }
         }
         if (value.adduct === '[M+H]+') warnQuaternary(bare);
-        if (base && value.adduct === tries[0]) into.warnings.push(`HRMS: no adduct is printed, and the ion ${shown(bare)}⁻ was read as [M+${base.replace('3', '₃').replace('C2H5', 'C₂H₅')}]⁻ of ${shown(value.formula!)}. If the compound is a salt of this borate ion itself, change the adduct to [M]⁻ and the formula to ${shown(bare)}⁻.`);
+        if (base && value.adduct === tries[0]) {
+          into.warnings.push(`HRMS: no adduct is printed, and the ion ${shown(bare)}⁻ was read as [M+${base.replace('3', '₃').replace('C2H5', 'C₂H₅')}]⁻ of ${shown(value.formula!)}. If the compound is a salt of this borate ion itself, change the adduct to [M]⁻ and the formula to ${shown(bare)}⁻.`);
+          doubt('No adduct is printed', [reading(value.adduct, value.formula!, `M is the boron compound ${shown(value.formula!)}`), reading('[M]−', plainOf(bare) + '-', `M is the borate ion itself, ${shown(bare)}⁻`)]);
+        }
         const protonated = tries.find((a) => a.includes('+H]'))!;
         // (only a fit that takes the H off: with no calculated value the printed formula itself is
         // accepted as M, which is no [M+H]+ of anything, as for C2F3NaO2+ with no H)
         let other = metals.includes(value.adduct) ? mFormula(bare, protonated, calcd) : '';
         if (other && other === chem.hillFormula(chem.labeledFormula(bare))) other = '';
-        if (other) into.warnings.push(`HRMS: no adduct is printed, and the ion ${formula} fits both ${value.adduct} of ${value.formula} and ${protonated} of ${other}. ${value.adduct} was taken; change the adduct if the compound itself holds the metal.`);
+        if (other) {
+          into.warnings.push(`HRMS: no adduct is printed, and the ion ${formula} fits both ${value.adduct} of ${value.formula} and ${protonated} of ${other}. ${value.adduct} was taken; change the adduct if the compound itself holds the metal.`);
+          doubt('No adduct is printed', [reading(value.adduct!, value.formula!, `M is ${shown(value.formula!)}, which took on ${value.adduct!.slice(3, -2)}⁺`), reading(protonated, other, `M is ${shown(other)}, which holds the metal`)], { metal: value.adduct!.slice(3, -2) });
+        }
+        // (the usual reading of an ion's formula: kept unless the structure says otherwise)
+        if (value.adduct && !into.adduct_doubt) doubt('No adduct is printed', [reading(value.adduct, value.formula!, `M is ${shown(value.formula!)}`)], { isUsual: true });
       }
       f = value.formula ?? '';
     } else f = mFormula(formula, value.adduct ?? '', calcd, { labeled, natural, kept });
@@ -2272,6 +2295,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
       into.warnings.push(`HRMS: no adduct is printed, ${/[+\-−]$/.test(formula) ? `and no usual one gives the calculated m/z printed (${calcd}) from the formula printed (${told}), so no formula was taken` : `so the formula printed (${told}) was not taken`}. Set the formula and the adduct by hand.`);
     }
     into.hrms_calcd = calcd;
+    if (!value.adduct && !into.adduct_doubt) doubt('No adduct is printed', [], { quaternary: formula && charges === 1 ? maybeQuaternary(formula, 1, into.name)?.[1] : undefined });
     values.hrms = value;
     return true;
   }

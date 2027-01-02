@@ -75,7 +75,7 @@ import { defaultsJson, captionText, headerParts, nucleiInFileName, nucleusSaid, 
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
 import { ChangedOutsideError, isStructureFile, SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, normalizeId, type IdReport } from '../si/compound-ids';
-import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, reportNucleus, withUnit, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
+import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, markAdductTyped, nucleusLabel, partText, percentText, reportNucleus, withUnit, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
 import { newId } from '../si/ids';
@@ -114,6 +114,9 @@ import { adductDisplay, parseAdduct, sameFormula, speciesLabel, ChemError, unrea
 import { POLYMER_NAME } from '../chem/polymer';
 import { ENGINE_SKIPPED } from '../chem/client';
 import { chargeAtEnd, formulaCharacters } from '../chem/formula';
+import { settleAdduct, withoutKnownFormula } from '../si/hrms-evidence';
+import { isUndecided } from '../si/suggestions';
+import { SuggestionsPage, suggestionChip, suggestionsOf, type Place, type SuggestionHost } from './si-suggestions';
 import { addInfo, infoIcon } from './info-tip';
 import { computeLabels, type SiLabels } from '../si/labels';
 import { projectWarnings, type ProjectWarning } from '../si/project-warnings';
@@ -158,7 +161,7 @@ const stillToSave = (e: unknown): unknown => (e instanceof SiProjectError || e i
 /** Said when pasting text after a drawing copied here could not be put on the clipboard. */
 
 export interface SiModeHost {
-  flash(msg: string, ms?: number): void;
+  flash(msg: string, ms?: number, action?: { label: string; run: () => void }): void;
   /** The status bar's text. */
   hint(text: string): void;
   /** What the shared warnings do outside the project (Settings ▸ Warnings, Review Warnings), and that the project's warnings may have changed. */
@@ -212,6 +215,8 @@ export interface SiModeHost {
   noSnapshotWhy?: ((p: SiProject) => string | null) | null;
   /** What the checks need from structures (molfiles): formula, pieces, distinct carbons, H counts. */
   siFacts(mols: string[]): Promise<(MolFacts | null)[]>;
+  /** The facts of the structure a systematic name says, read without the internet; null when it can't be read. */
+  nameFacts?(name: string): Promise<MolFacts | null>;
   /** A drawing's own size in points, in the SI drawing style. */
   sizeOf(c: Contents): { w: number; h: number } | null;
   /** The compiled SI, opened as a document named `name` (and, with `pdf`, saved as a PDF too). */
@@ -265,6 +270,8 @@ interface Kept {
   /** Small pictures of attached files by path, and the object URLs made for them. */
   thumbs: Map<string, Promise<string | null>>;
   urls: string[];
+  /** Pictures of the original lines of an import's suggestions, by where they are: shown until the project is closed, never saved. */
+  lines: Map<string, string>;
   /** Its changes, one after another (never rejected). */
   queue: Promise<void>;
   /** How many changes could not be written to its folder (each said as it failed). */
@@ -321,7 +328,7 @@ const SPECTRA_PREVIEW_PAGES = 20;
 const CHEVRON_OPEN = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const CHEVRON_SHUT = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2 6.5 5 3.5 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-type Pick = { kind: 'project' } | { kind: 'section'; id: string } | { kind: 'compound'; id: string } | { kind: 'scheme'; id: string } | { kind: 'spectra'; id: string; section: string } | { kind: 'references' } | { kind: 'manuscript' } | { kind: 'warnings' } | { kind: 'dashboard' };
+type Pick = { kind: 'project' } | { kind: 'section'; id: string } | { kind: 'compound'; id: string } | { kind: 'scheme'; id: string } | { kind: 'spectra'; id: string; section: string } | { kind: 'references' } | { kind: 'manuscript' } | { kind: 'warnings' } | { kind: 'suggestions' } | { kind: 'dashboard' };
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -341,6 +348,7 @@ const ICON: Record<string, string> = {
   grid: '<rect x="3.5" y="4" width="17" height="16" rx="1.5"/><path d="M3.5 9h17M3.5 14.5h17M9.5 4v16"/>',
   refs: '<path d="M5 4h11a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z"/><path d="M5 18a2 2 0 0 1 2-2h11"/>',
   check: '<path d="M4 12.5l5 5 11-11"/>',
+  ask: '<circle cx="12" cy="12" r="9"/><path d="M9.3 9.5a2.8 2.8 0 1 1 4 2.5c-.9.5-1.3 1-1.3 2M12 16.8v.2"/>',
   warn: '<path d="M12 3 22 20H2z"/><path d="M12 9.5v5M12 17.2v.3"/>',
   flag: '<path d="M5 21V3.5M5 4h11l-2 4 2 4H5"/>',
   remove: '<circle cx="12" cy="12" r="8"/><path d="M8.5 12h7"/>',
@@ -716,6 +724,7 @@ const RIBBON = `
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="warnings" data-ic="check-structure" title="Every automatic warning in the project (HRMS, NMR, yields, spectra, IDs), by compound: ignore, restore or turn off"><span class="rb-icon">⚠</span>Warnings</button>
       <button class="rb-big" data-si="review-warnings" data-ic="review-warnings" title="Review Warnings: go through them one at a time: ignore each, or turn that type off"><span class="rb-icon">⚠</span>Review Warnings</button>
+      <button class="rb-big" data-si="review-suggestions" data-ic="review-suggestions" title="Review Suggestions: values that were read but aren’t certain, each with its original lines: accept, reject or edit"><span class="rb-icon">?</span>Review Suggestions</button>
       <button class="rb-big" data-si="manuscript-check" data-ic="si-check" title="Manuscript Check: compare the manuscript (Word or PDF) with the SI: compounds missing from the SI, and yields, ee and dr that differ"><span class="rb-icon">⇄</span>Manuscript Check</button>
     </div><div class="rb-label">Checks</div></div>
   </div>
@@ -1095,7 +1104,7 @@ export class SiMode {
   private kept(p: SiProject): Kept {
     let k = this.keptOf.get(p);
     if (!k) {
-      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], queue: Promise.resolve(), failed: 0, held: [], heldCount: 0, isLacking: false, typed: this.typedOf(p), isDropped: false, labels: null, typedHrms: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
+      k = { mols: new Map(), warnings: new Map(), reportData: new Map(), reportMatches: new Map(), loading: false, thumbs: new Map(), urls: [], lines: new Map(), queue: Promise.resolve(), failed: 0, held: [], heldCount: 0, isLacking: false, typed: this.typedOf(p), isDropped: false, labels: null, typedHrms: null, projectWarnings: [], stale: true, busy: false, timer: 0, undone: new Map() };
       this.keptOf.set(p, k);
       // pages of an attached PDF found to be undrawable (or drawable again) when it was compiled or
       // previewed: the compounds' warnings again, once the compile is done with them (a section's
@@ -1146,10 +1155,10 @@ export class SiMode {
     // (what a change left undone is said with the command's own message, not over it: sayLeftUndone)
     this.host = Object.create(app, {
       flash: {
-        value: (msg: string, ms?: number): void => {
+        value: (msg: string, ms?: number, action?: { label: string; run: () => void }): void => {
           const left = this.leftToSay;
           this.leftToSay = '';
-          if (left) app.flash(`${msg} ${left}`, Math.max(ms ?? 0, 10000)); else app.flash(msg, ms);
+          if (left) app.flash(`${msg} ${left}`, Math.max(ms ?? 0, 10000), action); else app.flash(msg, ms, action);
         }, writable: true, configurable: true,
       },
     }) as SiModeHost;
@@ -1165,7 +1174,7 @@ export class SiMode {
     this.tree.setAttribute('aria-label', 'Sections and compounds');
     this.page = el('div', 'si-page');
     // (in a narrow window each field's name goes above it, so its boxes get the page's width)
-    if (typeof ResizeObserver !== 'undefined') { const o = new ResizeObserver(() => { const w = this.page.clientWidth; if (w) this.page.classList.toggle('si-narrow', w < 560); this.edgesNow(); }); o.observe(this.page); o.observe(this.pane); }
+    if (typeof ResizeObserver !== 'undefined') { const o = new ResizeObserver(() => { const w = this.page.clientWidth; if (w) this.page.classList.toggle('si-narrow', w < 560); if (w) this.page.classList.toggle('si-mid', w >= 560 && w < 900); this.edgesNow(); }); o.observe(this.page); o.observe(this.pane); }
     this.live = this.livePane();
     this.wirePageScroll();
     let collapsed = false;
@@ -3231,6 +3240,45 @@ export class SiMode {
     if (this.pick.kind === 'warnings') { this.shownKey = JSON.stringify(this.pick); this.renderPage(); }
   }
 
+  /** What the suggestions need of the page (si-suggestions.ts). */
+  private readonly suggestionHost: SuggestionHost = {
+    project: () => this.project,
+    idOf: (c) => this.idOf(c),
+    nameOf: (c) => compoundName(c) || 'unnamed compound',
+    factsOf: (c) => this.factsOf(c),
+    drawing: (c) => { const m = this.mols.get(c.id); return (m && this.host.pictureOf(m)) || ''; },
+    lines: (x) => { const p = this.project; return p ? this.kept(p).lines.get(`${x.compound}/${x.field}/${x.part}`) : undefined; },
+    decide: (list, label) => {
+      const p = this.project!;
+      return this.act(async () => {
+        for (const { c, field, next } of list) {
+          // (taken off meanwhile, or its field is)
+          const had = valuesOf(c)[field];
+          if (!p.compounds.includes(c) || !had || typeof had !== 'object' || Array.isArray(had)) continue;
+          const value = next(had as Json);
+          if (field !== 'hrms') { await p.setValue(c, field, value); continue; }
+          if (partText(value.adduct).trim()) markAdductTyped(value);
+          await p.setValue(c, field, withoutKnownFormula(this.factsOf(c, p), value));
+          await this.saveFound(c, p);
+        }
+      }, true, list.length === 1 ? list[0].c : undefined, undefined, label);
+    },
+    open: (c, field) => this.openAt(c, field),
+    undo: () => void this.undo(),
+    redraw: () => { this.shownKey = ''; this.refresh(); },
+    flash: (text) => this.host.flash(text),
+  };
+  private readonly suggestions = new SuggestionsPage(this.suggestionHost);
+
+  /** Review ▸ Review Suggestions, at one of them when given. */
+  private reviewSuggestions(at?: Place): void {
+    if (this.pick.kind !== 'suggestions') this.suggestions.fresh();
+    if (at) this.suggestions.show(at);
+    if (this.pageCollapsed) this.setPageCollapsed(false);
+    this.shownKey = '';
+    this.go({ kind: 'suggestions' });
+  }
+
   /** One warning: its text, Ignore and the other choices (or, ignored, why and Restore). `inField`: its field's name is above it already. */
   private warningLine(x: AnyWarning, inField = false): HTMLElement {
     const p = this.project!, { c, w } = x, host = this.warningsHost;
@@ -3500,6 +3548,9 @@ export class SiMode {
     row(1, svg('refs', 15), `References (${p.references.length})`, { kind: 'references' });
     const total = p.compounds.reduce((n, c) => n + this.activeWarnings(c).length, 0) + this.activeProjectWarnings.length;
     row(1, svg('warn', 15), `Warnings (${total})`, { kind: 'warnings' }, { cls: total > 0 ? 'si-has-warn' : '', title: 'Every automatic warning in the project, by compound' });
+    // (listed while there are some, and while its page shows)
+    const unsure = suggestionsOf(p).length;
+    if (unsure || this.pick.kind === 'suggestions') row(1, svg('ask', 15), `Suggestions (${unsure})`, { kind: 'suggestions' }, { cls: unsure ? 'si-has-warn' : '', title: 'Values that were read but aren’t certain: accept, reject or edit each, with the original lines' });
 
     // (the SI's own pages in order, for scrolling from one to the next on the SI page)
     this.pageOrder = specs.filter((x) => ['project', 'section', 'scheme', 'compound', 'spectra'].includes(x.sel.kind))
@@ -3695,6 +3746,7 @@ export class SiMode {
     } else if (pick.kind === 'references') this.referencesPage(out);
     else if (pick.kind === 'manuscript') this.manuscriptPage(out);
     else if (pick.kind === 'warnings') this.warningsPage(out);
+    else if (pick.kind === 'suggestions') this.suggestions.draw(out);
     else if (pick.kind === 'dashboard') this.dashboardPage(out);
     if (this.pick.kind === 'project') this.projectPage(out);
     this.dashShown();
@@ -5140,7 +5192,7 @@ export class SiMode {
     const printed = calc.parentElement?.querySelector<HTMLInputElement>('.si-ion-label input');
     if (printed) {
       const auto = printedIonLabel(p.settings, facts, { ...value, [ION_LABEL_KEY]: '' });
-      printed.placeholder = `auto: ${adductDisplay(auto)}`;
+      printed.placeholder = auto ? `auto: ${adductDisplay(auto)}` : '';
       printed.classList.toggle('si-manual', !!partText(value[ION_LABEL_KEY]).trim());
     }
     calc.classList.remove('bad');
@@ -5155,6 +5207,7 @@ export class SiMode {
     const [r, problem] = compoundHrms(p, c, facts);
     // (an M formula typed "Fe2+", its count read as atoms: how to write a charge of 2+, in case that is meant)
     const hint = sp.manual ? chargeCountHint(partText(value.formula), facts) : '';
+    if (!r && !hrmsAdduct(value)) { calc.textContent = 'The adduct isn’t decided, so the expected m/z isn’t calculated.'; return; }
     if (!r) { calc.textContent = [problem, hint].filter(Boolean).join(' '); calc.classList.toggle('bad', !!problem); return; }
     const mono = monoisotopic(r);
     const adduct = hrmsAdduct(value);
@@ -6189,6 +6242,8 @@ export class SiMode {
     if (!this.factsReady(c, p)) return undefined;
     const v = valuesOf(c).hrms;
     const value = v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {};
+    // (its adduct isn't decided: nothing to compare with yet, and no reason to clear a value)
+    if (!hrmsAdduct(value)) return undefined;
     let peaks: Peak[] | null = null, charge = 0;
     try {
       charge = parseAdduct(hrmsAdduct(value) || '[M+H]+').charge;
@@ -7076,7 +7131,8 @@ export class SiMode {
       if (input instanceof HTMLInputElement) this.bind(input, save); else input.addEventListener('change', save);
       cell.append(input);
       if (part.suffix) cell.append(el('span', 'si-suffix', part.suffix));
-      wrap.append(cell);
+      const chip = suggestionChip(this.suggestionHost, c, def.key, part.key, (at) => this.reviewSuggestions(at));
+      if (chip) { cell.classList.add('si-undecided'); wrap.append(cell, chip); } else wrap.append(cell);
     }
     body.append(wrap);
     // (an HRMS adduct left empty is read by the ionization, EI as [M]+•, negative ESI as [M−H]−: the empty box shows which, as typed now)
@@ -7085,7 +7141,7 @@ export class SiMode {
       const adduct = wrap.querySelector<HTMLInputElement>('[data-part="adduct"] input');
       if (ion && adduct) {
         // (with raised charges, as the "Printed as" box shows them; a choice picked from the list too)
-        const auto = (): void => { adduct.placeholder = `auto: ${adductDisplay(hrmsAdduct({ ionization: ion.value, adduct: '' }))}`; };
+        const auto = (): void => { adduct.placeholder = isUndecided(valuesOf(c).hrms, 'adduct') ? '' : `auto: ${adductDisplay(hrmsAdduct({ ionization: ion.value, adduct: '' }))}`; };
         auto();
         ion.addEventListener('input', auto);
         ion.addEventListener('change', auto);
@@ -7657,7 +7713,7 @@ export class SiMode {
     if (this.project === p) {
       const pick = this.pick;
       const touched = new Set((done?.touched ?? []).map((c) => c.id));
-      const whole = all || pick.kind === 'project' || pick.kind === 'warnings' || pick.kind === 'dashboard'
+      const whole = all || pick.kind === 'project' || pick.kind === 'warnings' || pick.kind === 'suggestions' || pick.kind === 'dashboard'
         || (pick.kind === 'compound' && touched.has(pick.id))
         || (pick.kind === 'section' && (done?.touched ?? []).some((c) => c.sectionId === pick.id));
       if (whole) this.shownKey = '';
@@ -8328,6 +8384,8 @@ export class SiMode {
       bar.close();
       this.compiling = false;
     }
+    const unsure = suggestionsOf(p).length;
+    if (unsure) this.host.flash(`${unsure} undecided ${unsure === 1 ? 'value was' : 'values were'} left blank in the SI.`, 9000, { label: 'Review', run: () => { if (this.project === p) this.reviewSuggestions(); } });
     if (got.notes.length) {
       await ask('Compile Notes', [], { noCancel: true, ok: 'Close', note: `The SI was compiled with ${got.notes.length === 1 ? '1 note' : `${got.notes.length} notes`}:`, points: got.notes });
     }
@@ -8373,7 +8431,7 @@ export class SiMode {
     const [f] = await this.host.pickFiles('Supporting Information (Word or PDF)', ['docx', 'doc', 'pdf']);
     if (!f) return;
     await this.commitAll();
-    const [{ readSiFile }, I, { askImport, importSummary, importProgress }, { applyPlan }, { emfToSvg }] = await Promise.all([
+    const [{ readSiFile, paraText }, I, { askImport, importSummary, importProgress }, { applyPlan }, { emfToSvg }] = await Promise.all([
       import('../si/si-import-read'), import('../si/si-import'), import('./si-import-dialog'), import('../si/si-import-apply'), import('../render/emf-read'),
     ]);
     // A window of its own from here to the end: the project can't be changed while the SI is read
@@ -8418,6 +8476,17 @@ export class SiMode {
             plan.spectra = await pdfSpectra(pdf, plan, read.spectrum_pages, (d, t) => { busy.say(`Cutting out the spectra: page ${d} of ${t}`); return !busy.cancelled; });
           } catch { /* what was cut out stands; the rest can be added by hand */ }
         }
+      }
+      // the HRMS lines with no adduct printed: settled by the structure, else the name's, else asked about after the import
+      const doubtful = plan.compounds.filter((c) => c.adduct_doubt);
+      if (doubtful.length) busy.say('Checking the HRMS adducts…');
+      for (const c of doubtful) {
+        if (busy.cancelled) return;
+        const drawn = c.structure ? (await this.host.siFacts([c.structure]).catch(() => null))?.[0] ?? null : null;
+        const named = !drawn && c.name ? await Promise.resolve(this.host.nameFacts?.(c.name)).then((f) => f ?? null, () => null) : null;
+        settleAdduct(c, drawn ?? named, { file: read.file_name, isName: !drawn });
+        const d = c.adduct_doubt, at = d && pdf && isUndecided(c.values.hrms, 'adduct') ? read.paras.find((x) => x.page > 0 && Math.abs(x.page - c.page) <= 1 && paraText(x).includes(d.mark)) : undefined;
+        if (d && at) d.picture = (await pdf!.cut(at.page, [at.left - 4, at.top - 3, at.right + 4, at.bottom + 3]).catch(() => null))?.data;
       }
       if (busy.cancelled) return;
       busy.hide();
@@ -8470,7 +8539,16 @@ export class SiMode {
         this.host.changed();
       }
       busy.close();
-      await ask('Import SI', [], { noCancel: true, ok: 'Close', note: `Imported “${read.file_name}”. Edit ▸ Undo takes the whole import back.`, points: importSummary(result, plan) });
+      const k = this.kept(target);
+      for (const x of result.undecided) if (x.picture) {
+        const url = URL.createObjectURL(new Blob([x.picture as BlobPart], { type: 'image/png' }));
+        k.urls.push(url);
+        k.lines.set(`${x.compound}/${x.field}/${x.part}`, url);
+      }
+      const n = result.undecided.length, unsure = n ? [`${n} ${n === 1 ? 'value isn’t' : 'values aren’t'} certain and ${n === 1 ? 'was' : 'were'} left blank: accept, reject or edit ${n === 1 ? 'it' : 'them'} in Review Suggestions.`] : [];
+      const note = `Imported “${read.file_name}”. Edit ▸ Undo takes the whole import back.`, points = [...unsure, ...importSummary(result, plan)];
+      await ask('Import SI', [], { noCancel: true, ok: 'Close', note, points });
+      if (n) this.host.flash(`${n} ${n === 1 ? 'value needs' : 'values need'} review.`, 15000, { label: 'Review', run: () => { if (this.project === target) this.reviewSuggestions(); } });
     } finally {
       pdf?.close();
       busy.close();
@@ -8478,7 +8556,7 @@ export class SiMode {
   }
 
   /** Commands that change nothing themselves (Trash… makes a step of each thing done in it). */
-  private static NO_STEP = new Set(['import-si', 'trash', 'reload', 'save-no-history', 'snapshot', 'project-settings', 'warnings', 'review-warnings', 'compile-doc', 'compile-pdf', 'spelling', 'live-preview', 'save-snapshot-docx',
+  private static NO_STEP = new Set(['import-si', 'trash', 'reload', 'save-no-history', 'snapshot', 'project-settings', 'warnings', 'review-warnings', 'review-suggestions', 'compile-doc', 'compile-pdf', 'spelling', 'live-preview', 'save-snapshot-docx',
     'paste', 'cut', 'copy', 'find', 'replace', 'go-to', 'select-all', 'cover-page', 'toc', 'manage-references', 'bibliography', 'page-setup', 'header', 'footer', 'page-number',
     'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary', 'manuscript-check', 'view-multiple', 'show-marks', 'nav-pane', 'page-collapse', 'view-ruler',
     'new-comment', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved',
@@ -8588,7 +8666,7 @@ export class SiMode {
   }
 
   /** Commands that change nothing in the project, so they work when it is open read-only (looking, finding, copying, compiling). */
-  private static READ_ONLY_OK = new Set(['reload', 'save-no-history', 'project-settings', 'warnings', 'review-warnings', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved', 'review-pane', 'review-prev', 'review-next',
+  private static READ_ONLY_OK = new Set(['reload', 'save-no-history', 'project-settings', 'warnings', 'review-warnings', 'review-suggestions', 'compile-doc', 'compile-pdf', 'trash', 'comment-prev', 'comment-next', 'show-comments', 'show-resolved', 'review-pane', 'review-prev', 'review-next',
     'live-preview', 'find', 'go-to', 'copy', 'select-all', 'nav-pane', 'view-ruler', 'show-marks', 'view-multiple', 'page-collapse',
     // (only take the person to a page or to the project's settings, which show read-only)
     'cover-page', 'toc', 'manage-references', 'bibliography', 'manuscript-check', 'page-setup', 'header', 'footer', 'page-number', 'heading-numbers', 'styles', 'caption-labels', 'structure-layout', 'dictionary']);
@@ -8893,6 +8971,9 @@ export class SiMode {
       }
       case 'warnings':
         this.go({ kind: 'warnings' });
+        return;
+      case 'review-suggestions':
+        this.reviewSuggestions();
         return;
       case 'review-warnings':
         this.host.warnings?.()?.review();

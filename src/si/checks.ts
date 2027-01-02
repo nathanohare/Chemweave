@@ -13,6 +13,7 @@
 
 import * as chem from './chem';
 import { type MolFacts, type MolInfo, ChemError } from './chem';
+import { UNDECIDED_KEY } from './suggestions';
 import { ADDUCT_TYPED_KEY, ROTATION_NM, rotationWavelength, defaultAdduct, eiIonization, fieldDef, hrmsAdduct, nucleusLabel, partText, reportNucleus, NUCLEI, SPECTRUM_TYPES } from './fields';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
 import * as nmr from './nmr';
@@ -377,6 +378,7 @@ export function printedIonLabel(settings: Json | null | undefined, facts: MolFac
   const typed = partText(value[ION_LABEL_KEY]).trim();
   if (typed) return typed;
   const adduct = hrmsAdduct(value);
+  if (!adduct) return '';
   return saltLabelStyle(settings) === 'whole' ? saltIonLabel(facts, value, adduct) ?? adduct : adduct;
 }
 
@@ -435,6 +437,8 @@ export function compoundHrms(project: SiProject, c: SiCompound, facts: MolFacts 
   try { sp = hrmsSpecies(facts, value); } catch (e) { if (e instanceof StructureError) return [null, e.message]; if (e instanceof ChemError) return [null, `HRMS formula: ${e.message}`]; throw e; }
   if (!sp) return [null, ''];
   const adduct = hrmsAdduct(value);
+  // (not decided yet: nothing is calculated)
+  if (!adduct) return [null, ''];
   // (typed with its charge, or the drawn compound's own formula without one)
   const main = facts?.pieces.length ? facts.pieces[chem.mainSpecies(facts.pieces)] : null;
   if (sp.manual && (sp.info.charge || (main && chem.sameFormula(sp.info.counts, main.info.counts))) && drawnCounterIonLoss(facts, adduct)) {
@@ -748,7 +752,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const base = hrmsFp(smiles, value, tol);
     const f: Fp = salt === null ? base : (() => { let got: string | null = null; return () => (got ??= fp(base(), salt)); })();
     // (without the typed mark, which SI Assistant's values never have)
-    const { [ADDUCT_TYPED_KEY]: _mark, ...asStored } = value;
+    const { [ADDUCT_TYPED_KEY]: _mark, [UNDECIDED_KEY]: _undecided, ...asStored } = value;
     const old: Fp = salt === null ? later(smiles, asStored, tol) : '';
     if (unreadable !== null) out.push(w('hrms', 'hrms', `HRMS formula: ${unreadable}`, 'hrms:formula-unreadable', f, old));
     const [hrms, problem] = compoundHrms(project, c, facts);
@@ -769,13 +773,13 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
       const check = !from ? `So are the typed values of ${typed!.size - 1} other compounds, more than chance explains. Check that it is the measured value.` : foundIsPicked(value) ? `Check in ${file} that it is the measured value.` : `Check that ${file} is a measured spectrum, not a calculated one.`;
       out.push(w('hrms', 'hrms', `${same} ${check}`, 'hrms:identical', from ? () => fp(read(f), file, pyF(Number(from.mz))) : f));
     }
-    const missing = partText(value.formula).trim() ? '' : counterIonMissing(facts, hrmsAdduct(value));
+    const missing = partText(value.formula).trim() || !hrmsAdduct(value) ? '' : counterIonMissing(facts, hrmsAdduct(value));
     if (missing) out.push(w('hrms', 'hrms', `The adduct ${chem.adductDisplay(hrmsAdduct(value))} takes away a ${missing} counter-ion, but the structure has none drawn as a separate piece, so the atoms are taken from the compound itself. If it is a salt, draw the counter-ion in the structure (or choose another adduct).`, 'hrms:counter-ion', f, old));
     if (sp) {
-      const hint = chargedAdductHint(sp.info, hrmsAdduct(value));
+      const hint = hrmsAdduct(value) ? chargedAdductHint(sp.info, hrmsAdduct(value)) : '';
       if (hint) out.push(w('hrms', 'hrms', hint, 'hrms:charged', f, old));
       // a piece chosen as M while the adduct takes away a drawn counter-ion: its atoms are taken from that piece
-      if (!sp.manual && sp.key.startsWith('frag:') && drawnCounterIonLoss(facts, hrmsAdduct(value))) out.push(w('hrms', 'hrms', `M is set to one piece (${chem.speciesLabel(sp.info)}), but ${chem.adductDisplay(hrmsAdduct(value))} takes away a counter-ion drawn in the structure, so its atoms are taken from that piece. Set “M is” to Automatic (the whole salt), or choose ${ownIon(sp.info, hrmsAdduct(value))}.`, 'hrms:chosen-piece', f, old));
+      if (!sp.manual && sp.key.startsWith('frag:') && hrmsAdduct(value) && drawnCounterIonLoss(facts, hrmsAdduct(value))) out.push(w('hrms', 'hrms', `M is set to one piece (${chem.speciesLabel(sp.info)}), but ${chem.adductDisplay(hrmsAdduct(value))} takes away a counter-ion drawn in the structure, so its atoms are taken from that piece. Set “M is” to Automatic (the whole salt), or choose ${ownIon(sp.info, hrmsAdduct(value))}.`, 'hrms:chosen-piece', f, old));
       if (sp.manual && info) {
         let auto: HrmsSpecies | null = null;
         try { auto = hrmsSpecies(facts, { ...value, formula: '' }); } catch { auto = null; }

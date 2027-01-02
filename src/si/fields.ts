@@ -12,6 +12,7 @@
 //
 // Numbers are kept as the text typed ("0.20", not 0.2), so they print as entered.
 
+import { isUndecided, setSuggestion } from './suggestions';
 import { plainDigits } from '../chem/nmr/peak-details';
 
 export type FieldKind = 'parts' | 'richtext' | 'nmr' | 'attachments' | 'structure' | 'notes' | 'private' | 'citations';
@@ -376,7 +377,7 @@ export function defaultAdduct(ionization: string): string {
 export const ADDUCT_TYPED_KEY = 'adduct_typed';
 /** Mark (or, emptied, unmark) the adduct just set in an HRMS value as typed. */
 export function markAdductTyped(value: Record<string, unknown>): void {
-  if (partText(value.adduct).trim()) value[ADDUCT_TYPED_KEY] = true; else delete value[ADDUCT_TYPED_KEY];
+  if (partText(value.adduct).trim()) { value[ADDUCT_TYPED_KEY] = true; setSuggestion(value, 'adduct', null); } else delete value[ADDUCT_TYPED_KEY];
 }
 /** A part's stored text that counts as typed ('' when none): not its default, unless marked typed (the HRMS adduct). */
 export function typedPart(def: FieldDef, part: Part | undefined, value: Record<string, unknown>, key: string = part?.key ?? ''): string {
@@ -385,8 +386,9 @@ export function typedPart(def: FieldDef, part: Part | undefined, value: Record<s
   return t !== partText(part?.default).trim() ? t : '';
 }
 
-/** An HRMS item's adduct: the one typed, else the default for its ionization (defaultAdduct). */
+/** An HRMS item's adduct: the one typed, else the default for its ionization (defaultAdduct); '' while it isn't decided (suggestions.ts): nothing is calculated or printed for it then. */
 export function hrmsAdduct(value: Record<string, unknown>): string {
+  if (isUndecided(value, 'adduct')) return '';
   return partText(value.adduct).trim() || defaultAdduct(partText(value.ionization).trim());
 }
 
