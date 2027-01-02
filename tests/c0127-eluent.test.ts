@@ -70,7 +70,7 @@ describe('the eluent of an HPLC line in Import SI', () => {
     }
   });
   it('is listed, not saved, where it is plain too, and no other value is lost', () => {
-    for (const e of ['10% iPrOH in hexanes', '10% i-PrOH/hexane', 'hexanes/EtOH 95:5', 'CH₃CN/H₂O 40:60', 'CO2 with 10% MeOH', '1,25% iPrOH in hexanes', '40% B']) {
+    for (const e of ['10% iPrOH in hexanes', '10% i-PrOH/hexane', 'hexanes/EtOH 95:5', 'CH₃CN/H₂O 40:60', 'CO2 with 10% MeOH', '1,25% iPrOH in hexanes', '40% B', '10% iPA', '20% EA in PE', 'PE/iPA 90:10', '2 mM CuSO4', 'HClO4 aq. pH 1.5']) {
       const c = newCompound('1', 'x');
       parseData(`White solid. ${line(e)}.`, c);
       expect(c.values.ee, e).toEqual({ value: '95:5 er', method: 'HPLC', column: 'Chiralpak AD-H', flow: '1.0', wavelength: '254', t_major: '9.1', t_minor: '12.0' });
@@ -84,6 +84,11 @@ describe('the eluent of an HPLC line in Import SI', () => {
     const d = newCompound('1', 'x');
     parseData('White solid. 95% ee (HPLC, Chiralpak AD-H, 1.0 mL/min, 254 nm).', d);
     expect(d.unrecognised).toEqual([]);
+    for (const t of ['97:3 er (HPLC, Chiralpak AD-H).', 'er = 97:3 (SFC).', '95% ee (HPLC); whether the minor isomer is the enantiomer is not known.']) {
+      const n = newCompound('1', 'x');
+      parseData(`White solid. ${t}`, n);
+      expect(n.unrecognised, t).toEqual([]);
+    }
   });
   it('is listed where it is written another way', () => {
     expect(parseEe('95% ee (HPLC, Chiralpak IA 20 mM NH4OAc, 10% iPrOH in hexanes, 1.0 mL/min)').eluent).toBeUndefined();
