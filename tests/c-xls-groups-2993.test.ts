@@ -59,9 +59,11 @@ describe('Rows grouped in an .xls file', () => {
     expect([book.sheet.hiddenRows.get(1), book.sheet.hiddenRows.get(2)]).toEqual([true, true]);
   });
 
-  it('leaves a folded group to itself even where the file marks no summary row', () => {
-    const sheet = [...FILTERMODE, ...ROW(0), ...ROW(1, 0x21), ...ROW(2, 0x21), ...ROW(3), ...NUMBER(0, 0, 7)];
-    const { book } = readXls(one(sheet, FILTER_NAME(1, 0, 3)));
-    expect([book.sheet.hiddenRows.get(1), book.sheet.hiddenRows.get(2)]).toEqual([true, true]);
+  it('leaves a group the filter hid whole to the filter, and one outside its list folded', () => {
+    // (Excel marks a folded group's summary row: with no mark, the filter hid rows 1 and 2, and SUBTOTAL leaves them out)
+    const sheet = [...FILTERMODE, ...ROW(0), ...ROW(1, 0x21), ...ROW(2, 0x21), ...ROW(3), ...ROW(4), ...ROW(5, 0x21), ...ROW(6), ...NUMBER(0, 0, 7)];
+    const { book } = readXls(one(sheet, FILTER_NAME(1, 0, 3))), s = book.sheet;
+    expect([s.hiddenRows.get(1), s.hiddenRows.get(2), s.hiddenRows.get(5)]).toEqual(['filter', 'filter', true]);
+    expect(outlineGroups(s, 'row').map((g) => isFolded(s, 'row', g))).toEqual([false, true]);
   });
 });

@@ -1003,18 +1003,21 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         // budget: a record's row is at most 65,535, and MAX_ROWS rows are hidden so in all the sheets together
         for (let r = 0; r <= last && unlistedLeft > 0; r++) if (!listed.has(r)) { s.setRowHidden(r, true); unlistedLeft--; }
       }
-      // which groups of the outline are folded, as for an .xlsx file
-      settleFolded(s, 'row');
-      settleFolded(s, 'col');
       // (the rows the filter hid are its own, as in an .xlsx file: its range is the sheet's _FilterDatabase name, a PtgArea3d)
+      let filtered: Range | null = null;
       if (active) for (const n of nameRecs) {
         if (!n.builtin || n.d[15] !== FILTER_DATABASE || !n.itab || tabs[n.itab - 1] !== si) continue;
         const at = n.at + (n.d[14] & 1 ? 2 : 1); // (past the name, one character)
         if (n.d[at] !== 0x3b || at + 11 > n.d.length) continue;
         const r1 = u16(n.d, at + 3), r2 = u16(n.d, at + 5);
-        markFiltered(s, { r1, c1: 0, r2, c2: 0 });
+        filtered = { r1, c1: 0, r2, c2: 0 };
         break; // (a sheet has one)
       }
+      // which groups of the outline are folded, as for an .xlsx file (Excel marks each: one not marked, whose rows
+      // the filter's list holds, is the filter's, as SUBTOTAL leaves those out)
+      settleFolded(s, 'row', filtered);
+      settleFolded(s, 'col');
+      if (filtered) markFiltered(s, filtered);
       if (filtering) (active && s.hiddenRows.size ? filteredSheets : filterOnly).push(`"${names[si]}"`);
       if (sh.hidden) warnings.push(`The sheet "${names[si]}" was hidden; it shows here.`);
     });
