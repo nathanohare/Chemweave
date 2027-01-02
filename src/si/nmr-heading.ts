@@ -2,7 +2,7 @@
 // which the Live Link refuses (live-si.ts) and a compound's page warns about (checks.ts).
 
 import { NMR_HEADING } from './blocks';
-import { NUCLEI, partText } from './fields';
+import { elementNucleus, NUCLEI, partText } from './fields';
 import { parseMarkup, plainMarkup } from './markup';
 
 /** "1H", "¹H", "1H NMR", "1H-NMR", "13C{1H}", "H1" → "1H" or "13C"; '' when it isn't a nucleus Chemweave lists. */
@@ -33,9 +33,6 @@ export const headingInText = (text: string): { heading: string; nucleus: string 
  * sentence. The heading and its nucleus, or null.
  */
 const NEAR_HEADING = /^(\d{0,3})[\s\-‐‑–−]{0,3}([a-z]{1,10}?)[\s\-‐‑–−]{0,3}(\d{0,3})(?:\s?\{[^{}]{0,40}\})?[\s\-‐‑–−]{0,5}nmr(?=[\s,\-‐‑–−—]{0,5}(?:[(:δ]|\d{2,4}(?:\.\d{1,3})?\s?MHz|\d{1,3}\.\d))/i;
-/** The elements by name, as a report may start with them ("proton NMR", "carbon-13 NMR"). */
-const ELEMENT_NUCLEI = new Map<string, string>([['proton', '1H'], ['hydrogen', '1H'], ['deuterium', '2H'], ['boron', '11B'], ['carbon', '13C'], ['nitrogen', '15N'],
-  ['fluorine', '19F'], ['silicon', '29Si'], ['phosphorus', '31P'], ['selenium', '77Se'], ['tin', '119Sn'], ['platinum', '195Pt'], ['d', '2H']]);
 export const nearHeading = (text: string): { heading: string; nucleus: string } | null => {
   const t = plainMarkup(text).trimStart();
   const m = NEAR_HEADING.exec(t.slice(0, 200).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))));
@@ -46,7 +43,6 @@ export const nearHeading = (text: string): { heading: string; nucleus: string } 
   // (bold, italic or a heading's marks around it say nothing about it)
   const first = element === 'd' ? parseMarkup(text).flatMap((p) => p.runs).find((r) => r.text.trim()) : undefined;
   if (first && first.valign !== 'super' && /^\s*2/.test(first.text) && !m[0].includes('{')) return null;
-  const known = [ELEMENT_NUCLEI.get(element), ...NUCLEI.filter((n) => n.replace(/^\d+/, '').toLowerCase() === element)];
-  const nucleus = known.find((n) => n && (!digits || /^\d+/.exec(n)![0] === digits));
+  const nucleus = elementNucleus(element, digits);
   return nucleus ? { heading: t.slice(0, m[0].length), nucleus } : null;
 };

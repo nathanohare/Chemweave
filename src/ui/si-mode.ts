@@ -71,11 +71,11 @@ import { stepSize } from '../text/format';
 import type { DocView } from './doc-view';
 import { FIT_WIDTH_ICON, statusZoom, type StatusZoom } from './status-zoom';
 import { scriptText, spectrumRuns } from '../si/format';
-import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
+import { defaultsJson, captionText, headerParts, nucleiInFileName, nucleusSaid, otherMeasurement, reportItems, sectionDefaults, spectrumItems, type SpectrumLayout } from '../si/spectra';
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
 import { ChangedOutsideError, isStructureFile, SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, normalizeId, type IdReport } from '../si/compound-ids';
-import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, reportNucleus, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
+import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, reportNucleus, withUnit, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
 import { newId } from '../si/ids';
@@ -3094,7 +3094,7 @@ export class SiMode {
     const on = new Set(fieldKeys(c));
     const part = (key: string, sub: string): string => { const x = on.has(key) ? v[key] : undefined; return x && typeof x === 'object' && !Array.isArray(x) ? partText((x as Json)[sub]).trim() : ''; };
     const pct = part('yield', 'percent'), mass = part('yield', 'mass'), unit = part('yield', 'mass_unit');
-    const yieldText = [pct ? percentText(pct) : '', mass ? `(${mass} ${unit || 'mg'})` : ''].filter(Boolean).join(' ');
+    const yieldText = [pct ? percentText(pct) : '', mass ? `(${mass}${withUnit(mass, 'mg')[1] ? ` ${unit || 'mg'}` : ''})` : ''].filter(Boolean).join(' ');
     const state = part('physical_state', 'text');
     let hrms = '';
     const [r] = (() => { try { return compoundHrms(p, c, facts); } catch { return [null, '']; } })();
@@ -9530,8 +9530,14 @@ export function guessSpectrum(name: string): string {
   if (/(?:^|[^a-z0-9])ir(?:[^a-z0-9]|$)/i.test(name)) return 'IR';
   if (twoD(name)) return '2D NMR';
   // (each nucleus in NUCLEI, standing on its own: 29Si, 15N, 2H… are NMR spectra of their own kind, not proton ones)
+  // (a compound's number that reads as one, "1h_HRMS", "11b_C13", only when the name says nothing else)
+  const ofNmr = (n: string): string => ((SPECTRUM_TYPES as readonly string[]).includes(n) ? n : 'Other NMR');
+  const said = nucleiInFileName(name, { isStrict: true })[0] ?? nucleusSaid(name);
+  if (said) return ofNmr(said);
+  if (/(?:^|[^a-z0-9])ftir(?:[^a-z0-9]|$)/i.test(name)) return 'IR';
+  if (otherMeasurement(name)) return 'Other';
   const seen = nucleiInFileName(name)[0];
-  if (seen) return (SPECTRUM_TYPES as readonly string[]).includes(seen) ? seen : 'Other NMR';
+  if (seen) return ofNmr(seen);
   return '1H';
 }
 
