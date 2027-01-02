@@ -9530,10 +9530,14 @@ export function guessSpectrum(name: string): string {
   if (/(?:^|[^a-z0-9])ir(?:[^a-z0-9]|$)/i.test(name)) return 'IR';
   if (twoD(name)) return '2D NMR';
   // (each nucleus in NUCLEI, standing on its own: 29Si, 15N, 2H… are NMR spectra of their own kind, not proton ones)
-  const seen = nucleiInFileName(name)[0] ?? nucleusSaid(name);
-  if (seen) return (SPECTRUM_TYPES as readonly string[]).includes(seen) ? seen : 'Other NMR';
+  // (a compound's number that reads as one, "1h_HRMS", "11b_C13", only when the name says nothing else)
+  const ofNmr = (n: string): string => ((SPECTRUM_TYPES as readonly string[]).includes(n) ? n : 'Other NMR');
+  const said = nucleiInFileName(name, { isStrict: true })[0] ?? nucleusSaid(name);
+  if (said) return ofNmr(said);
   if (/(?:^|[^a-z0-9])ftir(?:[^a-z0-9]|$)/i.test(name)) return 'IR';
   if (otherMeasurement(name)) return 'Other';
+  const seen = nucleiInFileName(name)[0];
+  if (seen) return ofNmr(seen);
   return '1H';
 }
 

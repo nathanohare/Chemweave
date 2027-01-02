@@ -232,7 +232,7 @@ const PREFIX_THEN_GAP = /(?:^|[^\p{L}\p{N}\p{M}])(?:SI|si|ESI|esi|Fig|fig|FIG)[\
  *   only when nothing else is named. `lenient` keeps this rule after a prefix word ("batch_SI2H_13C"
  *   names no nucleus of its own), not at the very start ("2H_1H" is a 2H spectrum).
  */
-export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {}): string[] {
+export function nucleiInFileName(name: string, opts: { lenient?: boolean; isStrict?: boolean } = {}): string[] {
   // (superscript mass numbers, ²⁹Si{¹H}, as plain ones; no longer than a file name can be, so text from a project file is read quickly)
   const stem = name.replace(/^.*[\\/]/, '').replace(FILE_EXT, '').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?=[A-Za-z])/g, (ds) => [...ds].map((d) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(d))).join('')).slice(0, 255);
   const hits: { at: number; n: string; named: boolean; braced: boolean; weak: boolean }[] = [];
@@ -302,6 +302,8 @@ export function nucleiInFileName(name: string, opts: { lenient?: boolean } = {})
   // (a braced nucleus, decoupled, is the spectrum's own only with no plain one before it or after it: "29Si{1H}", "{1H}19F", "[1H]19F")
   const plain = hits.some((o) => !o.weak && !o.braced), strong = hits.filter((h) => !h.weak && !(h.braced && plain));
   const order = (list: typeof hits) => list.sort((p, q) => Number(q.named) - Number(p.named) || p.at - q.at).map((h) => h.n);
+  // (`isStrict`: none that may be a compound's number, "1h_HRMS", or is only what was decoupled, "P31{1H}")
+  if (opts.isStrict) return order(strong.filter((h) => !h.braced));
   return strong.length ? order(strong) : order(hits.filter((h) => h.weak));
 }
 
@@ -311,8 +313,8 @@ const LETTER_NMR = /(?:^|[\s_-])S?\d{1,4}[a-z]{0,2}['′]?[\s_-]{1,3}([A-Z][a-z]
 const MEASURED_LAST = /(?:^|[\s_-])S?\d{1,4}[a-z]{0,2}['′]?[\s_-]{1,3}(?:(?:LC|GC|ESI|EI|MALDI)[\s_-]?)?(?:MS|UV(?:[\s_-]?vis)?|DSC|TGA|P?XRD|EPR)$/i;
 const WORD_NMR = /(?:^|[\s_-])([A-Za-z]{1,10})(?:[\s_-]?(\d{1,3}))?([\s_-]?)NMR(?![A-Za-z])/i;
 const MASS_SPECTRUM = /(?:^|[^A-Za-z])(?:HR|LR)[\s_-]?(?:ESI|EI|FAB)?[\s_-]?MS(?![A-Za-z])/i;
-/** A file's name without its folder and extension, no longer than one can be. */
-const stemOf = (name: string): string => name.replace(/^.*[\\/]/, '').replace(FILE_EXT, '').slice(0, 255);
+/** A file's name without its folder, extension and the " (2)" of a second one of that name, no longer than one can be. */
+const stemOf = (name: string): string => name.replace(/^.*[\\/]/, '').replace(FILE_EXT, '').slice(0, 255).replace(/\s?\(\d{1,3}\)$/, '');
 
 /**
  * The nucleus of a spectrum whose file name doesn't write it mass first ("3a_13C", nucleiInFileName), '' for none. Only
@@ -321,7 +323,8 @@ const stemOf = (name: string): string => name.replace(/^.*[\\/]/, '').replace(FI
  * ("3a_C13", "3a_carbon"; not "col2_F19", a fraction, nor "3a_H2"), or DEPT, a 13C experiment.
  */
 export function nucleusSaid(name: string): string {
-  const stem = stemOf(name), nmr = WORD_NMR.exec(stem), letter = LETTER_NMR.exec(stem), last = SAID_LAST.exec(stem);
+  // (what was decoupled is not the spectrum's nucleus: "P31{1H} NMR")
+  const stem = stemOf(name).replace(/\s?[{[]\d{1,3}[A-Za-z]{1,2}[}\]]/g, ''), nmr = WORD_NMR.exec(stem), letter = LETTER_NMR.exec(stem), last = SAID_LAST.exec(stem);
   // (a symbol without its mass number, run on into NMR, "CNMR", or a whole word)
   if (nmr && (nmr[2] || !nmr[3] || nmr[1].length > 2)) { const n = elementNucleus(nmr[1], nmr[2]); if (n) return n; }
   if (letter && elementNucleus(letter[1]).endsWith(letter[1])) return elementNucleus(letter[1]);
@@ -345,7 +348,7 @@ export function nmrNucleus(item: Json, c?: SiCompound): string | null {
   const own = new Set<string>(SPECTRUM_TYPES);
   // (read as any name first; only when that finds nothing, as an NMR spectrum's: "2H.pdf" names its nucleus, but "2h_29Si.pdf" is compound 2h's 29Si spectrum)
   const file = String(item.file ?? '');
-  const named = nucleiInFileName(file).find((n) => !own.has(n)) ?? [nucleusSaid(file)].find((n) => n && !own.has(n));
+  const named = [...nucleiInFileName(file, { isStrict: true }), nucleusSaid(file), ...nucleiInFileName(file)].find((n) => n && !own.has(n));
   if (named) return named;
   // (then the compound's one NMR report of another nucleus, before a name read as any NMR spectrum's: "2h.pdf" of compound 2h is its own)
   if (c) {
