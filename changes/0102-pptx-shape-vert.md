@@ -1,0 +1,2 @@
+Fixed: Presentation: a shape whose text is stacked letter under letter, or turned a quarter, keeps that direction when the slides are saved as a PowerPoint file again, as a text box already did. The text is still shown here running across, and a note on opening says so.
+Fixed: Analysis: a radical drawn on a sulfur that still has its two bonds gets no estimated boiling or melting point, as a radical drawn on any other atom gets none.

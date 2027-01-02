@@ -224,7 +224,7 @@ export const NEEDS: Record<string, [Need, Why]> = {
   'auto-animate-steps': [(p) => p.drawnArrows > 0, 'autoAnimate'],
   // the twelve the re-check found still answering with a toast on an empty canvas (F5b-R03)
   'find-cas': [structure, 'structure'],
-  'model-3d': [structure, 'model3d'],
+  'model-3d': [(p) => p.structure || p.bonds > 0, 'model3d'],
   'reset-focal-point': [atoms, 'focalReset'],
   'match-focal-points': [(p) => p.atoms >= 2, 'focalMatch'],
   'arrow-remove-bend': [(p) => p.arrows > 0, 'bend'],
