@@ -37,6 +37,19 @@ function radicals(m: Model3d): { drawn: number; triplet: boolean; odd: boolean }
   return { drawn: m.atoms.filter((a) => a.radical === 2 || a.radical === 3).length, triplet: m.atoms.some((a) => a.radical === 3) || multiplicity > 2, odd: multiplicity === 2 };
 }
 
+/** The kind of radical drawn whose shape the engine gets wrong: a nitroxide (an unpaired electron on an N–O), a σ radical (on a C or N with a double or triple bond), or null for any other. */
+export function radicalKind(m: Model3d): 'nitroxide' | 'sigma' | null {
+  const nb = neighbours(m);
+  for (let i = 0; i < m.atoms.length; i++) {
+    const a = m.atoms[i];
+    if (a.radical !== 2) continue;
+    const next = nb[i] ?? [];
+    if ((a.z === 8 && next.some((b) => m.atoms[b.atom].z === 7)) || (a.z === 7 && next.some((b) => m.atoms[b.atom].z === 8 && b.order === 1))) return 'nitroxide';
+    if ((a.z === 6 || a.z === 7) && next.some((b) => b.order >= 2)) return 'sigma';
+  }
+  return null;
+}
+
 /** Why the engine can't refine this molecule's shapes, in a few words, or null when it can. */
 export function engineProblem(m: Model3d): string | null {
   const other = m.atoms.find((a) => !(a.z in RADII));
@@ -46,6 +59,10 @@ export function engineProblem(m: Model3d): string | null {
   const r = radicals(m);
   // (one unpaired electron is fine; two radical centers or a triplet are beyond what it was trained on)
   if (r.triplet || r.drawn > 1) return 'it doesn’t handle diradicals or triplets';
+  const kind = radicalKind(m);
+  // (checked against UKS DFT: TEMPO's N–O bond came out 0.18 Å too long, the acetyl and vinyl radicals 0.2–0.3 Å off overall)
+  if (kind === 'nitroxide') return 'its shapes for nitroxide radicals (TEMPO and the like) were wrong in tests';
+  if (kind === 'sigma') return 'its shapes for σ radicals (vinyl, aryl, acyl: an unpaired electron on a multiply bonded atom) were wrong in tests';
   // (it sees 5 Å round each atom, so what two separate ions or molecules do to each other is badly wrong)
   if (!onePiece(m)) return 'it takes one molecule or ion at a time, not a salt or a mixture';
   if (m.atoms.length < 2 || m.atoms.length > MOST_ATOMS) return `it takes 2 to ${MOST_ATOMS} atoms, hydrogens included, and this structure has ${m.atoms.length}`;
@@ -56,7 +73,7 @@ export function engineProblem(m: Model3d): string | null {
 export function engineCaution(m: Model3d): string {
   const out: string[] = [];
   const r = radicals(m);
-  if (r.odd || r.drawn) out.push('The 3-D engine wasn’t trained on radicals: its shapes for them are approximate (checked within about 0.1 Å of DFT), and its energies can be off.');
+  if (r.odd || r.drawn) out.push('The 3-D engine wasn’t trained on radicals: its shapes for them are approximate (within about 0.1 Å of DFT for the carbon and oxygen radicals checked), and its energies can be off.');
   if (m.atoms.some((a) => a.z === 15)) out.push('The engine is less accurate for phosphorus compounds.');
   if (chargeAndMultiplicity(m).charge || (m.atoms.some((a) => a.charge > 0) && m.atoms.some((a) => a.charge < 0))) out.push('Charged groups are treated as in a vacuum; in solution the order can differ.');
   return out.join(' ');

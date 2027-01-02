@@ -50,6 +50,13 @@ describe('what the 3-D engine takes', () => {
     expect(engineProblem(ethyl)).toBeNull();
     expect(engineCaution(ethyl)).toMatch(/radicals/);
   });
+  it('keeps the force field\'s shape for a nitroxide or a σ radical, and says why', () => {
+    // dimethyl nitroxide, (CH3)2N–O•; the vinyl radical, CH2=CH•; the acetyl radical, CH3–C•=O; the allyl radical (a π radical, refined)
+    expect(engineProblem(model(flat(['C', 'N', 'C', 'O'], [[1, 2, 1], [2, 3, 1], [2, 4, 1]], [], ['M  RAD  1   4   2'])))).toMatch(/nitroxide/);
+    expect(engineProblem(model(flat(['C', 'C'], [[1, 2, 2]], [], ['M  RAD  1   2   2'])))).toMatch(/σ radicals/);
+    expect(engineProblem(model(flat(['C', 'C', 'O'], [[1, 2, 1], [2, 3, 2]], [], ['M  RAD  1   2   2'])))).toMatch(/σ radicals/);
+    expect(engineProblem(model(flat(['C', 'C', 'C'], [[1, 2, 2], [2, 3, 1]], [], ['M  RAD  1   3   2'])))).toBeNull();
+  });
 });
 
 describe('refining shapes with the 3-D engine', () => {
