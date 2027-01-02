@@ -82,6 +82,9 @@ export function readAsIn(doc: Doc, part: Doc, leftOut?: ReadonlySet<number>): { 
   return { doc: out, ...(held?.size ? { held } : {}), ...(flags.size ? { flags } : {}) };
 }
 
+/** In each drawing extractDrawing makes: the atoms only it has, of a label drawn out there (drawOutIfCut), each with that label's atom. */
+const drawnFrom = new WeakMap<Doc, ReadonlyMap<number, number>>();
+
 /** The atoms that count as selected in each of withoutLeftOut's drawings: those Copy takes, also the ones a selected frame brings. */
 const taken = new WeakMap<Doc, ReadonlySet<number>>();
 
@@ -105,28 +108,33 @@ export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
  */
 export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<number>>, selected: ReadonlySet<number>): Set<number>[] {
   if (from === doc) return [...structures];
-  const out: Set<number>[] = [], brought = taken.get(from);
-  // (an atom only `from` has is one of a label drawn out there, drawOutIfCut)
+  const out: Set<number>[] = [], brought = taken.get(from), made = drawnFrom.get(from);
   for (const whole of structures) {
     const parts: Set<number>[] = [], seen = new Set<number>();
     let cut = false;
     for (const id of whole) {
       if (seen.has(id)) continue;
-      const part = new Set([...from.fragmentOf(id)].filter((x) => whole.has(x) || !doc.atoms.has(x)));
+      const part = new Set([...from.fragmentOf(id)].filter((x) => whole.has(made?.get(x) ?? x)));
       for (const x of part) seen.add(x);
       // (cut: a bond of the drawing leaves the part, for another of the structure's atoms)
       const isCut = [...part].some((x) => doc.neighbors(x).some((n) => whole.has(n.id) && !part.has(n.id)));
       cut ||= isCut;
       if (!isCut || [...part].some((x) => selected.has(x) || brought?.has(x))) parts.push(part);
     }
-    const made = cut ? [] : parts.flatMap((part) => [...part].filter((x) => !whole.has(x)));
-    pushAll(out, cut ? parts : [made.length ? new Set([...whole, ...made]) : whole]);
+    const more = cut ? [] : parts.flatMap((part) => [...part].filter((x) => !whole.has(x)));
+    pushAll(out, cut ? parts : [more.length ? new Set([...whole, ...more]) : whole]);
   }
   return out;
 }
 
-/** Atoms of `doc` as withoutLeftOut's drawing `from` has them: with those of a label that a left-out bond has drawn out there (drawOutIfCut). */
-export const withDrawnOut = (doc: Doc, from: Doc, atoms: readonly number[]): number[] => (from === doc ? [...atoms] : [...new Set([...atoms, ...[...from.atoms.keys()].filter((id) => !doc.atoms.has(id))])]);
+/** Atoms of `doc` as withoutLeftOut's drawing `from` has them: a label of theirs that a left-out bond has drawn out there (drawOutIfCut) with all its atoms. */
+export function withDrawnOut(doc: Doc, from: Doc, atoms: readonly number[]): number[] {
+  const made = from === doc ? undefined : drawnFrom.get(from);
+  if (!made?.size) return [...atoms];
+  const all = new Set(atoms);
+  for (const [id, label] of made) if (all.has(label)) all.add(id);
+  return [...all];
+}
 
 /**
  * A species of a reaction step (its atoms in `doc`) as withoutLeftOut's drawing `from` has it: the parts a left-out bond cuts one of
@@ -263,11 +271,13 @@ export function extractDrawing(doc: Doc, sel: Selection | null, without?: Pick<S
   out.reserveIds(maxId);
   // (one that its text would now say another molecule for is drawn out; its new atoms have ids the drawing has none of)
   const cut = [...atoms].filter((id) => out.atoms.get(id)?.label && out.degree(id) === 1 && doc.degree(id) > 1);
+  const made = new Map<number, number>();
   if (cut.length) { out.reserveIds(doc.idMark - 1); out.bulk(() => { for (const id of cut) {
     // (where the bond it is copied without goes)
     const a = doc.atoms.get(id)!, gone = doc.adj.get(id)!.filter((b) => !out.bonds.has(b)).map((b) => doc.bonds.get(b)!), to = gone.length === 1 ? doc.atoms.get(gone[0].a1 === id ? gone[0].a2 : gone[0].a1) : undefined;
-    drawOutIfCut(out, id, to && sub(to, a));
+    for (const x of drawOutIfCut(out, id, to && sub(to, a))) if (x !== id) made.set(x, id);
   } }); }
+  if (made.size) drawnFrom.set(out, made);
   // ChemDraw objects kept but not shown (bracketed groups, chemical properties) go with the things
   // they name: the CDXML writer points them at what is copied. A copy of part of the drawing takes
   // only those naming something copied (ids stay the same in the copy), or, naming nothing, the ones of a

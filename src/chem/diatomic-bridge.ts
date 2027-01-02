@@ -98,7 +98,8 @@ export function groupText(g: MiniGraph, from: number, to: number, order: number)
   for (let n = 0; n < 50 && layer.length; n++) {
     out.push(layer.map((k) => `${g.atoms[k].z}.${g.atoms[k].iso ?? 0}.${g.atoms[k].charge}.${g.atoms[k].hCount ?? ''}`).sort().join());
     const next = g.bonds.filter((b) => layer.includes(b.a) !== layer.includes(b.b)).map((b) => ({ to: layer.includes(b.a) ? b.b : b.a, order: b.order })).filter((x) => !seen.has(x.to));
-    out.push(next.map((x) => x.order).sort().join(''));
+    // (each with what it goes to: P(=O)(SMe) and P(=S)(OMe) differ)
+    out.push(next.map((x) => `${x.order}.${g.atoms[x.to].z}`).sort().join());
     layer = [...new Set(next.map((x) => x.to))];
     for (const k of layer) seen.add(k);
   }

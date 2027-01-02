@@ -296,8 +296,10 @@ function turnRound(doc: Doc, a: Atom, left: number, right: number): void {
   // (one that reads the same turned round, OCO, or that is not shown so, CH=N, is typed from its other end)
   // (not one whose first atom has more than its text says, nor one drawn with a wedge, whose groups the text puts in their order)
   const wedged = bondsOf(doc, id).some((b) => isWedge(b.display) && b.a1 === id);
+  // (the atoms a file has inside it are the same ones: an isotope only they say is kept)
+  const inner = a.cdxInner;
   for (const { patch, from } of onFirst(a) || wedged ? [] : otherWay(a)) {
-    doc.updateAtom(id, patch);
+    doc.updateAtom(id, { ...patch, ...(inner?.label === label ? { cdxInner: { ...inner, label: patch.label } } : {}) });
     const now = meets(doc, id);
     if (now.get(left) !== want.get(left) || now.get(right) !== want.get(right)) continue;
     for (const w of others) {
@@ -307,7 +309,7 @@ function turnRound(doc: Doc, a: Atom, left: number, right: number): void {
     }
     if (told()) { const e = endsOf(doc, id)!; say(doc, doc.atoms.get(id)!, e.left, e.right); return; }
   }
-  doc.updateAtom(id, { label, ...(a.labelMarks !== undefined ? { labelMarks: a.labelMarks } : {}) });
+  doc.updateAtom(id, { label, ...(a.labelMarks !== undefined ? { labelMarks: a.labelMarks } : {}), ...(inner ? { cdxInner: inner } : {}) });
   for (const { bid, ch } of were) drawTo(bid, ch);
   say(doc, doc.atoms.get(id)!, left, right);
   // (any other: each bond is drawn to the end it is at)

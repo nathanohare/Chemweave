@@ -11,20 +11,20 @@ import { drawingOfMany, structures } from '../src/cli/ops';
 import { Editor } from '../src/editor/editor';
 import { mirrorX, snapshot, transform } from '../src/editor/arrange';
 import { Doc, type Atom, type Contents } from '../src/model';
-import { atomPlacements, parseOwnTemplates, placeTemplate, templateFromAtoms } from '../src/chem/templates';
+import { atomPlacements, freePlacement, parseOwnTemplates, placeTemplate, templateFromAtoms } from '../src/chem/templates';
 import { endLetters, groupText, labelBridge, leftOnPage } from '../src/chem/diatomic-bridge';
 import { atomWarnings } from '../src/chem/warnings';
 import { arrowStart } from '../src/chem/label-sides';
 import { mergeAtom } from '../src/chem/join';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
 import { cdxmlDrawing, copiedDrawing, insertDrawing, pastedElementListNote, ownDrawing } from '../src/io/clipboard';
-import { structuresLeft, withDrawnOut, withoutLeftOut } from '../src/io/extract-drawing';
+import { readAsIn, speciesLeft, structuresLeft, withDrawnOut, withoutLeftOut } from '../src/io/extract-drawing';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, paraFromStyle, runStyleOf } from '../src/document/document';
 import { Deck } from '../src/deck/deck';
-import { toMolfile } from '../src/chem/molfile';
+import { smilesMolfile, toMolfile } from '../src/chem/molfile';
 import { bracketsAround } from '../src/objects';
 import { expandNumbered, repeatGroups } from '../src/chem/polymer';
 import { withGroups } from '../src/chem/rgroup';
@@ -75,7 +75,7 @@ function runLeft(doc: Doc, id: number, more: Partial<Atom> = {}): void {
 // (the last ones are typed from their other end, as they read the same turned round or are never shown so)
 const reopened = (doc: Doc) => { const d = readCdxml(writeCdxml(doc)).doc; return { doc: d, id: [...d.atoms.values()].find((a) => a.label)!.id }; };
 
-const LABELS = ['CO2', 'CONH', 'CH(OH)CH2', 'SO2NH', 'OCH2', 'CONMe', 'COO', 'C(O)NH', 'OCO', 'CH=N', '(CH2)2O', 'C(=O)O', 'CH2CO', 'CH=CHO'];
+const LABELS = ['CO2', 'CONH', 'CH(OH)CH2', 'SO2NH', 'OCH2', 'CONMe', 'COO', 'C(O)NH', 'OCO', 'CH=N', '(CH2)2O', 'C(=O)O', 'CH2CO', 'CH=CHO', 'P(=O)(SMe)OP(=S)(OMe)'];
 
 /** Clean Up pressed `n` times on a structure left untidy, which steps through its other ways round. */
 const clean = (ed: Editor, n: number) => {
@@ -1112,6 +1112,49 @@ describe('a label whose bonds or spelling change', () => {
     expect(from.atoms.size).toBeGreaterThan(doc.atoms.size);
   });
 
+  it('is taken with any part of its structure as what that part is with the label drawn out, by every command that takes part of one', async () => {
+    // no source needed: compared with the same drawing with its labels drawn out as atoms, whose same atoms are taken
+    const plain = async (doc: Doc) => (await inchi(doc)).split('\n').map((x) => x.replace(/\/b.*/, '')).sort().join('\n');
+    const fromMol = (mol: string) => { const d = new Doc(); d.edit('read', () => addMolfile(d, mol, 0, 0)); return plain(d); };
+    const mols = async (list: string[]) => (await Promise.all(list.map(fromMol))).sort().join('\n');
+    const wrong: string[] = [];
+    for (const labels of [['CO2'], ['CONH'], ['OCH2', 'CO2']]) {
+      const { doc } = await drawingOfMany([{ text: 'FCCCCCC'.slice(0, 4 + labels.length), kind: 'smiles' }]), ids = [...doc.atoms.keys()], own = labels.map((_, k) => ids[2 + k]);
+      step(doc, () => labels.forEach((label, k) => doc.updateAtom(own[k], { label })));
+      const full = new Doc(), made = new Map<number, number[]>();
+      full.loadFrom(doc);
+      step(full, () => { for (const id of own) made.set(id, expandBetween(full, id)); });
+      const inFull = (x: number) => made.get(x) ?? [x], bondIn = (d: Doc, ps: number[], qs: number[]) => [...d.bonds.values()].find((b) => (ps.includes(b.a1) && qs.includes(b.a2)) || (ps.includes(b.a2) && qs.includes(b.a1)))!.id;
+      const taken = async (d: Doc, atoms: Set<number>, out: number | undefined) => {
+        const leftOut = new Set(out === undefined ? [] : [out]), bonds = new Set([...d.bonds.values()].filter((b) => atoms.has(b.a1) && atoms.has(b.a2) && b.id !== out).map((b) => b.id));
+        const sel = { ...allOf(d), atoms, bonds, ...(leftOut.size ? { leftOut } : {}) }, copy = copiedDrawing(d, sel), from = withoutLeftOut(d, sel), all = withDrawnOut(d, from, [...atoms]), whole = new Set(d.atoms.keys());
+        const erased = new Doc(), template = templateFromAtoms(d, atoms, 'Example', 'own-9')!, placed = new Doc();
+        erased.loadFrom(d);
+        step(erased, () => { if (out !== undefined) erased.removeBond(out); for (const x of whole) if (!atoms.has(x)) erased.removeAtom(x); });
+        step(placed, () => placeTemplate(placed, template, freePlacement({ x: 100, y: 100 }, 20)));
+        const clip = readAsIn(d, copy, leftOut).doc;
+        return {
+          Copy: await plain(copy), 'the text beside a copy': await fromMol(toMolfile(clip, clip.atoms.keys()).molblock),
+          'Copy As SMILES': await fromMol(smilesMolfile(from, all, []).molblock), 'Copy As Molfile': await fromMol(molfileToSave(from, all).molblock),
+          'structures of the selection': await mols(structuresLeft(d, from, [whole], atoms).map((x) => toMolfile(from, x).molblock)),
+          'species of a step': await mols(speciesLeft(d, from, [...whole], atoms).filter((x) => x.atoms.length).map((x) => toMolfile(x.from, x.atoms).molblock)),
+          Erase: await plain(erased), 'Save as Template': out === undefined ? await plain(placed) : '',
+        };
+      };
+      for (let i = 0; i < ids.length; i++) for (let j = i; j < ids.length; j++) for (let k = i; k <= j + 1; k++) {
+        // (`k`: the bond before that atom clicked out of the selection; none for the first time round)
+        const atoms = ids.slice(i, j + 1), cut = k > i ? k : undefined;
+        if (cut !== undefined && cut >= ids.length) continue;
+        // (a label left on its own is what its text says)
+        if (own.some((id) => { const at = ids.indexOf(id); return at >= i && at <= j && !(at > i && cut !== at) && !(at < j && cut !== at + 1); })) continue;
+        const out = cut === undefined ? undefined : [ids[cut - 1], ids[cut]];
+        const got = await taken(doc, new Set(atoms), out && bondIn(doc, [out[0]], [out[1]])), want = await taken(full, new Set(atoms.flatMap(inFull)), out && bondIn(full, inFull(out[0]), inFull(out[1])));
+        for (const [name, x] of Object.entries(want)) if (got[name as keyof typeof got] !== x) wrong.push(`${labels} ${i}-${j} without ${cut}: ${name}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  }, 60_000);
+
   it('is copied with one side as what it is there, from a drawing just opened too', async () => {
     for (const [label, ...left] of LEFT) for (const side of [0, 1]) for (const opened of [false, true]) {
       const first = await between(label), { doc, id } = opened ? reopened(first.doc) : first, gone = doc.bondBetween(id, byX(doc, id)[side].id)!, sel = allOf(doc), was = await inchi(doc);
@@ -1194,13 +1237,16 @@ describe('a label whose bonds or spelling change', () => {
   });
 
   it('keeps an isotope a file has inside it that its text doesn\'t say', async () => {
-    for (const label of ['CONH', 'CO2', 'SO2NH']) for (const turn of ['nudge', 'flip']) {
-      const { doc } = await between(label), file = writeCdxml(doc), marked = file.replace(/(<fragment[^>]*>(?:(?!<fragment)[\s\S])*?<n [^>]*Element="8")/, '$1 Isotope="18"');
+    // (CH=N is typed from its other end, N=CH, where it is flipped)
+    for (const label of ['CONH', 'CO2', 'SO2NH', 'CH=N', 'CH=NNH']) for (const turn of ['nudge', 'flip']) {
+      const [z, mass] = label.startsWith('CH') ? [7, 15] : [8, 18];
+      const { doc } = await between(label), file = writeCdxml(doc), marked = file.replace(new RegExp(`(<fragment[^>]*>(?:(?!<fragment)[\\s\\S])*?<n [^>]*Element="${z}")`), `$1 Isotope="${mass}"`);
       expect(marked).not.toBe(file);
       const d = readCdxml(marked).doc;
       if (turn === 'flip') editorOf(d).flip('h'); else step(d, () => { for (const a of [...d.atoms.values()]) d.updateAtom(a.id, { x: a.x + 3 }); });
       const now = writeCdxml(d);
-      expect(now, `${label} ${turn}`).toContain('Isotope="18"');
+      expect(now, `${label} ${turn}`).toContain(`Isotope="${mass}"`);
+      expect(pastedElementListNote(cdxmlDrawing(marked)), `${label} pasted`).toContain(INNER_ISOTOPE_NOTE);
       expect(readCdxml(now).stats.notes ?? [], `${label} ${turn}`).toEqual([INNER_ISOTOPE_NOTE]);
     }
   });

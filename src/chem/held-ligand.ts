@@ -89,7 +89,8 @@ export function turnedAsDrawn(doc: Doc, out: Doc, ids: Iterable<number>, leftOut
   const turn: [number, 'left' | 'right'][] = [];
   for (const id of ids) {
     const a = doc.atoms.get(id), b = a?.label ? out.atoms.get(id) : undefined;
-    if (!a || !b || !(doc.adj.get(id) ?? []).some((bid) => !out.bonds.has(bid) && !leftOut?.has(bid))) continue;
+    // (one drawn out in the copy has no text to turn)
+    if (!a || !b?.label || !(doc.adj.get(id) ?? []).some((bid) => !out.bonds.has(bid) && !leftOut?.has(bid))) continue;
     const was = shownTurned(doc, a);
     if (was !== shownTurned(out, b)) turn.push([id, was ? 'left' : 'right']);
   }

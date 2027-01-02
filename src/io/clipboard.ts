@@ -29,7 +29,7 @@ import { Doc, enhancedGroupsFor, type MorphStep, type Contents, type OleMark, ty
 import { withoutBook, type ChartBox } from '../sheet/chart-box';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
-import { keptAbbreviationNote, lostStereoAbbreviationNote, readCdxml, stereoAbbreviationNote } from './cdxml';
+import { HIDDEN_ISOTOPE_NOTE, INNER_ISOTOPE_NOTE, keptAbbreviationNote, lostStereoAbbreviationNote, readCdxml, stereoAbbreviationNote } from './cdxml';
 import { factNotes } from './chemdraw-notes';
 import { xmlChars } from './xml';
 import { writeCdxml } from './cdxml-write';
@@ -536,6 +536,8 @@ export function cdxmlDrawing(text: string): Doc {
     ...(r.stats.keptAbbreviations ?? []).map((k) => keptAbbreviationNote(k)),
     // (labels whose ends the file leaves in doubt)
     ...factNotes({ turnedNow: r.stats.told?.turnedNow, unsureLabels: r.stats.told?.unsureLabels }, 'objects'),
+    // (and a mass number one can't show)
+    ...(r.stats.otherNotes ?? []).filter((n) => n === INNER_ISOTOPE_NOTE || n === HIDDEN_ISOTOPE_NOTE),
   ];
   if (notes.length) abbreviationNotesOf.set(r.doc, notes);
   return r.doc;
