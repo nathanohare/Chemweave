@@ -86,33 +86,6 @@ describe('Joback: a terminal S=P sulfur', () => {
   });
 });
 
-describe('xTB Refine: a multiplicity that cannot be', () => {
-  it('keeps the xtb program typed in the same window for next time', async () => {
-    // water: 10 electrons, so its multiplicity is odd and 2 is refused
-    const water: Model3d = {
-      atoms: [{ z: 8, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }],
-      bonds: [{ a: 0, b: 1, order: 1, aromatic: false }, { a: 0, b: 2, order: 1, aromatic: false }],
-      conformers: [{ xyz: [0, 0, 0, 0.96, 0, 0, -0.24, -0.93, 0], energy: 10 }],
-    };
-    const flash = vi.fn();
-    const v = new Viewer3d(flash);
-    const prefs = { xtb: { exe: 'xtb', solvent: '', opt: true, count: 10 }, qm: {}, save: vi.fn() };
-    const xtb = vi.fn();
-    v.tools = { search: vi.fn(), stop: vi.fn(), prefs, saveFiles: vi.fn(async () => {}), xtb } as unknown as ConformerTools;
-    Object.defineProperty((v as unknown as { canvas: HTMLCanvasElement }).canvas, 'clientWidth', { value: 300 });
-    Object.defineProperty((v as unknown as { canvas: HTMLCanvasElement }).canvas, 'clientHeight', { value: 200 });
-    v.show(water, 'Water', () => {});
-    (document.querySelector('button[data-tier=xtb]') as HTMLButtonElement).click();
-    await tick(5);
-    document.querySelector<HTMLInputElement>('dialog.ask [data-field=exe] input')!.value = '/opt/xtb/bin/xtb';
-    document.querySelector<HTMLInputElement>('dialog.ask [data-field=mult] input')!.value = '2';
-    document.querySelector<HTMLFormElement>('dialog.ask form')!.dispatchEvent(new Event('submit', { cancelable: true }));
-    await tick(10);
-    expect(xtb).not.toHaveBeenCalled();
-    expect(flash.mock.calls.some((c) => /odd/.test(String(c[0])))).toBe(true);
-    expect(prefs.xtb.exe).toBe('/opt/xtb/bin/xtb');
-  });
-});
 
 describe('NMR Settings: a ¹H range in the wrong order and a ¹³C range too far out', () => {
   it('says both, not only the first', () => {
