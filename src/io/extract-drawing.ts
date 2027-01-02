@@ -105,12 +105,13 @@ export function withoutLeftOut(doc: Doc, sel: Selection): Doc {
 export function structuresLeft(doc: Doc, from: Doc, structures: Iterable<Set<number>>, selected: ReadonlySet<number>): Set<number>[] {
   if (from === doc) return [...structures];
   const out: Set<number>[] = [], brought = taken.get(from);
+  // (an atom only `from` has is one of a label drawn out there, drawOutIfCut)
   for (const whole of structures) {
     const parts: Set<number>[] = [], seen = new Set<number>();
     let cut = false;
     for (const id of whole) {
       if (seen.has(id)) continue;
-      const part = new Set([...from.fragmentOf(id)].filter((x) => whole.has(x)));
+      const part = new Set([...from.fragmentOf(id)].filter((x) => whole.has(x) || !doc.atoms.has(x)));
       for (const x of part) seen.add(x);
       // (cut: a bond of the drawing leaves the part, for another of the structure's atoms)
       const isCut = [...part].some((x) => doc.neighbors(x).some((n) => whole.has(n.id) && !part.has(n.id)));

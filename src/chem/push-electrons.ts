@@ -162,7 +162,10 @@ const OTHER_WAY: Readonly<Record<string, string>> = { H3C: 'CH3', F3C: 'CF3', NC
 function fromItsEnd(label: string): string | null {
   const m = CHAIN.exec(label), b = m ? null : BRANCHED.exec(label), way = (x: string) => OTHER_WAY[x] ?? x;
   const back = m ? way(m[3]) + (m[2].match(/CH2|C6H4|O/g) ?? []).reverse().join('') + way(m[1]) : b ? b[3] + b[2] + b[1] : null;
-  return back && labelGraph(back, 1) && !labelOverValent(back, 1, 0).length ? back : null;
+  // (of the same elements, with a second bond on it too: iPrS the other way round is SiPr, silicon and a propyl, and stays as it is)
+  const made = (l: string, n: number) => labelGraph(l, n)?.atoms.map((x) => x.z).sort((p, q) => p - q).join(), want = made(label, 1);
+  const fits = (l: string) => !!want && made(l, 1) === want && [want, undefined].includes(made(l, 2)) && !labelOverValent(l, 1, 0).length;
+  return back && fits(back) ? back : null;
 }
 
 /**
@@ -556,8 +559,8 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     if (!e) {
       // (a label's own atom, the N of NMe3: more arrows than it has pairs. One whose pairs can't be counted is let be)
       const own = a.label ? labelElectrons(doc, { ...a, label: typedRadical(doc, a) ?? a.label }) : null;
-      // (nor one whose electron makes a pair with that of a − typed in the label: C2H5O−, CHCl2−)
-      if (own && own.nb > 0 && own.nb + dnA < 0 && !(own.nb === 1 && dnA === -2 && typedIon(doc, id)?.typed === -1)) say('error', own.nb === 1 ? `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.` : `More arrows start at ${who} than its ${SYMBOLS[own.z]} has lone pairs for.`, about);
+      // (nor one whose electron makes a pair with that of a −, typed in the label or the atom's: C2H5O−, CHCl2−)
+      if (own && own.nb > 0 && own.nb + dnA < 0 && !(own.nb === 1 && dnA === -2 && (typedIon(doc, id)?.typed ?? a.charge) === -1)) say('error', own.nb === 1 ? `${Who} has one unpaired electron, not a pair: a fishhook arrow moves one electron.` : `More arrows start at ${who} than its ${SYMBOLS[own.z]} has lone pairs for.`, about);
       continue;
     }
     if (!Number.isInteger(charge)) continue;
@@ -885,6 +888,8 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
       else if (ion?.own && ion.bare !== a.label!.trim()) Object.assign(patch, used(id, a, ion.bare), { charge: x.charge + (a.charge ? 0 : ion.typed), fileLabel: false });
       // (the other charge on the atom beside it, the + on phosphorus as OPPh3+ leaves with a pair, or the − of CO2− as it gives its bond's pair: none is left)
       else if (ion && !a.charge && ion.typed + x.charge === 0 && besideTyped(a.label!, { ...ion, bare: dioxide(ion.bare) }, bondsAfter(id), Math.round(doc.valenceSum(id)))) Object.assign(patch, used(id, a, dioxide(ion.bare)), { charge: 0, fileLabel: false });
+      // (with its charge on the atom, or none: joined by the same atom as with the charge typed, CH3O by its O)
+      else if (!ion && was === null && a.label && !a.group && !doc.degree(id)) { const text = a.label.trim(), now = used(id, a, text); if (now.label !== text) Object.assign(patch, now, { fileLabel: false }); }
       out.updateAtom(id, patch);
     }
     for (const [kk, d] of reading.de) {

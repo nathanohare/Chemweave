@@ -331,7 +331,8 @@ export function atomFindings(doc: Doc, given: Atom, /** How many lone pairs are 
   if (a.label) {
     // (more ligands than the metal has places for, which its text can't place: saved bonded to it. With a hydrate's water, too)
     const spheres = !a.group && !a.charge && onContactsOnly(doc, a.id) ? a.label.split(/[·•]/).map(outerSphere) : [];
-    if (!a.group && bracketsUnbalanced(a.label)) add('structure.label-brackets', `The brackets in “${a.label}” don't pair up.`);
+    if (cutMisread(doc, a)) add('structure.label-unsure', `“${given.label}” lost the bond at one of its ends, and the one it has left is not at the first atom of its text, so it is read as another molecule. Draw its atoms instead.`);
+    else if (!a.group && bracketsUnbalanced(a.label)) add('structure.label-brackets', `The brackets in “${a.label}” don't pair up.`);
     else if (spheres.includes('ambiguous') && !/[·•]0/.test(a.label)) add('structure.label-unsure', `“${given.label}” has more ligands than the metal usually has room for. Put square brackets around the complex, as in [Co(NH₃)₆]Cl₃, so that the ions beside it are told apart.`);
     // (an ion on its own, SO4 with a 2−, HSO4 with a − or typed so, is written as that ion, molfile.ts)
     else if (!a.group && !a.isotope && !a.radical && onContactsOnly(doc, a.id) && loneIon(a.label, a.charge)) { /* nothing to say */ }
@@ -347,7 +348,6 @@ export function atomFindings(doc: Doc, given: Atom, /** How many lone pairs are 
     else if (!a.group && chargedDiatomic(a.label, ext, a.charge)) { /* nothing to say */ }
     // (N2, O2 or a group such as CH2CH2 between two atoms, one bond on each of its atoms: within their valences)
     else if (chargedBridge(doc, a)) add('structure.label-unsure', `The charge on “${a.label}” can't be placed, because it is bonded to two atoms, so its formula may be wrong. Draw its two atoms, with the charge on one of them.`);
-    else if (cutMisread(doc, a)) add('structure.label-unsure', `“${given.label}” lost the bond at one of its ends, and the one it has left is not at the first atom of its text, so its formula may be wrong. Draw it out as atoms.`);
     else if (labelBridge(doc, a)) { if (labelBridge(doc, a)!.gives !== undefined) add('structure.label-unsure', `This N2 is read as part of a neutral ligand, ${n2Ligand(doc, a)}, that gives the metal a lone pair. Draw its two atoms if you mean another form.`); if (arrowUnsaid(doc, a)) add('structure.label-unsure', whichAtom(doc, a)); }
     else if (!atomLabelGraph(a, ext) || (!a.group && unreadIon(a.label, ext, a.charge))) add('structure.label-unread', `“${a.label}” can't be read as chemistry, so it's excluded from the formula and mass.`);
     else {

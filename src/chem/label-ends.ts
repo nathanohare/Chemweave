@@ -229,7 +229,7 @@ export function drawOutCutLabels(doc: Doc, before: ReadonlyMap<string, unknown>)
 
 /** The end of its text that the only bond of a label is at, where that was said while it had two. */
 function cutAt(doc: Doc, id: number): 'L' | 'R' | undefined {
-  const a = doc.atoms.get(id), [b, more] = a?.label ? bondsOf(doc, id) : [], said = a && b && !more && b.order === 1 ? (b.a1 === id ? b.beginEnd : b.endEnd) : undefined;
+  const a = doc.atoms.get(id), [b, more] = a?.label ? endBonds(doc, a) : [], said = a && b && !more ? (b.a1 === id ? b.beginEnd : b.endEnd) : undefined;
   return said && said.slice(2) === a!.label ? said[0] as 'L' | 'R' : undefined;
 }
 

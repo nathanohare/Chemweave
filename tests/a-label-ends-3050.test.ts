@@ -18,6 +18,7 @@ import { arrowStart } from '../src/chem/label-sides';
 import { mergeAtom } from '../src/chem/join';
 import { cdxmlToCdx, cdxToCdxml } from '../src/io/cdx';
 import { cdxmlDrawing, copiedDrawing, insertDrawing, pastedElementListNote, ownDrawing } from '../src/io/clipboard';
+import { structuresLeft, withoutLeftOut } from '../src/io/extract-drawing';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
@@ -1035,6 +1036,33 @@ describe('a label whose bonds or spelling change', () => {
       expect(atomWarnings(again.doc, again.doc.atoms.get(again.id)!).join(' '), `${label} opened`).toContain('lost the bond');
       step(doc, () => doc.updateAtom(id, { label: 'OMe' }));
       expect(says(), label).not.toContain('lost the bond');
+    }
+  });
+
+  it('warns too with a hydrogen or dative bond, a charge or a double bond left on it', async () => {
+    const MORE: [string, string, (doc: Doc, id: number) => void][] = [
+      ['a hydrogen bond', 'CONH', (doc, id) => { const a = doc.atoms.get(id)!, o = doc.addAtom(a.x, a.y + 14, 8); doc.addBond(id, o.id, 1, 'hydrogen'); }],
+      ['a dative bond', 'NHCH2', (doc, id) => { const a = doc.atoms.get(id)!, m = doc.addAtom(a.x, a.y + 14, 30); doc.addBond(id, m.id, 1, 'dative'); }],
+      ['a charge', 'OCH2', (doc, id) => doc.updateAtom(id, { charge: 1 })],
+      ['a double bond', 'NHCH', (doc, id) => doc.updateBond(doc.bondBetween(id, byX(doc, id)[1].id)!.id, { order: 2 })],
+    ];
+    for (const [what, label, more] of MORE) for (const side of [0, 1]) {
+      const { doc, id } = await between(label), far = byX(doc, id)[side];
+      step(doc, () => more(doc, id));
+      step(doc, () => doc.removeAtom(far.id));
+      const says = atomWarnings(doc, doc.atoms.get(id)!).join(' ');
+      if (side) expect(says, `${label} ${what}`).not.toContain('lost the bond'); else expect(says, `${label} ${what}`).toContain('lost the bond');
+    }
+  });
+
+  it('counts whole where a bond beside it is clicked out of the selection', async () => {
+    // no source needed: the two parts written out
+    for (const [label, left] of [['CO2', 'O=COCF'], ['CONH', 'O=CNCF']]) {
+      const { doc, id } = await between(label), gone = doc.bondBetween(id, byX(doc, id)[0].id)!.id, sel = allOf(doc);
+      sel.bonds.delete(gone);
+      const from = withoutLeftOut(doc, { ...sel, leftOut: new Set([gone]) }), parts = structuresLeft(doc, from, [new Set(doc.atoms.keys())], sel.atoms);
+      const got = await Promise.all(parts.map((p) => inchi(copiedDrawing(from, { ...allOf(from), atoms: p, bonds: new Set([...from.bonds.values()].filter((b) => p.has(b.a1) && p.has(b.a2)).map((b) => b.id)) }))));
+      expect(got.sort(), label).toEqual([await only('CCC'), await only(left)].sort());
     }
   });
 

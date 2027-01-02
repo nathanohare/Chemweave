@@ -4,7 +4,7 @@
 import { Doc, isWedge, type Atom, type Bond } from '../model';
 import { add, angleOf, dist, mul, norm, sub, type Vec } from '../geom';
 import { bondLength, sideOf, sproutDir } from './chemgeom';
-import { groupText, labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
+import { endBonds, groupText, labelBridge, laterCentre, type LabelBridge } from './diatomic-bridge';
 import { atomLabelGraph, diatomicOrder, type MiniGraph } from './labels';
 import { moveRigid } from './join';
 import { labelIsotopeAtom } from './label-own-marks';
@@ -186,7 +186,7 @@ export function expandBetween(doc: Doc, id: number, stay?: number): number[] {
 
 /** A label with one bond, at the `end` of its text it is at, given the bond it lost: to an atom across from the other. Returns that atom. */
 function capped(doc: Doc, id: number, end: 'L' | 'R'): { cap: Atom; lost: Bond; far: Atom } {
-  const a = doc.atoms.get(id)!, b = doc.bonds.get(doc.adj.get(id)![0])!, far = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
+  const a = doc.atoms.get(id)!, [b] = endBonds(doc, a), far = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
   const cap = doc.addAtom(2 * a.x - far.x, 2 * a.y - far.y, 6);
   return { cap, far, lost: doc.addBond(id, cap.id, 1, 'solid', { beginEnd: `${end === 'L' ? 'R' : 'L'}:${a.label}` }) };
 }
@@ -196,10 +196,11 @@ function capped(doc: Doc, id: number, end: 'L' | 'R'): { cap: Atom; lost: Bond; 
  * its O left is a formate, not an acid. `end`: which end of its text the bond it has is at.
  */
 export function cutSaysOther(doc: Doc, a: Atom, end: 'L' | 'R'): boolean {
-  const b = doc.bonds.get(doc.adj.get(a.id)![0])!, one = atomLabelGraph(a), part = new Doc();
+  // (without its charge or radical, and a hydrogen or dative bond on it, which change nothing of which end is which)
+  const [b] = endBonds(doc, a), bare = { charge: 0, radical: undefined }, one = atomLabelGraph({ ...a, ...bare }), part = new Doc();
   let other = false;
   part.bulk(() => {
-    for (const x of [b.a1, b.a2]) { const p = doc.atoms.get(x)!; part.addAtom(p.x, p.y, p.z, structuredClone(p)); }
+    for (const x of [b.a1, b.a2]) { const p = doc.atoms.get(x)!; part.addAtom(p.x, p.y, p.z, { ...structuredClone(p), ...(x === a.id ? bare : {}) }); }
     part.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
     part.reserveIds(doc.idMark);
     const { lost } = capped(part, a.id, end), link = labelBridge(part, part.atoms.get(a.id));
@@ -212,7 +213,8 @@ export function cutSaysOther(doc: Doc, a: Atom, end: 'L' | 'R'): boolean {
 
 /** Draw out such a label, with hydrogens in place of the bond it lost: the atoms it became, none where its text says the same or it can't be drawn out. Call inside an edit. */
 export function drawOutCut(doc: Doc, id: number, end: 'L' | 'R'): number[] {
-  if (!cutSaysOther(doc, doc.atoms.get(id)!, end)) return [];
+  // (a hydrogen or dative bond on it would have to follow one of the atoms, which the drawing doesn't say)
+  if (doc.adj.get(id)!.length > 1 || !cutSaysOther(doc, doc.atoms.get(id)!, end)) return [];
   const { cap, far } = capped(doc, id, end), a = doc.atoms.get(id)!, { isotope } = a, g = labelBridge(doc, a)?.graph;
   // (its mass number is one of its atoms')
   const marked = isotope && g ? labelIsotopeAtom(a.label!, a.z, g.atoms.map((x) => x.z), isotope) : -1;
@@ -232,7 +234,10 @@ function clearOf(doc: Doc, id: number, ids: readonly number[], far: Vec): void {
   const was = made.map((x) => sub(doc.atoms.get(x)!, at)), spin = (p: Vec, t: number): Vec => ({ x: at.x + p.x * Math.cos(t) - p.y * Math.sin(t), y: at.y + p.x * Math.sin(t) + p.y * Math.cos(t) });
   const met = (t: number) => was.reduce((n, p) => { const q = spin(p, t); return n + [...doc.atomsNear(q, near)].filter((x) => !own.has(x.id)).length + (dist(q, far) < near ? 1 : 0); }, 0);
   const turns = [0, 120, -120, 60, -60, 90, -90].map((d) => d * Math.PI / 180), best = turns.reduce((p, q) => (met(q) < met(p) ? q : p));
-  if (best) made.forEach((x, k) => { const q = spin(was[k], best); doc.updateAtom(x, { x: q.x, y: q.y }); });
+  if (!best) return;
+  const brackets = bracketedCopy(doc, doc.fragmentOf(id));
+  moveRigid(doc, made, at, best, { x: 0, y: 0 });
+  followBrackets(doc, brackets);
 }
 
 /**
