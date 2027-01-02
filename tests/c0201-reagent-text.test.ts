@@ -30,6 +30,8 @@ describe('reagents typed as text', () => {
     const pieces = (text: string) => reagentPieces(text).map((p) => [p.name, p.equiv]);
     expect(pieces('5 mol% Pd2(dba)3, 10 mol % dppf, NaOtBu (1.4 equiv), toluene')).toEqual([['Pd2(dba)3', 0.05], ['dppf', 0.1], ['NaOtBu', 1.4], ['toluene', undefined]]);
     expect(pieces('1,5 eq. NaH, 2 equivalents of MeI, K2CO3 2 equiv; 1. 1.2 equiv n-BuLi (2.5 M in hexanes)')).toEqual([['NaH', 1.5], ['MeI', 2], ['K2CO3', 2], ['n-BuLi', 1.2]]);
+    // (left as written where more than one name or amount is said)
+    for (const text of ['2 equiv MeI at 0 °C', '2 equiv each of NaH and MeI', 'NaH 1 to 2 equiv', 'NaH 1.1 – 1.5 equiv', 'MeI 3 × 2 equiv', '5 mol% Pd(OAc)2 10 mol% PPh3', 'ca. 2 equiv', 'additional 0.5 equiv']) expect(pieces(text)).toEqual([[text, undefined]]);
     // (an amount alone, and a percentage that is no mol %)
     expect(pieces('2 equiv, 5 mol%, 10% HCl, 10% Pd/C')).toEqual([['2 equiv', undefined], ['5 mol%', undefined], ['10% HCl', undefined], ['10% Pd/C', undefined]]);
   });

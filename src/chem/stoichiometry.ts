@@ -153,10 +153,11 @@ export function reagentPieces(textIn: string): ReagentPiece[] {
     }
     // (an amount with no brackets, before the name or after it: "5 mol% Pd2(dba)3", "1.2 equiv of NaH", "K2CO3 2 equiv")
     const first = /^(\d{1,3}(?:[.,]\d{1,3})?|\.\d{1,3}) ?(equiv(?:alents?|s)?|eq|mol ?%)\.? (?:of )?(?=\S)/i.exec(t), last = first ? null : / (\d{1,3}(?:[.,]\d{1,3})?|\.\d{1,3}) ?(equiv(?:alents?|s)?|eq|mol ?%)\.?$/i.exec(t);
-    const bare = first ?? last;
-    if (bare && piece.equiv === undefined) {
+    const bare = first ?? last, name = first ? t.slice(first[0].length) : t.slice(0, last?.index);
+    // (only with a name of one word: "2 equiv each of NaH and MeI", "NaH 1 to 2 equiv" and "MeI 2 equiv 0 °C" are left as written)
+    if (bare && piece.equiv === undefined && /^\S*[A-Za-z\d)\]]$/.test(name) && !/^(?:each|total|excess|additional|another|extra|more|ca|up|per)$/i.test(name)) {
       piece.equiv = Number(bare[1].replace(',', '.')) / (/%/.test(bare[2]) ? 100 : 1);
-      t = (first ? t.slice(first[0].length) : t.slice(0, last!.index)).trim();
+      t = name;
     }
     piece.name = t;
     if (t) out.push(piece);
