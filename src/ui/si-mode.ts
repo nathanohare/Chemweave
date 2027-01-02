@@ -8494,7 +8494,7 @@ export class SiMode {
       for (const c of doubtful) {
         if (busy.cancelled) return;
         const drawn = c.structure ? (await this.host.siFacts([c.structure]).catch(() => null))?.[0] ?? null : null;
-        const named = !drawn && c.name ? await Promise.resolve(this.host.nameFacts?.(c.name)).then((f) => f ?? null, () => null) : null;
+        const named = c.name ? await Promise.resolve(this.host.nameFacts?.(c.name)).then((f) => f ?? null, () => null) : null;
         settleAdduct(c, drawn, { file: read.file_name, named });
         // (the picture only when one line there has both masses: two compounds can share the calculated one)
         const d = c.adduct_doubt, found = partText((c.values.hrms as Json | undefined)?.found);

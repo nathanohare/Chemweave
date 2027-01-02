@@ -561,7 +561,7 @@ This project opens with no reading problems and three warnings that it should ha
 | `yield` | `{"percent", "mass", "mass_unit", "note"}`: mg, g, µg |
 | `physical_state` | `{"text"}` |
 | `nmr` | list of `{"id", "nucleus", "label", "text"}`; nucleus 1H, 13C, 19F, 31P, 11B, 15N, 29Si, 2H, 77Se, 119Sn, 195Pt |
-| `hrms` | `{"ionization", "adduct", "found", "species", "formula", "reports"}`; `"adduct_typed": true` is kept beside an adduct that was typed or chosen in Chemweave, so nothing fills over it (leave it as it is). `"undecided"` holds what Import SI read for an empty box but wasn’t sure of: leave it as it is too, and fill in the box only when you know the value |
+| `hrms` | `{"ionization", "adduct", "found", "species", "formula", "reports"}`; `"adduct_typed": true` is kept beside an adduct that was typed or chosen in Chemweave, so nothing fills over it (leave it as it is). `"undecided"` holds what Import SI read but wasn’t sure of, and counts only while its box is empty: leave it as it is too, and fill in the box only when you know the value |
 | `spectra` | list of `{"file", "type", "title", "struct_caption"}` in `spectra/` |
 | `files` | list of `{"file", "caption", "placement", "label"}` in `files/`; placement `inline`, `appendix` or `exclude` |
 | `mp` | `{"value": "113–115", "solvent": ""}` |

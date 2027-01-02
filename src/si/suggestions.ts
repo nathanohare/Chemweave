@@ -9,8 +9,8 @@
 //     "source": {"file": "Example SI.pdf", "page": 8, "text": "HRMS (ESI) …", "mark": "calcd for …"},
 //     "rejected": {"by", "at"}}}}
 //
-// It counts only while its box is empty: anything typed there, in an older version too, decides it,
-// and emptying the box brings it back. A rejected one stays, so that the box is known to be empty on
+// It counts only while its box is empty: anything accepted or typed there, in an older version too,
+// decides it, and emptying the box brings it back. A rejected one stays, so that the box is known to be empty on
 // purpose and no default is read into it.
 
 import { cloneJson } from './pyjson';
@@ -31,6 +31,8 @@ export interface Suggestion {
   /** None: nothing could be read, only the lines are shown. */
   readings: Reading[];
   source?: SuggestionSource;
+  /** Something known speaks against the readings, or the ion is a rare one: not among those accepted together. */
+  doubtful?: true;
   rejected?: { by: string; at: string };
 }
 
@@ -51,6 +53,7 @@ export function suggestionOf(value: unknown, part: string): Suggestion | null {
     // (a reading that doesn't fill its own box can't be accepted)
     readings: (Array.isArray(s.readings) ? s.readings : []).map(readingOf).filter((r): r is Reading => !!r?.set[part]?.trim()),
     ...(from ? { source: { text: str(from.text), ...(str(from.file) ? { file: str(from.file) } : {}), ...(Number(from.page) > 0 ? { page: Number(from.page) } : {}), ...(str(from.mark) ? { mark: str(from.mark) } : {}) } } : {}),
+    ...(s.doubtful === true ? { doubtful: true as const } : {}),
     ...(no ? { rejected: { by: str(no.by), at: str(no.at) } } : {}),
   };
 }
@@ -69,8 +72,19 @@ export function setSuggestion(value: Json, part: string, s: Suggestion | null): 
 export function accepted(value: Json, part: string, r: Reading): Json {
   const next = cloneJson(value) as Json;
   for (const [k, t] of Object.entries(r.set)) if (k === part || !str(next[k]).trim()) next[k] = t;
-  setSuggestion(next, part, null);
   return next;
+}
+
+/**
+ * The value with a box typed in. One of its readings, typed out, is accepted whole; anything else
+ * (or nothing) takes back what a reading accepted before had put in the other boxes.
+ */
+export function withTyped(value: Json, part: string, text: string, isSame: (a: string, b: string) => boolean = (a, b) => a === b): Json {
+  const s = suggestionOf({ ...value, [part]: '' }, part), next = { ...value, [part]: text };
+  if (!s) return next;
+  const was = str(value[part]).trim(), same = (t: string) => s.readings.find((r) => t && isSame(r.set[part], t)), old = same(was), now = same(text.trim());
+  if (old && old !== now) for (const [k, t] of Object.entries(old.set)) if (k !== part && next[k] === t) delete next[k];
+  return now ? { ...accepted(next, part, now), [part]: text } : next;
 }
 
 /** The value with its suggestion rejected: the box stays empty. */

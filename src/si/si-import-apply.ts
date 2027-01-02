@@ -24,7 +24,7 @@ import type { ImportedCompound, ImportedGP, ImportPlan } from './si-import';
 import type { ImportedCover, ImportedFigure, ImportedSection } from './si-import-text';
 import { hrmsSpecies } from './checks';
 import { settleAdduct } from './hrms-evidence';
-import { UNDECIDED_KEY, suggestedParts } from './suggestions';
+import { UNDECIDED_KEY, suggestedParts, suggestionOf } from './suggestions';
 import { rstrip } from './py';
 import { pastedMolfileQueries } from './live-si';
 import { sameFormula, type MolFacts } from './chem';
@@ -690,8 +690,9 @@ async function mergeCompound(project: SiProject, comp: SiCompound, c: ImportedCo
     const def = ALL_FIELDS.get(key)!;
     if (removed.has(key)) { kept.push(def.label); continue; }
     // (a value typed in is kept even when its field was taken off the page: removing a field keeps its value)
+    // (and a box left blank on purpose stays so)
     // (a field with only some of its boxes typed in is not empty either: the imported value would replace what was typed)
-    if (project.fieldFilled(comp, def) || partlyTyped(def, v[key])) { kept.push(def.label); continue; }
+    if (project.fieldFilled(comp, def) || partlyTyped(def, v[key]) || suggestedParts(v[key]).some((k) => suggestionOf(v[key], k)!.rejected)) { kept.push(def.label); continue; }
     // (as on a new page: what the import gives, and the boxes it doesn't give left empty, not the program's choices;
     // what the field keeps besides its boxes, such as the HRMS reports added and whether they print, stays)
     const own = def.kind === 'parts' && isObj(v[key]) && isObj(value) ? Object.fromEntries(Object.entries(v[key]).filter(([k]) => k !== UNDECIDED_KEY && !(def.parts ?? []).some((p) => p.key === k))) : null;

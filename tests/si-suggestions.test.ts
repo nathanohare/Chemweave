@@ -14,11 +14,11 @@ import { JournalFolder } from '../src/si/journal';
 import * as I from '../src/si/si-import';
 import { applyPlan } from '../src/si/si-import-apply';
 import { molFacts, type MolFacts } from '../src/si/chem';
-import { hrmsAdduct } from '../src/si/fields';
+import { hrmsAdduct, sameAdduct } from '../src/si/fields';
 import { hrmsSentence } from '../src/si/blocks';
 import { compoundHrms } from '../src/si/checks';
 import { settleAdduct, withoutKnownFormula } from '../src/si/hrms-evidence';
-import { accepted, isUndecided, rejected, reopened, suggestionOf, UNDECIDED_KEY } from '../src/si/suggestions';
+import { accepted, isUndecided, rejected, reopened, suggestionOf, UNDECIDED_KEY, withTyped } from '../src/si/suggestions';
 import { suggestionsOf } from '../src/ui/si-suggestions';
 import { SiMode } from '../src/ui/si-mode';
 
@@ -110,6 +110,17 @@ describe('an HRMS line with no adduct', () => {
     ['the structure wins over the name', 'HRMS (ESI) m/z: calcd for C8H9O 121.0648, found 121.0650.', 'CC(=O)c1ccccc1', PHENYL, '[M+H]+', []],
     ['a radical cation in EI', 'HRMS (EI) m/z: calcd for C16H10 202.0783, found 202.0780.', 'c1cc2ccc3cccc4ccc(c1)c2c34', '', '[M]+•', []],
     ['EI with a structure that isn’t what is printed', 'HRMS (EI) m/z: calcd for C16H10 202.0783, found 202.0780.', PHENYL, '', null, ['[M]+•']],
+    // (masses: AME2020, doi:10.1088/1674-1137/abddaf, added up, less the electron’s; no source needed: the SMILES are inputs)
+    ['a chloride adduct in negative mode', 'HRMS (ESI−) m/z: calcd 157.0062, found 157.0060.', BENZOIC, '', '[M+Cl]−', []],
+    ['a fragment in EI, which isn’t the whole compound', 'HRMS (EI) m/z: calcd 104.0621, found 104.0622.', PHENYL, '', null, ['[M−H2O]+•']],
+    ['a sugar’s chloride, with nothing known', 'HRMS (ESI−) m/z: calcd for C6H12ClO6 215.0328, found 215.0330.', '', '', null, ['[M−H]−', '[M+Cl]−', '[M+HCOO]−']],
+    ['a borate’s anion, with nothing known', 'HRMS (ESI−) m/z: calcd for C6H5BF3 145.0442, found 145.0440.', '', '', null, ['[M−H]−', '[M]−']],
+    ['a sulfonate salt as drawn', 'HRMS (ESI−) m/z: calcd 171.0121, found 171.0120.', 'Cc1ccc(S(=O)(=O)[O-])cc1.[Na+]', '', '[M]−', []],
+    ['an amine’s hydrochloride drawn as ions', 'HRMS (ESI) m/z: calcd for C8H12N+ 122.0964, found 122.0965.', '[NH3+]CCc1ccccc1.[Cl-]', '', '[M+H]+', []],
+    // (masses: AME2020, doi:10.1088/1674-1137/abddaf, added up, less the electron’s; no source needed: the SMILES are inputs)
+    ['the strongest peak of two bromines, in EI', 'HRMS (EI) m/z: calcd for C6H4Br2 235.8654, found 235.8655.', 'Brc1ccc(Br)cc1', '', '[M]+•', []],
+    ['the same in ESI', 'HRMS (ESI) m/z: calcd for C7H7Br2O 266.8838, found 266.8840.', 'OCc1cc(Br)cc(Br)c1', '', '[M+H]+', []],
+    ['a negative ion in a line that says positive mode', 'HRMS (ESI+) m/z: calcd for C7H5O2 121.0295, found 121.0290.', BENZOIC, '', null, []],
   ])('%s', (_what, line, structure, name, adduct, asked) => {
     const c = read(line, { name: 'Example' });
     settleAdduct(c, structure ? factsOf(structure) : null, { named: name ? factsOf(name) : null });
@@ -164,7 +175,13 @@ describe('a suggestion', () => {
     const v = value(), s = suggestionOf(v, 'adduct')!;
     const yes = accepted(v, 'adduct', s.readings[0]);
     expect(yes).toMatchObject({ adduct: '[M+H]+', found: '139.0313' });
-    expect(UNDECIDED_KEY in yes).toBe(false);
+    expect(isUndecided(yes, 'adduct')).toBe(false);
+    // (emptied again, it waits again, without the formula it had brought)
+    const emptied = withTyped(yes, 'adduct', '');
+    expect([hrmsAdduct(emptied), emptied.formula]).toEqual(['', undefined]);
+    // (typed out, it is the same as accepted, its formula too)
+    expect(withTyped(v, 'adduct', '[M+H]⁺', sameAdduct)).toMatchObject({ adduct: '[M+H]⁺', formula: 'C8H7Cl' });
+    expect(withTyped(yes, 'adduct', '[M+Na]+', sameAdduct).formula).toBeUndefined();
     const no = rejected(v, 'adduct', 'Researcher', '2027-01-02T00:00:00');
     expect(hrmsAdduct(no)).toBe('');
     expect(suggestionOf(no, 'adduct')).toMatchObject({ rejected: { by: 'Researcher' } });
@@ -274,6 +291,12 @@ describe('Review Suggestions', () => {
     await tick(80);
     expect([0, 1, 2].map((i) => adductOf(p, i))).toEqual(['[M+H]+', undefined, undefined]);
     expect(suggestionsOf(p).map((x) => x.compound)).toEqual([p.compounds[2].id]);
+  });
+  it('takes a double-click for one value', async () => {
+    const { p } = await open(two());
+    for (const detail of [1, 2]) document.querySelector('.si-sug-reading')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+    await tick(80);
+    expect([0, 1].map((i) => adductOf(p, i))).toEqual(['[M+H]+', undefined]);
   });
   it('changes nothing that was typed or decided since it was shown', async () => {
     const { p } = await open(two());

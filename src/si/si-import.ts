@@ -2295,9 +2295,7 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     }
     into.hrms_calcd = calcd;
     // (the usual reading of an ion's formula, or the one its ionization gives)
-    if (f && value.adduct && !isAdductPrinted && !into.adduct_doubt) doubt('No adduct is printed', [reading(value.adduct, f, `M is ${shownM(f)}`)],
-      { isPrinted: eiIonization(ion) || (!'+-−'.includes(signed || 'x') && negativeEsi(ion)) || /^\[M\]/.test(value.adduct) });
-    if (!value.adduct && !into.adduct_doubt) doubt('No adduct is printed', [], { quaternary: formula && charges === 1 ? maybeQuaternary(formula, 1, into.name)?.[1] : undefined });
+    if (!isAdductPrinted && !into.adduct_doubt) doubt('No adduct is printed', !value.adduct ? [] : f ? [reading(value.adduct, f, `M is ${shownM(f)}`)] : [{ label: chem.adductDisplay(value.adduct), set: { adduct: value.adduct } }], { quaternary: formula && charges === 1 ? maybeQuaternary(formula, 1, into.name)?.[1] : undefined });
     values.hrms = value;
     return true;
   }

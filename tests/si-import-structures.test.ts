@@ -82,6 +82,16 @@ describe('Import SI: structures from ChemDraw drawings in Word', () => {
     expect(a.warnings.some((w) => w.includes('was taken instead'))).toBe(true);
   });
 
+  it('takes any ion of the labeled structure for an HRMS with no adduct printed', async () => {
+    const plan = I.analyse(files.get('C6H6O')!.paras), a = plan.compounds.find((c) => c.cid === '5a')!;
+    // (phenylium, phenol less water: C6H5⁺ 77.0386, no source needed: AME2020 masses less the electron's, doi:10.1088/1674-1137/abddaf)
+    delete a.values.hrms;
+    I.parseData('HRMS (ESI) m/z: calcd for C6H5+ 77.0386, found 77.0388.', a);
+    await assignStructures(plan, tools);
+    expect(smiles(a.structure)).toBe('Oc1ccccc1');
+    expect(a.warnings.filter((w) => w.includes('does not fit'))).toEqual([]);
+  });
+
   it('stores the imported structures (the HRMS formula they now give dropped)', async () => {
     const plan = await planFor('C6H6O');
     plan.compounds[1].use_structure = false;              // (unticked: not stored)

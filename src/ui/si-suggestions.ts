@@ -3,10 +3,10 @@
 // Nothing here is filled in until the person accepts or types it.
 
 import type { MolFacts } from '../si/chem';
-import { fieldDef } from '../si/fields';
+import { fieldDef, sameAdduct } from '../si/fields';
 import { readingChecks, type Check } from '../si/hrms-evidence';
 import { localIso, fieldKeys, valuesOf, type SiCompound, type SiProject } from '../si/project';
-import { accepted, rejected, reopened, suggestedParts, suggestionOf, type Reading, type Suggestion } from '../si/suggestions';
+import { accepted, rejected, reopened, suggestedParts, suggestionOf, withTyped, type Reading, type Suggestion } from '../si/suggestions';
 import { addInfo } from './info-tip';
 
 type Json = Record<string, unknown>;
@@ -21,7 +21,8 @@ function button(text: string, title: string, run: () => void, cls = 'si-btn'): H
   const b = el('button', cls, text);
   b.type = 'button';
   b.title = title;
-  b.addEventListener('click', run);
+  // (the second click of a double-click is on what the first one brought there)
+  b.addEventListener('click', (e) => { if (e.detail < 2) run(); });
   return b;
 }
 const icon = (path: string): string => `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
@@ -82,7 +83,7 @@ export function suggestionsOf(p: SiProject, withRejected = false): (Entry)[] {
 /** `to`, for a value whose suggestion is still `s`: a click or key press that comes late changes nothing else. */
 const still = (s: Suggestion, part: string, to: (v: Json) => Json): Next => (v) => { const at = suggestionOf(v, part); return at && JSON.stringify(at) === JSON.stringify(s) ? to(v) : null; };
 const take = (s: Suggestion, r: Reading, part: string): Next => still(s, part, (v) => accepted(v, part, r));
-const typed = (s: Suggestion, text: string, part: string): Next => still(s, part, (v) => ({ ...v, [part]: text }));
+const typed = (s: Suggestion, text: string, part: string): Next => still(s, part, (v) => withTyped(v, part, text, part === 'adduct' ? sameAdduct : undefined));
 const no = (s: Suggestion, p: SiProject, part: string): Next => still(s, part, (v) => rejected(v, part, p.byName, localIso(new Date())));
 const again = (s: Suggestion, part: string): Next => still(s, part, (v) => reopened(v, part));
 
@@ -284,7 +285,7 @@ export class SuggestionsPage {
       const paper = this.text(e.x!.s), url = this.host.lines(e.place);
       if (url) { const img = el('img', 'si-sug-lines'); img.src = url; img.alt = 'The original lines, as in the PDF'; paper.prepend(img); }
       box.append(head, paper);
-    } else box.append(head, el('p', 'muted si-note', 'The original lines are kept only until a value is accepted. Undo brings them back.'));
+    } else box.append(head, el('p', 'muted si-note', 'The original lines are shown while a value isn’t decided. Undo, or emptying the box, brings them back.'));
     const svg = this.host.drawing(c), facts = this.host.factsOf(c)?.info;
     const page = el('div', 'si-sug-mol');
     if (svg) { const pic = el('div', 'si-sug-pic'); pic.innerHTML = svg; page.append(pic); }
@@ -347,7 +348,7 @@ export class SuggestionsPage {
   private group(p: SiProject, list: { x: Entry | null; place: Place; c: SiCompound }[]): HTMLElement {
     const box = el('div', 'si-sug-group'), head = el('div', 'si-sug-bar');
     // (one that the structure or the mass speaks against is left to be decided by itself)
-    const open = list.flatMap((e) => (this.isTodo(e) && e.x.s.readings.length === 1 && !this.checks(e.x).some((k) => k.isFor === false) ? [e.x] : []));
+    const open = list.flatMap((e) => (this.isTodo(e) && e.x.s.readings.length === 1 && !e.x.s.doubtful && !this.checks(e.x).some((k) => k.isFor === false) ? [e.x] : []));
     const all = button(`Accept All (${open.length})`, 'Accept every value listed here with a single reading that nothing speaks against, as one step of Undo', () => void this.decide(list, open.map((x) => this.one(x, take(x.s, x.s.readings[0], x.part))), 'Accept All Suggestions'), 'si-btn si-sug-main');
     all.disabled = p.readOnly || !open.length;
     head.append(el('b', 'si-sug-what', this.together), button('One at a Time', 'Go through them one at a time', () => { this.together = ''; this.again(); }), all);
@@ -362,6 +363,7 @@ export class SuggestionsPage {
       const reads = el('span');
       reads.append(el('b', '', one ? x.s.readings[0].label : x.s.readings.length ? `${x.s.readings.length} readings` : 'not read'));
       if (one && x.s.readings[0].note) reads.append(el('small', 'muted', x.s.readings[0].note));
+      reads.append(el('small', 'muted', x.s.why));
       for (const k of one ? this.checks(x) : []) if (k.isFor === false) reads.append(el('small', 'is-no', k.text));
       row.append(this.text(x.s, 'si-sug-line'), reads, acts);
       box.append(row);
