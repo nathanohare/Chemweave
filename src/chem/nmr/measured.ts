@@ -179,11 +179,17 @@ export class MeasuredStore {
       const ms = hit.shifts.filter((m) => m.atom === atom && m.nuc === nuc);
       return ms.find((m) => m.solvent === solvent) ?? ms.find((m) => m.solvent === null) ?? null;
     };
+    // A list with a proton nowhere near its prediction has its peaks on the wrong atoms (NMRShiftDB2's paracetamol, entry 89614, puts
+    // the CH3 at 9.11 ppm and two ring H at 4.32), so none of its 1H values are used. (Not 13C: there it can be the prediction that is off.)
+    const misplaced = shifts.some((s, i) => {
+      const m = s.h1 && g.atoms[i].el === 'C' ? pick(pos[i], '1H') : null;
+      return !!m && Math.abs(m.value - s.h1!.value) > Math.max(1.5, 4 * s.h1!.spread);
+    });
     let changed = 0;
     shifts.forEach((s, i) => {
       for (const nuc of ['13C', '1H'] as const) {
         const field = nuc === '13C' ? 'c13' : 'h1';
-        if (!s[field]) continue;
+        if (!s[field] || (misplaced && nuc === '1H')) continue;
         const m = pick(pos[i], nuc);
         if (!m) continue;
         s[field] = { value: m.value, spread: 0, radius: codes[i].length - 1, n: 1, measured: { source: hit.source, solvent: m.solvent } };

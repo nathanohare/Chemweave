@@ -32,7 +32,7 @@ import { onOneLine } from '../text/one-line';
 import { WORD_MAX_COLS } from '../table';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
-export const READER_VERSION = 19;
+export const READER_VERSION = 21;
 
 /** Called with a message; return false to stop. */
 export type Progress = ((message: string) => boolean | void) | null;
@@ -527,9 +527,10 @@ function majorOf(cell: string): string {
 export function wordTable(rows: string[][]): P.Table | null {
   for (let h = 0; h < Math.min(4, rows.length); h++) {
     const header = spannedTitles(rows[h], rows[h + 1]);
+    const over = header.map((t, k) => { const a = h ? rows[h - 1][k]?.trim() ?? '' : ''; return a === t.trim() || /^(?:table|scheme)\b/i.test(a) || (rows[h - 1]?.length > 1 && rows[h - 1].every((x) => x.trim() === a)) ? '' : a; });
     const fields = header.map((c) => P.headerField(c));
     if (!(fields.some((f) => ['yield', 'yield_nmr', 'ee', 'er', 'dr'].includes(f)) && fields.some((f) => ['product_id', 'entry', 'substrate_id'].includes(f)))) continue;
-    const titles = [...header];
+    let titles = [...header];
     // (columns with one title, told apart by the group over them: "Ligand L1" over Yield and ee, "Ligand L2" over Yield and ee)
     const grouped = new Set<number>();
     const under = groupsUnder(header, rows[h + 1]);
@@ -552,6 +553,11 @@ export function wordTable(rows: string[][]): P.Table | null {
         if (extra && aboveIn === under && RESULTS.includes(P.headerField(extra))) titles[k] = extra;
         else if (extra && !titles[k].includes(extra)) titles[k] = titles[k] ? `${titles[k]} ${extra}`.trim() : extra;
       }
+    }
+    if (P.columnBlocks(titles).length < 2) {
+      // (the row under the heading, where it has no entry of its own; a title merged down is there twice)
+      const below = rows[h + 1]?.[0]?.trim() && rows[h + 1][0].trim() !== header[0].trim() ? [] : (rows[h + 1] ?? []);
+      titles = P.titlesWithNotes(titles, over, below.map((c, k) => (c.trim() === header[k]?.trim() ? '' : c)), rows[h + 2] ?? []);
     }
     const outRows: P.TableRow[] = [];
     // (each half of a table set in two halves side by side has rows of its own)

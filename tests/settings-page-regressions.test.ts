@@ -271,7 +271,7 @@ it('scales the style from the chosen preset\'s bond length when the bond length 
 it('marks the butane torsion preview\'s minima and maxima where they are', async () => {
   const torsionPreview = vi.fn<Editor['torsionPreview']>();
   const show: typeof newmanSettings = async (prefs, previews) => {
-    for (const method of ['xtb', 'mmff'] as const) previews.chart({ ...prefs, method }, document.createElement('canvas'));
+    for (const method of ['engine', 'mmff'] as const) previews.chart({ ...prefs, method }, document.createElement('canvas'));
   };
   const open = shell<() => Promise<void>>(`${shellFunction('linkRs')}\n${shellFunction('newmanSettingsPage')}`,
     'newmanSettingsPage', {

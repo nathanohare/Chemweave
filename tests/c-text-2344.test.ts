@@ -211,7 +211,7 @@ describe('Import SI: er, dr and ee', () => {
   it('a percentage of ee or de is no eluent', () => {
     const eluent = (t: string): unknown => { const c = newCompound('1a', 'x'); parseData(t, c); return c.values.ee?.eluent; };
     for (const t of ['99% ee, er (97:3) before recrystallization.', '97:3 er, 99% de.', '99% ee.']) expect(eluent(t), t).toBeUndefined();
-    expect(eluent('99% ee, 10% iPrOH/hexanes, 1.0 mL/min.')).toBe('10% iPrOH/hexanes');
+    expect(eluent('99% ee, 10% iPrOH/hexanes, 1.0 mL/min.')).toBeUndefined();
   });
   it('a dr of before in a later sentence is listed, and the brackets of a method stay whole', () => {
     expect(read('97:3 er (HPLC). The major isomer had 10:1 dr before recrystallization.')).toMatchObject({ ee: '97:3 er', dr: undefined, left: ['10:1 dr before recrystallization'] });

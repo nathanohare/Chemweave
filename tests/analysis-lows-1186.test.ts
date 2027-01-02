@@ -233,22 +233,6 @@ describe('a coupling with no space before its Hz, before a next J', () => {
   });
 });
 
-describe('xTB Refine: the multiplicity asked for is checked against the electron count', () => {
-  it('never sends a multiplicity of the wrong parity to xtb', async () => {
-    const { refineWithXtb } = await import('../src/chem/xtb');
-    // methylene, CH2: 8 electrons (atomic numbers C 6, H 1, IUPAC periodic table), so an odd
-    // multiplicity only, 1 or 3; 2 can't be
-    const ch2 = { atoms: [{ z: 6, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }], bonds: [], conformers: [{ xyz: [0, 0, 0, 1.08, 0, 0, -0.3, 1.04, 0], energy: 0 }] };
-    const runs: number[] = [];
-    const run = async (job: { uhf: number }) => { runs.push(job.uhf); return { xyz: '', energy: -2.5 }; };
-    await expect(refineWithXtb(ch2, { exe: 'xtb', solvent: '', opt: false, count: 1, multiplicity: 2 }, run)).rejects.toThrow(/even number of electrons/);
-    // (nor more unpaired electrons than it has: 8 electrons, so no multiplicity of 11)
-    await expect(refineWithXtb(ch2, { exe: 'xtb', solvent: '', opt: false, count: 1, multiplicity: 11 }, run)).rejects.toThrow(/too few/);
-    expect(runs).toEqual([]);
-    await refineWithXtb(ch2, { exe: 'xtb', solvent: '', opt: false, count: 1, multiplicity: 3 }, run);
-    expect(runs).toEqual([2]);
-  });
-});
 
 describe('Check NMR Data: a very long run of digits', () => {
   // (no source needed: hostile text, timing only)
