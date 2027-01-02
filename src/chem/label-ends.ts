@@ -82,6 +82,18 @@ export function sayLabelEnds(doc: Doc, id: number): void {
   say(doc, a, left, left === e.left ? e.right : e.left);
 }
 
+/**
+ * Say so too for a label read from a file whose right end is known by the character its bond there goes to, the last (a Molfile's group): the bonds are at its
+ * ends, as in any drawing here, and the text is shown turned round where the page would say otherwise. Call inside the step that reads it.
+ */
+export function endsOfCharacter(doc: Doc, id: number): void {
+  const a = doc.atoms.get(id), e = a?.label ? endsOf(doc, id) : null, drawn = e ? [e.left, e.right].filter((bid) => charOf(doc.bonds.get(bid)!, id) !== undefined) : [];
+  if (!a || !e || drawn.length !== 1 || drawn[0] !== e.right || charOf(doc.bonds.get(e.right)!, id) !== a.label!.length - 1) return;
+  doc.updateBond(e.right, doc.bonds.get(e.right)!.a1 === id ? { beginAttach: undefined } : { endAttach: undefined });
+  say(doc, a, e.left, e.right);
+  if (leftOnPage(doc, a) !== e.left) turnRound(doc, a, e.left, e.right);
+}
+
 /** Whether a bond of a label says which end of it it is at. */
 const saysEnds = (doc: Doc, a: Atom): boolean => bondsOf(doc, a.id).some((b) => (b.a1 === a.id ? b.beginEnd : b.endEnd));
 

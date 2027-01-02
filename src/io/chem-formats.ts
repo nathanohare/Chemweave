@@ -48,6 +48,7 @@ import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { FLAT_Z, is3D, type Flattened } from './molfile-3d';
 import { parseNoDoctype, xmlChars } from './xml';
 import { carboxylateEnds } from '../chem/bridge-net';
+import { endsOfCharacter } from '../chem/label-ends';
 import { labelJoinAt, atomLabelGraph, CARBONYL_AS_DRAWN, chargedDiatomic, countedInBrackets, diatomicOrder, isCarbonylLabel, isGenericLabel, kekuleForms, kekulize, labelGraph, linkRead, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { labelCharge } from '../label-charge';
 import { plainText } from '../richtext';
@@ -3341,6 +3342,7 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
       }
       drawMulticentres(doc, centres, ids);
       plainOnLines(doc, m, ids);
+      for (const id of ids) if (id !== undefined) endsOfCharacter(doc, id);
       addRepeatBrackets(doc, m, P);
       // a chiral flag of 1 (the wedges show the absolute configuration) comes in as an Abs flag on
       // each structure it applies to (review F1-R02, F1c-R03); a flag of 0 becomes a Rac flag only
@@ -3468,6 +3470,7 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
   }
   drawMulticentres(doc, centres, ids);
   plainOnLines(doc, m, ids);
+  for (const id of ids) if (id !== undefined) endsOfCharacter(doc, id);
   const brackets = addRepeatBrackets(doc, m, (x, y) => ({ x: cx + (x - mx) * k, y: cy - (y - my) * k }));
   opts.shapes?.push(...brackets);
   // a chiral flag of 1 comes in as an Abs flag beside each structure it applies to, so saving it again keeps it
