@@ -121,13 +121,11 @@ describe('pKa values of a drawn molecule', () => {
   });
 
   it('finds a table compound drawn with stereo the table leaves out', () => {
-    // alanine 2.35, 9.69 and lactic acid 3.86 in water (Williams' pKa compilation, which draws neither
-    // with stereo); alanine has an acid and a base, so its steps are the compound's, on no atom
-    const ala = answer('C[C@H](N)C(=O)O');
-    expect(ala.compound.some((c) => c.name === 'Alanine' && c.values[0] === 2.35)).toBe(true);
-    expect(ala.sites.some((x) => x.from.how === 'measured' && x.solvent === 'water')).toBe(false);
-    // (lactic acid's alcohol O–H is a site too, so its 3.86 is the compound's)
-    expect(answer('C[C@@H](O)C(=O)O').compound.find((c) => c.name === 'Lactic acid')?.values).toEqual([3.86]);
+    // alanine 2.35, 9.69 and lactic acid 3.86 in water (Williams' pKa compilation and the curated
+    // site table, which draw neither with stereo)
+    const ala = answer('C[C@H](N)C(=O)O').sites.filter((x) => x.solvent === 'water');
+    expect(ala.map((x) => [x.kind, x.value])).toEqual([['acid', 2.35], ['base', 9.69]]);
+    expect(answer('C[C@@H](O)C(=O)O').sites.find((x) => x.solvent === 'water')?.value).toBe(3.86);
   });
 
   it('shows measured values the network has no site for or disagrees with', () => {
@@ -153,11 +151,10 @@ describe('pKa values of a drawn molecule', () => {
     // succinic acid 4.19, 5.48 (Williams): the neutral acid's is 4.19 alone
     const suc = answer('O=C(O)CCC(=O)O').sites.filter((x) => x.kind === 'acid' && x.solvent === 'water' && x.group === 'carboxylic acid');
     expect(suc.map((x) => x.value)).toEqual([4.19]);
-    // lysine 2.18, 8.95, 10.53 (Williams): the source doesn't say which step is which atom's, so
-    // they are the compound's, and each site keeps its prediction
-    const lys = answer('NCCCCC(N)C(=O)O');
-    expect(lys.compound.find((c) => c.name === 'Lysine')?.values).toEqual([2.18, 8.95, 10.53]);
-    expect(lys.sites.every((x) => x.from.how !== 'measured' || x.solvent === 'DMSO')).toBe(true);
+    // lysine 2.18, 8.95, 10.53 (Dawson et al.): the curated site table puts 8.95 on the α-amine and
+    // 10.53 on the side chain's, as biochemistry texts assign them
+    const lys = answer('NCCCCC(N)C(=O)O').sites.filter((x) => x.kind === 'base' && x.solvent === 'water');
+    expect(lys.map((x) => [x.atom, x.value])).toEqual([[0, 10.53], [6, 8.95]]);
   });
 
   it('keeps water and DMSO values apart, water first', () => {
@@ -306,11 +303,11 @@ describe('pKa values of a drawn molecule', () => {
   }, 120000);
 
   it('puts a measured value on an atom only where the source leaves no doubt which atom it is', () => {
-    // cysteine 1.71, 8.33, 10.78 in water (Williams' pKa compilation): three steps over a carboxylic
-    // acid, an amine and a thiol, so they are the compound's, not any atom's
-    const cys = answer('N[C@@H](CS)C(=O)O');
-    expect(cys.compound.find((c) => c.name === 'Cysteine' && c.values.length === 3)?.values).toEqual([1.71, 8.33, 10.78]);
-    expect(cys.sites.some((x) => x.from.how === 'measured' && x.solvent === 'water')).toBe(false);
+    // cysteine 1.71, 8.33, 10.78 in water (Dawson et al.): on its atoms from the curated site table,
+    // its S–H and NH₃⁺ steps marked as overlapping (Benesch and Benesch 1955)
+    const cys = answer('N[C@@H](CS)C(=O)O').sites.filter((x) => x.solvent === 'water');
+    expect(cys.map((x) => x.value)).toEqual([1.71, 8.33, 10.78]);
+    expect(cys.filter((x) => x.from.how === 'measured' && x.from.coupled).length).toBe(2);
     // carbonic acid 6.37, 6.35, 3.58 (Williams): bicarbonate's own steps aren't in the row, so no
     // atom of the drawn ion gets 3.58, and the row is listed as its parent's
     const hco3 = answer('OC([O-])=O');
@@ -373,8 +370,88 @@ describe('pKa values of a drawn molecule', () => {
     // maleic acid drawn with its H: the C=C stays, so both carboxylic acids are found (no source needed: only that the structure reads)
     const m = RDKit.get_mol('[H]/C(C(=O)O)=C(/[H])C(=O)O'), j = m.get_json(); m.delete();
     expect(predictPka(j, RDKit)!.sites.some((x) => x.kind === 'acid' && x.group === 'carboxylic acid')).toBe(true);
-    // alanine 2.35, 9.69 (Williams) beside pentanoic acid: alanine's steps are still listed for it
-    expect(answer('CC(N)C(=O)O.CCCCC(=O)O').compound.some((c) => c.name === 'Alanine')).toBe(true);
+    // creatinine 4.84, 9.2 (Williams) beside pentanoic acid: creatinine's steps are still listed for it
+    expect(answer('CN1CC(=O)N=C1N.CCCCC(=O)O').compound.some((c) => c.name === 'Creatinine')).toBe(true);
+  });
+
+  it('puts a curated compound\'s steps on its atoms, however it is drawn', () => {
+    // glycine 2.34, 9.6 (Dawson et al., Data for Biochemical Research, 1959): the COOH and NH₃⁺
+    const val = (smi: string) => answer(smi).sites.filter((x) => x.solvent === 'water').map((x) => [x.kind, x.atom, x.value, x.from.how]);
+    expect(val('NCC(=O)O')).toEqual([['acid', 4, 2.34, 'measured'], ['base', 0, 9.6, 'measured']]);
+    expect(val('[NH3+]CC([O-])=O')).toEqual([['acid', 0, 9.6, 'measured'], ['base', 3, 2.34, 'measured']]);
+    expect(val('NCC([O-])=O')).toEqual([['base', 0, 9.6, 'measured'], ['base', 3, 2.34, 'measured']]);
+    // cysteine 1.71, 8.33, 10.78 (Dawson et al.): the S–H and NH₃⁺ steps overlap (Benesch and Benesch 1955)
+    const cys = answer('N[C@@H](CS)C(=O)O').sites.filter((x) => x.solvent === 'water');
+    const sh = cys.find((x) => x.atom === 3)!;
+    expect(sh).toMatchObject({ kind: 'acid', value: 8.33 });
+    expect(sh.from.how === 'measured' && sh.from.coupled).toEqual([0]);
+    // oxalic acid 1.23, 4.19 (Williams' compilation): both O–H share the first step, the second follows
+    const ox = answer('OC(=O)C(=O)O').sites.find((x) => x.solvent === 'water')!;
+    expect(ox).toMatchObject({ value: 1.23, alike: [0, 5] });
+    expect(ox.from.how === 'measured' && ox.from.later).toEqual([4.19]);
+    // dihydrogen phosphate: phosphoric acid 2.12, 7.21, 12.32 (Bjerrum et al., Stability Constants, thermodynamic):
+    // its O⁻ a base at 2.12, its O–H an acid at 7.21
+    expect(val('OP(=O)(O)[O-]')).toEqual([['acid', 0, 7.21, 'measured'], ['base', 4, 2.12, 'measured']]);
+    // barbituric acid's N-anion is a minor form, so it gets none of the table's values
+    expect(answer('O=C1CC(=O)[N-]C(=O)N1').sites.some((x) => x.value === 3.9 || x.value === 12.5)).toBe(false);
+    // cysteine's COOH carries no note about the S–H and NH₃⁺ overlap
+    const cooh = answer('N[C@@H](CS)C(=O)O').sites.find((x) => x.value === 1.71)!;
+    expect(cooh.from.how === 'measured' && cooh.from.note).toBeFalsy();
+    // barbituric acid 3.9, 12.5 (Williams): the first step is the C5–H's
+    expect(answer('O=C1CC(=O)NC(=O)N1').sites.find((x) => x.value === 3.9)?.atom).toBe(2);
+    // histidine 1.82, 6.0, 9.17 (Dawson et al.): the imidazole's lone-pair N a base at 6.0, whichever N carries the H
+    for (const smi of ['NC(Cc1c[nH]cn1)C(=O)O', 'NC(Cc1cnc[nH]1)C(=O)O']) expect(answer(smi).sites.some((x) => x.kind === 'base' && x.value === 6 && x.solvent === 'water'), smi).toBe(true);
+    // arginine 2.17, 9.04, 12.48 (Dawson et al.): the guanidine a base at 12.48, with either C=N drawn
+    for (const smi of ['N=C(N)NCCCC(N)C(=O)O', 'NC(N)=NCCCC(N)C(=O)O']) expect(answer(smi).sites.some((x) => x.kind === 'base' && x.value === 12.48), smi).toBe(true);
+    // tyrosine 2.20, 9.11, 10.07 (Lehninger 1975, via PubChem's HSDB record): the phenol 10.07, coupled with the amine
+    const tyr = answer('NC(Cc1ccc(O)cc1)C(=O)O').sites.find((x) => x.value === 10.07)!;
+    expect(tyr.kind).toBe('acid');
+    expect(tyr.from.how === 'measured' && tyr.from.coupled?.length).toBe(1);
+    // methionine 2.28, 9.21 (Ullmann's, via PubChem's HSDB record)
+    expect(answer('CSCCC(N)C(=O)O').sites.filter((x) => x.solvent === 'water').map((x) => x.value)).toEqual([2.28, 9.21]);
+    // lactic acid 3.86 (Williams) at its carboxylic acid
+    expect(val('CC(O)C(=O)O')).toEqual([['acid', 5, 3.86, 'measured']]);
+  });
+
+  it('every curated entry reads, and each value is a row of the water or Key pKa Values table with its paper', () => {
+    const sites = JSON.parse(readFileSync('src/kb/pka-sites.json', 'utf8')) as { papers: string[]; rows: { name: string; smiles: string; steps: [number, number, number][]; papers: number[]; basis: string; cited?: boolean }[] };
+    const key = JSON.parse(readFileSync('src/kb/pka-key.json', 'utf8')) as { papers: string[]; rows: [number, string, string, string, number[]][] };
+    const tabled = (v: number, paper: string) => PKA_VALUES.some((r) => r.solvent === 'Water' && r.papers.includes(paper) && r.pka.replace(/~/g, '').split(',').map(Number).some((x) => Math.abs(x - v) < 1e-9))
+      || key.rows.some((r) => Number(r[3]) === v && r[4].some((i) => key.papers[i] === paper));
+    // (the two the tables lack, cited from PubChem's HSDB records; no other entry may skip the check)
+    const citedOnly = new Set(['Tyrosine', 'Methionine']);
+    for (const e of sites.rows) {
+      const m = RDKit.get_mol(e.smiles.replace(/:\d+\]/g, ']'));
+      expect(m?.is_valid(), e.name).toBe(true);
+      const atoms = JSON.parse(m!.get_json()).molecules[0].atoms as { impHs?: number }[];
+      m?.delete();
+      // (each mapped atom, as the entry's own reading of its SMILES finds it, has an H for each of its steps)
+      const tokens = [...e.smiles.matchAll(/\[[^\]]+\]|Br|Cl|[BCNOPSFIbcnops]/g)].map((x) => x[0]);
+      expect(tokens.length, `${e.name}: atoms`).toBe(atoms.length);
+      for (const [n] of e.steps) {
+        const i = tokens.findIndex((x) => x.endsWith(`:${n}]`));
+        expect(i, `${e.name} site ${n}`).toBeGreaterThanOrEqual(0);
+        expect(atoms[i].impHs ?? 0, `${e.name} site ${n} H`).toBeGreaterThanOrEqual(e.steps.filter((x) => x[0] === n).length);
+      }
+      expect(['paper', 'gap', 'symmetry', 'single']).toContain(e.basis);
+      expect(!!e.cited, e.name).toBe(citedOnly.has(e.name));
+      for (const [, v, p] of e.steps) {
+        expect(sites.papers[p], e.name).toBeTruthy();
+        if (!e.cited) expect(tabled(v, sites.papers[p]), `${e.name} ${v}`).toBe(true);
+      }
+    }
+  });
+
+  it('flags a row no second measurement confirms, and still shows it', () => {
+    // threonine's 2.63, 10.43 (Dawson et al., Data for Biochemical Research, 1959): listed for the
+    // compound with its source and a note that it is uncertain, drawn neutral or as a salt
+    for (const smi of ['CC(O)C(N)C(=O)O', 'C[C@@H](O)[C@H]([NH3+])C(=O)O.[Cl-]']) {
+      const c = answer(smi).compound.find((x) => x.name === 'Threonine' && x.solvent === 'water');
+      expect(c?.values, smi).toEqual([2.63, 10.43]);
+      expect(c?.note, smi).toMatch(/^Uncertain/);
+    }
+    // the Knowledge Base's row carries the same note
+    expect(PKA_VALUES.find((v) => v.name === 'Threonine' && v.pka === '2.63, 10.43')?.notes).toMatch(/Uncertain/);
   });
 
   it('never calls a charged atom and an uncharged one alike', () => {
