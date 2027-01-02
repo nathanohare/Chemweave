@@ -33,7 +33,7 @@ import { pushAll } from '../io/min-max';
 import { drBeforeLabel, drPattern, methodAside, plainRatios, ratioAfterIsOwn, ratioNext, ratioPoints, unclearRatios, valuesFirst, ofMaterial, METHOD_NOTE } from './dr';
 import { amountPoints, decimalPoints } from './decimal-points';
 import { goesOnAsSentence } from './caption-sentence';
-import { findLabel, gpCitations, GP_LABEL_SOURCE, labelAtStart, type GpCitation } from './gp-labels';
+import { findLabel, gpCitations, labelAtStart, labelInside, type GpCitation } from './gp-labels';
 import { isOwnNumber, isOwnYield } from './own-number';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -146,7 +146,6 @@ const RUN_IN = rx(`^(?P<name>[^.]{3,250}?)\\s*\\(\\s*(?P<stereo>${STEREO})(?P<id
 const NOT_NAME = rx('\\b(?:was|were|is|are|the|to|from|with|by|using|according|following|prepared|obtained|afforded|gave|yield|synthesis|general|procedure|see|table|scheme|figure)\\b', 'i');
 // ("GPC Analysis", "GPC-MALS" and "GPC – Molecular Weight Data" are gel permeation chromatography: "GPC" is Procedure C only as a label, "GPC: Amide coupling")
 const GP = rx('^(?:(?:\\d+(?:\\.\\d+)*|S\\d+|[IVX]+)\\.?\\s+)?(?P<head>(?i:general|typical|representative)\\s+(?i:experimental\\s+)?(?i:procedures?)|GP(?!(?![IVX]{1,4}[a-d]?\\b)[A-Za-z]{2}|C(?!\\s*[:.]|\\s+[–—-]\\s)|C[\\s:.–—-]+(?i:analys[ie]s|chromato|instrument|molecular\\s+weight|(?:data|traces?|curves?|measurements?|conditions?|mals|sec|ri|uv)\\b)))(?P<rest>.*)$', 's');
-const GP_LABEL_INSIDE = new RegExp(`\\((?:GP|[Gg]eneral\\s+[Pp]rocedure)\\s*[-–]?\\s*(${GP_LABEL_SOURCE})\\)`, 'u');
 const LEADERS = rx('(?:\\.\\s?){5,}|…{2,}');   // a table of contents' dot leaders
 export { goesOnAsSentence };
 const CAPTION = rx('^(?:Scheme|Figure|Fig\\.|Table|Chart)\\s+S?\\d+[A-Za-z]?\\b', '', (m, t) => !goesOnAsSentence(t.slice(m.index + m[0].length)), false);
@@ -242,10 +241,10 @@ export function gpHeading(textIn: string, plain = false): [string, string] | nul
     rest = rest.slice(lm.end);
   }
   if (plain && (label || text.endsWith('.')) && goesOn(rest)) return null;
-  const inside = GP_LABEL_INSIDE.exec(rest);
+  const inside = labelInside(rest);
   if (inside) {
-    label = label || inside[1];
-    rest = rest.slice(0, inside.index) + rest.slice(inside.index + inside[0].length);
+    label = label || inside.label;
+    rest = rest.slice(0, inside.index) + rest.slice(inside.end);
   }
   let title = strip(rest, ' :.,–—-');
   title = sub(rx('^(?:for|of)\\s+(?:the\\s+)?', 'i'), '', title);

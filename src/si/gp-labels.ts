@@ -1,30 +1,41 @@
 // The label of a general procedure ("A", "2", "2b", "A1.1", "IIa", "A-1"): the one way Import SI reads it in a heading
 // and in a sentence that cites it. A label is read whole or not at all, never cut at its point or hyphen ("A-1" is not A).
 
-const DASH = '[-‐‑‒–−]';
-/** Capitals, numbers and Roman numerals; a small letter alone too, but "a" and "i" only at the end of a phrase ("general procedure a solution of"). */
-const LETTERS = '[IVX]{1,4}[a-d]?|[A-Z]{1,2}\\d{1,2}[a-z]?|[A-Z][a-d]|[A-Z]{1,2}|[b-hj-z](?!\\.\\p{L})|[ai](?=\\*{0,3}\\s*(?:[,.;:)]|$))';
-/** (a number before a unit is an amount: "the general procedure, 2 mmol") */
-const AMOUNT = '(?!\\s?(?:[mµμn]?mol|[mµμk]?g|[mµμ]?L|equiv|h|min)(?![\\p{L}\\p{N}]))';
-const DIGITS = `[1-9]\\d?(?:[A-Za-z]|${AMOUNT})`;
-/** ("A–C", several procedures, is read whole as well, so it is not taken for A) */
-const TAIL = `(?:(?:\\.|${DASH})\\d{1,2}[a-z]?|${DASH}(?:[IVX]{1,4}|[A-Za-z]))`;
-const END = `(?![\\p{L}\\p{N}]|(?:\\.|${DASH})\\p{N})`;
-/** A whole label, as a regular expression's source (with the "u" flag). */
-export const GP_LABEL_SOURCE = `(?:${LETTERS}|${DIGITS})${TAIL}{0,2}${END}`;
-
-const LABEL_START = new RegExp(`^\\s*${DASH}?\\s*(?:\\((${GP_LABEL_SOURCE})\\)|(${GP_LABEL_SOURCE})\\)?)`, 'u');
+/**
+ * Capitals, numbers and Roman numerals ("IIa"); a small letter alone too, but "a" and "i" only at the end of a phrase ("general procedure a
+ * solution of"). A number before a unit is an amount ("the general procedure, 2 mmol"). Then a part after a point or a hyphen, "A1.1", "A-1"; also
+ * "A–C", several procedures, which is so not taken for A.
+ */
+const LABEL = /^(?:[IVX]{1,4}[a-d]?|[A-Z]{1,2}\d{1,2}[a-z]?|[A-Z][a-d]|[A-Z]{1,2}|[b-hj-z](?!\.\p{L})|[ai](?=\*{0,3}\s?(?:[,.;:)]|$))|[1-9]\d?(?:[A-Za-z]|(?!\s?(?:[mµμn]?mol|[mµμk]?g|[mµμ]?L|equiv|h|min)(?![\p{L}\p{N}]))))(?:[.‐‑‒–−-]\d{1,2}[a-z]?|[‐‑‒–−-](?:[IVX]{1,4}|[A-Za-z])){0,2}(?![\p{L}\p{N}]|[.‐‑‒–−-]\p{N})/u;
 /** A number with a letter in parentheses, "Typical procedure (2a)", is a compound's. */
 const COMPOUND_ID = /^\d+[a-z]$/;
 
+/** The label at the start of `text`, in parentheses or not; `end`: where it ends. */
+function labelAt(text: string): { label: string; end: number; inParens: boolean } | null {
+  const inParens = text.startsWith('('), label = LABEL.exec(text.slice(inParens ? 1 : 0, 60))?.[0] ?? '';
+  if (!label || (inParens && (text[label.length + 1] !== ')' || COMPOUND_ID.test(label)))) return null;
+  return { label, end: label.length + (inParens ? 2 : 0), inParens };
+}
+
 /** The label at the start of what follows "General Procedure" in a heading, and where it ends; null without one. */
 export function labelAtStart(rest: string): { label: string; end: number } | null {
-  const m = LABEL_START.exec(rest);
-  return !m || (m[1] && COMPOUND_ID.test(m[1])) ? null : { label: m[1] ?? m[2], end: m[0].length };
+  const start = /^\s*(?:[‐‑‒–—−-]\s*)?/.exec(rest)![0].length, found = labelAt(rest.slice(start));
+  if (!found) return null;
+  const end = start + found.end;
+  return { label: found.label, end: !found.inParens && rest[end] === ')' ? end + 1 : end };   // ("A) Amides")
+}
+
+/** The label a heading gives in parentheses, "Synthesis of amides (GP-C)". */
+export function labelInside(text: string): { label: string; index: number; end: number } | null {
+  for (const m of text.matchAll(/\((?:GP|[Gg]eneral\s[Pp]rocedure)\s?[‐‑–-]?\s?/g)) {
+    const at = m.index + m[0].length, found = labelAt(text.slice(at));
+    if (found && !found.inParens && text[at + found.end] === ')') return { label: found.label, index: m.index, end: at + found.end + 1 };
+  }
+  return null;
 }
 
 /** A label as it is compared: every kind of hyphen alike. */
-const labelKey = (label: string): string => label.replace(new RegExp(DASH, 'gu'), '-');
+const labelKey = (label: string): string => label.replace(/[‐‑‒–−]/g, '-');
 
 /** Which of `labels` is `label`: the same one, or the only one that differs in capitals alone; -1 for none. */
 export function findLabel(label: string, labels: readonly string[]): number {
@@ -47,31 +58,34 @@ export interface GpCitation {
   marks: string;
 }
 
-const CITATION = new RegExp(`(?:([Gg](?:eneral|ENERAL)\\s+(?:[Ee](?:xperimental|XPERIMENTAL)\\s+)?[Pp](?:rocedure|ROCEDURE))(s?)|([Gg][Pp])(?!\\p{N}))(?!\\p{L})`, 'gu');
-const GLUED = new RegExp(`GP(?=${GP_LABEL_SOURCE})`, 'gu');
-const CITED_LABEL = new RegExp(`^(\\*{0,3}\\s*${DASH}?\\s*)(\\*{0,3})(?:\\((${GP_LABEL_SOURCE})\\)|(${GP_LABEL_SOURCE}))`, 'u');
-const LITERATURE_BEFORE = /\b(?:reported|published|literature|known)\s+(?:\p{L}+\s+)?\**$/iu;
+const CITATION = /(general\s+(?:experimental\s+)?procedure)(s?)(?!\p{L})/giu, GP = /GP(?!\p{Ll})|gp(?![\p{L}\p{N}])/gu;
+/** What can stand between the name and its label: bold or italic ends or starts, a space, a hyphen. */
+const BETWEEN = /^(\*{0,3}\s*(?:[‐‑–-]\s*)?)(\*{0,3})/;
+const LITERATURE_BEFORE = /\b(?:reported|published|literature|known)\s(?:\p{L}+\s)?\**$/iu;
 const LITERATURE_AFTER = /^\**\s*(?:\^\{|(?:of|by|from)\s+\p{Lu}\p{Ll}+|(?:previously\s+)?(?:reported|published)|(?:described|developed)\s+(?:by|in\s+(?:the\s+)?literature))/u;
 
 /** Where a sentence (markup) names a general procedure. A raised or lowered number after it is a reference's, no label. */
 export function gpCitations(markup: string): GpCitation[] {
   const starts: { at: number; end: number; name: string; plural: boolean }[] = [];
-  for (const m of markup.matchAll(CITATION)) starts.push({ at: m.index, end: m.index + m[0].length, name: m[0], plural: !!m[2] });
-  for (const m of markup.matchAll(GLUED)) starts.push({ at: m.index, end: m.index + 2, name: '', plural: false });
+  for (const m of markup.matchAll(CITATION)) starts.push({ at: m.index, end: m.index + m[0].length, name: m[1], plural: !!m[2] });
+  for (const m of markup.matchAll(GP)) starts.push({ at: m.index, end: m.index + 2, name: m[0], plural: false });
   const out: GpCitation[] = [];
   for (const s of starts.sort((a, b) => a.at - b.at)) {
     if (/[\p{L}\p{N}]/u.test(markup[s.at - 1] ?? '')) continue;
-    const after = markup.slice(s.end), m = s.plural ? null : CITED_LABEL.exec(after);
-    let label = m ? m[3] ?? m[4] : '', end = s.end, marks = '';
+    const after = markup.slice(s.end, s.end + 120), between = BETWEEN.exec(after)!, glued = s.name === 'GP' && /^\p{L}/u.test(after);
+    const found = s.plural ? null : labelAt(after.slice(between[0].length));
+    // ("GPCR", "GPS" name no procedure, nor does "GPC", gel permeation chromatography, without its heading: `glued`)
+    if (glued && !found) continue;
     // ("the general procedure (2)": a reference's or a compound's number, unless it is written as a name, "General Procedure (2)")
-    if (m?.[3] && (COMPOUND_ID.test(m[3]) || (/^\d/.test(m[3]) && /^g/.test(s.name) && !/P/.test(s.name)))) label = '';
-    if (m && label) {
-      end = s.end + m[0].length;
-      const opened = (m[1].match(/\*+/)?.[0] ?? '') + m[2];
+    const label = found && !(found.inParens && /^\d/.test(found.label) && /^g[a-z\s]+$/.test(s.name)) ? found.label : '';
+    let end = s.end, marks = '';
+    if (label) {
+      end += between[0].length + found!.end;
+      const opened = (between[1].match(/\*+/)?.[0] ?? '') + between[2];
       if (opened && markup.startsWith(opened, end)) end += opened.length;
       else marks = opened;
     }
-    out.push({ label, index: s.at, end, glued: !s.name, literature: !label && (LITERATURE_BEFORE.test(markup.slice(Math.max(0, s.at - 40), s.at)) || LITERATURE_AFTER.test(after)), marks });
+    out.push({ label, index: s.at, end, glued, literature: !label && (LITERATURE_BEFORE.test(markup.slice(Math.max(0, s.at - 40), s.at)) || LITERATURE_AFTER.test(after)), marks });
   }
   return out;
 }
