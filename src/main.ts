@@ -3658,17 +3658,17 @@ const page3d = { at: 0, of: '' };
 /** The atom last drawn or changed when the window last followed. */
 let edited3d: number | null = null;
 /** What each atom was then, with its bonds: one that differs now was edited, whichever tool did it. */
-let atoms3d: { in: object; version: number; was: Map<number, string> } | null = null;
+let atoms3d: { in: object; version: number; restores: number; was: Map<number, string> } | null = null;
 /** An atom of the structure last shown, or that had no model to show. */
 let root3d: { in: object; id: number } | null = null;
 /** The atoms drawn or changed since the window last followed (moved ones aren't): none the first time in a drawing. */
 function changed3d(): number[] {
-  if (atoms3d?.in === doc.contentsKey && atoms3d.version === doc.version) return [];
+  if (atoms3d?.in === doc.contentsKey && atoms3d.version === doc.version && atoms3d.restores === doc.restores) return [];
   const now = new Map<number, string>();
-  for (const a of doc.atoms.values()) now.set(a.id, `${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}:${a.radical ?? ''}:${a.hDot ?? ''}:${a.attach ?? ''}`);
-  for (const b of doc.bonds.values()) for (const id of [b.a1, b.a2]) now.set(id, `${now.get(id)}|${b.id}:${b.a1}:${b.order}:${b.display}`);
+  for (const at of drawnAtomIds(doc)) { const a = doc.atoms.get(at)!; now.set(at, `${a.z}:${a.label ?? ''}:${a.charge}:${a.isotope}:${a.radical ?? ''}:${a.hDot ?? ''}:${a.attach ?? ''}`); }
+  for (const b of doc.bonds.values()) for (const id of [b.a1, b.a2]) if (now.has(id)) now.set(id, `${now.get(id)}|${b.id}:${b.a1}:${b.order}:${b.display}`);
   const was = atoms3d?.in === doc.contentsKey ? atoms3d.was : null;
-  atoms3d = { in: doc.contentsKey, version: doc.version, was: now };
+  atoms3d = { in: doc.contentsKey, version: doc.version, restores: doc.restores, was: now };
   return was ? [...now].filter(([id, a]) => was.get(id) !== a).map(([id]) => id) : [];
 }
 let follow3dTimer = 0;
