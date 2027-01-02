@@ -214,7 +214,7 @@ const SUBS = '₀₁₂₃₄₅₆₇₈₉';
 const sub = (n: number) => String(n).replace(/\d/g, (d) => SUBS[Number(d)]);
 
 const PKA_TIPS: Record<PkaFrom['how'], string> = {
-  rules: "Estimated in water by Perrin, Dempsey and Serjeant's rules (Hammett and Taft constants). Typical error 0.5–1 unit.",
+  estimated: "Estimated in water by Perrin, Dempsey and Serjeant's rules (Hammett and Taft constants). Typical error 0.5–1 unit.",
   predicted: "Predicted by Chemweave's own model, trained on values measured in water.",
   measured: 'Measured.',
 };
@@ -273,9 +273,10 @@ export function pkaTip(s: ExplainedSite): string {
   const range = s.range && s.range[1] - s.range[0] >= 0.1 ? `${fmtPka(s.range[0], s.value)} to ${fmtPka(s.range[1], s.value)}` : '';
   const f = s.from;
   const first = f.how === 'measured' ? `Measured for ${f.name}: ${f.approx ? 'about ' : ''}${fmtMeasured(s.value, f.approx).replace('~', '')} in ${s.solvent}.\n${f.paper}${range ? `\nOther measurements: ${range}` : ''}`
-    : `${PKA_TIPS[f.how]}${range ? `\nLikely range: ${range} (about 4 in 5 values fall inside).` : ''}`;
+    : `${PKA_TIPS[f.how]}${range ? `\nLikely range: ${range} ${f.how === 'predicted' ? '(about 4 in 5 values fall inside)' : ''}.` : ''}`;
+  const dmso = s.dmso ? `\nMeasured in DMSO, not comparable with water: ${s.dmso.approx ? 'about ' : ''}${fmtMeasured(s.dmso.value, s.dmso.approx).replace('~', '')}.\n${s.dmso.paper}` : '';
   const k = f.how !== 'measured' && s.known && s.known.pka !== null ? `\nFor comparison, ${s.known.name} is ${s.known.approx ? `about ${Math.round(s.known.pka)}, extrapolated` : `${fmtMeasured(s.known.pka)}, measured`} in ${s.solvent}.\n${s.known.paper}` : '';
-  return `${first}${k}${s.caveat ? `\n${s.caveat}` : ''}${s.solvent === 'DMSO' ? '\nDon’t rank it against values in water. The same acid usually has a higher pKa in DMSO.' : ''}`;
+  return `${first}${k}${dmso}${s.caveat ? `\n${s.caveat}` : ''}${s.solvent === 'DMSO' ? '\nDon’t rank it against values in water. The same acid usually has a higher pKa in DMSO.' : ''}`;
 }
 
 const pkaInfo = (tip: string) => `<span class="info-icon info-lines" title="${esc(tip)}" aria-label="Where this comes from">i</span>`;

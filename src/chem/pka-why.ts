@@ -415,6 +415,18 @@ export function siteKind(json: string, atom: number, kind: Kind): string {
   return next.filter((x) => isCarbonyl(g, x)).length > 1 ? 'dicarbonyl C–H' : 'C–H';
 }
 
+/** A group the structure names by itself where neither its family nor its simplest compound does: none otherwise. */
+export function groupHint(json: string, atom: number, kind: Kind): string | null {
+  const g = graphOf(json), next = to(g, atom), z = g.z[atom], ringed = next.some((x) => g.arom.has(x));
+  const so2 = next.some((x) => g.z[x] === 16 && terminalO(g, x).length === 2), acyl = next.filter((x) => isCarbonyl(g, x)).length;
+  if (kind === 'base') return z === 8 ? (next.some((x) => g.z[x] === 7) ? 'N-oxide O' : acyl ? 'carbonyl O' : 'oxygen') : z === 15 ? 'phosphine P' : null;
+  if (z === 8 && next.some((x) => g.z[x] === 6 && !g.arom.has(x) && !acyl && g.nb[x].some((b) => b.bo === 2 && g.z[b.to] === 6))) return 'enol OH';
+  if (z === 7) return so2 ? 'sulfonamide N–H' : acyl > 1 ? 'imide N–H' : g.arom.has(atom) ? 'aromatic N–H' : acyl ? 'amide N–H' : ringed ? 'aniline N–H' : null;
+  if (z !== 6 || acyl !== 1 || simplestLike(json, atom)) return null;
+  const on = next.filter((x) => isCarbonyl(g, x)).flatMap((c) => to(g, c)).filter((x) => x !== atom);
+  return on.some((x) => g.z[x] === 7) ? 'amide α C–H' : on.some((x) => g.z[x] === 8 && g.hs[x]) ? 'acid α C–H' : 'carbonyl α C–H';
+}
+
 /** The simplest compound (by its name in the Knowledge Base's Key pKa Values) with the group that makes a weak C–H or N–H acid one; none where two such groups, or an unusual one, do. */
 export function simplestLike(json: string, atom: number): string | null {
   const g = graphOf(json), z = (x: number) => g.z[x], next = to(g, atom);

@@ -155,7 +155,7 @@ describe('values from a source of their own', () => {
   it('falls back on the rules, and says so, where the source has no answer or fails', () => {
     const m = RDKit.get_mol('Oc1ccccc1');
     try {
-      for (const source of [() => null, () => { throw new Error('x'); }]) expect(panelProps(RDKit, m, source).pka[0]).toMatchObject({ group: 'phenol OH', from: { how: 'rules' } });
+      for (const source of [() => null, () => { throw new Error('x'); }]) expect(panelProps(RDKit, m, source).pka[0]).toMatchObject({ group: 'phenol OH', from: { how: 'estimated' } });
       // (an answer with no sites is an answer)
       expect(panelProps(RDKit, m, () => answer([])).pka).toEqual([]);
     } finally { m.delete(); }

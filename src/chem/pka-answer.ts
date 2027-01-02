@@ -3,29 +3,18 @@
 // list and its explanations (src/chem/pka-sites.ts) are built from this alone.
 
 import type { PkaSite } from './pka';
+import type { PkaOrigin, PkaSiteValue as ModelSite } from './pka/pka-model';
 
-/** Where a value comes from. `rules`: src/chem/pka.ts. */
-export type PkaFrom =
-  | { how: 'predicted' }
-  | { how: 'rules' }
-  | { how: 'measured'; /** The compound measured, this one. */ name: string; paper: string; /** Its sources disagree, or it was extrapolated. */ approx: boolean; /** Its PubChem number. */ cid?: number };
+/** Where a value comes from. `estimated`: the rules of src/chem/pka.ts. */
+export type PkaFrom = PkaOrigin;
 
-export interface PkaSiteValue {
-  /** For a base, the value is the pKa of its conjugate acid (pKaH). */
-  kind: 'acid' | 'base';
-  /** The atom that loses or takes the H⁺, as RDKit's JSON numbers it. */
-  atom: number;
-  /** The atoms equivalent to it by symmetry, itself among them. */
-  alike: number[];
-  /** What the group is, in plain words. */
-  group: string;
-  value: number;
-  /** About four in five true values fall inside. */
+/** One site's value, as the model gives it. */
+export type PkaSiteValue = Omit<ModelSite, 'range'> & {
+  /** Predicted: about four in five true values fall inside. Estimated: the rules' usual error. Measured: the spread between sources. */
   range?: [number, number];
-  /** Values in one solvent are never converted to the other, or compared with it. */
-  solvent: 'water' | 'DMSO';
-  from: PkaFrom;
-}
+  /** The same site's measured value in DMSO, where the one above is for water. Never converted to it, or compared with it. */
+  dmso?: { value: number; paper: string; approx: boolean };
+};
 
 /** A site that could lose or take an H⁺ but has no value, and why, in a sentence. */
 export interface PkaLeftOut { kind: 'acid' | 'base'; atom: number; alike: number[]; group: string; why: string }
@@ -42,6 +31,6 @@ export type PkaSource = (json: string) => PkaAnswer | null;
 
 /** The rules' own sites as an answer. */
 export const answerFromRules = (rules: readonly PkaSite[]): PkaAnswer => ({
-  sites: rules.map((s) => ({ kind: s.kind, atom: s.atom, alike: [s.atom], group: s.group, value: s.pka, solvent: 'water', from: { how: 'rules' } })),
+  sites: rules.map((s) => ({ kind: s.kind, atom: s.atom, alike: [s.atom], group: s.group, value: s.pka, solvent: 'water', from: { how: 'estimated' } })),
   leftOut: [],
 });

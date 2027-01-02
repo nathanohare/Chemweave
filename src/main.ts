@@ -639,6 +639,7 @@ const engineDownText = (retry?: string): string => engineDownTextOf(chem, retry)
 setSmilesMaker((molblock, asDrawn) => (chem.ready ? chem.molToSmiles(molblock, false, asDrawn).catch(() => null) : Promise.resolve(null)));
 // (the engine stopped on a structure or hung, and was restarted: say so where the user looks)
 chem.onRestart = (message) => flash(message, 8000);
+chem.onPkaReady = () => scheduleAnalysis(true);
 const checks = new StructureChecks(doc);
 renderer.checks = checks;
 // (the types of warnings off in the file it is in: a presentation's, or the document's or workbook's whose structure is being drawn)
@@ -22634,7 +22635,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   // analysed, nor never when the analysis fails)
   nmrPanel.attach(panel, []);
   chargePanel.attach(panel, []);
-  const res = await chem.analyze(exports.map((e) => ({ molblock: e.molblock, map: e.map }))).catch((e) => { panel.textContent = String(e); return null; });
+  const res = await chem.analyze(exports.map((e) => ({ molblock: e.molblock, map: e.map })), true).catch((e) => { panel.textContent = String(e); return null; });
   if (!res || stale()) return;
   const roundTrip = performance.now() - t0;
   chemTimes.push(roundTrip);

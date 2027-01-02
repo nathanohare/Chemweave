@@ -71,10 +71,17 @@ export type ExplainedOut = PkaLeftOut & PkaWhy;
 /** A line of the list. */
 export type ListedSite = ExplainedSite | ExplainedOut;
 
-/** The sites as listed: acids by rising value, then bases by falling value, and of each those in water before those in DMSO, which have an order of their own. */
+/** The sites as listed: acids by rising value, then bases by falling value, and of each those in water before those in DMSO, which have an order of their own. A site with both is listed once, in water. */
 export function listedSites(answer: PkaAnswer): PkaSiteValue[] {
   const solv = (s: PkaSiteValue) => (s.solvent === 'water' ? 0 : 1);
-  const of = (kind: 'acid' | 'base', sign: number) => answer.sites.filter((s) => s.kind === kind && Number.isFinite(s.value)).sort((p, q) => solv(p) - solv(q) || sign * (p.value - q.value));
+  const valued = answer.sites.filter((s) => Number.isFinite(s.value)), water = valued.filter((s) => s.solvent === 'water').map((s) => ({ ...s }));
+  const alone = valued.filter((s) => {
+    if (s.solvent === 'water') return false;
+    const same = water.find((w) => w.kind === s.kind && w.alike.some((a) => s.alike.includes(a)));
+    if (same && s.from.how === 'measured') same.dmso = { value: s.value, paper: s.from.paper, approx: s.from.approx };
+    return !same;
+  });
+  const of = (kind: 'acid' | 'base', sign: number) => [...water, ...alone].filter((s) => s.kind === kind).sort((p, q) => solv(p) - solv(q) || sign * (p.value - q.value));
   return [...of('acid', 1), ...of('base', -1)];
 }
 
@@ -107,7 +114,7 @@ export function listedLeftOut(RDKit: any, json: string, out: readonly PkaLeftOut
 const bondedTo = (m: { bonds: { atoms: [number, number] }[] }, a: number): number[] => m.bonds.flatMap((b) => (b.atoms[0] === a ? [b.atoms[1]] : b.atoms[1] === a ? [b.atoms[0]] : []));
 
 /** The molecule with its drawn ions made neutral, as the values are of it: an amino acid is explained alike however it is drawn. */
-function neutralJson(json: string): string {
+export function neutralJson(json: string): string {
   const j = JSON.parse(json), m = j.molecules[0], d = j.defaults?.atom ?? {};
   if (!m.atoms.some((a: { chg?: number }) => a.chg)) return json;
   const of = (key: 'z' | 'impHs' | 'chg', none: number): number[] => m.atoms.map((a: Record<string, number | undefined>) => a[key] ?? d[key] ?? none);
