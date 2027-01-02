@@ -578,13 +578,25 @@ export function changedIds(was: LibraryData, next: LibraryData): string[] {
 }
 
 /**
+ * Whether a stamp is dated later than the time given: only a computer whose clock is ahead writes
+ * one, so a change made here is taken to have happened first (stampedPast, and a library moved).
+ */
+export const datedAhead = (at: number, now: number): boolean => at > now;
+
+/**
  * The library here with the items `changed` in it since the last save stamped later than in the copy `there`, where that copy's time
  * is still to come: the computer that wrote it has its clock ahead, so its time says nothing about which change was the last.
+ * `seenAt`: the stamps that copy had when this save or move first read it. An item whose stamp is
+ * not the one it had then, or that was not there at all, was written while this computer was copying
+ * its PDFs or saving: it is a change made just now at that folder, and it is kept whatever its date says.
  */
-export function stampedPast(mine: LibraryData, there: LibraryData, changed: ReadonlySet<string>, now = Date.now()): LibraryData {
+export function stampedPast(mine: LibraryData, there: LibraryData, changed: ReadonlySet<string>, now = Date.now(), seenAt?: ReadonlyMap<string, number>): LibraryData {
   if (!changed.size) return mine;
   const theirs = new Map<string, number>();
-  const ahead = (id: string, at: number): void => { if (at > now && changed.has(id) && at > (theirs.get(id) ?? 0)) theirs.set(id, at); };
+  // (a stamp that is not the one this copy had when it was first read was written while this computer
+  // was copying or saving: it is a change made just now, whatever its date, and is never written past)
+  const justNow = (id: string, at: number): boolean => seenAt !== undefined && seenAt.get(id) !== at;
+  const ahead = (id: string, at: number): void => { if (datedAhead(at, now) && !justNow(id, at) && changed.has(id) && at > (theirs.get(id) ?? 0)) theirs.set(id, at); };
   for (const list of [there.references, there.compounds, there.collections]) for (const x of list) ahead(x.id, x.modified);
   for (const [id, at] of Object.entries(there.deleted)) ahead(id, at);
   if (!theirs.size) return mine;

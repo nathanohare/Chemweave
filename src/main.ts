@@ -10471,14 +10471,19 @@ async function libraryLocation(): Promise<void> {
     try { note = await moveLibraryHome(lib, keepStore(), choice); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
     if (note === null) return;
     // (what was last read of it, when the folder's file can't be read any more)
-    flash(note ? `Your library is kept on this computer now. ${note}` : 'Your library is kept on this computer now (what was in the folder came with it).', note ? 15000 : 6000);
+    // (a note names the references and compounds this computer kept over the copies in the other
+    // place: it is shown in a message box, which the References window in front can't hide)
+    if (note) await ask('Library Location', [], { ok: 'Close', noCancel: true, note: `Your library is kept on this computer now. ${note}` });
+    else flash('Your library is kept on this computer now (what was in the folder came with it).', 6000);
     return;
   }
   const folder = await pickFolder(lib.place.folder ?? choice.folder ?? '');
   if (!folder) return;
   let note: string;
   try { note = await moveLibrary(lib, keepStore(), folderPlace(folder), { folder }); } catch (e) { await showError(e instanceof Error ? e.message : String(e)); return; }
-  flash(`Your library is kept in ${folder} now. Choose the same folder on your other computers to share it.${note && ` ${note}`}`, note ? 15000 : 8000);
+  const kept = `Your library is kept in ${folder} now. Choose the same folder on your other computers to share it.`;
+  if (note) await ask('Library Location', [], { ok: 'Close', noCancel: true, note: `${kept} ${note}` });
+  else flash(kept, 8000);
   referencesWindow.fill();
   compoundWindow.now()?.fill();
 }
