@@ -53,4 +53,25 @@ describe('an optical rotation in Import SI', () => {
     for (const t of ['[α]_{D}^{20} −1,250 (c 1.0, CHCl3); lit. [α]_{D}^{20} −12.5 (c 1.0, CHCl3)', '[α]_{D}^{20} +112 → +52.7 (c 1.0, H2O), lit.^{14} [α]_{D}^{20} +52.7 (c 1.0, H2O)', 'Lit. [α]_{D}^{20} −12.5 (c 1.0, CHCl3)']) expect(read(t)[0], t).toBeUndefined();
     expect(read('[α]_{D}^{20} +12.5 (c 1.0, CHCl3); lit. [α]_{D}^{20} −13.0 (c 1.0, CHCl3)')[0]).toEqual(ALL);
   });
+  it('is never the literature’s in a first paragraph, or with its words another way, and is the compound’s own in the next sentence', () => {
+    const first = (t: string): [Record<string, string> | undefined, string] => {
+      const c = I.analyse(['**Compound (1)**', `${t}. IR (neat) 1715 cm^{−1}.`].map(para)).compounds[0];
+      return [c.values.rotation, c.unrecognised.join(' | ')];
+    };
+    const value = '[α]_{D}^{20} −12.5 (c 1.0, CHCl3)', own = { ...ALL, value: '-12.5' };
+    for (const before of ['Lit. ', 'Lit.^{14} ', 'Literature values: ', 'Reported optical rotation: ', 'Literature optical rotation: ', 'White solid. Literature values (ref 3): ', 'White solid. Previously reported data: ', 'White solid, reported ']) {
+      const [r, left] = first(before + value);
+      expect(r, before).toBeUndefined();
+      expect(left, before).toContain('−12.5 (c 1.0, CHCl3)');
+    }
+    for (const before of ['White solid. The data agreed with the literature. ', 'White solid. The data agreed with those reported. ', 'mp 100–102 °C (lit. 101 °C), ', 'mp 100–102 °C, lit. 101 °C, ', 'Known compound; ']) expect(first(before + value)[0], before).toEqual(own);
+  });
+  it('has no reference’s number after its brackets, and no part of a number', () => {
+    for (const t of ['[α]_{D}^{20} (c 1.0, CHCl3) −12^{14}', '[α]_{D} (20 °C) −12^{14} (c 1.0, CHCl3)']) expect(read(t), t).toEqual([{ ...ALL, value: '-12' }, '']);
+    const [r, left] = read('[α]_{D}^{20} −12.5 (c=1,250 mg/L, CHCl3)');
+    expect(r).toEqual({ value: '-12.5', temperature: '20', solvent: 'CHCl3' });
+    expect(left).toContain('c=1,250 mg/L');
+    for (const t of ['[α]D 20 [c 1.0, CHCl3] −12.5', '[α]_{D}^{20} −1.2° × 10^{2} (c 1.0, CHCl3)']) expect(read(t)[0], t).toBeUndefined();
+    expect(read('[α]λ=546^{20} −12.5 (c 1.0, CHCl3)')[0]).toEqual({ ...ALL, value: '-12.5', wavelength: '546' });
+  });
 });

@@ -87,7 +87,7 @@ const COUNT_NEXT = /^\s?[•·]{0,2}\s?(?:[2-9]\s?[•·]{0,2}\s?)?[+⁺\-−–
 /** What before a "calcd" says that it is an elemental analysis's: after any other the HRMS reader takes its formula. */
 const ANALYSIS = /(?:\banal\.?|\belemental analysis)[\s:,]{0,3}$/i;
 /** An optical rotation up to the end of its value, "[α]D20 = −12.5" (not its temperature, "[α]54620"). */
-const ROTATION_BEFORE = /\[\s?[αa]\s?\]\s?[^()[\]\s][^()[\]]{0,40}[=:+\-−–\s]\s?\d{1,4}(?:[.,]\d{1,3})?\s?°?$/;
+const ROTATION_BEFORE = /\[\s?[αa]\s?\]\s?(?:[^()[\]\s][^()[\]]{0,40}|[^()[\]]{0,24}\([^()]{1,84}\)[^()[\]]{0,12})[=:+\-−–\s]\s?\d{1,4}(?:[.,]\d{1,3})?\s?°?$/;
 /**
  * The runs' text for matching. A superscript run of up to three digits set right after a letter,
  * digit or bracket and right before a capital letter (inside a formula, "C¹³CH5O2") keeps its
@@ -126,7 +126,7 @@ function matchingText(runs: Run[]): string {
       count = COUNT_NEXT.test(next);
     }
     // (a reference's number after an optical rotation, −12.5¹⁴, is none of its digits)
-    const cite = r.valign === 'super' && /^\d{1,3}(?:[,–-]\d{1,3}){0,4}$/.test(t) && /[\d°]/.test(last) && ROTATION_BEFORE.test(out.slice(-80));
+    const cite = r.valign === 'super' && /^\d{1,3}(?:[,–-]\d{1,3}){0,4}$/.test(t) && /[\d°]/.test(last) && ROTATION_BEFORE.test(out.slice(-160)) && !/[×x·∙⋅•*]\s?10$/.test(out.slice(-4));
     out += t.replace(/\d/g, (d, at: number) => (count ? '₀₁₂₃₄₅₆₇₈₉'[Number(d)] : mass || cite || at < charge ? SUPER_DIGITS[Number(d)] : d));
     charge = Math.max(0, charge - t.length);
     last = t.at(-1) ?? last;

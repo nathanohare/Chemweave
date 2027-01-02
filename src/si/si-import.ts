@@ -1356,10 +1356,15 @@ const ROTATION_UNIT = /^\s?(?:°|º|deg(?:rees?)?\.?)?[\s·∙⋅•]?(?:cm(?:\^
 /** The same with centimeters, "10^{−1} deg cm^{2} g^{−1}" in any order and spelling: the number before it is the usual one. */
 const TENTH_UNIT = /^\s?[×x·∙⋅•*]?\s?10(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?[\s·∙⋅•]{0,2}\(?(?:(?:°|º|deg(?:rees?)?|cm(?:\^\{|<sup>)?[2²](?:\}|<\/sup>)?|g(?:\^\{|<sup>)?[-−–⁻][1¹](?:\}|<\/sup>)?|\/\s?g)[\s·∙⋅•.]{0,2}){3}\)?(?=\s?[([,;.]|\s?$)/;
 /** A rotation's brackets before its value, "[α]D20 (c 1.0, CHCl3) = +12.5", and a temperature in brackets there, "[α]D (20 °C) = −7.5". */
-const BRACKETS_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\](?![^()]{0,24}(?:[+\-−–]\s?\d|\s\d+(?:\.\d+)?\s?°?\s?\([^()]{0,84}\)(?!\s?[=:])))[^[\]=:()]{0,24}?)\s?\((c\s?[=:]?\s?\d[^()]{2,80})\)\s?[=:]?\s?([+\-−–]?\s?\d{1,4}(?:\.\d{1,3})?)(?![\d.]*\d)\s?°?(?=\s?(?:$|[;,.]\s?$))/, WARM_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\][^[\]=:()\d]{0,24}?)\s?\(\s?(\d{1,3}(?:\.\d)?)\s?°\s?C\s?\)\s?[=:]?(?=\s?[+\-−–\d])/;
+const BRACKETS_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\](?![^()]{0,24}(?:[+\-−–]\s?\d|\s\d+(?:\.\d+)?\s?°?\s?\([^()]{0,84}\)(?!\s?[=:])))[^[\]=:()]{0,24}?)\s?\((c\s?[=:]?\s?\d[^()]{2,80})\)\s?[=:]?\s?([+\-−–]?\s?\d{1,4}(?:\.\d{1,3})?)(?![\d.]*\d)\s?°?(?:[⁰¹²³⁴⁵⁶⁷⁸⁹][⁰¹²³⁴⁵⁶⁷⁸⁹,–-]{0,11})?(?=\s?(?:$|[;,.]\s?$))/, WARM_FIRST = /^([^[\]]{0,40}\[\s?[αa]\s?\][^[\]=:()\d]{0,24}?)\s?\(\s?(\d{1,3}(?:\.\d)?)\s?°\s?C\s?\)\s?[=:]?(?=\s?[+\-−–\d])/;
 
-/** What says that the value after it is from the literature: "lit.", "lit.14", "reported:", "literature value [3]". */
-const PUBLISHED = /(?:^|[^A-Za-z])(?:lit|literature|reported|ref|reference|published)\.?(?:\s(?:value|rotation|data))?\s?(?:for\s[^.;]{1,20})?(?:[[(]?[\d⁰¹²³⁴⁵⁶⁷⁸⁹,]{1,7}[\])]?)?[\s:=,(]{0,3}$/i;
+/**
+ * What says that the rotation after it is from the literature: "lit.", "lit.14", "Literature values:", "reported optical rotation [3]". Of its
+ * sentence, and with no other value between ("lit. 101 °C, [α]D …", "agreed with the literature. [α]D …").
+ */
+const PUBLISHED = /(?:^|[^A-Za-z])(?:(?:litt?|refs?)\.?|literature|reported|references?|published)(?![A-Za-z.])\s?[[(]?[\d⁰¹²³⁴⁵⁶⁷⁸⁹,–-]{0,7}[\])]?(?!\s?[°º])(?:\([^()]{0,20}\)|[^\d.;)]){0,60}$/i;
+/** How far before the rotation that is looked for. */
+const PUBLISHED_REACH = 100;
 
 /** A rotation, and what stands after it that no box holds (", lit. +12.0 (c 1.0, CHCl3)"). */
 function readRotation(textIn: string): { value: Values; left: string } {
@@ -1369,6 +1374,8 @@ function readRotation(textIn: string): { value: Values; left: string } {
   // (subscript and superscript digits as plain ones, those of each apart: "[α]₅₄₆²⁰", "[α] ²⁰ ₅₄₆"; and "[α]546, 20 °C = −12.3" as "[α]546 20 = −12.3")
   const text = oneSpace(textIn).replace(/(\[\s?[αa]\s?\])\s?([₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹D](?:\s?[₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹D]){0,11})/, (_, head: string, digits: string) => head + digits.replace(/\s/g, '').replace(/[₀-₉]+|[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g, (run) => `_${subToDigits(run).replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUP_DIGITS.indexOf(c)))}`))
     .replace(/(\[\s?[αa]\s?\][^=:\s(]{0,40}?)λ\s?=?\s?(?=\d)/, '$1')
+    // ("[α]λ=546²⁰": the temperature raised after it)
+    .replace(/(\[\s?[αa]\s?\])\s?(\d{3})([⁰¹²³⁴⁵⁶⁷⁸⁹]{2})(?![⁰¹²³⁴⁵⁶⁷⁸⁹])/, (_, head: string, nm: string, warm: string) => `${head}_${nm}_${[...warm].map((c) => SUP_DIGITS.indexOf(c)).join('')}`)
     .replace(/(\[\s?[αa]\s?\]\s?[^=:\s(,]{0,40}),?\s(\d{1,3}(?:\.\d)?)\s?°\s?C(?=\s?[=:+\-−–]|\s\d)/, '$1 $2')
     // ("[α]D20- 12.5": the sign is the value's)
     .replace(/^([^[\]]{0,40}\[\s?[αa]\s?\][^=:\s(]{0,30}[D\d])([+\-−–])\s(?=\d)/, '$1 $2')
@@ -1383,10 +1390,10 @@ function readRotation(textIn: string): { value: Values; left: string } {
   // (a reference's raised number after it, "−12¹⁴", is none of its digits)
   const rest = text.slice(m.end).replace(/^(\s?°)?[⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}(?:[,–−-][⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}){0,4}/, '$1').replace(TENTH_UNIT, '');
   // ("[α]D 20 (c 1.0, CHCl3) −12.5" and "[α] 20 546 −12.5": a number with no sign, and one with a sign after it, is the temperature or the wavelength)
-  if (/^\d/.test(m.group('v')!) && /^\s?°?\s?(?:\([^()]{0,80}\)\s?)?[=:]?\s?(?:[+\-−–]\s?\d|\d{1,4}\.\d{1,3}\s?°?\s?\.?$)/.test(rest)) return none;
+  if (/^\d/.test(m.group('v')!) && /^\s?°?\s?(?:[([][^()[\]]{0,80}[)\]]\s?)?[=:]?\s?(?:[+\-−–]\s?\d|\d{1,4}\.\d{1,3}\s?°?\s?\.?$)/.test(rest)) return none;
   if (/^(?:\s?°\s?[CF](?![a-z])|\s?(?:K|nm)(?![A-Za-z])|[.,]\d|\s?[-–—−]\s?\d|[^(]{0,40}[=:]\s?[+\-−–]?\d)/.test(rest)) return none;
   // (nor is the number before a power of ten, "−1.2 × 10²", before an arrow, "+112 → +52.7", or with a comma that can be the thousands', "−1,250")
-  if (/^\s?[×x·∙⋅•*]\s?10(?!\d?[.,]\d)|^\s?°?\s?(?:→|⟶|->|(?:to|and|or|\/)\s?[+\-−–]?\s?\d)/.test(rest) || /[1-9]\d{0,2},\d{3}$/.test(m.group('v')!)) return none;
+  if (/^\s?°?\s?[×x·∙⋅•*]\s?10(?!\d?[.,]\d)|^\s?°?\s?(?:→|⟶|->|(?:to|and|or|\/)\s?[+\-−–]?\s?\d)/.test(rest) || /[1-9]\d{0,2},\d{3}$/.test(m.group('v')!)) return none;
   const value: Values = { value: m.group('v')!.replaceAll(' ', '').replaceAll('−', '-').replaceAll('–', '-').replace(',', '.') };
   // (with no D, a number of 300 or more is the wavelength, "[α]546" or "[α]^{20}_{546}", and so is one from 200 up to
   // 272, too hot to be the temperature; 589 is the D line, which the empty box means. What can't be told is kept as
@@ -2060,7 +2067,7 @@ export function parseData(textIn: string, into: ImportedCompound): void {
     if (lm && kind !== 'references' && (spans[k + 1]?.[0] === 'nmr' || !lm.group('label')!.includes('('))) { nextLabel = lm.group('label')!; piece = rstrip(piece.slice(0, lm.index)); }
     piece = rstrip(piece, ' ;,');
     // ("…; lit. [α]D20 −12.5": a published value is never the compound's own, also where its own couldn't be read)
-    const isPublished = kind === 'rotation' && PUBLISHED.test(text.slice(Math.max(0, start - 40), start));
+    const isPublished = kind === 'rotation' && PUBLISHED.test(text.slice(Math.max(0, start - PUBLISHED_REACH), start));
     if ((isPublished || !parseItem(kind, piece, into, labelNext)) && piece) into.unrecognised.push(piece);
     else if (alone) pushAll(into.unrecognised, saidAfter(piece));
     labelNext = nextLabel;
@@ -2363,6 +2370,8 @@ export function dataStart(text: string): number {
     const t = whole.slice(0, START_REACH);
     const own = itemSpans(t).slice(0, 1);
     if (own.length && own[0][1] === 0) return true;
+    // ("Lit. [α]D20 −12.5": a published value is kept with what says so)
+    if (own.length && own[0][0] === 'rotation' && own[0][1] <= 60 && PUBLISHED.test(t.slice(0, own[0][1]))) return true;
     // (a label may come first: "Both rotamers are described together: ¹H NMR …")
     const unlabeled = sub(LABEL_START, '', t);
     const first = itemSpans(unlabeled).slice(0, 1);

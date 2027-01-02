@@ -141,7 +141,7 @@ function piecesAfter(text: string): { text: string; semi: boolean }[] {
     if (ch === '(' || ch === '[') depth++;
     else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
     else if ((ch === ';' || ch === ',') && !depth) {
-      if (ch === ',' && /\d/.test(text[i + 1] ?? '') && /(?:^|\s)\d{1,9}$/.test(text.slice(Math.max(from, i - 11), i))) continue;
+      if (ch === ',' && /\d/.test(text[i + 1] ?? '') && /(?:^|[\s=:])\d{1,9}$/.test(text.slice(Math.max(from, i - 11), i))) continue;
       if (ch === ',' && /(?:^|[\s;,(])(?:\d{1,2}|N|O)[′']?$/.test(text.slice(Math.max(from, i - 5), i)) && !(/[NO]/.test(text[i + 1] ?? '') && /(?:^|[\s;,])[cC]\s?[=:]?\s?\d+$/.test(text.slice(Math.max(from - 1, i - 12, 0), i))) && (/^(?:\d{1,2}|N|O)[′']?(?:,(?:\d{1,2}|N|O)[′']?){0,4}-/.test(text.slice(i + 1, i + 30)) || (text[i - 1] === 'N' && /^\sN-/.test(text.slice(i + 1, i + 4))))) continue;
       out.push({ text: text.slice(from, i).trim(), semi });
       semi = ch === ';' || (semi && !text.slice(from, i).trim());
