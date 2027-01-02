@@ -1661,14 +1661,16 @@ const anotherTime = (text: string, end: number): boolean => {
 };
 /** Where "95/80% ee" or "95 and 80% ee" starts, given where its last number does: two values, of which neither is read. */
 const pairStart = (text: string, at: number): number => at - (/(?:^|[\s(,;])(\d{1,3}(?:\.\d{1,2})?(?:\s?%?\s?\/|\sand)\s?)$/.exec(text.slice(Math.max(0, at - 20), at))?.[1].length ?? 0);
+/** What a text says plainly of another time or material: in brackets, "(starting material: 95% ee)", before an arrow, or "was 80:20 before recrystallization". */
+const TOLD_APART = /\([^()]{0,160}\b(?:crude:|before|prior|starting\smaterial|substrate|precursor)(?![A-Za-z])[^()]{0,160}\)|^.{0,200}?(?:->|[→⟶⇒])|\d{1,3}(?:\.\d{1,3})?\s?(?:%|:\s?\d{1,3}(?:\.\d{1,3})?)(?:\s?[ed]\.?\s?[er]\.?)?\s(?:before\b|prior\sto\b|\(crude\))/gi;
 /** Whether a text with one ee or er read from it says another number of the kind beside words of another time or material: "90% (crude), 99% (recrystallized)". Which is the compound's isn't settled. */
-function severalEe(text: string, value: string): boolean {
-  // (two with a label are unsettled whatever the words, but for the ones of two isomers)
-  if (!ANOTHER_TIME.test(text) && !/\bcrude\b|\brecryst\b|\d(?:\s?%?\s?\/|\sand)\s?\d{1,3}\s?%\s?ee\b/i.test(text) && !(eeDiffer(text) && !/\b(?:major|minor|syn|anti|cis|trans|endo|exo|dia[a-z]{0,20}|isomer)\b/i.test(text))) return false;
+function severalEe(textIn: string, value: string): boolean {
+  if (!ANOTHER_TIME.test(textIn) && !/\b(?:crude|recryst|product|found|lit)\b|\d(?:\s?%?\s?\/|\sand)\s?\d{1,3}\s?%\s?ee\b/i.test(textIn)) return false;
+  const text = textIn.replace(TOLD_APART, ' ');
   const all = value.includes('%')
-    ? [...text.matchAll(/(\d{1,3}(?:\.\d{1,3})?)\s?(?:%|(?=(?:\/|\sand\s)\d{1,3}\s?%\s?ee\b))(?!\s?(?:[a-z]{1,12}\s)?(?:yield|purity|conversion|i-?PrOH|IPA|EtOH|MeOH|[a-z\d-]{0,12}(?:propanol|ethanol))(?![A-Za-z]))/gi)].map((m) => m[1])
-    : [...text.matchAll(/(\d{1,3}(?:\.\d{1,3})?)\s?:\s?(\d{1,3}(?:\.\d{1,3})?)(?!\s?d\.?\s?r)/gi)].filter((m) => !BEFORE_ELUENT.test(text.slice(m.index + m[0].length)) && !/(?:[A-Za-z\d][/:][A-Za-z\d-]+\s?=?|\bd\.?\s?r\.?\s?[=:]?)\s?$/.test(text.slice(Math.max(0, m.index - 40), m.index))).map((m) => `${m[1]}:${m[2]}`);
-  return new Set(all).size > 1;
+    ? [...text.matchAll(/(\d{1,3}(?:\.\d{1,3})?)\s?(?:%|(?=(?:\/|\sand\s)\d{1,3}\s?%\s?ee\b))(?!\s?[A-Za-z\d-]{2,15}\sin\s|\s?(?:[a-z]{1,12}\s)?(?:yield|purity|conversion|i-?PrOH|IPA|EtOH|MeOH|TFA|[a-z\d-]{0,12}(?:propanol|ethanol))(?![A-Za-z]))/gi)].map((m) => m[1])
+    : [...text.matchAll(/(\d{1,3}(?:\.\d{1,3})?)\s?:\s?(\d{1,3}(?:\.\d{1,3})?)(?!\s?d\.?\s?r)/gi)].filter((m) => !BEFORE_ELUENT.test(text.slice(m.index + m[0].length).replace(/^,/, '')) && !/(?:[A-Za-z\d][/:][A-Za-z\d-]+\s?=?|\bd\.?\s?r\.?\s?[=:]?)\s?$/.test(text.slice(Math.max(0, m.index - 40), m.index))).map((m) => `${m[1]}:${m[2]}`);
+  return all.some((v) => v !== value.replace(/^[^\d]+|(?:%|\ser).*$/g, '').replace(/\s/g, ''));
 }
 /** A reading without its value where severalEe says it isn't settled. */
 const settledEe = (v: Values, text: string): Values => {
