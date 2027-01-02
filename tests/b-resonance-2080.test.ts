@@ -123,8 +123,11 @@ describe('Practice', () => {
       expect(other).toMatchObject({ ok: false });
       expect(other.text).toContain('double bond');
     }
-    // (a wavy bond says neither)
-    expect(check(butenoate(false), butenoate(true, true, true)).ok).toBe(true);
+    // (a wavy bond says neither, so the answer says less than the structure it came from, which is
+    // another molecule's drawing: taken before, refused since coordinators #2975)
+    const said = check(butenoate(false), butenoate(true, true, true));
+    expect(said.ok).toBe(false);
+    expect(said.text).toContain('which side the groups');
     // (drawn from nothing beside it, and turned over as a whole)
     const own = butenoate(false, true), wrong = butenoate(true, true);
     for (const d of [own, wrong]) d.edit('Flip', () => { for (const a of d.atoms.values()) d.updateAtom(a.id, { y: 600 - a.y }); });

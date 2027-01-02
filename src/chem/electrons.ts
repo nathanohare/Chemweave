@@ -79,7 +79,11 @@ export const ligandKey = (r: LigandCount): string => typeKey(r.setAs ?? r.name, 
 function formerName(name: string): string | null {
   if (/^OCO(?=[A-Z])/.test(name)) return 'OAc';
   if (/^(?:SO3|O3S)(?=[A-Z])|[A-Za-z\d]SO3$/.test(name) && !/^O[A-Z]/.test(name) && name !== 'CF3SO3') return 'OMs';
-  return /^O.*C6H4/.test(name) ? 'OPh' : null;
+  // (a disulfide, diselenide or ditelluride read as one ligand, S2, was two S of its own name before)
+  if (/^(?:S|Se|Te)[2-6]$/.test(name)) return name.replace(/[2-6]$/, '');
+  if (/^O.*C6H4/.test(name)) return 'OPh';
+  // (one written after an = in a label, the alkylidene of Ru(=CHPh), was named with that = before)
+  return /^[A-Z][^=]*$/.test(name) ? `=${name}` : null;
 }
 
 export interface MetalCount {
@@ -186,6 +190,8 @@ const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = Ob
   // a nitrosyl is LX, three electrons, bonded straight as most are; a bent one gives one, X (ibid.; Miessler, Fischer
   // and Tarr, 5th ed., Table 13.1)
   NO: { l: 1, x: 1 },
+  // (one typed with its bond written: N≡O is the linear nitrosyl NO is read as, N=O the bent one, below)
+  'N≡O': { l: 1, x: 1 },
   // acetonitrile written from its N, an L ligand as NCMe and MeCN are (ibid.)
   NCCH3: { l: 1, x: 0 },
 });
@@ -1377,6 +1383,9 @@ export function countSaltElectrons(doc: Doc, atoms: Iterable<number>, typedIons 
 const BARE_OXIDE = /^\[?[A-Z][a-z]?O[4-9]\]?$/;
 /** Said of a metal whose label the count and the structure take apart differently (countedAsDrawn). */
 const READ_TWO_WAYS = 'The ligands of this label can be read in more than one way. Put each ligand in parentheses.';
+/** A label that names a nitrosyl, drawn straight or with its bond written: NO, N=O, N≡O. */
+const NITROSYL_LABEL = /^(?:NO|N[=\u2261]O)$/;
+
 /** Said of a metal that a nitrosyl over four or more gives no electron. */
 const NO_ELECTRON_HERE = 'A nitrosyl over more than three metals gives its three electrons to three of them, and none here.';
 
@@ -1523,8 +1532,13 @@ function asUnsaturated(p: MiniGraph | null, q: MiniGraph): boolean {
   return !!p && heavy(p).length === heavy(q).length && Math.abs(flat(p) - flat(q)) <= 1;
 }
 
-/** Whether a kept group is a cyclopentadienide, one of its five ring carbons with the charge and two C=C or an aromatic ring, whatever is on the ring. */
-function ringAnion(g: MiniGraph): boolean {
+/**
+ * Whether a kept group is a cyclopentadienide joined through its ring: one of its five ring carbons
+ * with the charge and two C=C or an aromatic ring, whatever is on the ring, and the atom the bond
+ * is on (`from`) one of the five. A ring hanging off a group joined by another atom, the phosphorus
+ * of P(C)(C)C[C-]1C=CC=C1, is no ring ligand, whatever the label over it says.
+ */
+function ringAnion(g: MiniGraph, from: number): boolean {
   // (each neighbor once, however many bonds a damaged file draws between two atoms, and no carbon with more than four:
   // the search for a ring of five went round every one of them, for minutes)
   const on = g.atoms.map(() => new Set<number>()), dbl = g.atoms.map(() => new Set<number>());
@@ -1535,7 +1549,7 @@ function ringAnion(g: MiniGraph): boolean {
   const flat = (ring: number[]): boolean => ring.every((i) => g.atoms[i].charge === -1 || ring.some((n) => dbl[i].has(n)));
   const round = (at: number, path: number[]): boolean => {
     if (on[at].size > 4) return false;
-    return path.length === 5 ? on[at].has(path[0]) && flat(path) : [...on[at]].some((n) => !path.includes(n) && round(n, [...path, n]));
+    return path.length === 5 ? on[at].has(path[0]) && path.includes(from) && flat(path) : [...on[at]].some((n) => !path.includes(n) && round(n, [...path, n]));
   };
   return g.atoms.some((x, i) => x.z === 6 && x.charge === -1 && round(i, [i]));
 }
@@ -1565,7 +1579,7 @@ function knownClass(a: Atom): { l: number; x: number; hapto?: number } | undefin
   // (a ligand kept as its anion, Cp over [CH-]1C=CC=C1, is that ligand, L₂X)
   if (cls && cls.x === minus && sameHeavyAtoms(labelGraph(a.label), kept) && (!cls.hapto || asUnsaturated(labelGraph(a.label), kept))) return cls;
   // (nor need a Cp's group be bare: Cp over a methyl- or trimethylsilylcyclopentadienide)
-  if (cls?.hapto === 5 && cls.x === minus && ringAnion(kept)) return cls;
+  if (cls?.hapto === 5 && cls.x === minus && ringAnion(kept, 0)) return cls;
   // (any other anion joined by its charged atom, O2CMe, OMs, CN or NMe2, gives the one X it gives drawn out on the same bond)
   // (so does an alkyl under a ring ligand's name, Cp over a pentyl anion)
   return minus === 1 && kept.atoms[0]?.charge === -1 && (!cls?.hapto || kept.bonds.every((b) => b.order === 1) || (sameHeavyAtoms(labelGraph(a.label), kept) && !asUnsaturated(labelGraph(a.label), kept))) ? { l: 0, x: 1 } : undefined;
@@ -1712,9 +1726,15 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   const xSoFar = new Map<number, number>(metals.map((m) => [m, 0]));
   /** The metals with a nitrosyl drawn N=O on one single bond. */
   const bentRows = new Set<LigandCount>();
+  /** Rows of a ligand kept as a group under a known ligand's name (Cp over a pentadienyl), which that name's own class counted before. */
+  const keptUnderName = new Set<LigandCount>();
   const notes = new Map<number, string[]>(metals.map((m) => [m, []]));
 
   // ligands written into a metal's own label (PdCl2, Pd(PPh3)4)
+  /** Metals whose label writes a salt, its complex with the counterions. */
+  const saltish = new Set<number>();
+  /** Those of them whose complex the label already fills, which nothing drawn on them adds to. */
+  const saltWhole = new Set<number>();
   const groups = new Map<number, number>();
   /** The element each labelled metal is (its label's, not the atom's own number, which a label may leave at C). */
   const metalZ = new Map<number, number>();
@@ -1751,6 +1771,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const q = parts?.charge ?? (parts?.counter.length ? parts.counter.reduce((t, c) => t + c.minus, 0) : undefined), typed = chargeAt(m);
       if (q !== undefined && (!typed || (parts?.charge !== undefined && !a.charge))) { metalCharge.set(m, q); count(drawn, m, q - typed); }
       if (parts?.counter.length) {
+        saltish.add(m);
         const names = [...new Set(parts.counter.map((c) => c.name))].map(typeText);
         notes.get(m)!.push(`${names.join(' and ')} ${names.length > 1 ? 'are counted as counterions, not as ligands' : 'is counted as a counterion, not as a ligand'}.`);
         if (/\]I3(?![\d+\-−])/.test(plainLabel(a.label).text)) notes.get(m)!.push(parts.counter.some((c) => c.name === 'I3') ? 'I₃ is read as one triiodide.' : 'I₃ is read as three iodides. Type it as (I3) for one triiodide.');
@@ -1783,6 +1804,15 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     }
     const g = groupNumber(z);
     if (g !== null) groups.set(m, g);
+    // (what is drawn on a salt's label is left out only where the label's own complex is full: the
+    // count its own ligands reach, against what that metal expects, 18 or 16 for square planar d⁸.
+    // H2[PtCl6] and K2[PtCl4] are full, while a precursor such as [Rh(cod)]BF4 or K[PtCl3] is not,
+    // and the phosphine drawn on that one is a ligand of its own)
+    if (saltish.has(m) && g !== null) {
+      const own = rows.get(m)!, ql = own.reduce((t, r) => t + r.l, 0), qx = own.reduce((t, r) => t + r.x, 0), qz = own.reduce((t, r) => t + r.z, 0);
+      const q = metalCharge.get(m) ?? 0, valence = metalElectrons(g);
+      if (valence + 2 * ql + qx - q >= expectedCount({ group: g, dn: valence - qx - q, l: ql, x: qx, z: qz }).value) saltWhole.add(m);
+    }
   }
 
   /** A ligand bonded through the middle of these atoms to each of these metals: ηⁿ, X for an odd number of atoms, then L for each pair. */
@@ -1811,6 +1841,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   // (the same ligand drawn with a line from the metal to each of its atoms, Split Hapto Bond, counts the same)
   const onLines = new Set<number>();
   for (const l of lineLigands(doc, metals, frag)) {
+    if (saltWhole.has(l.metal)) continue;
     const spokes = doc.haptoWritten(l.atoms[0])?.spokes;
     if (![...l.lines.values()].every((b) => spokes?.has(b.id))) continue;
     eta(l.atoms, [l.metal]);
@@ -1820,6 +1851,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   // (two joined atoms on partial bonds to the metal, an agostic C–H or an η²-arene split: they give it one pair,
   // as one bond to their middle does; not two metals of a cluster, nor two atoms parting in a transition state, on a partial bond themselves)
   for (const m of metals) {
+    if (saltWhole.has(m)) continue;
     const partial = new Map<number, number>();
     for (const bid of doc.adj.get(m) ?? []) { const b = doc.bonds.get(bid)!; const o = b.a1 === m ? b.a2 : b.a1; if (b.order === PARTIAL && !onLines.has(bid) && !isMetalId.has(o)) partial.set(o, bid); }
     for (const id of partial.keys()) {
@@ -1837,7 +1869,8 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   const capping = (id: number): boolean => {
     const a = doc.atoms.get(id)!;
     return (a.z === 7 || !!a.label) && new Set(doc.neighbors(id).filter((n) => isMetalId.has(n.id)).map((n) => n.id)).size >= 3
-      && (/^(?:NO|N=O)$/.test(a.label ?? '') || (!a.label && doc.neighbors(id).some((n) => n.z === 8 && doc.bondBetween(id, n.id)?.order === 2)));
+      // (drawn N=O or N≡O, and typed either way: a capping nitrosyl is the same ligand however its bond is drawn)
+      && (/^(?:NO|N[=≡]O)$/.test(a.label ?? '') || (!a.label && doc.neighbors(id).some((n) => n.z === 8 && (doc.bondBetween(id, n.id)?.order ?? 0) >= 2)));
   };
   const nonMetals = [...frag].filter((id) => !isMetalId.has(id)).sort((a, b) => a - b), caps = new Set(nonMetals.filter(capping));
   // (and after the bridges settled with a carboxylate: an O in the middle of Zn4O(OAc)6 makes up what those leave)
@@ -1845,7 +1878,17 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   const donors = caps.size || first.size ? [...first, ...nonMetals.filter((id) => !caps.has(id) && !first.has(id)), ...caps] : nonMetals;
   for (const id of donors) {
     const a = doc.atoms.get(id)!;
-    const all = (doc.adj.get(id) ?? []).filter((bid) => !onLines.has(bid)).map((bid) => doc.bonds.get(bid)!);
+    const drawnOn = (doc.adj.get(id) ?? []).filter((bid) => !onLines.has(bid)).map((bid) => doc.bonds.get(bid)!);
+    // (a full salt written in a label, NH3 drawn on H2[PtCl6], has its complex counted as written: the
+    // bonds drawn to it are left out of the count altogether, with a word for each metal they reach)
+    for (const b of drawnOn) {
+      const m = b.a1 === id ? b.a2 : b.a1;
+      // (a hydrogen or ionic bond was never counted, so there is nothing to say of it)
+      if (!saltWhole.has(m) || (outsideValence(b) && b.display !== 'dative')) continue;
+      const said = 'The label writes a whole salt whose complex is full already, so what is drawn on it is not counted. To count it, write the complex without its counterions.';
+      if (!notes.get(m)!.includes(said)) notes.get(m)!.push(said);
+    }
+    const all = drawnOn.filter((b) => !saltWhole.has(b.a1 === id ? b.a2 : b.a1));
     const toMetal = all.filter((b) => isMetalId.has(b.a1 === id ? b.a2 : b.a1));
     if (!toMetal.length) continue;
     const metalOf = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
@@ -1893,7 +1936,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     // (a nitrosyl over three metals or more with some or all of its lines dative has its three electrons in all, as with plain lines: capsMetals)
     // (metals it only touches, by an ionic or hydrogen bond, are none of them; a label NO is a nitrosyl's whatever atom a file gives it)
     const caps = !a.charge && new Set(toMetal.filter((b) => b.display !== 'ionic' && b.display !== 'hydrogen').map(metalOf)).size > 2
-      && (a.label ? a.label === 'NO' || a.label === 'N=O' : a.z === 7 && all.some((b) => { const o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!; return b.order === 2 && o.z === 8 && !o.label && !o.charge; }));
+      && (a.label ? NITROSYL_LABEL.test(a.label) : a.z === 7 && all.some((b) => { const o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!; return b.order >= 2 && b.order <= 3 && o.z === 8 && !o.label && !o.charge; }));
     const plain = toMetal.filter((b) => !outsideValence(b) || (caps && b.display === 'dative' && b.a1 === id));
     // (asked once for the atom, not for each of its bonds)
     const gives = a.label && plain.length < toMetal.length ? labelBridge(doc, a)?.gives : undefined;
@@ -1987,9 +2030,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
         // its O gives one metal a bond; two bonds to one metal are its two O, LX; and one with a dative bond to another metal
         // has its X, and so its charge, on the metal of the plain bond)
         // (a bridging nitrosyl too, three electrons in all; one over three metals or more has given them when three have one each)
-        if (a.label === 'NO' && capsMetals('NO')) continue;
-        if (!known.hapto && (!known.l || a.label === 'NO') && known.x === 1 && toMetal.length >= 2 && plain.every((b) => b.order === 1)) { share1(a.label, 1, plain); continue; }
-        for (const b of plain) { add(metalOf(b), { name: a.label, ...known, z: 0, ...(known.x === 1 && !known.l && keptAnions.get(id) && (!nameStandsForGroup(a) || !(namedClass(a.label!) ?? ligandByAbbr(a.label!))) ? { setBy: 'L' } : {}) }); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); credit(id, known.x); if (known.x) ownCounted.add(id); }
+        if (NITROSYL_LABEL.test(a.label!) && known.l === 1 && known.x === 1 && capsMetals(a.label!)) continue;
+        if (!known.hapto && (!known.l || NITROSYL_LABEL.test(a.label)) && known.x === 1 && toMetal.length >= 2 && plain.every((b) => b.order === 1)) { share1(a.label, 1, plain); continue; }
+        for (const b of plain) { const row = add(metalOf(b), { name: a.label, ...known, z: 0, ...(known.x === 1 && !known.l && keptAnions.get(id) && (!nameStandsForGroup(a) || !(namedClass(a.label!) ?? ligandByAbbr(a.label!))) ? { setBy: 'L' } : {}) }); if (a.group) keptUnderName.add(row); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); credit(id, known.x); if (known.x) ownCounted.add(id); }
         if (known.x && metals.length > 1) wholeOn.set(id, { metals, x: known.x });
         continue;
       }
@@ -2048,7 +2091,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       // (past its lowest valence, up to its next one: a sulfonyl's S(=O)2R shares an electron, as labelDonates has it)
       // (a carbocation, CF3+, has no pair to give: its line is the bond it was drawn as)
       const room = low === undefined || (head!.z === 6 && (head!.charge ?? 0) + q > 0) ? plain.reduce((s, b) => s + b.order, 0) : low > inner + others ? low - inner - others : metalBondRoom(head!.z, inner + others, (head!.charge ?? 0) + q) ?? 0;
-      if (a.label === 'N=O' && !a.charge && !a.radical && !others && capsMetals('N=O')) continue;
+      if (NITROSYL_LABEL.test(a.label) && !a.charge && !a.radical && !others && capsMetals(a.label)) continue;
       if (fischerCarbon(doc, a, plain)) { add(metalOf(plain[0]), { name: a.label, l: 1, x: 0, z: 0 }); continue; }
       share1(a.label, room, plain);
       if (a.label === 'N=O' && !a.charge && !a.radical && plain.length === 1 && plain[0].order === 1) for (const r of xRows.get(id) ?? []) bentRows.add(r);
@@ -2063,7 +2106,23 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       continue;
     }
     const off = all.filter((b) => !toMetal.includes(b)), end = off.length === 1 ? doc.atoms.get(off[0].a1 === id ? off[0].a2 : off[0].a1)! : null;
-    if (a.z === 7 && !a.charge && off[0]?.order === 2 && end?.z === 8 && !end.label && capsMetals('N')) continue;
+    // (drawn N=O or N≡O: a capping nitrosyl is the same ligand whichever bond the drawing gives it)
+    if (a.z === 7 && !a.charge && (off[0]?.order === 2 || off[0]?.order === 3) && end?.z === 8 && !end.label && capsMetals('N')) continue;
+    // (one drawn M–N≡O on its own is the linear nitrosyl, LX, three electrons: that drawing leaves no
+    // doubt, where N=O on a single bond is the bent one. Crabtree, The Organometallic Chemistry of the
+    // Transition Metals, 6th ed., ch. 4)
+    // (drawn with its formal charges, M–N⁺≡O, as well as without them)
+    if (a.z === 7 && (!a.charge || (a.charge === 1 && !end?.charge)) && !a.radical && off.length === 1 && off[0].order === 3 && end?.z === 8 && !end.label
+      && (doc.adj.get(end.id)?.length ?? 0) === 1 && plain.length === 1 && plain[0].order === 1) {
+      const m = metalOf(plain[0]);
+      const row = add(m, { name: 'N\u2261O', l: 1, x: 1, z: 0 });
+      xSoFar.set(m, xSoFar.get(m)! + 1);
+      credit(id, 1);
+      ownCounted.add(id);
+      xRows.set(id, [...(xRows.get(id) ?? []), row]);
+      xMetals.set(id, [...(xMetals.get(id) ?? []), m]);
+      continue;
+    }
     const bent = a.z === 7 && !a.charge && !a.radical && off[0]?.order === 2 && end?.z === 8 && !end.label && (doc.adj.get(end.id)?.length ?? 0) === 1 && plain.length === 1 && plain[0].order === 1;
     // as many bonds as the atom has room for are X (shared), the rest L (a lone pair given)
     let own = 0;
@@ -2361,8 +2420,19 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     for (const r of rows.get(m)!) if (r.setBy && ((r.setBy === 'L' && gives.has(r.name)) || (settings.types && settings.types[typeKey(r.name, r.setBy)] === undefined && settings.types[typeKey(r.name, r.auto)] !== undefined))) delete r.setBy;
     // (a sulfide, selenide or telluride beside an oxide in a label was an X before it was read as X2: a type set then still holds)
     if (settings.types) for (const r of rows.get(m)!) {
-      if (!r.mm && !r.setBy && r.auto === 'X2' && r.name !== 'O' && CHALCOGENS.has(r.name) && settings.types[ligandKey(r)] === undefined && settings.types[typeKey(r.name, 'X')] !== undefined
-        && rows.get(m)!.some((o) => o.name === 'O') && !rows.get(m)!.some((o) => o.name === r.name && o.auto === 'X')) r.setBy = 'X';
+      // (and a disulfide read as one S2 was as many S then: [MoO(S2)2]²⁻)
+      const bare = POLYCHALCOGENIDE.test(r.name) ? r.name.replace(/[2-6]$/, '') : r.name;
+      if (!r.mm && !r.setBy && r.auto === 'X2' && bare !== 'O' && CHALCOGENS.has(bare) && settings.types[ligandKey(r)] === undefined && settings.types[typeKey(bare, 'X')] !== undefined
+        && rows.get(m)!.some((o) => o.name === 'O') && !rows.get(m)!.some((o) => o.name === bare && o.auto === 'X')) { r.setBy = 'X'; if (bare !== r.name) r.setAs = bare; }
+    }
+    // (a ligand kept under a known ligand's name, Cp over a pentadienyl, was that ligand's own class
+    // before it was read by the group it keeps: a type set then still holds)
+    if (settings.types) for (const r of rows.get(m)!) {
+      // (only a row of a group kept under that name: a bridging acetate's L row is no terminal one)
+      if (r.mm || !keptUnderName.has(r) || settings.types[ligandKey(r)] !== undefined) continue;
+      const cls = namedClass(r.name) ?? (() => { const lib = ligandByAbbr(r.name); return lib ? { l: lib.l, x: lib.x } : undefined; })();
+      const code = cls ? typeCode(cls.l, cls.x, 0) : undefined;
+      if (code && code !== r.auto && settings.types[typeKey(r.name, code)] !== undefined) r.setBy = code;
     }
     // (nor by its present name where one set by the name it had before is all there is, and no ligand has that name)
     if (settings.types) for (const r of rows.get(m)!) {
@@ -2420,7 +2490,9 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       notes.get(m)!.push(`The ligands as drawn give an oxidation state of ${signed(autoOxidation)}, more than the metal's ${valence} electrons; ${signed(valence)} is shown. Set the oxidation state or the ligand types by hand.`);
       autoOxidation = valence;
     }
-    if (rows.get(m)!.some((r) => r.name === 'NO' && r.l === 1 && r.x === 1)) notes.get(m)!.push('NO is counted as linear, LX, giving three electrons. For a bent one, set its type to X. Counted as NO⁺ instead, each NO makes the metal\'s oxidation state two lower.');
+    // (said of the reading worked out, never of a type the person set themselves)
+    const linear = rows.get(m)!.find((r) => NITROSYL_LABEL.test(r.name) && r.l === 1 && r.x === 1 && r.type === r.auto);
+    if (linear) notes.get(m)!.push(`${linear.name} is counted as linear, LX, giving three electrons. For a bent one, ${linear.name === 'N≡O' ? 'draw it N=O on a single bond or ' : ''}set its type to X. Counted as NO⁺ instead, each nitrosyl makes the metal\'s oxidation state two lower.`);
     if (rows.get(m)!.some((r) => bentRows.has(r) && !r.l && r.x === 1)) notes.get(m)!.push('N=O on a single bond is counted as bent, X, giving one electron. For a linear one, set its type to LX.');
     const oxidation = settings.ox ?? autoOxidation;
     const dn = valence - oxidation;

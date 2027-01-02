@@ -1,6 +1,6 @@
 // Practice: is a structure someone drew a resonance structure of another, and if not, why not?
 
-import type { Atom, Bond, Doc } from '../model';
+import { PARTIAL, type Atom, type Bond, type Doc } from '../model';
 import { atomLabelGraph } from './labels';
 import { visibleRepeatGroups } from './polymer';
 import { isLonePair, pairOwner, symbolShown } from './mechanism';
@@ -62,6 +62,15 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
   });
   if (flipped) return no('The groups on this double bond have changed sides, which makes it another molecule (E and Z). Nothing rotates about a double bond in resonance; only electrons move.', [map.get(flipped.a1)!, map.get(flipped.a2)!]);
 
+  // (and one that leaves the sides unsaid — a wavy bond on it or beside it, or a group drawn in line
+  // with it — says less than the structure it came from, whether the bond is still double or not)
+  const unsaid = [...base.bonds.values()].find((b) => {
+    if (!holdsSides(base, b)) return false;
+    const was = sideOf(base, b.a1, b.a2, (id) => id, (p, q) => alikeIn(r, p, q));
+    return was !== 0 && sideOf(attempt, map.get(b.a1)!, map.get(b.a2)!, (id) => back.get(id) ?? -1) === 0;
+  });
+  if (unsaid) return no('This drawing doesn\u2019t say which side the groups on this bond are on (a wavy bond, or a group drawn in line with it, says neither), and the structure you started from does (E or Z). Nothing rotates about a double bond in resonance; draw the groups where they were, on plain bonds.', [map.get(unsaid.a1)!, map.get(unsaid.a2)!]);
+
   const read = readLewis(r, attempt, map);
   if (read === null) return no('Draw it with single, double and triple bonds.');
   const { s, hydrogens, charges, unread } = read;
@@ -69,14 +78,20 @@ export function checkAttempt(r: Resonance, attempt: Doc, map: AtomMap): Verdict 
   const five = unread.filter((id) => { const a = attempt.atoms.get(id)!; return !a.label && a.z >= 5 && a.z <= 9 && attempt.bondOrderSum(id) > 4; });
   if (five.length) return no(`${cap(an(elementWord(attempt.atoms.get(five[0])!.z)))} here has ${attempt.bondOrderSum(five[0]) === 5 ? 'five' : 'more than four'} bonds, so more than eight electrons. When a new π bond forms, another bond or lone pair has to give way.`, five);
   // (drawn as an element: its bonds and charge don't go together, C⁺ or B with four bonds)
+  // (a bond or a radical that isn't read is said whether the atom carries a label or not: the label
+  // is not what stands in the way)
   const odd = unread.filter((id) => !attempt.atoms.get(id)!.label);
-  if (odd.length) {
-    const a = attempt.atoms.get(odd[0])!, special = (attempt.adj.get(a.id) ?? []).map((b) => attempt.bonds.get(b)!).some((b) => b.display === 'dative' || b.display === 'ionic');
-    if (special) return no('The electrons of a dative or ionic bond aren’t counted here. Draw it as a single bond with its charges, or leave it out.', odd);
-    if (a.radical === 'triplet') return no(`${cap(an(elementWord(a.z)))} with two unpaired electrons isn’t read here. A resonance structure has as many unpaired electrons as the one it starts from.`, odd);
-    return no(`${cap(an(elementWord(a.z)))} can’t have these bonds with ${a.charge ? 'this charge' : 'no charge'}. Check its charge and its bonds.`, odd);
+  if (unread.length) {
+    const here = odd.length ? odd : unread;
+    const a = attempt.atoms.get(here[0])!, on = (attempt.adj.get(a.id) ?? []).map((b) => attempt.bonds.get(b)!);
+    if (on.some((b) => b.display === 'dative' || b.display === 'ionic')) return no('The electrons of a dative or ionic bond aren’t counted here. Draw it as a single bond with its charges.', here);
+    // (a bond drawn as a partial one, which says no number of electrons)
+    if (on.some((b) => b.order === PARTIAL)) return no('The electrons of a partial bond aren’t counted here. Draw each bond as a single, double or triple bond.', here);
+    // (a label leaves the atom's own number at carbon, so it is named as an atom, not as an element)
+    if (a.radical === 'triplet') return no(`${a.label ? 'This atom' : cap(an(elementWord(a.z)))} with two unpaired electrons isn’t read here. A resonance structure has as many unpaired electrons as the one it starts from.`, here);
+    if (!a.label) return no(`${cap(an(elementWord(a.z)))} can’t have these bonds with ${a.charge ? 'this charge' : 'no charge'}. Check its charge and its bonds.`, here);
+    return no('This atom’s label can’t be read. Keep the labels as they were.', here);
   }
-  if (unread.length) return no('This atom’s label can’t be read. Keep the labels as they were.', unread);
   // five bonds before anything else: it is the usual slip
   const at = (sites: number[]) => sites.map((i) => map.get(f.sites[i].id)!);
   const over = f.sites.flatMap((x, i) => s.shell[i] > x.limit && s.shell[i] > 8 && x.z >= 5 && x.z <= 9 ? [i] : []);
