@@ -128,6 +128,18 @@ function withoutPlaces(rest: string): string {
 }
 
 /**
+ * The groups written after a peptide's C-terminus that Chemweave has no structure for: the
+ * fluorogenic and chromogenic reporter groups of protease substrates, as in the Ac-DEVD-AMC of
+ * Movsesyan et al., Biochem. Biophys. Res. Commun. 2002, 299, 201-207 (PMID 12437970). -MCA
+ * (4-methylcoumaryl-7-amide) is this same group under the other common name, and is not the
+ * N-terminal Mca- of a quenched substrate, which is already caught as a word of big and small letters.
+ */
+const C_REPORTERS = ['amc', 'afc', 'acc', 'mca', 'mna', 'pna', 'edans'];
+
+/** The salt written after such a group, DEVD-AMC TFA or DEVD-AMC, TFA (TFA's letters are codes too). */
+const SALT_AFTER = /[\s,;-]+(?:TFA|HCL)[\s.,;]*$/i;
+
+/**
  * What in a one-letter sequence is most likely no residue, said in words, or nothing. With one end written, what a hyphen parts from the other side is most
  * likely the other end, Ac-DEVD-AMC; and so is one in capital and small letters (Suc-, -NHMe), in small letters beside capitals (-fmk, amide), with a
  * number, or a letter alone in front (D-FPR, c-RGDfK). A period or dot between letters parts a salt or a neighbor (GGG·TFA, K.AAAR.G).
@@ -149,6 +161,12 @@ function notAnEnd(rest: string, ends: { nTerm?: NTerminus; cTerm?: CTerminus }):
   const first = parts[0], last = parts[parts.length - 1], group = (x: string) => /[A-Za-z]\d/.test(x) || (/[A-Z]/.test(x) && /[a-z]/.test(x));
   const say = (x: string, where: string, list: readonly string[]) => `"${x}" ${where} the hyphen is not an end that can be drawn (${list.join(', ')}). If it is part of the sequence, leave out the hyphen.`;
   if (last === 'NH' || group(last) || (ends.nTerm && !ends.cTerm)) return say(last, 'after', C_TERMINI);
+  // (a reporter group written after the sequence with no end before it, the AMC of DEVD-AMC: its
+  // letters are codes too, so it would otherwise be read as three residues; with the other end
+  // written, Ac-GG-ACC-NH2, they are residues, and H-ACC may be a whole peptide with its H-)
+  const reporter = rest.replace(SALT_AFTER, '').split('-').map((x) => x.replace(/[\s.,;*·]/g, '')).filter(Boolean);
+  const named = reporter[reporter.length - 1] ?? '';
+  if (!ends.cTerm && reporter.length > 1 && !(first === 'H' && reporter.length === 2) && C_REPORTERS.includes(named.toLowerCase())) return say(named, 'after', C_TERMINI);
   if (ends.nTerm) return first.length === 1 ? `The ${first} before the hyphen may be a residue or the start of a D-amino acid. Leave out the hyphen, or write the sequence with three-letter codes, D-Phe.` : '';
   if (first === 'H') return `The H before the hyphen may be the free amine or histidine. Write ${parts.slice(1).join('')} or H-${parts.slice(1).join('')}-OH for the free amine, and H${parts.slice(1).join('')} for histidine.`;
   return ends.cTerm || group(first) || first.length === 1 ? say(first, 'before', N_TERMINI) : '';

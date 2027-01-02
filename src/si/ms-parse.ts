@@ -964,12 +964,19 @@ export function noYield(text: string, start: number, end: number): boolean {
 /** The locants of a name, which are no compound numbers: the "1,4-" of 1,4-dimethoxybenzene, the "2-" of 2-(4-tolyl)pyridine; not "3-(S)". */
 const LOCANTS = /(^|[^\p{L}\d])\d{1,2}[′'″]?(?:,\d{1,2}[′'″]?){0,9}-(?=[a-z]{2}|[A-Z]|\((?![RSEZ]\)))/gu;
 
+/** A yield that is the product's though the starting material is named after it, "85% based on recovered SM". */
+const BASED_ON_IT = /^[^\p{L}\d]{0,3}\d{1,3}(?:[.,]\d{1,3})?\s?%?\s?[([]?\s?(?:(?:based\s(?:up)?on|corrected\sfor)\s(?:the\s)?(?:recovered|unreacted|consumed|converted)\s|b\.?\s?r\.?\s?s\.?\s?m\b)/iu;
+/** A cell with one number that is the starting material's. */
+const ONLY_LEFT_OVER = /^[^\p{L}\d]{0,3}(?:(?:ca|about|approx)\.?\s?)?\d{1,3}(?:[.,]\d{1,3})?\s?%?\s?(?:ee\s?)?[([]?(?:of\s)?(?:the\s)?(?:(?:recovered|unreacted|remaining)\s(?:SM|s\.\s?m\.|starting\smaterial|substrate|(?:\([^()]{1,8}\)-)?\d{1,3}[a-z]?)|(?:SM|s\.\s?m\.|starting\smaterial|substrate|(?:\([^()]{1,8}\)-)?\d{1,3}[a-z]?)\s(?:was\s)?recovered)[)\]]?\W{0,2}$/iu;
+
 /** A table row's cells by meaning: {entry, product_id, yield, ee, …, footnotes}. */
 /**
  * Whether a result's cell tells only of the starting material: "unreacted 1a", "SM recovered (90%)", "90% SM". One that starts with a result of its own and has the
  * starting material after it, "45 (50 SM)", "45 + 50 SM", "quant. (no SM left)", doesn't.
  */
 function isLeftOver(cell: string): boolean {
+  // ("90% (recovered 12a)", "ca. 90% SM recovered", "90% ee of recovered 1a": one number, and whose it is)
+  if (ONLY_LEFT_OVER.test(cell)) return true;
   // ("90% (recovered SM)": a bracket of its words alone says whose the value is; not "85 (95 brsm)", "quant. (no SM left)")
   const inside = /^[^()[\]]*[([]([^()[\]%]*)[)\]]\W*$/.exec(cell)?.[1] ?? '';
   if ([NOT_THE_PRODUCTS, LEFT_OVER].some((re) => re.test(`(${inside})`)) && !/^\s*no\b|\bbrsm\b|\d{2}/i.test(inside)) return true;
@@ -984,7 +991,8 @@ export function rowFields(cells: Record<string, string>): Values {
     let vv = clean.trim();
     // (decimal commas, "97,5:2,5", and an er with a slash, "97/3")
     if (['ee', 'er', 'dr'].includes(f)) vv = ratioPoints(f === 'dr' ? outsideRatios(vv, true) : slashErs(vv, true), f === 'dr' ? 'dr' : true);
-    if (RESULT_FIELDS.includes(f) && isLeftOver(vv)) continue;
+    // ("85% (based on recovered SM)", "85 (b.r.s.m.)": the product's own yield)
+    if (RESULT_FIELDS.includes(f) && !(/^yield/.test(f) && BASED_ON_IT.test(vv)) && isLeftOver(vv)) continue;
     const ratio = ['ee', 'er', 'dr'].includes(f) ? new RegExp(f === 'dr' ? CELL_DR : RATIO).exec(vv) : null;
     // (an er under an "ee / er" column, 97:3, is the er: its first number alone isn't the ee. Only a
     // ratio that is the whole cell or is labelled er is; a dr beside an ee, "92 (dr 10:1)", is not,

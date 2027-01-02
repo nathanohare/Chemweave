@@ -10,10 +10,12 @@ import { ADDUCT_TYPED_KEY, eiIonization, negativeEsi, negativeIonization, sameAd
 import type { ImportedCompound } from './si-import';
 import { isFilled, setSuggestion, type Reading } from './suggestions';
 
-/** An HRMS line of an import with no adduct printed. */
+/** An HRMS line of an import with no adduct printed, or one that can't be read. */
 export interface AdductDoubt {
   why: string;
   readings: Reading[];
+  /** The adduct printed, where it can't be read: it is another than any worked out here, so none is filled in. */
+  unread?: string;
   /** The ion's formula as printed, without its charge ('' when none is). */
   ion: string;
   /** Its charge's sign as printed: 0 when none is. */
@@ -196,7 +198,8 @@ function printedM(d: AdductDoubt, adduct: string, p: Printed): string {
 /** Whether a structure can be the compound of an HRMS line with no adduct printed: one of its ions has the mass. Null when the line has none to go by. */
 export function fitsDoubt(c: ImportedCompound, facts: MolFacts | null): boolean | null {
   const d = c.adduct_doubt, hrms = c.values.hrms as Record<string, unknown> | undefined;
-  if (!d || !hrms || !facts?.info || !(d.calcd || partText(hrms.found))) return null;
+  // (an adduct that can't be read says nothing of it)
+  if (!d || d.unread || !hrms || !facts?.info || !(d.calcd || partText(hrms.found))) return null;
   return !weigh(d, facts, printedOf(d, hrms)).isAgainst;
 }
 
@@ -225,7 +228,7 @@ export function settleAdduct(c: ImportedCompound, facts: MolFacts | null, from: 
   // (a name changed since says something else)
   const known = facts?.info ? facts : d.named?.name === c.name ? d.named.facts : null, p = printedOf(d, hrms);
   const got = weigh(d, known, p);
-  let { fill, ask } = got, isAgainst = !!got.isAgainst, why = got.isAgainst ? `The printed ion doesn’t fit the ${facts?.info ? 'structure' : 'name'}` : got.why ?? d.why;
+  let { fill, ask } = got, isAgainst = !!got.isAgainst || !!d.unread, why = d.unread ? d.why : got.isAgainst ? `The printed ion doesn’t fit the ${facts?.info ? 'structure' : 'name'}` : got.why ?? d.why;
   if (fill) {
     const m = infoOfReading(fill);
     if (m && !agrees(peaksOf(m, fill.set.adduct), p)) {
@@ -235,6 +238,7 @@ export function settleAdduct(c: ImportedCompound, facts: MolFacts | null, from: 
       fill = undefined;
       isAgainst = true;
       why = 'The calculated and found m/z are of different ions';
+    } else if (d.unread) { ask = [fill]; fill = undefined; isAgainst = true;
     } else if (isCleared) { ask = [fill]; fill = undefined; isAgainst = true; why = 'Emptied in the import window'; }
   }
   const said = new Set(d.warnings);

@@ -267,7 +267,8 @@ describe('Spreadsheet files', () => {
     // (a row whose cells have no record of the row itself shows)
     const NUMBER = rec(0x0203, [...u16(2), ...u16(0), ...u16(0), 0, 0, 0, 0, 0, 0, 0xf0, 0x3f]);
     expect([...readXls(xls([...rec(0x0225, [...u16(2), ...u16(300)]), ...ROW(0, 300, 0), ...NUMBER, ...ROW(3, 300, 0)])).book.sheet.hiddenRows.keys()]).toEqual([1]);
-    expect(s.sheet.fileRowHeight).toEqual({ pt: 15, zero: true });
+    // (`shownTo`: the last row the file listed, so the rows it showed are listed again when this is saved)
+    expect(s.sheet.fileRowHeight).toEqual({ pt: 15, zero: true, shownTo: 3 });
     const f = unzipSync(await writeXlsx(s, { box: () => ({ w: 60, h: 40 }), picture: async () => null }));
     expect(strFromU8(f['xl/worksheets/sheet1.xml'])).toContain('zeroHeight="1"');
     expect(readXls(xls([...rec(0x0225, [...u16(0), ...u16(300)]), ...ROW(3, 300, 0)])).book.sheet.hiddenRows.size).toBe(0);

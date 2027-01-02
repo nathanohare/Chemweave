@@ -216,16 +216,16 @@ export function readHazards(view: unknown): Hazards {
   return out;
 }
 
-/** The first few values reported under a PUG View heading such as "Melting Point" (as written by each source). */
+/** The values reported under a PUG View heading such as "Melting Point" (as written by each source), the first `max` of them. */
 export function readValues(view: unknown, max = 3): string[] {
-  const out: string[] = [];
+  const out: string[] = [], seen = new Set<string>();
   for (const i of infos((view as { Record?: ViewSection })?.Record)) {
     // a value is written out ("275 °F (NTP, 1992)") or given as a number and unit
     const texts = (i.Value?.StringWithMarkup ?? []).map((s) => s.String);
     if (i.Value?.Number?.length) texts.push(`${i.Value.Number.join('–')}${i.Value.Unit ? ` ${i.Value.Unit}` : ''}`);
     for (const raw of texts) {
       const t = raw?.trim();
-      if (t && !out.includes(t)) out.push(t);
+      if (t && !seen.has(t)) { seen.add(t); out.push(t); }
       if (out.length >= max) return out;
     }
   }
@@ -250,8 +250,13 @@ export interface Compound {
   refractiveIndex?: string[];
 }
 
-/** How many of a heading's values are read, to choose among (a limit on the work, not on what is listed). */
-const MOST_READ = 20;
+/**
+ * How many of a heading's values are read, to choose among: every one of them. The page is already
+ * downloaded and read through, so stopping at twenty saved no work worth the values it left behind,
+ * which the reading below chooses among (a solution's value, or one with no temperature in it, is
+ * passed over for the compound's own however late the source that gives it).
+ */
+const MOST_READ = Infinity;
 /** How many of them the Analysis panel lists. */
 const LISTED = 3;
 

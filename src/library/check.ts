@@ -145,8 +145,20 @@ export async function checkCompounds(compounds: readonly LibCompound[], deps: Ch
       const read = await smiles(forms.flat());
       if (!read) return null;
       const then = forms.map((_f, k) => read.slice(2 * k, 2 * k + 2));
-      // (a structure of the file the engine says nothing of may be the entry's own)
-      if ([...whole, ...read].some(silent)) for (const c of entries) { unanswered.add(c.id); partly.add(c.id); silentFile.add(c.id); }
+      // (a structure of the file the engine says nothing of may be the entry's own. Not where the entry's own compound was read in
+      //  the file too, unless the silent one is drawn as the entry is and has what older versions left out, or the entry's own marks
+      //  make it another compound. Never told by the compound number: most files have none, and one changed since names another structure)
+      const quiet = new Set(got.filter((_f, k) => silent(whole[k])).concat(older.filter((_o, k) => then[k].some(silent)).map((o) => o.of)));
+      if (quiet.size) {
+        const drawn = [...quiet].flatMap((f) => (f.older ? [placed(f.older, f.atoms)] : []));
+        for (const c of entries) {
+          if (all.has(c.smiles) && !marked.has(c.id)) {
+            const own = drawn.length ? drawingOf(c) : null, at = own && placed(own, own.atoms.keys());
+            if (!drawn.length || (at && !drawn.some((d) => sameDrawing(at, d)))) continue;
+          }
+          unanswered.add(c.id); partly.add(c.id); silentFile.add(c.id);
+        }
+      }
       const places = older.map((o) => placed(o.of.older!, o.of.atoms));
       // (by what older versions saved each as: an entry looks only at those that may be it)
       const savedAs = new Map<string, { o: (typeof older)[number]; k: number }[]>();

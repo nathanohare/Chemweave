@@ -40,6 +40,8 @@ export interface KbColumn {
   note?: string;
   /** The row field marking this column's value as an estimate (shown in italics; its note says how it was worked out). */
   estimate?: string;
+  /** The row field saying what the compound does at this temperature instead of, or as well as, melting or boiling ("sublimes", "decomposes"). */
+  change?: string;
 }
 
 export interface KbSource {
@@ -451,12 +453,20 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
   // A number in brackets (a Hammett constant the paper marks as less certain) goes without them, since a
   // sheet reads (0.53) as −0.53; an Uncertain column at the end then names the columns it was in.
   const bracketed = (c: KbColumn, v: Cell) => ((c.numeric || c.shift) && typeof v === 'string' ? /^\(\s*\+?([-−]?\d+(?:\.\d+)?)\s*\)$/.exec(inFull(v.trim()))?.[1] ?? null : null);
+  // A number the table marks with a * or a † after it, the "24.4*" of a vapor pressure measured at 25 °C rather than 20 °C:
+  // the mark would make a sheet read the cell as text, so the number goes plain and a Marked column at the end says where
+  // the mark was and which one it is.
+  const marked = (c: KbColumn, v: Cell) => {
+    if (!(c.numeric || c.shift) || typeof v !== 'string') return null;
+    const t = inFull(v.trim()), mark = /[*†‡]$/.exec(t)?.[0];
+    return mark && WHOLE_NUMBER.test(t.slice(LIMIT.exec(t)?.[0].length ?? 0, -1).trim()) ? mark : null;
+  };
   const cell = (c: KbColumn, v: Cell) => {
     const inner = bracketed(c, v);
     if (inner !== null) return inner.replace('−', '-');
     // (a shift column's cell with one shift is a number too; one with several peaks goes as it is shown)
     if (!(c.numeric || c.shift) || typeof v !== 'string') return clean(v);
-    const t = inFull(v.trim());
+    const t = marked(c, v) ? inFull(v.trim()).slice(0, -1).trim() : inFull(v.trim());
     const limit = LIMIT.exec(t)?.[0] ?? '';
     const m = WHOLE_NUMBER.exec(t.slice(limit.length));
     return m ? limit.trim() + plainNumber(m) : clean(v);
@@ -465,10 +475,17 @@ export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColum
   // as a cell is, since an imported CSV heading can hold a line break; outside review of #1302)
   const block = (columns: KbColumn[], rs: RowMatch[], part?: string) => {
     const cols = (order ? order(columns, part) : columns).filter((c) => !c.hidden && !c.picture);
-    const unsure = rs.map((m) => cols.filter((c) => bracketed(c, m.row[c.key]) !== null).map((c) => clean(c.label)).join(', '));
-    const more = unsure.some(Boolean);
-    return [[...cols.map((c) => clean(c.label)), ...(more ? ['Uncertain'] : [])].join('\t'),
-      ...rs.map((m, i) => [...cols.map((c) => cell(c, m.row[c.key])), ...(more ? [unsure[i]] : [])].join('\t'))].join('\n');
+    // (what the value alone no longer says, each in a column of its own at the end, and only where some row has it:
+    //  which values the source was less sure of, which the app worked out rather than measured,
+    //  which are where the compound sublimes or decomposes rather than melts or boils, and which carry a mark)
+    const ends = [
+      { label: 'Uncertain', of: (m: RowMatch) => cols.filter((c) => bracketed(c, m.row[c.key]) !== null).map((c) => clean(c.label)).join(', ') },
+      { label: 'Estimated', of: (m: RowMatch) => cols.filter((c) => c.estimate && m.row[c.estimate]).map((c) => clean(c.label)).join(', ') },
+      { label: 'Sublimes or Decomposes', of: (m: RowMatch) => cols.filter((c) => c.change && m.row[c.change]).map((c) => `${clean(c.label)}: ${m.row[c.change!]}`).join(', ') },
+      { label: 'Marked', of: (m: RowMatch) => cols.filter((c) => marked(c, m.row[c.key])).map((c) => `${clean(c.label)} ${marked(c, m.row[c.key])!}`).join(', ') },
+    ].map((e) => ({ ...e, cells: rs.map(e.of) })).filter((e) => e.cells.some(Boolean));
+    return [[...cols.map((c) => clean(c.label)), ...ends.map((e) => e.label)].join('\t'),
+      ...rs.map((m, i) => [...cols.map((c) => cell(c, m.row[c.key])), ...ends.map((e) => e.cells[i])].join('\t'))].join('\n');
   };
   // a table in parts: each part under its title, a blank line between
   if (t.parts) return t.parts.map((p) => ({ p, rs: rows.filter((m) => m.row.part === p.key) })).filter((x) => x.rs.length).map(({ p, rs }) => `${p.title}\n${block(p.columns, rs, p.key)}`).join('\n\n');

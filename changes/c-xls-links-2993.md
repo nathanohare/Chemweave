@@ -1,0 +1,2 @@
+Fixed: Spreadsheet: a number format an Excel 97-2003 file (.xls) writes out itself is saved as written, even where its code is also one of Excel's built-in formats, so a dollar format stays in dollars instead of showing the reader's own currency.
+Fixed: Spreadsheet: a formula such as =SUM(TRANSPOSE(Sorted)), where the defined name stands for an array rather than a block of cells, is saved as a dynamic array formula, as one using a name for a block already was.

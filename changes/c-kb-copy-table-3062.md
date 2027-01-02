@@ -1,0 +1,6 @@
+Fixed: Knowledge Base: Copy Table writes a value the table marks with a \* as a plain number, so a spreadsheet reads it as a number, and a Marked column at the end names the values that carried the mark.
+Fixed: Knowledge Base: Copy Table says which values the app calculated rather than ones a source measured, in an Estimated column at the end; before, a boiling point calculated at 1 atm was copied with nothing to say so.
+Fixed: Knowledge Base: Copy Table says which temperatures are where the source has the compound sublime or decompose, in a Sublimes or Decomposes column at the end; before, carbon's 3642 °C, where it sublimes, was copied under bp like any boiling point.
+Fixed: Knowledge Base: A triple point in a source's own words is no longer read as a boiling point, while a melting point given as one is kept, and the pressure written with it no longer stands in the note of a value it does not belong to, as in carbon's.
+Fixed: Knowledge Base: The explanation of VP no longer names a unit, which is hectopascals in the Solvents table and millimeters of mercury in Physical Constants, and ppm is explained as both a chemical shift and what is in the air.
+Fixed: Knowledge Base: In a short window the Sources card no longer opens past the top of the window, where its first sources could not be read; it takes the room there is and scrolls.
