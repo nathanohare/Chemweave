@@ -29,9 +29,36 @@ export interface QmOptions {
 
 /** The methods offered (each program's spelling), most used first. */
 export const QM_METHODS: Record<QmProgram, string[]> = {
-  gaussian: ['B3LYP/6-31G(d) EmpiricalDispersion=GD3BJ', 'B3LYP/def2SVP EmpiricalDispersion=GD3BJ', 'M062X/def2TZVP', 'wB97XD/def2TZVP', 'PBE1PBE/def2SVP EmpiricalDispersion=GD3BJ'],
+  gaussian: ['B3LYP/6-31G(d) EmpiricalDispersion=GD3BJ', 'B3LYP/def2SVP EmpiricalDispersion=GD3BJ', 'M062X/def2TZVP', 'wB97XD/def2TZVP', 'PBE1PBE/def2SVP EmpiricalDispersion=GD3BJ', 'B3LYP/SDD EmpiricalDispersion=GD3BJ'],
   orca: ['B3LYP D3BJ def2-SVP', 'r2SCAN-3c', 'B97-3c', 'M062X def2-TZVP', 'wB97X-D3 def2-TZVP', 'PBE0 D3BJ def2-TZVP'],
 };
+
+/**
+ * Gaussian's basis sets offered here that stop before some elements: 6-31G and 6-311G are for H to Kr, the Def2
+ * sets for H to La and Hf to Rn, cc-pVDZ and its like for H to Ar and Ca to Kr, SDD for all but Fr and Ra
+ * (https://gaussian.com/basissets/, "Basis Set" table, "Applies to"). Gaussian stops
+ * at the start on an atom outside. (ORCA's def2 sets go from H to Rn.)
+ */
+const GAUSSIAN_BASIS: [RegExp, string, (z: number) => boolean][] = [
+  [/\/6-31{1,2}\+{0,2}G/i, '6-31G and 6-311G', (z) => z <= 36],
+  [/\/def2/i, 'def2', (z) => z <= 57 || (z >= 72 && z <= 86)],
+  [/\/(?:aug-)?cc-pV/i, 'cc-pV', (z) => z <= 36 && z !== 19],
+];
+
+/** Which basis set of a method has nothing for which of the model's elements, or null. */
+export function basisGap(m: Model3d, program: QmProgram, method: string): { basis: string; elements: string[] } | null {
+  const row = program === 'gaussian' ? GAUSSIAN_BASIS.find(([name]) => name.test(method)) : undefined;
+  if (!row) return null;
+  const elements = [...new Set(m.atoms.filter((a) => !row[2](a.z)).map((a) => SYMBOLS[a.z]))];
+  return elements.length ? { basis: row[1], elements } : null;
+}
+
+/** The program's usual method: the first offered whose basis set has all the model's elements. */
+export const usualMethod = (program: QmProgram, m?: Model3d): string => QM_METHODS[program].find((x) => !m || !basisGap(m, program, x)) ?? QM_METHODS[program][0];
+
+/** The method to offer for a model: the one remembered, unless it is one of the listed ones and lacks a basis set for an element here. */
+export const offeredMethod = (program: QmProgram, m: Model3d, remembered?: string): string =>
+  (!remembered || (QM_METHODS[program].includes(remembered) && basisGap(m, program, remembered)) ? usualMethod(program, m) : remembered);
 
 /** An ORCA auxiliary basis set (ORCA manual, "Basis Sets", auxiliary basis sets: name/J, /JK, /C). */
 const ORCA_AUX = /^[\w()+*,-]+\/(?:J|JK|C)$/i;
@@ -47,24 +74,24 @@ const ORCA_SLASH_METHOD = /^(?:ZINDO\/[12S]|ZNDDO\/[12])$/i;
  * (ORCA's "B3LYP D3BJ def2-SVP" in a Gaussian input, Gaussian's "B3LYP/def2SVP" in an ORCA one),
  * when the program's usual one stands in; empty means the usual one.
  */
-export function methodFor(program: QmProgram, typed: string): string {
-  const m = typed.trim();
-  if (!m) return QM_METHODS[program][0];
+export function methodFor(program: QmProgram, typed: string, model?: Model3d): string {
+  const m = typed.trim(), usual = usualMethod(program, model);
+  if (!m) return usual;
   // ORCA's own words with a slash are auxiliary basis sets (def2/J, def2/JK, def2-TZVP/C): only a
   // method/basis word of Gaussian's spelling (B3LYP/6-31G(d)) makes it Gaussian's
   const gaussianSlash = m.split(/\s+/).some((w) => w.includes('/') && !ORCA_AUX.test(w) && !ORCA_SLASH_METHOD.test(w));
   // (ORCA's keyword is ZINDO/S, and a bare ZINDO has none: the ZINDO that a ZINDO/S typed for ORCA was saved as in the Gaussian box, Gaussian's keyword for that method, means ZINDO/S, so it is written back as that)
-  if (program === 'orca') return gaussianSlash ? QM_METHODS.orca[0] : m.replace(/(^|\s)ZINDO(?=\s|$)/gi, '$1ZINDO/S');
+  if (program === 'orca') return gaussianSlash ? usual : m.replace(/(^|\s)ZINDO(?=\s|$)/gi, '$1ZINDO/S');
   // Gaussian writes method/basis; ORCA's spellings (the listed ones, D3BJ, def2-…, the -3c methods,
   // an auxiliary basis set such as def2/J and the RI keywords RIJCOSX, RIJK and AutoAux) have no
   // slash but in the auxiliary basis set, which is no Gaussian method/basis
   // (Gaussian's own keyword for the ZINDO/S method is ZIndo, which takes no basis set,
   // https://gaussian.com/zindo/; ORCA's other slash methods have none there)
   if (/^ZINDO\/S$/i.test(m)) return 'ZINDO';
-  if (m.split(/\s+/).some((w) => ORCA_SLASH_METHOD.test(w))) return QM_METHODS.gaussian[0];
+  if (m.split(/\s+/).some((w) => ORCA_SLASH_METHOD.test(w))) return usual;
   const orcaWord = /\bD3BJ\b|\bdef2-|-3c\b|\bRIJCOSX\b|\bRIJK\b|\bRIJONX\b|\bAutoAux\b/i.test(m) || m.split(/\s+/).some((w) => ORCA_AUX.test(w));
   const orcaStyle = QM_METHODS.orca.some((x) => x.toLowerCase() === m.toLowerCase()) || (!gaussianSlash && orcaWord);
-  return orcaStyle ? QM_METHODS.gaussian[0] : m;
+  return orcaStyle ? usual : m;
 }
 
 /**

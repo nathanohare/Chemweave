@@ -10,7 +10,7 @@ import ts from 'typescript';
 import type { Model3d } from '../src/chem/model3d-build';
 import { KeptShapes, refinedBy, unplaced, type ShapeSource } from '../src/chem/shape-source';
 import { drawnOutMolfile, toMolfile } from '../src/chem/molfile';
-import { hasNumbered, repeatGroups, REPEAT_LEFT_SHAPE } from '../src/chem/polymer';
+import { hasNumbered, repeatGroups, POLYMER_SHAPE, REPEAT_LEFT_SHAPE } from '../src/chem/polymer';
 import { partAromatic } from '../src/chem/warnings';
 import { readMolfile } from '../src/io/chem-formats';
 import { NOT_RELAXED } from '../src/chem/conformer-rank';
@@ -371,13 +371,24 @@ describe('following the selection', () => {
     const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
     const s = {
       doc: d, editor: { sel: { atoms: new Set<number>(), bonds: new Set<number>() }, lastEdited: null as number | null },
-      viewer3d: { open: true, working: false, page: vi.fn(), showProblem: vi.fn() }, view3dPrefs: { follow: true }, view3dBtn: { setAttribute: vi.fn() }, WHY: { model3d: 'Select a structure.' }, shapes3d: { stop: vi.fn() }, drawnAtomIds,
+      viewer3d: { open: true, working: false, page: vi.fn(), showProblem: vi.fn() }, view3dPrefs: { follow: true }, view3dBtn: { setAttribute: vi.fn() }, WHY: { model3d: 'Select a structure.' }, shapes3d: { stop: vi.fn() }, drawnAtomIds, repeatGroups,
       shown3d: null as { in: object; ids: number[] } | null, shows: [] as number[], mark3d: vi.fn(),
     };
     const show = (_f: boolean, root: number) => { s.shows.push(root); s.shown3d = { in: s.doc.contentsKey, ids: [...s.doc.fragmentOf(root)] }; };
     const make = new Function('s', 'show3dModel', `with (s) { ${js}; return { follow3d, page3d }; }`) as (x: typeof s, f: typeof show) => { follow3d: (asked?: boolean) => void; page3d: { at: number } };
     return { s, ...make(s, show) };
   }
+  /** Square repeat brackets round these atoms, labeled to repeat three times; the labeled bracket's id. */
+  const bracketsRound = (d: Doc, ids: number[]): number => {
+    const xs = ids.map((id) => d.atoms.get(id)!.x), ys = ids.map((id) => d.atoms.get(id)!.y);
+    const x1 = Math.min(...xs) - 6, x2 = Math.max(...xs) + 6, y1 = Math.min(...ys) - 12, y2 = Math.max(...ys) + 12;
+    let right = 0;
+    d.edit('b', () => {
+      d.addShape({ kind: 'bracket', bracket: 'square', x1, y1: y2, x2: x1, y2: y1 });
+      right = d.addShape({ kind: 'bracket', bracket: 'square', x1: x2, y1, x2, y2, repeat: '3' }).id;
+    });
+    return right;
+  };
   const three = () => { const d = new Doc(); const a = chain(0, 0, 3, d).ids, b = chain(0, 90, 2, d).ids; return { d, a, b }; };
 
   it('shows the structure selected, and goes through several', () => {
@@ -454,6 +465,49 @@ describe('following the selection', () => {
     follow3d(true);
     expect(s.shows.at(-1)).toBe(b[0]);
   });
+  it('brings in a structure whose repeat group is made to repeat another number of times (coordinators #3075)', () => {
+    const { d, a, b } = three();
+    const group = bracketsRound(d, a);
+    const { s, follow3d } = following(d);
+    // (the second structure showing, with nothing selected and an atom of it drawn last)
+    s.editor.sel.atoms = new Set([b[0]]);
+    s.editor.lastEdited = b[0];
+    follow3d();
+    s.editor.sel.atoms = new Set();
+    follow3d();
+    expect(s.shows.at(-1)).toBe(b[0]);
+    // (the FIRST structure's group made to repeat four times instead of three: no atom of it was
+    // touched, and its atoms and bonds are the same ones, but its model is another compound's)
+    d.edit('n', () => d.updateShape(group, { repeat: '4' }));
+    follow3d();
+    expect(s.shows.at(-1)).toBe(a[0]);
+    // (nothing changed since: the window stays on it)
+    follow3d();
+    expect(s.shows.at(-1)).toBe(a[0]);
+  });
+  it('stays on the structure showing when another slide with its own repeat groups is looked at and left (coordinators #3075)', () => {
+    const { d, a, b } = three();
+    bracketsRound(d, a);
+    const { s, follow3d } = following(d);
+    s.editor.sel.atoms = new Set([b[0]]);
+    s.editor.lastEdited = b[0];
+    follow3d();
+    s.editor.sel.atoms = new Set();
+    follow3d();
+    expect(s.shows.at(-1)).toBe(b[0]);
+    // (another slide, with a bracketed structure of its own and nothing selected, and then this one again)
+    const other = three();
+    // (its own brackets, drawn after another shape, so that their ids are not the first drawing's)
+    other.d.edit('x', () => other.d.addShape({ kind: 'bracket', bracket: 'curly', x1: 200, y1: 10, x2: 200, y2: -10 }));
+    bracketsRound(other.d, other.a);
+    s.doc = other.d;
+    s.editor.lastEdited = null;
+    follow3d();
+    s.doc = d;
+    s.editor.lastEdited = b[0];
+    follow3d();
+    expect(s.shows.at(-1)).toBe(b[0]);
+  });
   it('says to select a structure on an empty page, and waits while a search runs or following is off', () => {
     const { s, follow3d } = following(new Doc());
     follow3d();
@@ -492,7 +546,7 @@ describe('following the selection', () => {
       doc: d, editor: { sel: { atoms: new Set<number>(), bonds: new Set<number>() }, lastEdited: null as number | null, locked: false, lockHolds() { return this.locked; }, pickableAtom() { return !this.locked; }, selectThese(sel: { atoms: Set<number> }) { this.sel.atoms = sel.atoms; } },
       viewerModule: { Viewer3d: View }, viewer3d: null as View | null, view3dPrefs: { follow: true }, view3dBtn: { setAttribute: () => {} }, WHY: { model3d: 'Select a structure.' },
       shapes3d: { build: (mb: string) => new Promise<Model3d>((done, fail) => builds.push({ mb, done, fail })), stop: vi.fn() },
-      drawnAtomIds, drawnOutMolfile, partAromatic, hasNumbered, REPEAT_LEFT_SHAPE, readMolfile, unplaced, repeatGroups, LOCKED_WHY: 'Structures are locked.', sameDrawing: () => ({ left: () => false }), conformerTools: () => ({}), flash: vi.fn(), storeSettings: () => {},
+      drawnAtomIds, drawnOutMolfile, partAromatic, hasNumbered, POLYMER_SHAPE, REPEAT_LEFT_SHAPE, readMolfile, unplaced, repeatGroups, LOCKED_WHY: 'Structures are locked.', sameDrawing: () => ({ left: () => false }), conformerTools: () => ({}), flash: vi.fn(), storeSettings: () => {},
     };
     const run = new Function('s', `with (s) { ${js}; return { follow3d, follow3dSoon, command3d, window3d, mark3d, compoundKey }; }`)(s) as { follow3dSoon: () => void; command3d: () => void; compoundKey: (ids: Iterable<number>) => string; follow3d: (asked?: boolean) => void; window3d: () => Promise<View>; mark3d: () => void };
     return { s, builds, marks, said, shown, ...run };
@@ -612,6 +666,55 @@ describe('following the selection', () => {
     expect(s.viewer3d!.shownAs!()[2]).toEqual({ x: d.atoms.get(ids[2])!.x, y: d.atoms.get(ids[2])!.y });
     expect(s.viewer3d!.shownAs!()[2]).not.toEqual({ x: 99, y: 7 });
   });
+  /** Square repeat brackets round these atoms, with this count on the labeled bracket; its id. */
+  const brackets = (d: Doc, ids: number[], repeat: string): number => {
+    const xs = ids.map((id) => d.atoms.get(id)!.x), ys = ids.map((id) => d.atoms.get(id)!.y);
+    const x1 = Math.min(...xs) - 6, x2 = Math.max(...xs) + 6, y1 = Math.min(...ys) - 12, y2 = Math.max(...ys) + 12;
+    let right = 0;
+    d.edit('b', () => {
+      d.addShape({ kind: 'bracket', bracket: 'square', x1, y1: y2, x2: x1, y2: y1 });
+      right = d.addShape({ kind: 'bracket', bracket: 'square', x1: x2, y1, x2, y2, repeat }).id;
+    });
+    return right;
+  };
+
+  it.each(['n', '4-6'])('says a polymer (%s) has no one 3-D shape, instead of building one unit of it', async (repeat) => {
+    const { d, ids } = chain(0, 0, 3), { s, builds, said, follow3d, window3d } = app(d);
+    brackets(d, ids.slice(0, 2), repeat);
+    await window3d();
+    s.editor.sel.atoms = new Set([ids[0]]);
+    follow3d(true);
+    await later();
+    // (its drawn atoms are propane's, which is another compound)
+    expect(builds).toEqual([]);
+    expect(said.at(-1)).toBe(POLYMER_SHAPE);
+  });
+
+  it('does not take a count changed while the window was shut for the newest change when it opens again', async () => {
+    const d = new Doc(), a = chain(0, 0, 3, d).ids, b = chain(0, 90, 4, d).ids;
+    const group = brackets(d, a.slice(0, 2), '3');
+    const { s, builds, follow3d, follow3dSoon, window3d } = app(d);
+    const v = await window3d();
+    s.editor.sel.atoms = new Set([a[0]]);
+    follow3d(true);
+    await later();
+    builds[0].done(water());
+    await later();
+    // (the window shut; the count changed, and then another structure drawn on)
+    v.open = false;
+    s.editor.sel.atoms = new Set();
+    d.edit('n', () => d.updateShape(group, { repeat: '4' }));
+    follow3dSoon();
+    d.edit('m', () => d.updateAtom(b[3], { x: 99, y: 7 }));
+    s.editor.lastEdited = b[3];
+    follow3dSoon();
+    // (open again: the structure drawn on last, not the one whose count changed before it)
+    v.open = true;
+    follow3d();
+    await later();
+    expect(readMolfile(builds.at(-1)!.mb)!.atoms).toHaveLength(4);
+  });
+
   it('the 3-D Model command shows the structure of a selected bond, and goes through several', async () => {
     const d = new Doc(), a = chain(0, 0, 3, d).ids, b = chain(0, 90, 4, d).ids, { s, builds, command3d, window3d } = app(d);
     const v = await window3d();

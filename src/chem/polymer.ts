@@ -579,6 +579,8 @@ export function hasNumbered(doc: Doc, atoms: Iterable<number>, groups: readonly 
 }
 
 /** Said when a 3-D model or a Newman projection is asked for of a structure with a numbered repeat group that can't be drawn out. */
+/** Said when a polymer is asked for a 3-D model: one unit's shape would be another compound's. */
+export const POLYMER_SHAPE = 'The structure is a polymer (a repeat group labeled n, or with a range), so it has no one 3-D shape (one unit\'s would be another compound). Type a number in place of the n for a molecule of that length.';
 export const REPEAT_LEFT_SHAPE = 'The structure has a numbered repeat group that can\'t be drawn out (labeled 0, too large to draw out, or with no one way to repeat it), so it has no one 3-D shape (one unit\'s would be another compound).';
 
 /**

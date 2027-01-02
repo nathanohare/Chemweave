@@ -14,7 +14,7 @@ import { TINY_BOND, type Vec } from '../geom';
 import { median, procrustes, mean } from './assign';
 import { matchNodes, matchConnectivity, matchBonds, type NodeMap } from './match';
 import { ringsOf } from './turn';
-import type { MScene } from './scene';
+import type { MNode, MScene } from './scene';
 
 export type V3 = [number, number, number];
 type M3 = [number, number, number, number, number, number, number, number, number];
@@ -468,7 +468,7 @@ function spread<T>(sc: MScene, vals: Map<string, T>, keys: Iterable<string>, avg
 // ------------------------------------------------------------------ the turn
 
 export interface Guide {
-  /** Each atom of A: drawn position with its (borrowed) depth, centred on the core atoms. */
+  /** Each atom of A: its place in space (where it is drawn, less the room its bond was given) with its (borrowed) depth, centred on the core atoms. */
   X: Map<string, V3>;
   /** Where the core atoms' centre sits on the page. */
   centre: Vec;
@@ -476,6 +476,9 @@ export interface Guide {
   angle: number;
   /** What the rigid turn misses at the end, per atom (closed over the turn). */
   resid: Map<string, Vec>;
+  /** The room an atom's bond was given on the page in the drawing the turn starts from, and in the one it lands on (MNode.room): it goes from the one to the other as the structure turns. */
+  start: Map<string, Vec>;
+  end: Map<string, Vec>;
   /** Atoms the next drawing leaves out: they hang off `host` at the angle they were drawn. */
   kept: Map<string, [string, Vec]>;
 }
@@ -491,20 +494,29 @@ export function guide(A: MScene, B: MScene, pairs: NodeMap, depth0: Map<string, 
   const depth = spread(A, depth0, A.nodes.keys(), (xs) => xs.reduce((s, x) => s + x, 0) / xs.length);
   for (const k of A.nodes.keys()) if (!depth.has(k)) depth.set(k, 0);
   const pool = core.length ? core : [...A.nodes.keys()];
+  // (an atom moved along the page so that its bond shows is turned from where it is in SPACE, or its bond
+  // would swing through the turn as long as it is drawn: the room it was given fades out instead, guideAt)
+  const inSpace = (n: MNode): Vec => (n.room ? { x: n.p.x - n.room.x, y: n.p.y - n.room.y } : n.p);
   const cA: V3 = [0, 0, 0];
-  for (const k of pool) { const p = A.nodes.get(k)!.p; cA[0] += p.x; cA[1] += p.y; cA[2] += depth.get(k)!; }
+  for (const k of pool) { const p = inSpace(A.nodes.get(k)!); cA[0] += p.x; cA[1] += p.y; cA[2] += depth.get(k)!; }
   for (let i = 0; i < 3; i++) cA[i] /= pool.length || 1;
   const X = new Map<string, V3>();
-  for (const [k, n] of A.nodes) X.set(k, [n.p.x - cA[0], n.p.y - cA[1], depth.get(k)! - cA[2]]);
+  const start = new Map<string, Vec>();
+  for (const [k, n] of A.nodes) {
+    const p = inSpace(n);
+    X.set(k, [p.x - cA[0], p.y - cA[1], depth.get(k)! - cA[2]]);
+    if (n.room) start.set(k, { x: n.room.x, y: n.room.y });
+  }
   const centre = { x: cA[0], y: cA[1] };
   const R1 = rotation(fit.axis, fit.angle);
-  const resid = new Map<string, Vec>();
+  const resid = new Map<string, Vec>(), end = new Map<string, Vec>();
   for (const [k, x] of X) {
     const b = pairs.get(k);
     const nb = b !== undefined ? B.nodes.get(b) : undefined;
     if (!nb) continue;
-    const land = mul(R1, x);
-    resid.set(k, { x: nb.p.x - centre.x - land[0], y: nb.p.y - centre.y - land[1] });
+    const land = mul(R1, x), to = inSpace(nb);
+    resid.set(k, { x: to.x - centre.x - land[0], y: to.y - centre.y - land[1] });
+    if (nb.room) end.set(k, { x: nb.room.x, y: nb.room.y });
   }
   const full = spread(A, resid, A.nodes.keys(), (vs) => ({ x: vs.reduce((s, v) => s + v.x, 0) / vs.length, y: vs.reduce((s, v) => s + v.y, 0) / vs.length }));
   const kept = new Map<string, [string, Vec]>();
@@ -515,7 +527,7 @@ export function guide(A: MScene, B: MScene, pairs: NodeMap, depth0: Map<string, 
     const h = A.nodes.get(host)!.p;
     kept.set(k, [host, { x: n.p.x - h.x, y: n.p.y - h.y }]);
   }
-  return { X, centre, axis: fit.axis, angle: fit.angle, resid: full, kept };
+  return { X, centre, axis: fit.axis, angle: fit.angle, resid: full, start, end, kept };
 }
 
 /** Where every atom of A is at time t of the turn, and how near the reader it is. */
@@ -524,8 +536,11 @@ export function guideAt(G: Guide, t: number): Placement {
   const pos = new Map<string, Vec>(), depth = new Map<string, number>();
   for (const [k, x] of G.X) {
     const h = mul(Rt, x);
-    const r = G.resid.get(k) ?? { x: 0, y: 0 };
-    pos.set(k, { x: h[0] + G.centre.x + t * r.x, y: h[1] + G.centre.y + t * r.y });
+    const r = G.resid.get(k) ?? { x: 0, y: 0 }, s = G.start.get(k) ?? { x: 0, y: 0 }, e = G.end.get(k) ?? { x: 0, y: 0 };
+    // (the structure itself turns as it is in space; the room its bonds were given on the page goes from the
+    // one drawing's to the other's, so the first and last frames are the two drawings as they stand)
+    const room = { x: (1 - t) * s.x + t * e.x, y: (1 - t) * s.y + t * e.y };
+    pos.set(k, { x: h[0] + G.centre.x + t * r.x + room.x, y: h[1] + G.centre.y + t * r.y + room.y });
     depth.set(k, FRONT * h[2]);
   }
   for (const [k, [host, off]] of G.kept) {

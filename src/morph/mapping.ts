@@ -12,6 +12,7 @@ import { turnPairs, mirroredRings } from './turn';
 import { orderOf, type MNode, type MScene } from './scene';
 import { atTheAcyl, offTheAcyl, usesAll, keepsAcyl, pairByBonds } from './bond-pairs';
 import { byMetathesis } from './metathesis';
+import { byMechanism } from './rearrangements';
 import type { Doc } from '../model';
 import type { Vec } from '../geom';
 
@@ -452,7 +453,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false, do
     const like = [...forced].every(([a, b]) => P.nodes.get(a)?.el.split('^')[0] === B.nodes.get(b)?.el.split('^')[0]);
     if (doc && !equiv && like && P.nodes.size * B.nodes.size <= WEIGH_LIMIT) {
       const other = notCrossed(P, B, pairByBonds(doc, P, B, nmap, [...forced]).nmap, forced);
-      nmap = unlessMoved(nmap, byMetathesis(doc, P, B, other, forced) ?? atTheAcyl(doc, P, B, fewerChanged(doc, P, B, nmap, other), new Set(forced.keys())));
+      nmap = unlessMoved(nmap, byMetathesis(doc, P, B, other, forced) ?? byMechanism(doc, P, B, other, forced) ?? atTheAcyl(doc, P, B, fewerChanged(doc, P, B, nmap, other), new Set(forced.keys())));
     }
   }
   if (!(cfg.exact && cfg.pairs)) nmap = withTurned(P, B, nmap);

@@ -102,7 +102,7 @@ import type { ListedSite } from './chem/pka-sites';
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, pkaListed, pkaMarks, pkaNumbers, pkaDrawingAtoms, pkaPreview, pkaPreviewLabel, openSections, reopenSections, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
-import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutStrays, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, POLYMER_NAME, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
+import { keptRepeatGroups as everyRepeatGroup, visibleRepeatGroups as repeatGroups, expandNumbered, leftNumbered, withoutStrays, withoutIons as withoutIonBrackets, REPEAT_FILE_CAP, speciesDrawnOut, hasNumbered, unitMissText, movedCuts, labelBrackets, pairsOf, unpairedRepeats, unpairedRepeatAtoms, unpairedRepeatText, REPEAT_LEFT_NAME, REPEAT_LEFT_SHAPE, POLYMER_NAME, POLYMER_SHAPE, REPEAT_LEFT_SMILES, unitOf, type RepeatGroup, repeatLoss } from './chem/polymer';
 import { rGroupsOf, rowMolfiles, rowNumbers, seriesNumbers, rGroupCells, rowsForLabels, rowMasses, rowStructure, withGroups, parseRGroupColumns, type RGroupRow, type RowMass } from './chem/rgroup';
 import { attachmentStart, canDrawGroup, drawnGroupProblem, groupGiven, groupOnly, restartGroup, type GroupValue } from './chem/rgroup-draw';
 import { genericSites, genericNamesOf, combinations, buildVariant, variantMolfile, drawCopies, splitChoices, notElements, validPick, type GenericPick } from './chem/markush';
@@ -3665,10 +3665,21 @@ function changed3d(): number[] {
   atoms3d = { in: doc.contentsKey, version: doc.version, restores: doc.restores, was: now };
   return was ? [...now].filter(([id, a]) => was.get(id) !== a).map(([id]) => id) : [];
 }
+/** Each repeat group's label and how many times it repeats when the window last looked, for the drawing it looked at: a changed count brings its structure in, and another drawing is not read as a change. */
+let repeats3d: { in: object; marks: string[] } | null = null;
+/** The repeat group made to repeat another number of times since the window last looked, if any: the label is a shape, so `changed3d` and `lastEdited` say nothing about it, though the model is another compound's. */
+function renumbered3d(): { inner: readonly number[] } | undefined {
+  const groups = repeatGroups(doc), marks = groups.map((g) => `${g.label.id}:${g.text}`);
+  const here = repeats3d?.in === doc.contentsKey ? repeats3d.marks : null;
+  repeats3d = { in: doc.contentsKey, marks };
+  return here === null ? undefined : groups.find((g, k) => !here.includes(marks[k]) && g.inner.some((id) => doc.atoms.has(id)));
+}
 let follow3dTimer = 0;
 /** The selection or the drawing changed: the window catches up once it has stood still a moment. */
 function follow3dSoon(): void {
-  if (!viewer3d?.open) return;
+  // (the repeat counts are followed while the window is shut too: a count changed then is recorded
+  // as it happens, so the window does not take it for the newest change when it opens again)
+  if (!viewer3d?.open) { renumbered3d(); return; }
   shown3d?.places();
   // (deleted while it was being built: also when not following, when a model already there is kept)
   if (shown3d?.building && shown3d.in === doc.contentsKey && !shown3d.ids.some((id) => doc.atoms.has(id))) { shown3d = null; shapes3d.stop(); viewer3d.page(0, 1); viewer3d.showProblem('3-D Model', WHY.model3d); }
@@ -3704,6 +3715,8 @@ function command3d(): void {
 /** Show what is selected, or with nothing selected the structure last drawn (else the one showing). `asked`: even when not following. */
 function follow3d(asked = false): void {
   clearTimeout(follow3dTimer);
+  // (counted on every call, the window shut too, so that a drawing looked at and left is not read as a change)
+  const group = renumbered3d()?.inner.find((id) => doc.atoms.has(id));
   if (!viewer3d || (!asked && (!viewer3d.open || !view3dPrefs.follow)) || viewer3d.working) return;
   const roots = roots3d();
   const last = editor.lastEdited !== null && doc.atoms.has(editor.lastEdited) ? editor.lastEdited : null;
@@ -3715,7 +3728,7 @@ function follow3d(asked = false): void {
     // (several structures changed at once, as an undo can: the one showing, if it is one of them)
     const edited = last !== null && (last !== edited3d || changed.has(last)) ? last
       : shown3d?.in === doc.contentsKey && shown3d.ids.some((id) => changed.has(id)) ? kept : [...changed].pop();
-    const root = edited ?? kept ?? last;
+    const root = group ?? edited ?? kept ?? last;
     if (root !== null) roots.push(root);
     // (another drawing with nothing selected yet: the model stays till something is)
     else if (viewer3d.open && shown3d && shown3d.in !== doc.contentsKey) return;
@@ -3755,6 +3768,8 @@ async function show3dModel(following = false, at: number | null = null, of = 1):
   const ex = drawnOutMolfile(doc, ids, { coordination: true });
   if (ex.generic.length) { no('A structure with R groups or labels that can\'t be read has no 3-D shape. Replace them with atoms first.'); return; }
   if (ex.repeatLeft) { no(REPEAT_LEFT_SHAPE, 7000); return; }
+  // (a polymer, a group labeled n or with a range: the molfile holds one unit, which is another compound)
+  if (ex.polymer) { no(POLYMER_SHAPE, 7000); return; }
   // (a ring drawn aromatic that no double bonds fit counts as single bonds, so its model would be the saturated ring's)
   const [notAromatic] = partAromatic(doc, new Set(ids.flatMap((id) => (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!)))).values();
   if (notAromatic) { no(notAromatic, 8000); return; }
@@ -3789,6 +3804,9 @@ async function show3dModel(following = false, at: number | null = null, of = 1):
     if (of > 1) command3d(); else if (left === undefined) no(WHY.model3d); else await show3dModel(following, left);
     return;
   }
+  // (another slide or tab chosen while it loaded: this structure is no longer the one to show, and
+  // nothing else asks for the new drawing's, since there was no window to follow it with)
+  if (doc.contentsKey !== drawing) { follow3d(true); return; }
   const building = viewer3d.showBusy('3-D Model', following);
   view3dBtn.setAttribute('aria-pressed', 'true');
   if (!following) viewer3d.page(0, Math.max(1, of));
@@ -5102,6 +5120,11 @@ const picked: Picked = {
   get captions() { return editor.sel.captions.size; },
   get arrows() { return editor.sel.arrows.size; },
   get structure() { const r = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited; return r !== null && doc.atoms.has(r); },
+  // (a bond selected on its own is its atoms', for the commands that take a whole structure: selecting
+  // a bond is selecting what it joins, as the 3-D window takes it. The commands that work atom by
+  // atom, such as R groups, ask for `structure` instead.)
+  get bondStructure() { const bond = [...editor.sel.bonds].map((id) => doc.bonds.get(id)?.a1).find((a) => a !== undefined && doc.atoms.has(a));
+    return picked.structure || bond !== undefined; },
   get curved() { return pickedCurved(); },
   get geo() { return pickedGeo().length > 0; },
   get pictures() { return [...editor.sel.shapes].filter((id) => doc.shapes.get(id)?.kind === 'picture').length; },
@@ -22202,7 +22225,7 @@ async function chosenLookup(f: Set<number>): Promise<string | null> {
 
 /** Chemistry > Look Up > Find CAS RN (and the right-click menu): the structure picked, its CAS RN shown in the Analysis panel. */
 async function findCasChosen(): Promise<void> {
-  const f = chosenStructures()[0];
+  const f = chosenStructures(true)[0];
   if (!f) { flash(WHY.structure); return; }
   const key = await chosenLookup(f);
   if (!key) return;
@@ -22236,7 +22259,7 @@ async function lookUpOnPubChem(smiles: string, molfile = ''): Promise<void> {
 
 /** Chemistry > Look Up > Look Up on PubChem (and the right-click menu): the structure picked, shown in the Analysis panel. */
 async function lookUpChosen(): Promise<void> {
-  const f = chosenStructures()[0];
+  const f = chosenStructures(true)[0];
   if (!f) { flash(WHY.structure); return; }
   const key = await chosenLookup(f);
   if (!key) return;
@@ -22330,8 +22353,12 @@ let analysisKey = '';
 // ---------------------------------------------------------------- captions tied to structures
 
 /** The structures to work on: those with atoms selected, else the one last drawn on. */
-function chosenStructures(): Set<number>[] {
-  const roots = editor.sel.atoms.size ? [...editor.sel.atoms] : editor.lastEdited !== null && doc.atoms.has(editor.lastEdited) ? [editor.lastEdited] : [];
+function chosenStructures(withBonds = false): Set<number>[] {
+  // (`withBonds`: a bond selected on its own is its atoms', as the 3-D window takes it; the commands
+  // that act on what is selected ATOM by atom, such as Copy As SMILES, ask without it)
+  const picked = new Set(editor.sel.atoms);
+  if (withBonds) for (const id of editor.sel.bonds) { const b = doc.bonds.get(id); if (b) picked.add(b.a1).add(b.a2); }
+  const roots = picked.size ? [...picked] : editor.lastEdited !== null && doc.atoms.has(editor.lastEdited) ? [editor.lastEdited] : [];
   const out: Set<number>[] = [];
   const seen = new Set<number>();
   for (const r of roots) {
@@ -22657,7 +22684,11 @@ async function runAnalysis(force: boolean): Promise<void> {
   // clearing the selection clears the panel, until something is drawn again
   const texts = selectedSpecies();
   // (a frame picked alone: what it holds, its drawn ion with the counterion typed beside it, as Copy as SMILES has it)
-  const chosen = pickedWithFrames().atoms, picked = chosen.size > 0 || texts.length > 0;
+  const chosen = new Set(pickedWithFrames().atoms);
+  // (a bond picked on its own stands for its structure, as Find CAS RN, Look Up on PubChem and the
+  // 3-D window take it: without this the panel would fill in for another structure, or say nothing)
+  for (const id of pickedWithFrames().bonds) { const b = doc.bonds.get(id); if (b) chosen.add(b.a1).add(b.a2); }
+  const picked = chosen.size > 0 || texts.length > 0;
   if (picked) analysisHadSel = true;
   else if (analysisHadSel) { analysisHadSel = false; clearedAt = doc.version; }
   if (chosen.size) roots = [...chosen];
