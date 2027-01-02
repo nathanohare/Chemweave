@@ -30,7 +30,7 @@ import { coefLeader } from '../chem/pi-labels';
 import { angleOfDir, labelGap, lobeLine, openDirection, orbitalParts, orbitalShapes, putOrbital, shapeCentre as partCentre, takenDirections, type OrbitalLook, type OrbitalStyle } from '../chem/orbitals';
 import { bondsBrought, OLD_TEMPLATE_IDS, TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15, templateBondEndsLeftOut, templateOrders } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
-import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
+import { alignLabels, type LabelAlign } from '../chem/label-align';
 import { bondHapto, haptoEnd, joinHapto, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
 import { drawOut, drawsOut } from '../chem/draw-out';
 import { styleFromFace, plainText } from '../richtext';
@@ -189,6 +189,7 @@ import { flatten, flattenSafely, prepareTurn, stillMeans, structuresOf, type Per
 import { anglesTurn, dragTurn, DEG_PER_PX, IDENT as IDENT_TURN, type M3 } from '../chem/perspective';
 import type { TextEditing } from '../text/editing';
 import { WHY, LOCKED_WHY } from './can-run';
+import { typedAsShown, typeOverShown } from '../io/label-turn';
 import { minOf, maxOf } from '../io/min-max';
 import { nudgeOver, spaceOf } from '../chem/atom-place';
 
@@ -10807,9 +10808,11 @@ export class Editor {
     const font = doc.style.labelFont || 'Arial';
     box.style.fontFamily = `"${font}", Arial, 'Liberation Sans', Helvetica, sans-serif`;
     box.style.fontSize = `${size}px`;
-    let text = a.label ?? (a.z !== 6 ? SYMBOLS[a.z] ?? '' : '');
+    // (one between two bonds that is shown turned round, HNOC for CONH, as it is shown)
+    const shown = typedAsShown(doc, a), typed = shown ? { label: shown.text, labelMarks: shown.marks } : a;
+    let text = typed.label ?? (a.z !== 6 ? SYMBOLS[a.z] ?? '' : '');
     const was = text;
-    let marks = a.label && a.labelMarks ? a.labelMarks.padEnd(text.length, '.').slice(0, text.length) : '.'.repeat(text.length);
+    let marks = typed.label && typed.labelMarks ? typed.labelMarks.padEnd(text.length, '.').slice(0, text.length) : '.'.repeat(text.length);
     const wasMarks = marks;
     const look = () => labelLook({ label: text, supDigits: a.supDigits, labelMarks: marks });
     /** The look picked for what is typed next at a caret (Italic pressed with nothing selected). */
@@ -10943,10 +10946,12 @@ export class Editor {
       const kept = marks.slice(lead, lead + text.trim().length);
       if (ok && doc.atoms.has(id) && (text !== was || marks !== wasMarks)) {
         // tBu, iPr… in the alkyl look chosen in Settings ▸ Preferences (t-Bu, an italic t)
-        doc.edit('Label', () => this.applyTypedLabel(id, text.trim(), kept));
+        doc.edit('Label', () => typeOverShown(doc, id, shown, text.trim(), kept, () => this.applyTypedLabel(id, text.trim(), kept)));
         // remembered for Repeat Label on the right-click menu (clearing a label is not a label)
         // (as typed, with the marks typed: Repeat Label styles it again, as the label box did)
-        if (text.trim()) this.lastLabel = { text: text.trim(), ...(anyMarks(kept) ? { marks: kept } : {}) };
+        // (one only styled, shown turned round, as it was typed: HNOC again would be another label)
+        const styled = shown && text.trim() === shown.text ? doc.atoms.get(id) : undefined, last = styled?.label ? { text: styled.label, marks: styled.labelMarks ?? '' } : { text: text.trim(), marks: kept };
+        if (last.text) this.lastLabel = { text: last.text, ...(anyMarks(last.marks) ? { marks: last.marks } : {}) };
         this.lastEdited = id;
         this.changed();
       }
@@ -11085,7 +11090,8 @@ export class Editor {
     if (f.kind === 'align' && f.j !== 'justify') {
       const labelled = [...this.sel.atoms].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && (!!a.label || a.z !== 6 || !!a.showCarbon) && !a.multi);
       if (labelled.length && !caps.length && !shapes.length) {
-        doc.edit('Label Alignment', () => { for (const a of labelled) doc.updateAtom(a.id, labelAlignPatch(doc, a, f.j as LabelAlign)); });
+        const note = doc.edit('Label Alignment', () => alignLabels(doc, labelled, f.j as LabelAlign));
+        if (note) this.say(note);
         this.requestScene(); this.changed(); return true;
       }
     }
@@ -11094,7 +11100,7 @@ export class Editor {
     // (with text picked too, the labels line up in the same step, so one Undo takes back the click)
     const labels = f.kind === 'align' && f.j !== 'justify' ? [...this.sel.atoms].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a && (!!a.label || a.z !== 6 || !!a.showCarbon) && !a.multi) : [];
     doc.edit('Format Text', () => {
-      for (const a of labels) doc.updateAtom(a.id, labelAlignPatch(doc, a, (f as { j: LabelAlign }).j));
+      if (labels.length) { const note = alignLabels(doc, labels, (f as { j: LabelAlign }).j); if (note) this.say(note); }
       for (const c of caps) {
         const base = c.ph ? doc.textStyles?.[c.ph] : undefined;
         const defaults = base ? { ...base } : { ...styleFromFace(st.captionFace), size: st.captionSize };

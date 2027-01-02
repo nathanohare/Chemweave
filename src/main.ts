@@ -62,7 +62,7 @@ import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
-import { speciesLeft, structuresLeft, withFrameMembers, withoutLeftOut } from './io/extract-drawing';
+import { speciesLeft, structuresLeft, withDrawnOut, withFrameMembers, withoutLeftOut } from './io/extract-drawing';
 import { svgDataUrl } from './io/xml';
 import { readCdxml, ReadStats, frameName, skippedText } from './io/cdxml';
 import type { Difference as RtDifference } from './io/round-trip-check';
@@ -6540,7 +6540,8 @@ const chemistryFrom = (): Doc => (pickedWithFrames().atoms.size && !loneAtomStru
 const chemistryLeft = (from: Doc, structures: Iterable<Set<number>>): Set<number>[] => structuresLeft(doc, from, structures, editor.sel.atoms);
 
 /** The selected structures as they are sent to the Assistant or a linked AI app, so that only what was sent is replaced (an atom that a bond Shift+clicked out cuts off stays). */
-const chosenLeft = (): Set<number>[] => (editor.sel.atoms.size ? chemistryLeft(chemistryFrom(), chosenStructures()) : []);
+// (without the atoms only chemistryFrom's copy has, of a label drawn out there: what is taken out is the drawing's)
+const chosenLeft = (): Set<number>[] => (editor.sel.atoms.size ? chemistryLeft(chemistryFrom(), chosenStructures()).map((f) => new Set([...f].filter((id) => doc.atoms.has(id)))) : []);
 
 /** Each text box read as chemistry, and whether it has a problem (for the marks on screen). */
 let chemMarkKey = '';
@@ -7165,8 +7166,8 @@ async function copySmiles(): Promise<void> {
   // (only an arrow, a text box or a shape selected: no structure, so nothing, not every structure of the drawing)
   if (!selectionHoldsStructure()) { flash(SELECT_STRUCTURE_TO_COPY); return; }
   if (!chem.ready) { flash(engineDownText('')); return; }
-  const { atoms, species } = chemistryInSelection();
-  const from = chemistryFrom();
+  const { atoms: picked, species } = chemistryInSelection();
+  const from = chemistryFrom(), atoms = withDrawnOut(doc, from, picked);
   // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept, numbered
   // repeat groups drawn out)
   const { molblock, repeatLeft, unknownLabels } = smilesMolfile(from, atoms, species);
@@ -7256,7 +7257,7 @@ function copyMolfile(): Promise<void> {
   // no structure: nothing copied, and it says why rather than copying an empty molfile (review F316)
   if (!atoms.length && !species.length) { flash(NOTHING_TO_COPY); return Promise.resolve(); }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
-  const ex = molfileToSave(chemistryFrom(), atoms, '', { species });
+  const from = chemistryFrom(), ex = molfileToSave(from, withDrawnOut(doc, from, atoms), '', { species });
   return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
 }
 
@@ -12573,7 +12574,7 @@ async function exportMolfile(): Promise<void> {
   const { atoms: ids, species } = chemistryInSelection();
   if (!ids.length && !species.length) { flash('There is no structure to export.'); return; }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
-  const ex = molfileToSave(chemistryFrom(), ids, '', { species });
+  const from = chemistryFrom(), ex = molfileToSave(from, withDrawnOut(doc, from, ids), '', { species });
   const { molblock } = ex;
   await saveCopy(withExtension(focusTab().name, MOL.extension), MOL, async (target) => {
     try {
@@ -14132,6 +14133,11 @@ function loadSiMode(): Promise<SiMode> {
       reloadFile: (p) => reloadSiFile(p),
       saveWithoutHistory: (p) => saveSiWithoutHistory(p),
       siFacts: (mols) => siFactsOf(mols),
+      // (read by the name reader in the program: nothing goes to the internet)
+      nameFacts: async (name) => {
+        const r = await names.read(name), mol = r.ok && r.smiles ? await chem.smilesToMol(r.smiles) : null;
+        return mol ? (await siFactsOf([mol]))[0] ?? null : null;
+      },
       sizeOf: (c) => figures.size(c, siStyleNow()),
       siStyle: () => siStyleNow(),
       openDocuments: () => ws.tabs.filter((t) => t.mode === 'document' && t.document && !t.windowOf).map((t) => ({ name: t.name, bytes: async () => { t.document!.printLayout(); return notedDocx(t.document!.t, t.name); } })),
@@ -23764,6 +23770,7 @@ installRibbonFlyouts();
 
 const stylePanel = new StylePanel($('#style-section'), $('#style-body'), doc, () => editor.sel, () => editor.changed());
 stylePanel.onEditChart = (id) => void editChartShape(id);
+stylePanel.say = (msg) => editor.say(msg);
 stylePanel.turnable = () => editor.textFirst;
 stylePanel.onEditMedia = (id) => void editMediaShape(id);
 stylePanel.pickShape = (anchor, pick) => shapeMenu.show(anchor, 'Click a shape: the one selected changes to it, keeping its size, colors and text.', pick);
