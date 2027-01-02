@@ -418,6 +418,16 @@ describe('Map Atoms on metatheses of more than one pair of C=C bonds, or with on
     expect(mapped(['CC#CCOC(C)=O', 'CC#CCOC(C)=O'], ['CC#CC', 'CC(=O)OCC#CCOC(C)=O'], true)).toEqual({ made: 'C2–C2 C2–C2', broken: 'C2–C2 C2–C2', unmatched: 0 });
     // (an acetyl group that goes from one allylic alcohol to another is still that: Clayden, the chapter on substitution at the carbonyl group)
     expect(mapped(['CC=CCOC(C)=O', 'OCC=Cc1ccccc1'], ['CC(=O)OCC=Cc1ccccc1', 'CC=CCO'], true)).toEqual({ made: 'C3–O2', broken: 'C3–O2', unmatched: 0 });
+    expect(mapped(['CC=CCOC(C)=O', 'C=CCO'], ['C=CCOC(C)=O'], true)).toMatchObject({ made: 'C3–O2', broken: 'C3–O2' });
+  }));
+
+  it('maps one whose other product is left out, one that opens or closes a ring of the molecule, and one beside a benzene ring or a bridging O', arial(() => {
+    const two = { made: 'C2=C2', broken: 'C2=C2 C2=C2' };
+    expect(mapped(['CC=CCO', 'CC=CCO'], ['OCC=CCO'], true)).toMatchObject(two);
+    // (ring-rearrangement metathesis: no Cope rearrangement gives these products)
+    expect(mapped(['C1=CC(CC=C)C1'], ['C=CC1CC=CC1'], true)).toEqual({ made: 'C1=C2 C2=C2', broken: 'C1=C2 C2=C2', unmatched: 0 });
+    expect(mapped(['C1=CC2C(CCC=C)CC1O2'], ['C=CC1CC2CCC=CC2O1'], true)).toEqual({ made: 'C1=C2 C2=C2', broken: 'C1=C2 C2=C2', unmatched: 0 });
+    expect(mapped(['C=CCCCC=C', 'C=Cc1ccccc1', 'C=Cc1ccccc1'], ['c1ccccc1C=CCCCC=Cc1ccccc1', 'C=C', 'C=C'], true)).toEqual({ made: 'C1=C1 C1=C1 C2=C2 C2=C2', broken: 'C1=C2 C1=C2 C1=C2 C1=C2', unmatched: 0 });
   }));
 
   it('opens an epoxide with an alcohol as before where each has a C=C', arial(() => {
