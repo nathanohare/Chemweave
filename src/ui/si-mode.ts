@@ -75,7 +75,7 @@ import { defaultsJson, captionText, headerParts, nucleiInFileName, reportItems, 
 import type { LibCompound, LibraryData, LibReference } from '../library/library';
 import { ChangedOutsideError, isStructureFile, SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, fieldKeys, fieldsOf, flagsOf, idOverride, idTableOf, isAnchored, offPage, pageFlagKeys, printedName, projectDefaultFieldsOf, removedFieldsOf, spareFieldsOf, valuesOf, MAX_SECTION_DEPTH, PRIVATE_DIR, TYPE_LABELS, type Json, type SiCompound, type SiScheme, type SiSection } from '../si/project';
 import { displayId, cellKey, normalizeId, type IdReport } from '../si/compound-ids';
-import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, reportNucleus, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
+import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, hrmsAdduct, learnedChoices, nucleusLabel, partText, percentText, reportNucleus, unitSaid, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
 import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
 import { newId } from '../si/ids';
@@ -3094,7 +3094,7 @@ export class SiMode {
     const on = new Set(fieldKeys(c));
     const part = (key: string, sub: string): string => { const x = on.has(key) ? v[key] : undefined; return x && typeof x === 'object' && !Array.isArray(x) ? partText((x as Json)[sub]).trim() : ''; };
     const pct = part('yield', 'percent'), mass = part('yield', 'mass'), unit = part('yield', 'mass_unit');
-    const yieldText = [pct ? percentText(pct) : '', mass ? `(${mass} ${unit || 'mg'})` : ''].filter(Boolean).join(' ');
+    const yieldText = [pct ? percentText(pct) : '', mass ? `(${mass}${unitSaid(mass, 'mass') ? '' : ` ${unit || 'mg'}`})` : ''].filter(Boolean).join(' ');
     const state = part('physical_state', 'text');
     let hrms = '';
     const [r] = (() => { try { return compoundHrms(p, c, facts); } catch { return [null, '']; } })();
