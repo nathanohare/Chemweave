@@ -479,7 +479,7 @@ describe('carbonyl double bond (=O) and R/S stereocenter labels', () => {
     };
     const p = askNewman(
       { reversed: false, kind: 'newman', source: 'stable', index: 0, turn: 0, method: 'mmff', mark: false, linked: false, ideal: true, wedges: true, rs: true, text: { auto: true } },
-      { xtb: false, hasStereo: () => false, list: async () => [fakeConf], drawn: async () => fakeConf, paint: () => {}, stop: () => {} },
+      { hasStereo: () => false, list: async () => [fakeConf], drawn: async () => fakeConf, paint: () => {}, stop: () => {} },
       false,
     );
     await new Promise((r) => setTimeout(r, 0));

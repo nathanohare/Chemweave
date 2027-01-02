@@ -13,7 +13,7 @@
 //   - it uses no folder of the person's own copy: a portable copy otherwise also looks after the SI
 //     Project working copies an earlier version left in the computer's own folder (si_file.rs);
 //   - the clipboard, printers, file types, the Word registration, Zotero, updates, the inspector and
-//     every program it could start (xtb, Windows Settings) are refused;
+//     every program it could start (Windows Settings) are refused;
 //   - the plugins that show Windows' own windows or open the browser (dialog, opener, updater,
 //     process) aren't there, so asking them is an error;
 //   - test_copy.js runs before the page and stops what the page could do by itself: the system
