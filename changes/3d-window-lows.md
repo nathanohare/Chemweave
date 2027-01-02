@@ -1,1 +1,2 @@
-Under the hood: Canvas: small corrections to the new 3-D Model window: Reset View after an undo, the structure shown after a repeated edit, several structures opened from the Chemistry menu, and a build stopped when its structure is deleted.
+Fixed: Canvas: Chemistry ▸ 3-D Model with only a bond selected shows that bond's structure, not the one drawn last.
+Under the hood: Canvas: small corrections to what is new in the 3-D Model window since the last version: Reset View after an undo, the structure shown after a repeated edit, arrows between several structures opened from Chemistry ▸ 3-D Model, and a build stopped when its structure is deleted.
