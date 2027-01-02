@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { PartialChargeNet, type HeavyGraphInput } from '../src/chem/charge/charge-net';
 import { chargeGraph } from '../src/chem/charge/charge-graph';
 import type { NamerAtom, NamerGraph } from '../src/chem/namer-graph';
-import { chargeRows, chargeText, drawnCharges, ERROR_WIDEN } from '../src/ui/charge-panel';
+import { chargeRows, chargeText, drawnCharges, ERROR_WIDEN, molecules } from '../src/ui/charge-panel';
 
 const buf = readFileSync('public/charges/charge-net-compact.dat');
 const net = new PartialChargeNet(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
@@ -82,6 +82,18 @@ describe('partial charge list', () => {
     expect(on.get(20)).toBeCloseTo(res.atoms[1].qUnit + res.atoms[2].qUnit + res.atoms[3].qUnit, 10);
     // the molecule is neutral, so the methyl and the COOH label balance
     expect(on.get(10)! + on.get(20)!).toBeCloseTo(0, 3);
+  });
+  it('counts separate molecules, and not a salt\'s lone ion', () => {
+    // acetic acid is one; methanol beside water is two; sodium chloride's Na⁺ is a lone ion, beside methanol
+    const one = chargeGraph(acetic);
+    expect(molecules(acetic, net.predictDrawing(one.graph), one.atomOf)).toBe(1);
+    const two: NamerGraph = { atoms: [atom('C', 3), atom('O', 1), atom('O', 2)], bonds: [bond(0, 1)] };
+    const t = chargeGraph(two);
+    expect(molecules(two, net.predictDrawing(t.graph), t.atomOf)).toBe(2);
+    const salt: NamerGraph = { atoms: [atom('C', 3), atom('O', 1), atom('Na', 0, 1), atom('Cl', 0, -1)], bonds: [bond(0, 1)] };
+    const u = chargeGraph(salt), r = net.predictDrawing(u.graph);
+    expect(r.atoms.filter((a) => a.isSpectatorIon).length).toBe(2);
+    expect(molecules(salt, r, u.atomOf)).toBe(1);
   });
   it('writes a sign and a real minus', () => {
     expect(chargeText(0.123)).toBe('+0.12');

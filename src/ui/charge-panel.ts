@@ -24,7 +24,13 @@ export interface ChargeHost {
  * written out from a label); and the drawn atom each molfile atom belongs to (a label's atoms all
  * belong to the label's atom).
  */
-export interface ChargeItem { molblock: string; map: readonly number[]; owners?: readonly number[] }
+export interface ChargeItem {
+  molblock: string;
+  map: readonly number[];
+  owners?: readonly number[];
+  /** Why no charges are predicted for this structure (a metal complex, a variable attachment), said in the section in place of them. */
+  problem?: string;
+}
 
 /** What Show on Drawing shows: colored dots whose size is the charge, or the numbers. */
 export type ChargeMode = 'color' | 'values';
@@ -85,6 +91,24 @@ export function chargeRows(g: NamerGraph, res: ChargeMoleculeResult, atomOf: num
     rows.push({ id: drawn, owner: own !== undefined && own >= 0 ? own : drawn, label: `${el}${n}`, q, err, ...(a.isSpectatorIon ? { ion: true as const } : {}) });
   });
   return rows;
+}
+
+/** How many separate molecules or ions (not counting a salt's lone ions) the structure is. */
+export function molecules(g: NamerGraph, res: ChargeMoleculeResult, atomOf: number[]): number {
+  const heavy = new Set(atomOf.filter((_i, k) => !res.atoms[k]?.isSpectatorIon));
+  const nb = new Map<number, number[]>();
+  for (const b of g.bonds) if (heavy.has(b.u) && heavy.has(b.v)) { nb.set(b.u, [...(nb.get(b.u) ?? []), b.v]); nb.set(b.v, [...(nb.get(b.v) ?? []), b.u]); }
+  const seen = new Set<number>();
+  let n = 0;
+  for (const s of heavy) {
+    if (seen.has(s)) continue;
+    n++;
+    const left = [s];
+    seen.add(s);
+    // bounded: each atom goes on the list once
+    while (left.length) for (const t of nb.get(left.pop()!) ?? []) if (!seen.has(t)) { seen.add(t); left.push(t); }
+  }
+  return n;
 }
 
 /**
@@ -150,7 +174,9 @@ export class ChargePanel {
     const frags = [...panel.querySelectorAll<HTMLElement>(':scope > .frag')];
     items.forEach((item, i) => {
       const slot = frags[i]?.querySelector('.an-charge-slot');
-      if (!item || !slot) return;
+      if (!slot) return;
+      // (no section: in Customize, the row keeps its name, as the other rows do; elsewhere nothing is left)
+      if (!item) { if (slot.closest('.an-sec')) slot.replaceWith(Object.assign(document.createElement('span'), { className: 'muted small', textContent: 'Partial charges (predicted)' })); else slot.remove(); return; }
       const d = document.createElement('details');
       d.className = 'charges';
       d.dataset.item = String(i);
@@ -193,6 +219,7 @@ export class ChargePanel {
   private async fill(i: number, d: HTMLDetailsElement, seq: number): Promise<void> {
     const item = this.items[i], body = d.querySelector<HTMLElement>('.ch-body');
     if (!item || !body) return;
+    if (item.problem) { this.shown.delete(i); body.innerHTML = `<p class="muted small">${esc(item.problem)}</p>`; return; }
     if (!body.childElementCount) body.innerHTML = '<p class="muted small">Predicting…</p>';
     let got: Got;
     try {
@@ -214,8 +241,10 @@ export class ChargePanel {
     res.atoms.forEach((a, k) => { if (a.supported) rowAtoms.push(k); });
     const rows = chargeRows(got.g, res, got.atomOf, item, this.hydrogens);
     this.shown.set(i, { rows, drawn: drawnCharges(rows, res, rowAtoms) });
+    const pieces = molecules(got.g, res, got.atomOf);
     const why = !rows.length ? 'This structure has an element the network doesn\'t cover.'
-      : res.unsupportedAtoms.length ? 'Part of this structure has an element the network doesn\'t cover; that part is left out.' : '';
+      : res.unsupportedAtoms.length ? 'Part of this structure has an element the network doesn\'t cover; that part is left out.'
+      : pieces > 1 ? `These are ${pieces} separate molecules or ions, each predicted on its own, not as they affect each other.` : '';
     const opt = (v: string, label: string, cur: string) => `<option value="${v}"${v === cur ? ' selected' : ''}>${label}</option>`;
     const value = (r: AtomRow) => `<span style="color:${chargeColor(r.q)}">${chargeText(r.q)}</span>${r.ion ? ' <span class="muted small" title="A lone ion of a salt: its formal charge, not predicted">ion</span>' : Number.isFinite(r.err) ? ` <span class="muted small">± ${Math.max(0.01, r.err).toFixed(2)}</span>` : ''}`;
     body.innerHTML = `${why ? `<p class="muted small">${esc(why)}</p>` : ''}${rows.length ? `<div class="an-buttons"><button type="button" class="ch-marks" aria-pressed="${this.marks}" title="Show the partial charges on the drawing">Show on Drawing</button><select class="ch-mode" title="What Show on Drawing shows: dots sized by the charge (red negative, blue positive), or the values">${opt('color', 'Color', this.mode)}${opt('values', 'Values', this.mode)}</select><select class="ch-h" title="Hydrogens on Carbon: carbon with its hydrogens' charges added, other atoms alone. Atoms Alone: no atom has its hydrogens' charges added. Hydrogens Added: every atom has them added. The ± range is for Hydrogens on Carbon only">${opt('carbon', 'Hydrogens on Carbon', this.hydrogens)}${opt('alone', 'Atoms Alone', this.hydrogens)}${opt('added', 'Hydrogens Added', this.hydrogens)}</select></div>
