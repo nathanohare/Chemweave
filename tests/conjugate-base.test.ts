@@ -236,3 +236,20 @@ it('a CO2⁻ label shows its carboxylate', async () => {
   const p = await sitePreview(doc, { atom: ids[1], z: 8, form: 'base' }, layOut);
   expect(p && charges(p.views[0])).toBe(-1);
 });
+
+it('takes the α hydrogen of an Et label on a ketone, not its CH₃', async () => {
+  // no source needed: which atom becomes the carbanion (2-butanone with its ethyl typed as a label)
+  const { doc, ids } = build([[0, 0], [0.87, 0.5], [0.87, 1.5, 8], [1.73, 0, 6, { label: 'Et' }]], [[0, 1], [1, 2, 2], [1, 3]]);
+  const v = (await look(doc, { atom: ids[3], z: 6, form: 'base' })).views[0];
+  expect(v.doc.atoms.get(v.at)!.charge).toBe(-1);
+  expect(v.doc.neighbors(v.at).map((n) => n.id)).toContain(ids[1]);
+});
+
+it("shows the amide ion for a drawn ammonium's weak N–H, not the free amine", async () => {
+  // no source needed: which species is drawn (ethylammonium)
+  const { doc, ids } = build([[0, 0], [0.87, 0.5], [1.73, 0, 7, { charge: 1 }]], [[0, 1], [1, 2]]);
+  const base = (await look(doc, { atom: ids[2], z: 7, form: 'base' })).views[0];
+  expect(base.doc.atoms.get(ids[2])!.charge).toBe(-1);
+  const free = (await look(doc, { atom: ids[2], z: 7, form: 'free' })).views[0];
+  expect(free.doc.atoms.get(ids[2])!.charge).toBe(0);
+});

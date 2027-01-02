@@ -42,6 +42,108 @@ describe('the measured compound each site is compared with', () => {
   });
 });
 
+describe('weak acids in the same list', () => {
+  const htmlOf = (smiles: string) => { const m = RDKit.get_mol(smiles); try { const d = JSON.parse(m.get_descriptors()); return analysisHtml({ formula: 'C', exact: d.exactmw, mw: d.amw, charge: 0, smiles, props: panelProps(RDKit, m) }, 0, '[M+H]+', {}); } finally { m.delete(); } };
+  const acids = (smiles: string) => sitesOf(smiles).filter((s) => s.kind === 'acid');
+  // Ref: acetone 19.16, Chiang, Kresge, Tang and Wirz, J. Am. Chem. Soc. 1984, 106, 460; ethyl acetate 25.6,
+  // Amyes and Richard, J. Am. Chem. Soc. 1996, 118, 3129; acetamide's N–H 25.5 in DMSO, Bordwell et al.,
+  // J. Org. Chem. 1978, 43, 3095; methane about 56, propene about 44, Bordwell, Acc. Chem. Res. 1988, 21, 456
+  it('puts them after the stronger acids in water, and those in DMSO last', () => {
+    expect(acids('CC(=O)c1ccc(O)cc1').map((s) => s.group)).toEqual(['phenol OH', 'ketone α C–H']);
+    expect(acids('CC(=O)CCC(=O)OCC').map((s) => s.group)).toEqual(['ketone α C–H', 'ester α C–H']);
+    expect(acids('CC(N)=O').map((s) => [s.group, s.weak?.solvent])).toEqual([['amide α C–H', 'water'], ['amide N–H', 'DMSO']]);
+  });
+  it('never compares a site in water with one in DMSO', () => {
+    const [ch, nh] = acids('CC(N)=O');
+    expect(ch.next).toBeUndefined();
+    expect(ch.known).toMatchObject({ name: 'methane', pka: null, solvent: 'water' });
+    expect(nh.known).toMatchObject({ name: 'ammonia', solvent: 'DMSO' });
+    expect(nh.note).not.toMatch(/site 1/);
+    const html = htmlOf('CC(N)=O');
+    expect(html).toContain('too weak an acid to measure in water');
+    expect(html.indexOf('In DMSO')).toBeGreaterThan(html.indexOf('amide α C–H'));
+    expect(html.indexOf('In DMSO')).toBeLessThan(html.indexOf('amide N–H'));
+  });
+  it('gives the textbook reason for each kind', () => {
+    const cls = (smiles: string) => acids(smiles)[0].known!.classes;
+    expect(cls('CC(C)=O')).toEqual(['resonance']);
+    expect(cls('C#Cc1ccccc1')).toEqual(['orbital']);
+    expect(cls('C1=CCC=C1')).toEqual(['aromaticity']);
+    expect(cls('Cn1cc[n+](C)c1')).toEqual(['charge', 'orbital']);
+  });
+  it('shows a range, a rough value, or the measured value of the parent itself', () => {
+    const shown = (smiles: string) => [...htmlOf(smiles).matchAll(/class="pka-v"[^>]*>([^<]*)</g)].map((m) => m[1]);
+    expect(shown('CCC(C)=O')).toEqual([expect.stringMatching(/^\d+\.\d–\d+\.\d$/)]);
+    expect(shown('CC(C)=O')).toEqual(['19.2']);
+    expect(shown('CCOC(C)=O')).toEqual(['25.6']);
+    expect(shown('CCOC(=O)CC')).toEqual(['~26']);
+    expect(shown('C=CC')).toEqual(['~44']);
+    expect(acids('CCC(C)=O')[0].note).toContain('Estimated from acetone (measured: 19.16 in water)');
+    expect(acids('CC(C)=O')[0].note).toBe('Measured: 19.16 in water.');
+  });
+  it('gives atoms of one class one line, and numbers all of them on the drawing', () => {
+    const s = sitesOf('CC(=O)CCO'), at = s.findIndex((x) => x.weak);
+    expect(s[at].weak!.alike).toEqual([0, 3]);
+    expect(pkaMarks(s, at)).toEqual({ atoms: [0, 3], numbers: [{ atom: 5, text: '1' }, { atom: 0, text: '2' }, { atom: 3, text: '2' }] });
+    expect(htmlOf('CC(=O)CCO')).toContain('(2 positions)');
+  });
+  // no source needed from here on: which reasons are told and how, not a value
+  it("does not tell one site's own group as a substituent on the other", () => {
+    const all = (smiles: string) => acids(smiles).flatMap((s) => [...(s.next?.reasons ?? []), ...(s.next?.against ?? [])].map((f) => f.text)).join(' ');
+    for (const smiles of ['C#CCN', 'NCCS(C)(=O)=O', 'NC(Cc1ccccc1)C(=O)O']) expect(all(smiles), smiles).not.toMatch(/has an? .*doesn't/);
+    // an alkyne against an amine: the orbital outweighs the atom (the usual exception to the ARIO order)
+    expect(acids('C#CCN')[0].next).toMatchObject({ verdict: 'explained', classes: ['orbital'], against: [{ cls: 'atom' }] });
+  });
+  it('says site 1 has lost its H⁺ only where water would take it', () => {
+    // no source needed: these are structures given to it, and only the wording is checked
+    expect(acids('CC(=O)c1ccc(O)cc1')[1].note).toMatch(/Assumes site 1/);
+    for (const smiles of ['NCCS(C)(=O)=O', 'CC(=O)Nc1ccc(C)cc1', 'COC(=O)CCC(C)=O']) for (const s of acids(smiles)) expect(s.note ?? '', smiles).not.toMatch(/Assumes/);
+  });
+  it('knows a parent compound beside its counterion, but not mixed with another of its class', () => {
+    expect(acids('Cn1cc[n+](C)c1.[I-]')[0].weak?.measured).toBe(true);
+    expect(acids('CC(C)=O.CCC(C)=O')[0].weak?.measured).toBeUndefined();
+  });
+  it('names the parent of a weak site in a molecule too large to explain', () => {
+    expect(acids(`${'C'.repeat(125)}C(C)=O`)[0].note).toContain('Estimated from acetone');
+  });
+  it('tells the pull of a sulfonyl group and the polarizability of sulfur, not a C=S bond', () => {
+    expect(acids('CS(C)(=O)=O')[0].known!.classes).toEqual(['induction']);
+    expect(acids('CS(C)=O')[0].known!.classes).toEqual(['induction']);
+    expect(acids('C1CSCSC1')[0].known!.reasons[0].text).toMatch(/large and polarizable/);
+  });
+  it('names a parent as it is written inside a sentence', () => {
+    expect(acids('CCn1cc[n+](C)c1')[0].note).toContain('from 1,3-dimethylimidazolium');
+    expect(acids('CCNC(C)=O').find((s) => s.weak?.solvent === 'DMSO')!.note).toContain('from N-methylacetamide');
+  });
+  it("keeps a ketone on a phenol's ring among what spreads its charge, against the ketone's own C–H", () => {
+    for (const smiles of ['CC(=O)c1ccc(O)cc1', 'CC(=O)c1ccc(S)cc1']) {
+      const e = acids(smiles)[0].next!;
+      expect(e.reasons.some((f) => f.cls === 'resonance' && /para to the/.test(f.text)), smiles).toBe(true);
+      expect(e.against.filter((f) => f.cls === 'resonance'), smiles).toEqual([]);
+      expect(e.verdict, smiles).toBe('explained');
+    }
+  });
+  it('lists two sites of one class apart where their charge spreads differently, however drawn', () => {
+    for (const smiles of ['CC(=O)Cc1ccccc1', 'c1ccc(CC(C)=O)cc1']) {
+      const l = acids(smiles);
+      expect(l.map((s) => s.weak!.alike.length), smiles).toEqual([1, 1]);
+      expect(l[0].known!.reasons[0].text, smiles).toContain('three ring carbons');
+      expect(l[1].known!.reasons[0].text, smiles).not.toContain('ring carbons');
+      // (its CH₂ is the more acidic, which the class value can't tell: not "about the same")
+      expect(l[0].next!.summary, smiles).toMatch(/too rough to tell which is more acidic/);
+    }
+  });
+  it('gives no order to two sites whose estimates overlap', () => {
+    // 5-hydroxy-2-pentanone: no source needed, the wording for overlapping ranges only
+    const first = acids('CC(=O)CCCCCO')[0];
+    expect(first.group).toBe('alcohol OH');
+    expect(first.next).toMatchObject({ verdict: 'same', summary: expect.stringContaining('too rough to tell') });
+  });
+  it('keeps the most acidic proton row to values of their own', () => {
+    expect(htmlOf('CC(C)=O')).toMatch(/p<i>K<\/i><sub>a<\/sub> \(est\.\)<\/th><td><span class="muted">—/);
+  });
+});
+
 describe('sites of one molecule in order', () => {
   // Ref: a carboxylic acid (benzoic acid 4.21) is a stronger acid than a phenol (9.94), Brown et al. 1955, as above
   it('says why the first is more acidic than the second, and nothing for the last', () => {
@@ -103,7 +205,7 @@ describe('sites of one molecule in order', () => {
   });
   it('shows a base as its free base, and an amine near an acid as its ammonium ion', () => {
     // no source needed: what is shown only (aniline, alanine)
-    expect(pkaPreview(sitesOf('Nc1ccccc1')[0]).form).toBe('free');
+    expect(pkaPreview(sitesOf('Nc1ccccc1').find((x) => x.kind === 'base')!).form).toBe('free');
     const ala = sitesOf('CC(N)C(=O)O').find((x) => x.kind === 'acid')!, n = ala.known!.reasons.findIndex((f) => f.cls === 'charge');
     expect(pkaPreview(ala, `known:reasons:${n}`)).toMatchObject({ form: 'base', ions: [2] });
     expect([pkaPreviewLabel('base', 0, 1), pkaPreviewLabel('base', 1, 4)]).toEqual(['Conjugate Base', 'Conjugate Base, Structure 2 of 4']);

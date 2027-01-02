@@ -1,0 +1,1 @@
+Added: Analysis: weak C–H and N–H acids, such as a ketone's α C–H or an amide's N–H, are ranked with the other acidic sites, explain why they are acidic at all (compared with methane or ammonia), and show their conjugate base on the drawing. Those measured in DMSO are listed apart and never compared with values in water.

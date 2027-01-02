@@ -98,6 +98,7 @@ import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, c
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
 import { askLabCalc, analysisSettingsPage, analysisSettingsAt, placeCalc, type AnalysisSettingsHost } from './ui/analysis-settings';
+import type { ExplainedSite } from './chem/pka-sites';
 import { analysisHtml, benchValues, ribbonRow, formulaHtml, electronsHtml, analysisRuns, withRepeats, withLeftUnits, polymerHtml, withNotes, countedRow, descriptorRuns, tiedDescriptorRuns, newDescriptors, nameHtml, pkaMarks, pkaDrawingAtoms, pkaPreview, pkaPreviewLabel, openSections, reopenSections, type NameState } from './ui/analysis-panel';
 import { attachedAtoms, attachWhereItIs, descriptorSig, nameSig, nearestStructure, placeAttached, placeUnderText, descriptorSigNow, structureBox, weighInputs } from './editor/attached';
 import { fullLook, lookCaption, lookPatch, looksLikeId } from './editor/tied-look';
@@ -21862,15 +21863,17 @@ function endPkaShow(): void {
   editor.showInPlace(null);
 }
 /** Show what a site, or one of its reasons, is about in place of the structure, stepping through resonance structures. */
-async function showPka(site: HTMLElement, reason?: string): Promise<void> {
+async function showPka(site: HTMLElement, reason?: string, own?: number): Promise<void> {
   const s = pkaSiteOf(site);
-  if (!s || s.ids[s.sites[s.at].atom] === undefined || s.ids[s.sites[s.at].atom] < 0) return;
-  const key = `${s.i}:${s.at}:${reason ?? ''}`;
+  // (`own`: which of several atoms listed on one line, when it is pointed at on the drawing)
+  const n = own ?? s?.sites[s.at].atom ?? -1;
+  if (!s || s.ids[n] === undefined || s.ids[n] < 0) return;
+  const key = `${s.i}:${s.at}:${reason ?? ''}:${n}`;
   if (pkaShow.key === key && pkaShow.last === s.last && editor.hasInPlace) return;
   endPkaShow();
   pkaShow.key = key;
   pkaShow.last = s.last;
-  const p = pkaPreview(s.sites[s.at], reason), n = s.sites[s.at].atom;
+  const p = pkaPreview(s.sites[s.at], reason);
   let made = pkaShow.made.get(s.last);
   if (!made) pkaShow.made.set(s.last, made = new Map());
   if (!made.has(key)) {
@@ -21945,18 +21948,21 @@ $('#analysis-body').addEventListener('toggle', (e) => {
   if (site && d instanceof HTMLDetailsElement && !d.open && d.contains(site)) markPka(null);
 }, true);
 // the same from the drawing: a marked site pointed at there, once the pointer rests on it
-let pkaRest = 0, pkaOver = -1;
+let pkaRest = 0, pkaOver = -1; // the timer, and RDKit's number of the atom pointed at
 renderer.overlay.addEventListener('pointermove', (e) => {
   const s = !e.buttons && pkaMarked && editor.hasMarks && editor.tool.kind === 'select' ? pkaSiteOf(pkaSiteAt(pkaMarked)) : null;
   const box = s && renderer.overlay.getBoundingClientRect(), h = box && editor.hitTest(renderer.toDoc(e.clientX - box.left, e.clientY - box.top));
   const atom = h?.kind === 'atom' ? h.id : -1, kind = s?.sites[s.at].kind;
-  const at = s && atom >= 0 ? s.sites.findIndex((x) => x.kind === kind && s.ids[x.atom] === atom) : -1;
-  if (at === pkaOver) return;
+  // (an abbreviation holds several of the counted atoms: the one that is a site is meant)
+  const meant = (x: ExplainedSite) => (x.weak?.alike ?? [x.atom]).find((k) => s!.ids[k] === atom);
+  const at = s && atom >= 0 ? s.sites.findIndex((x) => x.kind === kind && meant(x) !== undefined) : -1;
+  const own = at < 0 ? -1 : meant(s!.sites[at])!;
+  if (own === pkaOver) return;
   window.clearTimeout(pkaRest);
   if (pkaOver >= 0) endPkaShow();
-  pkaOver = at;
+  pkaOver = own;
   const site = at >= 0 && pkaSiteAt(`${s!.i}:${at}`);
-  if (site) pkaRest = window.setTimeout(() => void showPka(site), 150);
+  if (site) pkaRest = window.setTimeout(() => void showPka(site, undefined, own), 150);
 });
 for (const gone of ['pointerleave', 'pointerdown']) renderer.overlay.addEventListener(gone, () => { window.clearTimeout(pkaRest); if (pkaOver >= 0) endPkaShow(); pkaOver = -1; });
 

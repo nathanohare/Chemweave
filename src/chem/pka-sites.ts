@@ -3,8 +3,9 @@
 // The values and sites are given (src/chem/pka.ts works them out today; any other source with the same
 // atoms, values and group names will do); the reasons come from src/chem/pka-why.ts.
 
-import { neutralParent, type PkaSite } from './pka';
-import { explainPka, explainSites, type Explanation, type RankedSite } from './pka-why';
+import { CH_PARENTS, neutralParent, type PkaParent, type PkaSite } from './pka';
+import type { PkaResult } from './pka-estimate';
+import { chargeSpread, explainPka, explainSites, type Explanation, type RankedSite } from './pka-why';
 
 /** A simple compound with a measured value in water, its site the SMILES's first atom. */
 interface Known { name: string; smiles: string; pka: number; paper: string }
@@ -48,15 +49,79 @@ const KNOWN: Record<string, readonly Known[]> = {
   'amidine N': [GUANIDINE],
 };
 
+/**
+ * What a weak acid (a ketone's C–H, an amide's N–H) is compared with: the C–H or N–H with nothing to
+ * stabilize its conjugate base. Methane's value is approximate, and in water it is too weak an acid
+ * to have one, so it has no number there. Its place in the order holds in either solvent.
+ */
+const METHANE = { ...k('methane', 'C', 56, 'Bordwell, Acc. Chem. Res. 1988, 21, 456'), approx: true };
+const AMMONIA_NH = { ...k('ammonia', 'N', CH_PARENTS['amine N–H'].value, CH_PARENTS['amine N–H'].reference), approx: true };
+
+/** What is known of a site that only its class has a value for; its `pka` is then the class's, to sort by. */
+export interface WeakSite {
+  /** Values in one solvent are never compared with those in the other. */
+  solvent: 'water' | 'DMSO';
+  range: [number, number];
+  /** Too rough for a range: shown as "~35". */
+  approx: boolean;
+  /** The structure is itself the compound the class starts from, so its value is a measured one. */
+  measured?: boolean;
+  /** Every atom of the class in the molecule, the site's own among them: they have one value, so one line. */
+  alike: number[];
+  parent?: PkaParent;
+}
+
 export interface PkaWhy {
+  weak?: WeakSite;
+  /** Where the value probably lies, for a site with a value of its own. */
+  likely?: [number, number];
   /** Against the next site of the same kind in this molecule. */
   next?: Explanation;
   /** Against the closest simple compound measured. */
-  known?: Explanation & { name: string; pka: number; paper: string };
+  known?: Explanation & { name: string; /** None where it is too weak an acid to have one in the solvent. */ pka: number | null; approx?: boolean; solvent: 'water' | 'DMSO'; paper: string };
   /** What the value leaves out. */
   note?: string;
 }
 export type ExplainedSite = PkaSite & PkaWhy;
+
+/** What a class is called in the list, where that isn't its own name: which hydrogen it is, as a textbook says it. */
+const LISTED_AS: Record<string, string> = {
+  ...Object.fromEntries(['aldehyde', 'ketone', 'ester', 'amide', 'nitrile', 'sulfone', 'aryl sulfone', 'sulfoxide'].map((c) => [`${c} C–H`, `${c} α C–H`])),
+  'one aryl C–H': 'benzylic C–H', 'two aryls C–H': 'diarylmethane C–H', 'three aryls C–H': 'triarylmethane C–H',
+  'phosphonium ylide C–H': 'phosphonium α C–H', 'benzylic phosphonium ylide C–H': 'benzylic phosphonium C–H',
+  'acyl phosphonium ylide C–H': 'acyl phosphonium C–H', 'ester phosphonium ylide C–H': 'ester phosphonium C–H',
+};
+
+/** Every site in the order it is listed: acids in water, then acids in DMSO, then bases. */
+export function listedSites(rules: readonly PkaSite[], detail: PkaResult, json: string): ExplainedSite[] {
+  const out: ExplainedSite[] = [];
+  // (one class can hold sites whose charge spreads differently, as phenylacetone's CH₃ and CH₂ do: a line
+  // each, the wider spread first, so that what is said of a line holds for all of its atoms)
+  const weak = detail.sites.some((s) => s.source !== 'rule'), spread = weak ? chargeSpread(json) : null;
+  const wide = new Map(detail.sites.map((s) => [s, s.source === 'rule' || !spread ? { words: '', count: 0 } : spread(s.atom)]));
+  const spreadOf = new Map<ExplainedSite, string>();
+  for (const s of [...detail.sites].sort((p, q) => (p.rule === q.rule && p.solvent === q.solvent && p.source === q.source && p.source !== 'rule' ? wide.get(q)!.count - wide.get(p)!.count : 0))) {
+    if (s.source === 'rule') {
+      const own = rules.find((r) => r.atom === s.atom && r.kind === s.kind);
+      if (own) out.push({ ...own, likely: s.range });
+      continue;
+    }
+    const group = LISTED_AS[s.rule] ?? s.rule;
+    const same = out.find((o) => o.weak && o.group === group && o.weak.solvent === s.solvent && spreadOf.get(o) === wide.get(s)!.words);
+    if (same) same.weak!.alike.push(s.atom);
+    else {
+      const line: ExplainedSite = { atom: s.atom, kind: s.kind, pka: s.orderValue, group, weak: { solvent: s.solvent, range: s.range, approx: s.approx, alike: [s.atom], ...(s.parent ? { parent: s.parent } : {}) } };
+      spreadOf.set(line, wide.get(s)!.words);
+      out.push(line);
+    }
+  }
+  return out;
+}
+
+const solventOf = (s: ExplainedSite) => s.weak?.solvent ?? 'water';
+
+/** A compound's name inside a sentence, without what the table adds to it: "aniline" for "Aniline (N–H)". */
+const inSentence = (name: string) => name.replace(/ \(.*\)$/, '').replace(/^((?:[\dN,'-]|\()*)([A-Z])(?=[a-z])/, (_, before: string, c: string) => before + c.toLowerCase());
 
 /** Acids that take a hydroxide ion rather than losing a proton: nothing about an O–H's conjugate base is said of them. */
 const LEWIS = new Set(['boronic acid', 'boric acid']);
@@ -105,34 +170,68 @@ function read(RDKit: any, smiles: string): { json: string; key: string } | null 
   } finally { m?.delete?.(); }
 }
 
+/** Where a weak acid's value comes from. `own`: the compound is itself the one its class starts from. */
+function sourceNote(p: PkaParent, own: boolean): string {
+  const value = `${p.approx ? 'about ' : ''}${p.value} in ${p.solvent}`;
+  // (past about 35, DMSO's own pKa, a value there is worked out from others rather than measured)
+  const kind = p.approx && p.solvent === 'DMSO' ? 'Extrapolated' : 'Measured';
+  return own ? `${kind}: ${value}.` : `Estimated from ${inSentence(p.name)} (${kind.toLowerCase()}: ${value}), without counting what else is on this molecule.`;
+}
+
+/** Whether the compound a site is in, apart from any counterion beside it, has this canonical SMILES. */
+function isCompound(json: string, w: WeakSite, smiles: string, key: string): boolean {
+  const parts = smiles.split('.');
+  if (parts.length === 1 || key.includes('.')) return smiles === key;
+  const m = JSON.parse(json).molecules[0], seen = new Set([w.alike[0]]), todo = [w.alike[0]];
+  while (todo.length) for (const b of bondedTo(m, todo.pop()!)) if (!seen.has(b)) { seen.add(b); todo.push(b); }
+  // (two compounds of one class share a line, whose value is neither's own)
+  return w.alike.every((a) => seen.has(a)) && parts.includes(key);
+}
+
 /** The sites with their reasons; as given, without any, for a structure too big or that can't be read. `smiles` is the structure's own canonical SMILES. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => string, sites: readonly PkaSite[]): ExplainedSite[] {
-  if (!sites.length || JSON.parse(drawn).molecules[0].atoms.length > MOST_ATOMS) return [...sites];
+export function explainAllSites(RDKit: any, drawn: string, smilesOf: () => string, sites: readonly ExplainedSite[]): ExplainedSite[] {
+  const plain = (s: ExplainedSite): ExplainedSite => (s.weak?.parent ? { ...s, note: sourceNote(s.weak.parent, false) } : s);
+  if (!sites.length || JSON.parse(drawn).molecules[0].atoms.length > MOST_ATOMS) return sites.map(plain);
   // (its SMILES only now: writing one for a very long chain stops the engine, engine-guard.ts)
   const json = neutralJson(drawn);
   let smiles = '';
   if (json === drawn) smiles = smilesOf();
   else { const m = RDKit.get_mol(json); if (m) { smiles = m.get_smiles(); m.delete(); } }
-  const kinds = { acid: sites.filter((s) => s.kind === 'acid'), base: sites.filter((s) => s.kind === 'base') };
+  const matesOf = (s: ExplainedSite) => sites.filter((x) => x.kind === s.kind && solventOf(x) === solventOf(s));
   return sites.map((s): ExplainedSite => {
-    const mates = kinds[s.kind], at = mates.indexOf(s);
-    if (at >= MOST_SITES) return s;
+    const mates = matesOf(s), at = mates.indexOf(s);
+    if (at >= MOST_SITES) return plain(s);
     const out: ExplainedSite = { ...s };
     if (LEWIS.has(s.group)) return { ...out, note: 'This acid takes OH⁻ from water at its boron instead of losing an H⁺, so its conjugate base is a borate with four bonds to boron.' };
     // (in the order they are listed: the first is the strongest)
     const first = mates[0];
-    if (s.kind === 'acid' && s.pka - first.pka > 0.5 && !LEWIS.has(first.group)) out.note = 'Assumes site 1 still has its H⁺. In water it has lost it by this pH, and a second negative charge is harder to make, so the real value is higher (less acidic).';
+    // (one weaker than about 14 is not ionized in water at all, and a value in DMSO says nothing of water)
+    if (s.kind === 'acid' && solventOf(s) === 'water' && first.pka < 14 && s.pka - first.pka > 0.5 && !LEWIS.has(first.group)) out.note = 'Assumes site 1 still has its H⁺. In water it has lost it by this pH, and a second negative charge is harder to make, so the real value is higher (less acidic).';
+    const w = s.weak, range = (x: ExplainedSite) => (x.weak ? { range: { low: x.weak.range[0], high: x.weak.range[1] } } : {});
     try {
-      const after: RankedSite | undefined = mates[at + 1];
-      if (after && !LEWIS.has(after.group)) out.next = explainSites(json, after, s, s.kind);
+      if (w?.parent) {
+        const key = read(RDKit, w.parent.smiles)?.key, own = !!key && isCompound(json, w, smiles, key), said = sourceNote(w.parent, own);
+        out.weak = { ...w, ...(own ? { measured: true } : {}) };
+        out.note = out.note ? `${said} ${out.note}` : said;
+      }
+      const after = mates[at + 1];
+      const ranked = (x: ExplainedSite): RankedSite => ({ atom: x.atom, pka: x.pka, group: x.group, ...range(x) });
+      if (after && !LEWIS.has(after.group)) out.next = explainSites(json, ranked(after), ranked(s), s.kind);
+      if (w) {
+        // (an amine's N–H is ammonia's own class: nothing to tell)
+        const c = s.group === 'amine N–H' ? null : s.group.endsWith('N–H') ? AMMONIA_NH : METHANE;
+        const ref = c && read(RDKit, c.smiles);
+        if (ref) out.known = { ...explainPka({ name: c.name, json: ref.json, atom: 0, pka: c.pka }, { name: 'this compound', json, atom: s.atom, pka: s.pka }, 'acid'), name: c.name, pka: w.solvent === 'DMSO' ? c.pka : null, approx: true, solvent: w.solvent, paper: c.paper };
+        return out;
+      }
       for (const c of knownFor(s, json)) {
         const ref = read(RDKit, c.smiles);
         if (!ref || ref.key === smiles) continue;
-        out.known = { ...explainPka({ name: c.name, json: ref.json, atom: 0, pka: c.pka }, { name: 'this compound', json, atom: s.atom, pka: s.pka }, s.kind), name: c.name, pka: c.pka, paper: c.paper };
+        out.known = { ...explainPka({ name: c.name, json: ref.json, atom: 0, pka: c.pka }, { name: 'this compound', json, atom: s.atom, pka: s.pka }, s.kind), name: c.name, pka: c.pka, solvent: 'water', paper: c.paper };
         break;
       }
-    } catch { return s; }
+    } catch { return plain(s); }
     return out;
   });
 }

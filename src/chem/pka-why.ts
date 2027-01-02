@@ -129,6 +129,8 @@ function reachOfPair(g: Graph, start: number): Set<number> {
     const s = queue.shift()!;
     for (const y of to(g, s.at)) {
       if (s.pi.get(key(s.at, y))) continue;
+      // (a carbanion beside an S=O is stabilized by its pull, not by a C=S bond)
+      if (s.at === start && g.z[start] === 6 && g.z[y] === 16) continue;
       for (const w of to(g, y)) {
         const n = s.pi.get(key(y, w)) ?? 0;
         if (w === s.at || !n) continue;
@@ -381,7 +383,7 @@ function siteOf(s: PkaSubject, kind: Kind): Site {
       if (own.has(from) && (order(g, x, from) > 1 || g.rings.some((q) => q.includes(x) && q.includes(from) && g.arom.has(from) && g.arom.has(x)))) continue;
       const grp = groupAt(g, x, from, kind, s.pka);
       const plain = sp3Carbon(g, x);
-      if (grp && !(grp.key === 'CF3')) { if (n > 0 || !reach.size || own.size > 1 || CHARGED.has(grp.key)) push(grp.key, n, grp.atoms[0] === x ? grp.atoms : [x, ...grp.atoms.filter((y) => y !== x)], from); if (!plain) continue; }
+      if (grp && !(grp.key === 'CF3')) { if (n > 0 || !reach.size || own.size > 1 || CHARGED.has(grp.key) || (g.z[a] === 6 && g.z[x] === 16)) push(grp.key, n, grp.atoms[0] === x ? grp.atoms : [x, ...grp.atoms.filter((y) => y !== x)], from); if (!plain) continue; }
       if (plain && n < 4) to(g, x).filter((y) => !seen.has(y)).forEach((y) => next.push({ x: y, from: x, n: n + 1 }));
     }
     edge = next;
@@ -403,6 +405,12 @@ function atomsInWords(g: Graph, atoms: number[]): string {
     count.set(w, (count.get(w) ?? 0) + 1);
   }
   return list([...count].map(([w, n]) => `${NUMBER[n] ?? n} ${w}${n > 1 && !w.endsWith('s') ? 's' : ''}`));
+}
+
+/** The atoms that share an acid site's charge, in words, for telling two sites of one class apart; and how many. */
+export function chargeSpread(json: string): (atom: number) => { words: string; count: number } {
+  const g = graphOf(json);
+  return (atom) => { const l = [atom, ...reachOfPair(g, atom)]; return { words: atomsInWords(g, l), count: l.length }; };
 }
 
 /** How good a set of atoms is at sharing charge: electronegative atoms far ahead of carbon, each further one adding less. */
@@ -455,6 +463,9 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
   const r = siteOf(ref, kind), t = siteOf(target, kind);
   // (the other site's own atoms are its own to explain: an oxime's charge isn't spread onto the acid across the ring)
   if (within) for (const [s, o] of [[t, r], [r, t]]) if (!s.ring && o.ring && ![...s.own].some((x) => o.own.has(x))) s.core = s.core.filter((x) => !o.own.has(x));
+  // (nor is what holds one site a group on the other: an alkyne's own C≡C is not told as pulling on the amine beside it, nor back;
+  // one on the site's own aromatic ring is, as a phenol's charge does reach a ketone there)
+  if (within) for (const [s, o] of [[t, r], [r, t]]) s.groups = s.groups.filter((q) => !q.atoms.includes(o.a) && !(o.kind === 'acid' && typeof q.place === 'number' && (o.g.z[o.a] === 6 ? q.atoms.some((x) => o.reach.has(x) || to(o.g, o.a).includes(x)) : o.g.z[o.a] === 7 && q.atoms.some((x) => isCarbonyl(o.g, x) && to(o.g, o.a).includes(x)))));
   const all: Factor[] = [];
   const add = (cls: FactorClass, change: number, text: string, atoms: number[] = [], look: Pick<Factor, 'dipoles' | 'show'> = {}) => {
     if (Math.abs(change) >= 0.03) all.push({ cls, effect: change < 0 ? 'lowers' : 'raises', size: Math.abs(change), text, atoms, ...(look.dipoles?.length ? { dipoles: look.dipoles } : {}), ...(look.show ? { show: look.show } : {}) });
@@ -487,11 +498,13 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     // a lone pair that is part of an aromatic ring's six electrons (pyrrole)
     return s.g.arom.has(s.a) && s.g.nb[s.a].every((b) => b.bo === 1) ? 6 : 0;
   };
+  // (indene, fluorene: the six are of the five-membered ring alone)
+  const fused = (s: Site) => s.g.rings.some((q) => q.includes(s.a) && s.g.rings.some((o) => o !== q && o.filter((x) => q.includes(x)).length > 1));
   const ra = aromatic(r), ta = aromatic(t);
   if (Math.sign(ra) !== Math.sign(ta)) {
     if (acid) {
       const [who, sign, val, atoms] = ta ? [target.name, -1, ta, t.g.rings.find((q) => q.includes(t.a)) ?? []] as const : [ref.name, 1, ra, []] as const;
-      if (val > 0) add('aromaticity', sign * 16, `Deprotonation of ${who} gives a planar, cyclic, fully conjugated conjugate base with ${val} π electrons (4n + 2). It is aromatic, which makes it unusually stable.`, [...atoms]);
+      if (val > 0) add('aromaticity', sign * 16, `Deprotonation of ${who} gives a planar, cyclic, fully conjugated conjugate base with ${val} π electrons (4n + 2)${fused(ta ? t : r) ? ' in the ring that lost the H⁺' : ''}. It is aromatic, which makes it unusually stable.`, [...atoms]);
       else add('aromaticity', -sign * 10, `Deprotonation of ${who} would give a cyclic, fully conjugated conjugate base with ${-val} π electrons (4n), which is antiaromatic and unstable.`, [...atoms]);
     } else add('aromaticity', ta ? -10 : 10, `The nitrogen lone pair of ${ta ? target.name : ref.name} is part of the ring's aromatic sextet. Protonation there would destroy the aromaticity.`, ta ? t.g.rings.find((q) => q.includes(t.a)) ?? [] : []);
   }
@@ -500,7 +513,9 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
   const has = (s: Site) => s.core.length > 0;
   // (a nitrogen in the ring is told as a group of its own, below: here it counts as the ring atom it replaces)
   const aza = (s: Site) => s.groups.filter((q) => q.key === 'aza' && q.shares).length;
-  const better = sharing(t.g, t.core, aza(t)) - sharing(r.g, r.core, aza(r));
+  // (between two elements the site atoms count too: a phenoxide's oxygen holds charge as an enolate's does)
+  const holders = (s: Site) => (acid && zt !== zr && (has(t) || has(r)) ? [s.a, ...s.core] : s.core);
+  const better = sharing(t.g, holders(t), aza(t)) - sharing(r.g, holders(r), aza(r));
   if (Math.abs(better) > 0.4 && !(ra !== ta && Math.abs(better) < 6)) {
     const spread = (s: Site) => atomsInWords(s.g, [s.a, ...s.core]);
     const atoms = t.core;
@@ -547,9 +562,18 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     }
   }
 
+  // a ring nitrogen with a positive charge beside the carbanion (the C2–H of a thiazolium or imidazolium)
+  if (acid) {
+    const plus = (s: Site) => (s.g.arom.has(s.a) && s.g.z[s.a] === 6 ? to(s.g, s.a).filter((x) => s.g.z[x] === 7 && s.g.chg[x] > 0 && !terminalO(s.g, x).length) : []);
+    const pt = plus(t), pr = plus(r);
+    if (!!pt.length !== !!pr.length) add('charge', pt.length ? -12 : 12, `The positively charged ring nitrogen bonded to the carbanion carbon of ${pt.length ? 'the conjugate base' : ion(ref)} stabilizes its negative charge electrostatically.`, pt);
+  }
+
   // ---- the orbital
   const ht = hybrid(t.g, t.a), hr = hybrid(r.g, r.a);
-  if (zt === zr && ht !== hr && !has(t) && !has(r) && ta === ra) {
+  // (an alkyne's C–H against an N–H or O–H as well: there the orbital outweighs the atom)
+  const alkyne = acid && ((zt === 6 && ht === 1) || (zr === 6 && hr === 1));
+  if ((zt === zr || alkyne) && ht !== hr && !has(t) && !has(r) && ta === ra) {
     const sp = ['', 'sp', 'sp²', 'sp³'], s = ['', '50%', '33%', '25%'];
     const text = `${acid ? 'In the conjugate base, the' : 'The'} lone pair occupies an ${sp[ht]} orbital (${s[ht]} s character) instead of an ${sp[hr]} orbital (${s[hr]}). More s character holds the electrons closer to the nucleus, which ${acid ? 'stabilizes the conjugate base' : 'makes them less available for protonation'}.`;
     add('orbital', (ht - hr) * (acid ? 9 : 5.5), text, [t.a]);
@@ -557,6 +581,17 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
   if (!acid) {
     const small = (s: Site) => hybrid(s.g, s.a) === 3 && s.g.rings.some((q) => q.length === 3 && q.includes(s.a));
     if (small(t) !== small(r)) add('orbital', small(t) ? -3 : 3, `The small bond angles in the three-membered ring of ${small(t) ? target.name : ref.name} give the nitrogen lone pair more s character. It is held closer to the nucleus, which makes it less available for protonation.`, small(t) ? [t.a] : []);
+  }
+
+  // ---- sulfur beside a carbanion (a dithiane)
+  if (acid) {
+    const sulfides = (s: Site) => (s.g.z[s.a] === 6 ? s.groups.filter((q) => q.key === 'SR' && q.place === 0) : []);
+    const st = sulfides(t), sr = sulfides(r), n = st.length - sr.length;
+    if (n) {
+      const [s, many2] = n > 0 ? [t, st] as const : [r, sr] as const;
+      add('induction', -n * 8, `The ${many2.length > 1 ? 'sulfur atoms' : 'sulfur atom'} bonded to the carbanion carbon of ${n > 0 ? 'the conjugate base' : ion(ref)} help${many2.length > 1 ? '' : 's'} to stabilize its negative charge, mainly because sulfur is large and polarizable.`, s === t || within ? many2.flatMap((q) => q.atoms) : []);
+      for (const x of [t, r]) x.groups = x.groups.filter((q) => !(q.key === 'SR' && q.place === 0));
+    }
   }
 
   // ---- groups that push or pull
@@ -767,12 +802,14 @@ function verdictOf(ref: PkaSubject, target: PkaSubject, kind: Kind, all: Factor[
   const reasons = sorted.filter((f) => f.effect === wanted), against = sorted.filter((f) => f.effect !== wanted);
   const classes = (l: Factor[]) => [...new Set(l.map((f) => f.cls))];
   const word = d < 0 ? 'lower' : 'higher';
-  const unsure = target.range ? target.range.low <= ref.pka && target.range.high >= ref.pka : false;
+  // (two rough values differ when they are further apart than their errors taken together, which add as squares)
+  const half = (x: PkaSubject) => (x.range ? (x.range.high - x.range.low) / 2 : 0);
+  const unsure = (!!target.range || !!ref.range) && Math.abs(d) <= Math.hypot(half(target), half(ref));
   const factors = (l: FactorClass[]) => list(l.map((c) => CLASS_WORDS[c]));
   if (Math.abs(d) < 0.1 || unsure) {
     // (reasons all one way would explain a difference that isn't there)
     const both = reasons.length > 0 && against.length > 0;
-    return { verdict: 'same', classes: both ? classes(sorted) : [], reasons: both ? reasons : [], against: both ? against : [], shared, summary: `${unsure && Math.abs(d) >= 0.1 ? `This estimate can't tell the two apart: ${ref.name}'s value is inside its range.` : `About the same as ${ref.name}.`}${both ? ' These effects work against each other:' : ''}` };
+    return { verdict: 'same', classes: both ? classes(sorted) : [], reasons: both ? reasons : [], against: both ? against : [], shared, summary: `${unsure && (Math.abs(d) >= 0.1 || (target.range && ref.range)) ? `These estimates are too rough to tell which is more ${kind === 'acid' ? 'acidic' : 'basic'}, this site or ${ref.name}.` : `About the same as ${ref.name}.`}${both ? ' These effects work against each other:' : ''}` };
   }
   // (a lower pKa is a stronger acid, which is easily mixed up, so both are said)
   const than = (much: string) => `${kind === 'acid' ? 'pKa' : 'pKaH'} (${much}${(kind === 'acid') === (d < 0) ? 'more' : 'less'} ${kind === 'acid' ? 'acidic' : 'basic'}) than ${ref.name}.`, far = `${cap(word)} ${than('')}`;

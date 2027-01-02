@@ -84,7 +84,7 @@ const r1 = (x: number) => Math.round(x * 10) / 10;
 
 /** A compound whose measured value stands for a class of weak carbon acids: its name, SMILES, the atom
  *  (RDKit's index in that SMILES) whose hydrogen comes off, the value, its solvent and its paper. */
-export interface PkaParent { name: string; smiles: string; atom: number; value: number; solvent: 'water' | 'DMSO'; reference: string }
+export interface PkaParent { name: string; smiles: string; atom: number; value: number; /** Its paper gives it as approximate. */ approx?: boolean; solvent: 'water' | 'DMSO'; reference: string }
 
 /** A C–H whose class is known but whose own value is not: weaker acids (most above 16 in water)
  *  that the rules above give no number for. `value` is the class parent's measured value, good
@@ -107,7 +107,7 @@ export const CH_PARENTS: Record<string, PkaParent> = {
   aldehyde: { name: 'Acetaldehyde', smiles: 'CC=O', atom: 0, value: 16.7, solvent: 'water', reference: 'Chiang et al., J. Am. Chem. Soc. 1987, 109, 4000' },
   ketone: { name: 'Acetone', smiles: 'CC(C)=O', atom: 0, value: 19.16, solvent: 'water', reference: 'Chiang, Kresge, Tang and Wirz, J. Am. Chem. Soc. 1984, 106, 460' },
   ester: { name: 'Ethyl acetate', smiles: 'CCOC(C)=O', atom: 4, value: 25.6, solvent: 'water', reference: 'Amyes and Richard, J. Am. Chem. Soc. 1996, 118, 3129' },
-  amide: { name: 'Acetamide', smiles: 'CC(N)=O', atom: 0, value: 25, solvent: 'water', reference: 'Bell, The Proton in Chemistry, Cornell University Press' },
+  amide: { name: 'Acetamide', smiles: 'CC(N)=O', atom: 0, value: 25, approx: true, solvent: 'water', reference: 'Bell, The Proton in Chemistry, Cornell University Press' },
   nitrile: { name: 'Acetonitrile', smiles: 'CC#N', atom: 0, value: 28.9, solvent: 'water', reference: 'Richard, Williams and Gao, J. Am. Chem. Soc. 1999, 121, 715' },
   'benzylic nitrile': { name: 'Phenylacetonitrile', smiles: 'N#CCc1ccccc1', atom: 2, value: 21.9, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1977, 42, 321' },
   sulfone: { name: 'Dimethyl sulfone', smiles: 'CS(C)(=O)=O', atom: 0, value: 31.1, solvent: 'DMSO', reference: 'Bordwell, Acc. Chem. Res. 1988, 21, 456' },
@@ -117,12 +117,12 @@ export const CH_PARENTS: Record<string, PkaParent> = {
   indene: { name: 'Indene', smiles: 'C1=Cc2ccccc2C1', atom: 8, value: 20.1, solvent: 'DMSO', reference: 'Bordwell and Drucker, J. Org. Chem. 1980, 45, 3325' },
   fluorene: { name: 'Fluorene', smiles: 'c1ccc2c(c1)Cc1ccccc1-2', atom: 6, value: 22.6, solvent: 'DMSO', reference: 'Matthews et al., J. Am. Chem. Soc. 1975, 97, 7006' },
   'terminal alkyne': { name: 'Phenylacetylene', smiles: 'C#Cc1ccccc1', atom: 0, value: 28.8, solvent: 'DMSO', reference: 'Matthews et al., J. Am. Chem. Soc. 1975, 97, 7006' },
-  'one aryl': { name: 'Toluene', smiles: 'Cc1ccccc1', atom: 0, value: 43, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1977, 42, 1817' },
+  'one aryl': { name: 'Toluene', smiles: 'Cc1ccccc1', atom: 0, value: 43, approx: true, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1977, 42, 1817' },
   'two aryls': { name: 'Diphenylmethane', smiles: 'c1ccc(Cc2ccccc2)cc1', atom: 4, value: 32.3, solvent: 'DMSO', reference: 'Bordwell et al., J. Am. Chem. Soc. 1975, 97, 442' },
   'three aryls': { name: 'Triphenylmethane', smiles: 'c1ccc(C(c2ccccc2)c2ccccc2)cc1', atom: 4, value: 30.6, solvent: 'DMSO', reference: 'Matthews et al., J. Am. Chem. Soc. 1975, 97, 7006' },
-  allylic: { name: 'Propene', smiles: 'C=CC', atom: 2, value: 44, solvent: 'DMSO', reference: 'Bordwell, Acc. Chem. Res. 1988, 21, 456' },
+  allylic: { name: 'Propene', smiles: 'C=CC', atom: 2, value: 44, approx: true, solvent: 'DMSO', reference: 'Bordwell, Acc. Chem. Res. 1988, 21, 456' },
   'aryl dithiane': { name: '2-Phenyl-1,3-dithiane', smiles: 'c1ccc(C2SCCCS2)cc1', atom: 4, value: 30.7, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1977, 42, 326' },
-  dithiane: { name: '1,3-Dithiane', smiles: 'C1CSCSC1', atom: 3, value: 39, solvent: 'DMSO', reference: 'Bordwell et al., J. Am. Chem. Soc. 1986, 108, 7310' },
+  dithiane: { name: '1,3-Dithiane', smiles: 'C1CSCSC1', atom: 3, value: 39, approx: true, solvent: 'DMSO', reference: 'Bordwell et al., J. Am. Chem. Soc. 1986, 108, 7310' },
   'phosphonium ylide': { name: 'Methyltriphenylphosphonium', smiles: 'C[P+](c1ccccc1)(c1ccccc1)c1ccccc1', atom: 0, value: 22.4, solvent: 'DMSO', reference: 'Zhang and Bordwell, J. Am. Chem. Soc. 1994, 116, 968' },
   'benzylic phosphonium ylide': { name: 'Benzyltriphenylphosphonium', smiles: 'c1ccc(C[P+](c2ccccc2)(c2ccccc2)c2ccccc2)cc1', atom: 4, value: 17.4, solvent: 'DMSO', reference: 'Zhang and Bordwell, J. Am. Chem. Soc. 1994, 116, 968' },
   'acyl phosphonium ylide': { name: 'Phenacyltriphenylphosphonium', smiles: 'O=C(C[P+](c1ccccc1)(c1ccccc1)c1ccccc1)c1ccccc1', atom: 2, value: 6.0, solvent: 'DMSO', reference: 'Zhang and Bordwell, J. Am. Chem. Soc. 1994, 116, 968' },
@@ -136,7 +136,7 @@ export const CH_PARENTS: Record<string, PkaParent> = {
   'urea N–H': { name: 'Urea', smiles: 'NC(N)=O', atom: 0, value: 26.9, solvent: 'DMSO', reference: 'Bordwell and Ji, J. Am. Chem. Soc. 1991, 113, 8398' },
   'aryl amine N–H': { name: 'Aniline (N–H)', smiles: 'Nc1ccccc1', atom: 0, value: 30.6, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1977, 42, 1817' },
   'diaryl amine N–H': { name: 'Diphenylamine', smiles: 'c1ccc(Nc2ccccc2)cc1', atom: 4, value: 25, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1980, 45, 3305' },
-  'amine N–H': { name: 'Ammonia (N–H)', smiles: 'N', atom: 0, value: 41, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1981, 46, 632' },
+  'amine N–H': { name: 'Ammonia (N–H)', smiles: 'N', atom: 0, value: 41, approx: true, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1981, 46, 632' },
   'pyrrole N–H': { name: 'Pyrrole', smiles: 'c1cc[nH]c1', atom: 3, value: 23, solvent: 'DMSO', reference: 'Bordwell et al., J. Org. Chem. 1981, 46, 632' },
   thiazolium: { name: '3,4-Dimethylthiazolium (C2–H)', smiles: 'Cc1csc[n+]1C', atom: 4, value: 16.5, solvent: 'DMSO', reference: 'Bordwell and Satish, J. Am. Chem. Soc. 1991, 113, 985' },
   imidazolium: { name: '1,3-Dimethylimidazolium (C2–H)', smiles: 'Cn1cc[n+](C)c1', atom: 6, value: 23.0, solvent: 'water', reference: 'Amyes et al., J. Am. Chem. Soc. 2004, 126, 4366' },

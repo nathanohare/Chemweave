@@ -143,6 +143,12 @@ async function openSite(doc: Doc, id: number, z: number, form: SiteForm, layOut:
   if (!a.label || ONE_ATOM.test(a.label.trim())) return a.label || a.z === z ? id : null;
   const made = await openLabel(doc, id, layOut);
   const fits = made.filter((x) => { const m = doc.atoms.get(x)!; return !m.label && m.z === z && (form !== 'base' || m.charge < 0 || undrawnHydrogens(doc, x) > 0); });
+  if (fits.length > 1 && z === 6) {
+    // (an acidic C–H is beside what stabilizes its anion: the CH₂ of an Et on a C=O, not its CH₃)
+    const pulls = (x: number) => doc.neighbors(x).some((n) => n.z === 15 || n.z === 16 || doc.bondOrderSum(n.id) !== doc.degree(n.id));
+    const beside = fits.filter(pulls);
+    if (beside.length === 1) return beside[0];
+  }
   // (two that could be meant: better none than the wrong one)
   return fits.length === 1 ? fits[0] : null;
 }
@@ -250,6 +256,8 @@ export async function sitePreview(drawing: Doc, ask: SiteAsk, layOut: LayOut, me
     // (a site drawn as its ion is in that form already; an ammonium's free base has one H⁺ less)
     const q = doc.atoms.get(site)!.charge;
     if (ask.form === 'free' ? q > 0 : ask.form === 'base' ? q >= 0 : q <= 0) shift = shiftProton(doc, site, ask.form === 'acid' ? 1 : -1, measure);
+    // (an ammonium drawn as its ion: the N–H acid listed is the neutral amine's, so its H⁺ comes off after the first)
+    if (ask.form === 'base' && shift && q > 0 && doc.atoms.get(site)!.z === 7) shift = shiftProton(doc, site, -1, measure);
     // (a boronic acid takes OH⁻ instead)
     if (ask.form === 'base' && doc.neighbors(site).some((n) => n.z === 5)) shift = null;
     for (const id of ask.ions ?? []) {
@@ -272,7 +280,9 @@ export async function sitePreview(drawing: Doc, ask: SiteAsk, layOut: LayOut, me
   const all = (views: SiteView[]): SitePreview => ({ form: ask.form, views, box: views.map((v) => extent(v.doc, measure(v.doc))).reduce(unionRect), atoms, shapes });
   if (ask.spread) {
     const r = await resonanceWithGroups(doc, [site], layOut, true);
-    const places = typeof r === 'string' ? [] : placesOf(r, site, ask.form);
+    // (a carbanion beside an S=O is stabilized by its pull: no C=S structure is shown for it, as none is told)
+    const onSulfur = (id: number) => doc.atoms.get(site)?.z === 6 && doc.atoms.get(id)?.z === 8 && doc.neighbors(id).some((n) => n.z === 16);
+    const places = typeof r === 'string' ? [] : placesOf(r, site, ask.form).filter((p) => !onSulfur(p.at));
     if (typeof r !== 'string' && places.length > 1) {
       const views = places.map((p, i) => done(contributorDrawing(r, p.c, places[i + 1]?.c, measure), p.at, i ? undefined : way));
       return all(views);

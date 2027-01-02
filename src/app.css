@@ -2578,6 +2578,8 @@ div.pka-site::before { content: ''; width: 8px; }
 .pka-n { min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box; border-radius: 8px; background: var(--accent); color: var(--on-accent, #fff); font-size: var(--fs-xs); font-weight: 600; line-height: 15px; text-align: center; }
 .pka-g { flex: 1; min-width: 0; }
 .pka-v { font-variant-numeric: tabular-nums; }
+.pka-bond { white-space: nowrap; }
+.pka-solvent { margin: 2px 0 0; font-size: var(--fs-xs); }
 .pka-site > :not(summary) { margin-left: 14px; }
 .pka-site h4 { margin-top: 4px; margin-bottom: 0; font-size: var(--fs-xs); font-weight: 500; color: var(--muted); }
 .pka-site p { margin-top: 0; margin-bottom: 2px; }
