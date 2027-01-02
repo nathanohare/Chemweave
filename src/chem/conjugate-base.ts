@@ -3,6 +3,7 @@
 // and the bond dipoles that pull on them. For showing on the drawing while a pKa site is pointed at;
 // nothing here is ever put in the drawing itself.
 
+import { ionCharge } from './species';
 import type { Doc, Shape } from '../model';
 import { dist, type Rect, type Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
@@ -248,7 +249,7 @@ function census(doc: Doc): Census {
   const heavy: string[] = [];
   let hydrogens = 0, charge = 0, labels = false;
   for (const a of doc.atoms.values()) {
-    charge += a.charge;
+    charge += ionCharge(a, doc);
     const typed = a.label && ONE_ATOM.exec(a.label.trim());
     if (typed) { heavy.push(`#${elementNumber(typed[1])}`); hydrogens += [...a.label!.matchAll(/H(\d?)/g)].reduce((t, m) => t + Number(m[1] || 1), 0); }
     else if (a.label) { heavy.push(a.label); labels = true; }
