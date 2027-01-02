@@ -8,7 +8,7 @@ import { WHY_HBOND, WHY_WEAK } from './pka/pka-model';
 import type { PkaAnswer, PkaLeftOut, PkaSiteValue } from './pka-answer';
 import KEY from '../kb/pka-key.json';
 import { groupName } from './pka-groups';
-import { explainPka, explainSites, geometryMatters, simplestLike, siteKind, type Explanation, type Factor } from './pka-why';
+import { alkylOnly, explainPka, explainSites, geometryMatters, simplestLike, siteKind, type Explanation, type Factor } from './pka-why';
 
 /** A simple compound with a measured value, its site the SMILES's first atom. */
 interface Known { name: string; smiles: string; pka: number; paper: string; /** In water it is too weak an acid to have a value, so the one here is for DMSO. */ beyond?: boolean }
@@ -109,7 +109,9 @@ function parentOf(RDKit: any, json: string, o: PkaLeftOut): string | null {
   const whole = RDKit.get_mol(json), part = RDKit.get_mol(n.smiles);
   try {
     const found: { atoms?: number[] }[] | { atoms?: number[] } = JSON.parse(whole.get_substruct_matches(part));
-    if (!Array.isArray(found) || !found.some((m) => o.alike.includes(m.atoms?.[n.atom] ?? -1))) return null;
+    // (only alkyl groups added to it: an acyl group on a guanidine changes the value by several units)
+    const plain = (m: number[]) => m.every((x) => alkylOnly(json, x, m));
+    if (!Array.isArray(found) || !found.some(({ atoms: m = [] }) => o.alike.includes(m[n.atom] ?? -1) && plain(m))) return null;
     return `The closest compound measured, ${n.name.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())}, is ${n.value} in water.\n${n.paper}`;
   } finally { whole?.delete(); part?.delete(); }
 }

@@ -415,6 +415,12 @@ export function siteKind(json: string, atom: number, kind: Kind): string {
   return next.filter((x) => isCarbonyl(g, x)).length > 1 ? 'dicarbonyl C–H' : 'C–H';
 }
 
+/** Whether all that is bonded to `atom` beyond `part` is alkyl. */
+export function alkylOnly(json: string, atom: number, part: readonly number[]): boolean {
+  const g = graphOf(json);
+  return to(g, atom).every((x) => part.includes(x) || sp3Carbon(g, x));
+}
+
 /** Whether the group at `atom` is across a C=C from another polar group, where cis and trans differ (maleic and fumaric acid). */
 export function geometryMatters(json: string, atom: number): boolean {
   const g = graphOf(json), polar = (x: number) => g.z[x] !== 6 || g.nb[x].some((b) => g.z[b.to] === 7 || g.z[b.to] === 8);

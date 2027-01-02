@@ -158,6 +158,7 @@ describe('values from a source of their own', () => {
     const out = (smiles: string, atom: number, kind: 'acid' | 'base', near: [string, string, number], why = 'None.') =>
       given(smiles, answer([], [{ kind, atom, alike: [atom], group: 'x', why, nearest: { name: near[0], smiles: near[1], atom: near[2], value: 9, paper: 'A paper', similarity: 0.5 } }])).pkaLeftOut![0].why;
     expect(out('CN=C(N)N', 1, 'base', ['Guanidinium', 'N=C(N)N', 0])).toBe('None.\nThe closest compound measured, guanidinium, is 9 in water.\nA paper');
+    expect(out('CC(=O)NC(=N)N', 5, 'base', ['Guanidinium', 'N=C(N)N', 0])).toBe('None.');
     // (a different group, or only a similar compound)
     expect(out('CC(C)=NO', 3, 'base', ['Acetone semicarbazone', 'CC(C)=NNC(N)=O', 3])).toBe('None.');
     expect(out('O=c1cccc[nH]1', 6, 'acid', ['Uracil', 'O=c1cc[nH]c(=O)[nH]1', 4])).toBe('None.');
