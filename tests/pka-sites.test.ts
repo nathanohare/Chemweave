@@ -204,7 +204,7 @@ describe('values from a source of their own', () => {
     const html = htmlFor('NCC(=O)O', { ...answer([['acid', [4], 'x', 2.1], ['base', [0], 'x', 9.5]]), compound: [{ name: 'Glycine', solvent: 'water', values: [2.25, 9.75], paper: 'A paper', approx: false }] });
     expect(html).toContain('Measured p<i>K</i><sub>a</sub> of the compound</span><span class="pka-v">2.25, 9.75</span>');
     expect(tipsIn(html).find((t) => t.startsWith('Glycine'))).toMatch(/^Glycine, in water: 2\.25, 9\.75\.\nA paper\n.*does not say which site/);
-    expect(shownIn(html).slice(0, 2)).toEqual(['2.1', '9.5']);
+    expect(shownIn(html).slice(0, 3)).toEqual(['2.25, 9.75', '2.1', '9.5']);
     expect(htmlFor('NCC(=O)O', answer([['acid', [4], 'x', 2.1]]))).not.toContain('pka-whole');
   });
   it('gives a measured value’s own note behind the i', () => {
