@@ -25,6 +25,8 @@ describe('a list of choices for an R group', () => {
     expect(splitChoices('O, S, N-Me')).toEqual(['O', 'S', 'N-Me']);
     expect(splitChoices('Cl, Br, I')).toEqual(['Cl', 'Br', 'I']);
     expect(splitChoices('Me,Et')).toEqual(['Me', 'Et']);
+    expect(splitChoices('Ac-1,2-13C2, Me')).toEqual(['Ac-1,2-13C2', 'Me']);
+    expect(splitChoices('Ac-1, 2-13C2, Me')).toEqual(['Ac-1,2-13C2', 'Me']);
     // (a range of numbers is no locant: the hyphen has a name after it)
     expect(splitChoices('0, 1, 2-4')).toEqual(['0', '1', '2-4']);
     // (a comma inside brackets keeps the space it was typed with)
@@ -40,6 +42,19 @@ describe('a sequence with a reporter group written after it', () => {
       expect(p.residues, text).toEqual([]);
       expect(p.problems.join(' '), text).toContain('is not an end that can be drawn');
     }
+  });
+
+  it('says so too where the salt is written after the group', () => {
+    for (const text of ['DEVD-AMC TFA', 'DEVD-AMC, TFA', 'DEVD-AMC-TFA', 'DEVD-AMC HCl', 'DEVD-pNA TFA']) {
+      const p = parsePeptide(text);
+      expect(p.residues, text).toEqual([]);
+      expect(p.problems.join(' '), text).toContain('is not an end that can be drawn');
+    }
+  });
+
+  it('reads the letters as residues where both ends are written, and asks about the H of H-ACC', () => {
+    expect(parsePeptide('Ac-GG-ACC-NH2').residues.map((r) => r.code).join('')).toBe('GGACC');
+    expect(parsePeptide('H-ACC').problems.join(' ')).toContain('may be the free amine or histidine');
   });
 
   it('leaves the sequences it read before as they were', () => {

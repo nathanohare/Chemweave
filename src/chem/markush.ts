@@ -227,8 +227,11 @@ export function splitChoices(text: string): string[] {
 }
 /** Whether a comma with this before and after it is between two locants of one name: numbers with a hyphen after the last of them, or one letter twice. */
 function locants(before: string, after: string): boolean {
-  // (the numbers may be typed with a space after each comma, "3, 5-Me2C6H3", as people write a list)
-  if (/(?:^|[\s,-])\d{1,2}[′']?$/.test(before) && /^\s*\d{1,2}[′']?(?:\s*,\s*\d{1,2}[′']?){0,9}\s*-(?!\d)/.test(after)) return true;
+  if (/(?:^|[\s,-])\d{1,2}[′']?$/.test(before)) {
+    if (/^\d{1,2}[′']?(?:,\d{1,2}[′']?){0,9}-/.test(after)) return true;
+    // (or typed with a space after each comma, "3, 5-Me2C6H3", as people write a list: not where a number alone ends it, "1, 2-4")
+    if (/^\s*\d{1,2}[′']?(?:\s*,\s*\d{1,2}[′']?){0,9}\s*-(?!\d+\s*(?:,|$))/.test(after)) return true;
+  }
   const letter = /(?:^|[\s,-])([NOS])[′']?$/.exec(before)?.[1];
   return letter !== undefined && after[0] === letter && /^.[′']?-/.test(after);
 }
