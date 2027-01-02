@@ -824,17 +824,17 @@ export class SheetData {
       return !!(x?.structure || x?.compound || s.effectiveInput(rr, c) || s.value(rr, c) !== null) || covered(rr);
     };
     const examples: { row: string[]; out: string }[] = [];
-    const empty: number[] = [];
+    const empty: number[] = [], given: number[] = [];
     for (let rr = region.r1; rr <= region.r2; rr++) {
       const srcRow = sources.map((cc) => text(rr, cc));
       if (!srcRow.some(Boolean)) continue;
-      if (filled(rr)) examples.push({ row: srcRow, out: text(rr, c) });
+      if (filled(rr)) { examples.push({ row: srcRow, out: text(rr, c) }); given.push(rr); }
       else if (!holds(rr) && !s.spillOwner.has(keyOf(rr, c))) empty.push(rr);
     }
     // the first row is a header when its example can't be made from its row and the others can
     if (examples.length > 1 && filled(region.r1)) {
       const rest = examples.slice(1);
-      if (flashFill(rest, []) && !flashFill(examples, [])) examples.shift();
+      if (flashFill(rest, []) && !flashFill(examples, [])) { examples.shift(); given.shift(); }
     }
     if (!examples.length) { this.host.flash('Type what you want in the first cell of the column (an example), then press Ctrl+E.', 7000); return; }
     if (!empty.length) { this.host.flash('There are no empty cells in the column to fill.'); return; }
@@ -843,8 +843,9 @@ export class SheetData {
     const fills = empty.map((rr, i) => ({ rr, t: got.values[i] })).filter((x) => x.t !== null);
     if (!fills.length) { this.host.flash('The pattern doesn\'t fit the other rows.'); return; }
     if (this.host.edit('Flash Fill', (sh) => {
-      // text that would read as a formula is kept as text
-      for (const { rr, t } of fills) sh.setTyped(rr, c, readTyped(t!).formula ? `'${t}` : t!);
+      // text that would read as a formula is kept as text, and so is a code that would read as a date (2031-04-5) where the examples are text
+      const codes = given.every((rr) => typeof s.value(rr, c) === 'string');
+      for (const { rr, t } of fills) sh.setTyped(rr, c, readTyped(t!).formula || (codes && readDateTime(t!, true)) ? `'${t}` : t!);
     }, () => ({ r1: fills[0].rr, c1: c, r2: fills[fills.length - 1].rr, c2: c })) === false) return;
     const named = got.describe.replace(/column (\d+)/g, (_, n) => `column ${colName(sources[Number(n) - 1])}`);
     this.host.flash(`Flash Fill: ${fills.length} cell${fills.length === 1 ? '' : 's'} filled (${named}). Undo reverses them.`, 8000);
