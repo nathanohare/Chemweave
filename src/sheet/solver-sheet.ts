@@ -8,7 +8,7 @@ import { nameTarget } from './names';
 import { formatValue } from './numfmt';
 import { ERR, isError, type Value } from './values';
 import { isBlock, rowSize, type Arg } from './args';
-import { Problem, SolveResult, SolverModel, SolverRel, solve, STATUS_TEXT } from './solver';
+import { Problem, SolveResult, SolverModel, SolverRel, solve, STATUS_TEXT, GRG_FOUND, GRG_MET } from './solver';
 
 /** The blocks a reference list names, on the sheet ("=$B$1:$B$3,$D$2"). */
 export function refBlocks(text: string, s: Sheet): Range[] | string {
@@ -230,7 +230,8 @@ export function runSolver(wb: Workbook, s: Sheet, m: SolverModel): SolverRun | s
   // (stopped by a limit, the best values so far may still break a constraint: no answer to keep)
   const broken = result.status === 'limit' && Number.isFinite(result.f) && !!result.broken;
   const ok = result.status === 'optimal' || result.status === 'converged' || (result.status === 'limit' && Number.isFinite(result.f) && !broken);
-  const message = result.message ?? STATUS_TEXT[result.status];
+  const found = m.engine === 'grg' && (result.status === 'optimal' || result.status === 'converged');
+  const message = result.message ?? (found ? (m.goal === 'value' ? GRG_MET : GRG_FOUND) : STATUS_TEXT[result.status]);
   return { built, result, before, ok, message: broken ? `${message} These values don't meet every constraint.` : message, ms };
 }
 

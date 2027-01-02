@@ -62,7 +62,7 @@ import { defaultColumns } from './editor/grid-arrange';
 import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
-import { speciesLeft, structuresLeft, withDrawnOut, withFrameMembers, withoutLeftOut } from './io/extract-drawing';
+import { framePicked, speciesLeft, structuresLeft, withDrawnOut, withFrameMembers, withoutLeftOut } from './io/extract-drawing';
 import { svgDataUrl } from './io/xml';
 import { readCdxml, ReadStats, frameName, skippedText } from './io/cdxml';
 import type { Difference as RtDifference } from './io/round-trip-check';
@@ -6590,8 +6590,11 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
   const chosen = selectedSpecies();
   const lone = chosen.length ? null : loneAtomStructure();
   const picked = pickedWithFrames().atoms, any = picked.size > 0 || chosen.length > 0 || !!lone;
-  // (a frame picked whose structures are all hidden holds none to write: not the rest of the drawing)
-  if (!any && withFrameMembers(doc, editor.sel).atoms.size) return { atoms: [], species: [] };
+  // (a frame selected holds what is written: where it holds no structure, because its own are hidden
+  // or it holds only text and shapes, the rest of the drawing isn't written in its place. Only text,
+  // a shape or an arrow selected still writes the whole drawing, although Copy as SMILES and Copy as
+  // Molfile Text ask for a structure: filed on the issue, the maintainer's call)
+  if (!any && framePicked(doc, editor.sel)) return { atoms: [], species: [] };
   // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds)
   const atoms = [...(lone ?? (any ? picked : drawnAtomIds(doc)))];
   // (nothing picked, Export Molfile: the whole drawing's rule, drawingSpecies: an ion grouped with a

@@ -361,14 +361,17 @@ export function drawingFileLoses(doc: Doc, ext: string, ketJson = false): boolea
   // label it could not read as chemistry; a file it can't write at all, such as an RXN of no reaction)
   try {
     const written = exchangeFile(doc, type, 'figure');
-    return (written.notes ?? []).some((n) => !V3000_NOTE.test(n)) || written.unknown.length > 0;
+    return (written.notes ?? []).some((n) => !KEPT_NOTE.test(n)) || written.unknown.length > 0;
   } catch {
     return true;
   }
 }
 
-/** A writer's note that the file was written in the V3000 form, which keeps everything: not something left out. */
-const V3000_NOTE = /written as V3000/;
+/**
+ * A writer's note about what the file does keep: the V3000 form, which keeps everything, and a bond
+ * written as MDL's type 9, which the file holds although some programs won't open it. Not something left out.
+ */
+const KEPT_NOTE = /written as V3000|written as MDL bond type 9/;
 
 /**
  * What a CSV or SD file (`ext`) of a sheet would leave out of it: its formulas (a file of values

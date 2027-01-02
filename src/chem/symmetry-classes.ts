@@ -64,11 +64,23 @@ export function slowPairs(atoms: ClassAtom[], nb: [number, number][][], cls: num
  * their like there (both of each pair).
  */
 export function signalClasses(g: JGraph): { classes: number[]; onDouble: Set<number> } {
-  const atoms = g.atoms.map((a) => ({ z: elementNumber(a.el) ?? 0, isotope: a.iso ?? 0, impHs: a.h, chg: a.q ?? 0 }));
-  const bonds = g.bonds.map((b): [number, number, number] => [b.u, b.v, g.atoms[b.u].arom && g.atoms[b.v].arom ? AROMATIC : b.o]);
+  const { atoms, bonds } = classGraph(g);
   const nb = neighbors(atoms, bonds), plain = symmetryClasses(atoms, bonds, new Set(), false);
   const onDouble = new Set(slowPairs(atoms, nb, plain).onDouble.flatMap((i) => atoms.flatMap((_a, j) => (plain[j] === plain[i] ? [j] : []))));
   return { classes: symmetryClasses(atoms, bonds, new Set(g.atoms.flatMap((a, i) => (a.legacy ? [i] : [])))), onDouble };
+}
+
+function classGraph(g: JGraph): { atoms: ClassAtom[]; bonds: [number, number, number][] } {
+  return {
+    atoms: g.atoms.map((a) => ({ z: elementNumber(a.el) ?? 0, isotope: a.iso ?? 0, impHs: a.h, chg: a.q ?? 0 })),
+    bonds: g.bonds.map((b): [number, number, number] => [b.u, b.v, g.atoms[b.u].arom && g.atoms[b.v].arom ? AROMATIC : b.o]),
+  };
+}
+
+/** Each atom's class in the NMR panel's graph as drawn, and as the spectrum averages it (averagedForm); null where the two are one. */
+export function averagedClasses(g: JGraph): { drawn: number[]; averaged: number[] } | null {
+  const { atoms, bonds } = classGraph(g), mean = averagedForm(atoms, bonds);
+  return mean && { drawn: symmetryClasses(atoms, bonds, new Set(), false), averaged: symmetryClasses(mean.atoms, mean.bonds, new Set(), false) };
 }
 
 function neighbors(atoms: ClassAtom[], bonds: [number, number, number][]): [number, number][][] {
@@ -103,6 +115,48 @@ export function symmetryClasses(atoms: ClassAtom[], bonds: [number, number, numb
   // (after the stereocentres, which a ring's two sides told apart on an amide's N would otherwise add to)
   const slow = slowPairs(atoms, nb, cls), apart = new Set([...slow.onDouble, ...slow.onAmide]);
   return apart.size ? refine(nb, cls.map((c, i) => `${c}${apart.has(i) ? ',d' : ''}`)) : cls;
+}
+
+/**
+ * A structure as its ¹³C spectrum averages it, where the drawing makes two alike nitrogens differ, or null where it doesn't. An imidazole's, pyrazole's or
+ * triazole's hydrogen, in a benzo ring too, moves between two nitrogens, mostly faster than the spectrum can tell: benzimidazole's seven carbons give four
+ * signals (J. Elguero, C. Marzin, A. R. Katritzky, P. Linda, The Tautomerism of Heterocycles, 1976). And the charge drawn on one nitrogen of an
+ * amidinium, N–C=N⁺, is on both: an imidazolium or imidazolinium salt with two alike groups on N.
+ */
+export function averagedForm(drawn: ClassAtom[], bonds: [number, number, number][]): { atoms: ClassAtom[]; bonds: [number, number, number][] } | null {
+  const atoms = drawn.map((a) => ({ ...a }));
+  // (a hydrogen drawn as an atom on a nitrogen counts as its hydrogen)
+  const heavy = bonds.filter(([a, b]) => {
+    const [h, n] = atoms[a].z === 1 ? [a, b] : [b, a];
+    if (atoms[h].z !== 1 || atoms[n].z !== NITROGEN) return true;
+    atoms[n].impHs++;
+    return false;
+  });
+  const nb = neighbors(atoms, heavy);
+  const ringN = (i: number, hs: number): boolean => atoms[i].z === NITROGEN && !atoms[i].chg && nb[i].length === 2 && atoms[i].impHs === hs;
+  const shared = new Set<number>(), amidinium = new Set<number>();
+  atoms.forEach((a, s) => {
+    if (a.z === CARBON) {
+      const on = nb[s].map(([j]) => j).filter((j) => atoms[j].z === NITROGEN && nb[j].length + atoms[j].impHs === 3);
+      const charged = on.filter((j) => atoms[j].chg === 1);
+      if (charged.length === 1 && on.some((j) => atoms[j].chg === 0)) amidinium.add(s);
+    }
+    if (!ringN(s, 1)) return;
+    // the rings of five through it, by their aromatic bonds
+    const walk = (path: number[]): void => {
+      for (const [j, o] of nb[path[path.length - 1]]) {
+        if (o !== AROMATIC) continue;
+        if (path.length === 5) { if (j === s) for (const i of path) if (ringN(i, 0)) { shared.add(s); shared.add(i); } } else if (!path.includes(j)) walk([...path, j]);
+      }
+    };
+    walk([s]);
+  });
+  if (!shared.size && !amidinium.size) return null;
+  const around = new Set([...amidinium].flatMap((c) => nb[c].map(([j]) => j).filter((j) => atoms[j].z === NITROGEN)));
+  return {
+    atoms: atoms.map((a, i) => (shared.has(i) ? { ...a, impHs: 0.5 } : around.has(i) ? { ...a, chg: 0.5 } : a)),
+    bonds: heavy.map(([a, b, o]) => [a, b, (amidinium.has(a) && around.has(b)) || (amidinium.has(b) && around.has(a)) ? AROMATIC : o]),
+  };
 }
 
 /** The classes with diastereotopic atoms told apart (symmetryClasses). */
