@@ -55,7 +55,7 @@ describe('ee (coordinators issue 2534)', () => {
     const read = parseEe('ee = 90% before recrystallization, 97% after; 99% ee.');
     expect([read.value, read.eluent]).toEqual(['99% ee', undefined]);
     expect(parseEe('ee = 90% prior to recrystallization, 97% after; 99% ee.').eluent).toBeUndefined();
-    expect(parseEe('99% ee (HPLC, Chiralpak IA, 5% iPrOH in hexane)').eluent).toBe('5% iPrOH in hexane');
+    expect(parseEe('99% ee (HPLC, Chiralpak IA, 5% iPrOH in hexane)')).toEqual({ value: '99% ee', method: 'HPLC', column: 'Chiralpak IA' });
   });
 });
 
