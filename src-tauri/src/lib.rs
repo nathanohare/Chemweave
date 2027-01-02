@@ -29,7 +29,6 @@ mod si_share;
 mod stopped;
 mod test_copy;
 mod web;
-mod xtb;
 mod zotero;
 
 use std::path::PathBuf;
@@ -1531,17 +1530,13 @@ pub fn run() {
             recognise_native::recognise_native_runtime,
             recognise_native::recognise_native_release,
             print::printers,
-            print::print_page,
-            xtb::xtb_version,
-            xtb::xtb_run,
-            xtb::xtb_stop
+            print::print_page
         ])
         .build(context)
         .expect("error while running Chemweave")
         .run(|_app, _event| {
             if matches!(_event, tauri::RunEvent::Exit) {
                 live::stop(_app);
-                xtb::close();
             }
             // macOS hands over files opened from Finder as an event, not on the command line
             #[cfg(target_os = "macos")]

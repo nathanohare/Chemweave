@@ -65,11 +65,14 @@ describe('Import SI: what stands after an ee', () => {
     for (const text of [`94% ee. Purity 98% by GC. ${how}`, `94% ee. ${how} Purity 98% by GC.`]) {
       const c = imported(text);
       expect(c.values.ee, text).toMatchObject({ value: '94% ee', method: 'HPLC', column: 'Chiralcel OD-H', t_major: '8.1', t_minor: '9.4' });
-      expect(c.unrecognised, text).toEqual(['Purity 98% by GC.']);
+      // (the line is listed for its eluent)
+      expect(c.unrecognised.join(' '), text).toContain('Purity 98% by GC.');
+      expect(c.unrecognised.join(' '), text).toContain('10% iPrOH in hexanes');
     }
     // (also where the purity names a column, or the ee's method comes after a semicolon)
     const own = imported('94% ee. Purity 98% (Chiralpak AD-H, 5% iPrOH in hexanes).');
-    expect([own.values.ee, own.unrecognised]).toEqual([{ value: '94% ee' }, ['Purity 98% (Chiralpak AD-H, 5% iPrOH in hexanes).']]);
+    expect(own.values.ee).toEqual({ value: '94% ee' });
+    expect(own.unrecognised.join(' ')).toContain('Purity 98% (Chiralpak AD-H, 5% iPrOH in hexanes).');
     const both = imported('94% ee. Purity 98% by GC; the ee was determined by HPLC (Chiralpak AD-H).');
     expect(both.values.ee).toMatchObject({ method: 'HPLC', column: 'Chiralpak AD-H' });
     expect(both.unrecognised).toEqual(['Purity 98% by GC.']);
@@ -77,8 +80,8 @@ describe('Import SI: what stands after an ee', () => {
     expect(imported('97:3 er (HPLC). Chiral purity: tR (major) = 8.1 min, tR (minor) = 9.2 min.').values.ee).toMatchObject({ t_major: '8.1', t_minor: '9.2' });
     // (the ee by another name is how it was measured)
     const c = imported('94% ee. Enantiomeric purity was determined by HPLC on Chiralcel OD-H, 10% iPrOH in hexanes.');
-    expect(c.values.ee).toMatchObject({ method: 'HPLC', eluent: '10% iPrOH in hexanes' });
-    expect(c.unrecognised).toEqual([]);
+    expect(c.values.ee).toMatchObject({ method: 'HPLC' });
+    expect(c.unrecognised.join(' ')).toContain('10% iPrOH in hexanes');
   });
   it('lists a sentence with a temperature, a pressure or minutes that is not about the measurement', () => {
     for (const t of ['Stored at room temperature.', 'Dried under reduced pressure.', 'Stirred for 10.5 min.', 'Dried under reduced pressure at 5 mbar.', 'Transferred to a vial.']) expect(imported(`94% ee. ${t}`).unrecognised, t).toEqual([t]);

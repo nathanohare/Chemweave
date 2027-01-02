@@ -7,8 +7,9 @@
 
 import { groupKeys, ringInfo, type EnvGraph } from './env';
 import { elementNumber } from '../elements';
+import { equivalentCH2 } from './topicity';
 
-export interface JAtom { el: string; arom: boolean; h: number; q?: number; /** set on stereocentres */ legacy?: string | null; /** mass number when one is set (0 or none: natural) */ iso?: number }
+export interface JAtom { el: string; arom: boolean; h: number; q?: number; /** set on stereocentres */ legacy?: string | null; /** R, S, r or s by the current CIP rules, where the labeller gives one */ cip?: string | null; /** mass number when one is set (0 or none: natural) */ iso?: number }
 export interface JBond { u: number; v: number; o: number; ez?: 'E' | 'Z' | null }
 export interface JGraph { atoms: JAtom[]; bonds: JBond[] }
 
@@ -28,6 +29,25 @@ export const MULT_OPTS = { merge: 1.0, min: 1.7 };
 export function setJOptions(o: { diastereotopic?: boolean; merge?: number; min?: number }) { if (o.diastereotopic !== undefined) DIASTEREOTOPIC = o.diastereotopic; if (o.merge !== undefined) MULT_OPTS.merge = o.merge; if (o.min !== undefined) MULT_OPTS.min = o.min; }
 
 const ELNEG: Record<string, number> = { H: 2.2, C: 2.55, N: 3.04, O: 3.44, F: 3.98, Cl: 3.16, Br: 2.96, I: 2.66, S: 2.58, P: 2.19, Si: 1.9, B: 2.04, Se: 2.55, Sn: 1.96 };
+
+/**
+ * A terminal vinyl's couplings, CH2=CH–X, [cis, trans] in Hz by the element of X: the means of the monosubstituted ethylenes (and ethylene) in
+ * Pretsch, Bühlmann and Badertscher, Structure Determination of Organic Compounds, 4th ed., Springer 2009, pp. 166-167 (21 carbon, 7 oxygen,
+ * 6 sulfur, 4 nitrogen and 2 phosphorus groups, one of each other).
+ */
+const VINYL: Record<string, readonly [number, number]> = {
+  H: [11.6, 19.1], C: [10.4, 17.4], N: [7.9, 15.1], O: [6.4, 14.0], F: [4.7, 12.8], Si: [14.6, 20.2], P: [12.2, 18.3], S: [10.0, 16.6], Cl: [7.5, 14.5], Br: [7.1, 14.9], I: [7.8, 15.9],
+};
+/** Another element's, by its electronegativity (near carbon's for one ELNEG does not list): the line through those 46 compounds. */
+const vinylBy = (el: string): readonly [number, number] => { const e = (ELNEG[el] ?? 2.5) - 2.2; return [11.9 - 4.6 * e, 18.5 - 3.7 * e]; };
+
+/** The geminal coupling of a CH2 in a three-membered ring, or null outside one: ring strain and a ring oxygen both raise it, to -4 Hz in cyclopropane
+ *  and +5.5 Hz in ethylene oxide (Reich, Notes on NMR, 5-HMR-4.2, organicchemistrydata.org). */
+export function gemRing3(g: JGraph, c: number): number | null {
+  const nb = (x: number) => g.bonds.flatMap((b) => (b.u === x ? [b.v] : b.v === x ? [b.u] : []));
+  const ns = nb(c), back = ns.find((x) => nb(x).some((y) => ns.includes(y)));
+  return back === undefined ? null : ns.some((x) => g.atoms[x].el === 'O' && nb(x).some((y) => ns.includes(y))) ? 5.5 : -4;
+}
 
 export function predictCouplings(g: JGraph): Coupling[] {
   const nbs: Nb[][] = g.atoms.map(() => []);
@@ -49,11 +69,12 @@ export function predictCouplings(g: JGraph): Coupling[] {
   // geminal: sp2 =CH2 (1-2 Hz); sp3 CH2 only shows its geminal coupling when its two protons are
   // diastereotopic: in a chiral molecule (any stereocentre), within the ring or next to the centre
   const chiral = at.some((a) => a.legacy);
+  let alike: ((c: number) => boolean) | null = null;
   at.forEach((a, i) => {
     if (a.el === 'C' && a.h === 2 && hyb(i) === 2 && !a.arom) add(i, i, 1.5, 'gem-sp2');
     else if (DIASTEREOTOPIC && chiral && a.el === 'C' && a.h === 2 && hyb(i) === 3) {
       const near = ring.atom[i] > 0 || nbs[i].some((x) => at[x.n].legacy || nbs[x.n].some((y) => at[y.n].legacy));
-      if (near) add(i, i, nbs[i].some((x) => x.o === 2 || at[x.n].arom || hyb(x.n) === 2) ? -14.5 : -12.8, 'gem-sp3');
+      if (near && !(alike ??= equivalentCH2(g))(i)) add(i, i, gemRing3(g, i) ?? (nbs[i].some((x) => x.o === 2 || at[x.n].arom || hyb(x.n) === 2) ? -14.5 : -12.8), 'gem-sp3');
     }
   });
 
@@ -86,21 +107,23 @@ export function predictCouplings(g: JGraph): Coupling[] {
       return;
     }
     if (b.o === 2) {
-      // alkene: cis ~10.8 (smaller in small rings), trans ~16.5; electronegative substituents lower
-      // both. Carbon substituents leave cis alone (cis-2-butene 10.8, styrene 10.9, methyl acrylate
-      // 10.4) while heteroatoms lower it (vinyl acetate 6.3, Z-1-chloropropene 7.0).
+      // alkene with an H at each end (a terminal vinyl has its own table, VINYL): cis ~10.8 (smaller in small rings), trans ~16.5;
+      // electronegative substituents lower both. Carbon substituents leave cis alone (cis-2-butene 10.8) while heteroatoms lower it
+      // (Z-1-chloropropene 7.0).
       // (a ring of eight or more atoms can hold an E double bond, trans-cyclooctene: it is one where it is drawn so)
       const r = ring.bond[bi] >= 8 && b.ez === 'E' ? 0 : ring.bond[bi];
-      const e = subst(u, [v]) + subst(v, [u]);
-      const heteroSubst = (i: number) => nbs[i].filter((x) => x.n !== (i === u ? v : u) && !isC(x.n)).reduce((t, x) => t + Math.max(0, (ELNEG[at[x.n].el] ?? 2.5) - 2.2), 0);
-      let cis = r === 3 ? 1.5 : r === 4 ? 2.8 : r === 5 ? 5.5 : r === 6 ? 10.0 : 10.8 - 3.7 * (heteroSubst(u) + heteroSubst(v));
-      let trans = 17.2 - 2.5 * e;
       if (at[u].h === 2 || at[v].h === 2) {
         // terminal vinyl: both couplings, the =CH2 protons are inequivalent
+        const x = at[u].h === 2 ? nbs[v].find((y) => y.n !== u) : nbs[u].find((y) => y.n !== v), el = x ? at[x.n].el : 'H';
+        const [cis, trans] = Object.hasOwn(VINYL, el) ? VINYL[el] : vinylBy(el);
         out.push({ a: Math.min(u, v), b: Math.max(u, v), j: trans, kind: 'trans' });
         out.push({ a: Math.min(u, v), b: Math.max(u, v), j: cis, kind: 'cis' });
         return;
       }
+      const e = subst(u, [v]) + subst(v, [u]);
+      const heteroSubst = (i: number) => nbs[i].filter((x) => x.n !== (i === u ? v : u) && !isC(x.n)).reduce((t, x) => t + Math.max(0, (ELNEG[at[x.n].el] ?? 2.5) - 2.2), 0);
+      let cis = r === 3 ? 1.5 : r === 4 ? 2.8 : r === 5 ? 5.5 : r === 6 ? 10.0 : 10.8 - 3.7 * (heteroSubst(u) + heteroSubst(v));
+      let trans = 17.2 - 2.5 * e;
       // a 1,2-disubstituted cis alkene conjugated to an aryl or C=O is larger (cis-stilbene 12.2,
       // Z-methyl cinnamate 12.7, Z-methyl crotonate 11.5)
       const conj = (i: number) => (nbs[i].some((x) => x.n !== (i === u ? v : u) && isC(x.n) && hyb(x.n) !== 3) ? 1 : 0);
@@ -121,7 +144,9 @@ export function predictCouplings(g: JGraph): Coupling[] {
       const e = subst(u, [v]) + subst(v, [u]);
       const r = ring.bond[bi];
       let j = 7.3 - 0.2 * e;
-      if (r === 3) j = 7.0; // cyclopropane, cis/trans averaged
+      // three-membered rings, cis/trans averaged: an epoxide's are about 5 and 2 Hz (Clayden, Greeves and Warren, Organic Chemistry,
+      // 2nd ed., ch. 32), a cyclopropane's 7-10 and 2-6
+      if (r === 3) j = nbs[u].some((x) => at[x.n].el === 'O' && nbs[v].some((y) => y.n === x.n)) ? 3.5 : 7.0;
       else if (r === 4) j = 7.5;
       else if (r === 5) j = 7.0;
       else if (r === 6) j = 6.5; // ax-ax/ax-eq/eq-eq average until 3D
@@ -195,12 +220,14 @@ export function predictCouplings(g: JGraph): Coupling[] {
           // 1976, 10, 83, Table A.1.a. The 21 Hz for CHF-CH or a lone CF predates this note.
           // These are for H-C-C-F only, from an sp3 CF2/CF3; through Si, P, S, B, to an exchanging
           // N-H/O-H, or to an aldehyde H (CF3-CHO, none of the cited compounds), unchanged. A vinyl
-          // H next to CF3 (CF3CH=CH2) keeps the CH2/CH value, as before this note.
+          // H next to CF3: 6.3-6.6 Hz in (E)-CF3CH=CH-R, R phenyl, isopropyl and tert-butyl among them (supporting
+          // information of Chem. Commun. 2015, C5CC03230J).
           const nF = nbs[p.n].filter((x) => at[x.n].el === 'F').length;
           const me = at[q.n].h === 3;
           const cho = nbs[q.n].some((x) => x.o === 2 && at[x.n].el === 'O');
+          const vinyl = !at[q.n].arom && nbs[q.n].some((x) => x.o === 2 && isC(x.n));
           const cc = isC(p.n) && isC(q.n) && hyb(p.n) === 3 && !cho;
-          add(q.n, fi, at[p.n].h || nF === 1 ? 21 : !cc ? 1.0 : nF === 2 ? (me ? 17 : 15) : me ? 12.8 : 9.5, 'HF-vic');
+          add(q.n, fi, at[p.n].h || nF === 1 ? 21 : !cc ? 1.0 : nF === 2 ? (me ? 17 : 15) : me ? 12.8 : vinyl ? 6.5 : 9.5, 'HF-vic');
         }
       }
     }

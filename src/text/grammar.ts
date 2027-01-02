@@ -19,8 +19,11 @@ export interface GrammarIssue {
   fix?: string;
 }
 
+/** The hyphens a word can be written with: the plain one, the hyphen, the non-breaking hyphen and the en dash (as in chemtext.ts). */
+const HYPHEN = /[\u002d\u2010\u2011\u2013]/gu;
+
 /** Words "an" goes before though they start with a consonant letter, and "a" before though they start with a vowel. */
-const AN_WORDS = /^(?:hour|honou?r|honest|heir|herb|NMR|HPLC|HRMS|MS\b|FTIR|ESI|LC|X-ray|SN[12]|SEM|STM|HMBC|HSQC|NOE|NOESY|IR|MRI|R[- ]?group|F\b|H\b|L\b|M\b|N\b|S\b|X\b)/;
+const AN_WORDS = /^(?:hour|honou?r|honest|heir|herb|NMR|RNA|HPLC|HRMS|MS\b|FTIR|ESI|LC|X-ray|SN[12]|SEM|STM|HMBC|HSQC|NOE|NOESY|IR|MRI|R[- ]?group|F\b|H\b|L\b|M\b|N\b|R\b|S\b|X\b)/;
 const A_WORDS = /^(?:uni|use|usu|uti|ura|uro|eu|one\b|once|ewe|U[.-]|UV|US\b)/i;
 /** un- before a stem starting with i, said "un" (unidentified); any other uni- is said "you" (unit, unidentate). */
 const UN_I = /^un(?:ideal|identif|idiom|ignit|illumin|illustr|imagin|impair|imped|implement|import|impos|impregn|impress|improv|incorporat|indent|index|infect|influenc|inform|inhabit|inhibit|initiat|inject|inspect|inspir|instal|instruct|insulat|insur|integrat|intelligi|intend|intent|interest|interpret|interrupt|intuitiv|invit|involv|iodinat|ironed|irradiat|isolat|isomeri[sz]|issued|italic|itemi)/i;
@@ -31,6 +34,8 @@ const EITHER = /^(?:(?:MOF|HOF|MIL|HOMO|LUMO|SOMO|SUMO|NASA|NATO|HATU|HEPES|MIDA
  * without a vowel ("an sp³", "a mL"), and formulas and symbols with a capital inside ("an SiMe₂", "a NaCl").
  */
 const READ_EITHER_WAY = /^(?:[FHLMNRSX][B-DF-HJ-NP-TV-Z]*[AEIOU][A-Z]*(?![\p{Ll}])|[b-df-hj-np-tv-xz]+(?!\p{Ll})|(?![AEIO])\p{Lu}\p{Ll}+\p{Lu})/u;
+/** Locants said with a consonant first: a p-tolyl, a t-butyl (not m-, n-, N- and s-, said "an em" or "a meta"). */
+const PARA_OR_TERT = /^[pt]-\p{L}/u;
 /** Vowel sounds at the start of a word (ASCII, accented Latin including Å, Angstrom sign, and Greek vowel letters). */
 const VOWEL_START = /^[aeiouàáâãäåæèéêëìíîïòóôõöøùúûüαεηιουω\u212b]/iu;
 /** Words after a full stop that don't start a sentence. */
@@ -62,11 +67,12 @@ export function grammarIssues(text: string): GrammarIssue[] {
   }
   // "a" or "an" before the wrong sound
   // (not after a letter, hyphen, digit or closing bracket: the A of "Figure 1A" or "(4)A" is a label)
-  for (const m of text.matchAll(notAfter(/(a|an|A|An)\s+([\p{L}][\p{L}\d\-]*)/gu, /[\p{L}\-\d)\]]/u))) {
-    const art = m[1], next = m[2];
+  for (const m of text.matchAll(notAfter(/(a|an|A|An)\s+([\p{L}][\p{L}\d\u002d\u2010\u2011\u2013]*)/gu, /[\p{L}\d)\]\u002d\u2010\u2011\u2013]/u))) {
+    // (a word written with a hyphen of another kind is read as one with a plain hyphen: X‑ray is X-ray)
+    const art = m[1], next = m[2].replace(HYPHEN, '-');
     // a capital A inside a sentence is a label ("Compound A is", "Ring A of"), not the article
     if (art === 'A' && !startsSentence(text, m.index!)) continue;
-    if (EITHER.test(next) || (READ_EITHER_WAY.test(next) && !AN_WORDS.test(next))) continue;
+    if (EITHER.test(next) || (READ_EITHER_WAY.test(next) && !AN_WORDS.test(next) && !PARA_OR_TERT.test(next))) continue;
     if (/^[A-Z]{2,}/.test(next) && !AN_WORDS.test(next)) {
       // an abbreviation said letter by letter: "an FTIR", "a DFT study" go by the letter's sound
       const vowelSound = /^[AEFHILMNORSX]/.test(next);
@@ -94,6 +100,9 @@ export function grammarIssues(text: string): GrammarIssue[] {
     const upper = first.toUpperCase();
     if (upper === first) continue;
     const start = m.index! + m[1].length + m[2].length;
+    // (a letter with a bar over it stands for a mean value, not a word: "x̄ was 5", "ȳ is the mean")
+    // (the bar is its own character after the letter, or part of it where the text is written that way)
+    if (/[\u0304\u0305]/.test(first.normalize('NFD')) || /^[\u0304\u0305]/.test(text.slice(start + first.length))) continue;
     out.push({ start, end: start + first.length, kind: 'small-letter', message: 'A sentence starting with a small letter', fix: upper });
   }
   return out.sort((a, b) => a.start - b.start);

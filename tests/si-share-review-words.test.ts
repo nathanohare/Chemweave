@@ -30,6 +30,10 @@ const table = (f: (o: { rows: { text: string }[][] }) => void): Do => file(T, 't
 const edited = (f: (o: { rows: { text: string }[][]; columns: string[] }) => void): Do => table((o) => { tableIds(o); f(o as Parameters<typeof f>[0]); markIds(o); });
 
 describe('what others changed, in words', () => {
+  it('says a mass pasted with its unit once', async () => {
+    const { a } = await apart(none, async (p) => { await compound(C, (v) => { v.yield = { percent: '91', mass: '55.6 mg', mass_unit: 'mg' }; })(p); });
+    expect(list(a)).toEqual(['2c ▸ Yield (B): 96%, 67.3 mg → 91%, 55.6 mg']);
+  });
   it('says a compound’s fields as they print', async () => {
     const { a } = await apart(none, async (p) => {
       await compound(C, (v) => { v.yield = { percent: '91', mass: '55.6', mass_unit: 'mg' }; v.hrms.found = '163.0531'; v.rf = { value: '0.3', eluent: 'n-hexane/EtOAc 4:1', visualization: '' }; (v.procedure.values as Json).ketone = 'another one'; })(p);

@@ -57,9 +57,9 @@ const NOT_DRAWN: Record<string, string> = {
 /**
  * Read a sequence. One-letter codes may have spaces, numbers and line breaks between them (as
  * copied from a FASTA file, whose > header line is skipped; a second record is refused). With `lowercaseD`, a small letter
- * is the D-amino acid (AaA is L-Ala, D-Ala, L-Ala). Three-letter codes are joined by hyphens,
+ * is the D-amino acid (AaA is L-Ala, D-Ala, L-Ala). Its ends may be written too (Ac-DEVD-NH2). Three-letter codes are joined by hyphens,
  * spaces or commas, each one may start with D- or L-, and the ends may name a protecting group or end
- * group (H-, Ac-, Boc-, Fmoc-, Cbz- or Z-, Bz-; -OH, -NH2, -OMe, -OEt, -OtBu, -OBn).
+ * group (H- or H2N-, Ac-, Boc-, Fmoc-, Cbz- or Z-, Bz-; -OH or -COOH, -NH2, -OMe, -OEt, -OtBu, -OBn).
  */
 export function parsePeptide(text: string, lowercaseD = true): ParsedPeptide {
   // (each > header line starts another FASTA record: two records are two chains, not one)
@@ -69,20 +69,36 @@ export function parsePeptide(text: string, lowercaseD = true): ParsedPeptide {
   }
   const filled = records.filter((r) => r.some((x) => x.trim()));
   if (filled.length > 1) return { residues: [], problems: [`The text holds ${filled.length} FASTA records. Paste one sequence at a time.`] };
-  const body = (filled[0] ?? []).join(' ').trim();
+  // (every dash is a hyphen, every comma and period a plain one, and the parts of NH₂, H₂N and CO₂H are together, small 2 or not. The
+  // numbers over or under a sequence, 1 and each five or ten, are left out with their line. A raised D or L before a three-letter
+  // code is a prefix; any other raised or lowered letter, YᴰAGFL and Kₙ, stays as it is, a sign that is not read.)
+  const lines = filled[0] ?? [], ruler = (l: string) => /^[\s\d]+$/.test(l) && l.trim().split(/\s+/).every((n, i) => Number(n) % 5 === 0 || (!i && n === '1'));
+  const body = (lines.length > 1 ? lines.filter((l) => !ruler(l)) : lines).join(' ').replace(/[\u00AD\u200B-\u200D\u2060\uFEFF]/g, '').replace(/ᴰ(?=[A-Z][a-z]{2})/g, 'D-').replace(/ᴸ(?=[A-Z][a-z]{2})/g, 'L-').replace(/[^ªº™℠ⁱⁿ\u2090-\u209C\u1D2C-\u1D6A]+/g, (t) => t.normalize('NFKC')).replace(/[•∙‧]/g, '·').replace(/[\u2010-\u2015\u2212]/g, '-').replace(/、/g, ',').replace(/。/g, '.').replace(/\s+/g, ' ').trim()
+    .replace(/^(?:H ?2 ?N|NH ?2)(?= ?-)/, 'H2N').replace(/(?:- ?| )NH ?2(?=[ .,;*]{0,9}$)/, '-NH2').replace(/- ?CO ?2 ?H(?=[ .,;*]{0,9}$)/, '-CO2H')
+    .replace(/^(Ac|Boc|Fmoc|Cbz|Bz) (?=[A-Z])/, '$1-');
   if (!body) return { residues: [], problems: ['Type a sequence, such as GLYP or Boc-Ala-Phe-OMe.'] };
   // (a FASTA record's lines are one-letter codes: a short line that spells a three-letter code, ALA, is
   // three residues. One typed with small letters, spaces or hyphens under its > line may still be three-letter.)
   const fasta = /^\s*>/m.test(text) && filled[0].every((l) => /^[A-Z*]*$/.test(l.trim()));
-  const words = fasta ? null : threeLetterWords(body);
+  if (/\. ?\./.test(body)) return { residues: [], problems: ['The dots stand for residues left out. Type the whole sequence.'] };
+  const spaced = fasta ? body : body.replace(/[A-Za-z\d]{4,}/g, codesApart), numbers = new Map<number, number>(), words = fasta ? null : threeLetterWords(spaced, numbers);
   // (a D- or L- before a code, as in D-ALA, is only written with three-letter codes)
-  if (words && (/[a-z]/.test(body) || words.length > 1 || words.some((w) => /^[DLdl]~/.test(w)))) return parseThree(words);
+  if (words && (/[a-z]/.test(spaced) || words.length > 1 || words.some((w) => /^[DLdl]~/.test(w)))) {
+    // (one code in capitals between ends, H2N-GLY-COOH: glycine, or the Gly-Leu-Tyr that GLY alone is)
+    const inner = words.filter((w, i) => !(i === 0 && N_WORDS[w.toLowerCase()]) && !(i === words.length - 1 && C_WORDS[w.toLowerCase()]));
+    if (words.length > 1 && inner.length === 1 && /^[A-Z]{3}$/.test(inner[0])) return { residues: [], problems: [`"${inner[0]}" may be one residue or three. Write ${threeLetter(THREE.get(inner[0].toLowerCase()) ?? '')} for one, or ${[...inner[0]].map((x) => (AMINO.has(x) ? threeLetter(x) : x)).join('-')} for three.`] };
+    return parseThree(words, numbers);
+  }
+  const { rest: inner, ...ends } = fasta ? { rest: body } : oneLetterEnds(body);
+  // (a record's capitals with hyphens are residues and gaps)
+  const rest = withoutPlaces(inner), odd = /^\s*>/m.test(text) && /^[A-Z\s*-]*$/.test(body) ? '' : notAnEnd(rest, ends) || smallBesideEnd(rest, ends), place = notAPlace(rest);
+  if (odd) return { residues: [], problems: [odd], ...ends };
   const residues: Residue[] = [];
-  const problems: string[] = [];
+  const problems: string[] = place ? [place] : [];
   const bad = new Map<string, number[]>();
   let pos = 0;
-  for (const ch of body) {
-    if (/[\s\d\-\u2010-\u2015\u2212\uFF0D·*.,;…，、；]/.test(ch)) continue;
+  for (const ch of rest) {
+    if (/[\s\d\-·*.,;]/.test(ch)) continue;
     pos++;
     const up = ch.toUpperCase();
     if (AMINO.has(up)) {
@@ -92,29 +108,122 @@ export function parsePeptide(text: string, lowercaseD = true): ParsedPeptide {
     if (!bad.has(ch)) bad.set(ch, []);
     bad.get(ch)!.push(pos);
   }
+  // (the letters of what a sign, the brackets of Cys(Trt), is part of are not each said to be none)
+  const signs = [...bad.keys()].some((ch) => !/[A-Za-z]/.test(ch));
   for (const [ch, at] of bad) {
+    if (signs && /[A-Za-z]/.test(ch)) continue;
     const what = NOT_DRAWN[ch.toUpperCase()];
     const where = at.length > 3 ? `${at.slice(0, 3).join(', ')}…` : at.join(', ');
     problems.push(what ? `${ch} (${what}) at ${where} can't be drawn: no structure for it.` : `"${ch}" at ${where} is not a one-letter amino acid code.`);
   }
   if (residues.length > MAX_RESIDUES) problems.push(`That is ${residues.length} residues; up to ${MAX_RESIDUES} can be drawn at once.`);
-  return { residues, problems };
+  return { residues, problems, ...ends };
 }
 
-const N_WORDS: Record<string, NTerminus> = { h: 'H', ac: 'Ac', boc: 'Boc', fmoc: 'Fmoc', cbz: 'Cbz', z: 'Cbz', bz: 'Bz' };
-const C_WORDS: Record<string, CTerminus> = { oh: 'OH', nh2: 'NH2', ome: 'OMe', oet: 'OEt', otbu: 'OtBu', obn: 'OBn', obzl: 'OBn' };
+/** One-letter codes each with its number, A1-C2-D3, without the numbers; anything else as it is. */
+function withoutPlaces(rest: string): string {
+  const all = rest.match(/[A-Za-z]\d{1,4}/g) ?? [], first = Number(all[0]?.slice(1));
+  const each = all.length > 1 && all.length === (rest.match(/[A-Za-z]/g) ?? []).length && all.every((w, i) => Number(w.slice(1)) === first + i);
+  return each ? rest.replace(/\d+/g, '') : rest;
+}
+
+/**
+ * What in a one-letter sequence is most likely no residue, said in words, or nothing. With one end written, what a hyphen parts from the other side is most
+ * likely the other end, Ac-DEVD-AMC; and so is one in capital and small letters (Suc-, -NHMe), in small letters beside capitals (-fmk, amide), with a
+ * number, or a letter alone in front (D-FPR, c-RGDfK). A period or dot between letters parts a salt or a neighbor (GGG·TFA, K.AAAR.G).
+ */
+function notAnEnd(rest: string, ends: { nTerm?: NTerminus; cTerm?: CTerminus }): string {
+  // (a sign that is none of a sequence's is said by itself)
+  if (/[^A-Za-z\d\s.,;*·-]/.test(rest)) return '';
+  const dot = /[A-Za-z\d] ?([.·*])[ .·*-]{0,20}[A-Za-z]/.exec(rest);
+  if (dot) return `The "${dot[1]}" between two letters can't be read: what it parts may be a salt or a neighboring residue. Type the residues only.`;
+  const p = /p[STY]|^p[EQ]/.exec(rest);
+  if (p && /^p+$/.test(rest.replace(/[^a-z]/g, ''))) return `The p of ${p[0]} may be D-proline, or ${/[EQ]/.test(p[0]) ? 'mean pyroglutamic acid' : 'mark a phosphate'}, which can't be drawn. For D-proline, write D-Pro with three-letter codes.`;
+  const joined = /^ ?(Ac)[A-Z]/.exec(rest)?.[1] ?? /[A-Z] ?(NHMe|NHEt)[\s.,;]{0,9}$/.exec(rest)?.[1];
+  if (joined) return `"${joined}" may be an end of the sequence or residues. ${joined === 'Ac' ? 'Write Ac- with its hyphen for acetyl, or Ala-D-Cys' : 'Write residues'} with three-letter codes.`;
+  const parts = rest.split('-').map((x) => x.replace(/[\s.,;*·]/g, '')).filter(Boolean), words = rest.split(/[\s,;-]+/).filter(Boolean), capitals = /[A-Z]/.test(rest);
+  const small = capitals && words.length > 1 ? [words[0], words[words.length - 1]].find((w) => /^[a-z]{2,}$/.test(w)) : undefined;
+  if (small) return `"${small}" is most likely not residues. If it is part of the sequence, leave out the space or hyphen beside it.`;
+  // (a letter at a time)
+  if (parts.length < 2 || parts.every((x) => x.length === 1)) return '';
+  const first = parts[0], last = parts[parts.length - 1], group = (x: string) => /[A-Za-z]\d/.test(x) || (/[A-Z]/.test(x) && /[a-z]/.test(x));
+  const say = (x: string, where: string, list: readonly string[]) => `"${x}" ${where} the hyphen is not an end that can be drawn (${list.join(', ')}). If it is part of the sequence, leave out the hyphen.`;
+  if (last === 'NH' || group(last) || (ends.nTerm && !ends.cTerm)) return say(last, 'after', C_TERMINI);
+  if (ends.nTerm) return first.length === 1 ? `The ${first} before the hyphen may be a residue or the start of a D-amino acid. Leave out the hyphen, or write the sequence with three-letter codes, D-Phe.` : '';
+  if (first === 'H') return `The H before the hyphen may be the free amine or histidine. Write ${parts.slice(1).join('')} or H-${parts.slice(1).join('')}-OH for the free amine, and H${parts.slice(1).join('')} for histidine.`;
+  return ends.cTerm || group(first) || first.length === 1 ? say(first, 'before', N_TERMINI) : '';
+}
+
+/**
+ * Small letters in a one-letter sequence of capitals with an end written on it, said in words, or nothing: beside an end they are as likely part of a
+ * name, Ac-pSer-NH2, Ac-NMeAla-NH2, Ac-AlaNHMe, as D-amino acids, which three-letter codes say plainly.
+ */
+function smallBesideEnd(rest: string, ends: { nTerm?: NTerminus; cTerm?: CTerminus }): string {
+  const word = (ends.nTerm || ends.cTerm) && /[A-Z]/.test(rest) && !/[^A-Za-z\d\s.,;*·-]/.test(rest) ? rest.split(/[^A-Za-z]/).find((w) => /[a-z]/.test(w)) : undefined;
+  return word ? `The small letters of ${word.length > 12 ? `${word.slice(0, 12)}…` : word} may be D-amino acids or part of a name. With an end written, write D-amino acids with three-letter codes, D-Phe.` : '';
+}
+
+/**
+ * The number in a one-letter sequence that is not plainly a place in it, said in words, or nothing. A number is one when it stands apart and counts
+ * the residues before it, or that and one (1 HSQGTFTSDY 10); the count starts at a number in front. The 4 of G4S is how many there are.
+ */
+function notAPlace(rest: string): string {
+  const say = (n: string) => `The ${n} is not a place in the sequence. Write a repeated residue out (GGGG), or leave out the number.`;
+  let start = 0, count = 0;
+  for (const m of rest.matchAll(/\d+|[A-Za-z]/g)) {
+    if (!/\d/.test(m[0])) { count++; continue; }
+    const n = Number(m[0]), before = rest[m.index - 1] ?? ' ', after = rest[m.index + m[0].length] ?? ' ';
+    if (/[A-Za-z]/.test(before) || (/[A-Za-z]/.test(after) && n !== 1)) return say(m[0]);
+    if (!count) start = n - 1;
+    else if (n - start !== count && n - start !== count + 1) return say(m[0]);
+  }
+  return '';
+}
+
+/** Three-letter codes written with nothing between them, each with its capital (AlaGlySer, Ala1Gly2Ser3, DPheAla), parted by hyphens, up to half of them no
+ * code there is (the Sec of AlaGlySec, then said to be none); any other word as it is. */
+const codesApart = (w: string): string => {
+  const codes = w.match(/[DLdl]?[A-Z][a-z]{2}\d{0,4}/g) ?? [], bare = (c: string) => c.replace(/\d/g, '').slice(-3).toLowerCase();
+  // (numbered all or none)
+  return codes.join('') === w && new Set(codes.map((c) => /\d/.test(c))).size === 1 && 2 * codes.filter((c) => THREE.has(bare(c))).length >= codes.length
+    ? codes.map((c) => c.replace(/^([DLdl])(?=[A-Z])/, '$1-')).join('-') : w;
+};
+
+/**
+ * The ends written on a one-letter sequence, Ac-DEVD-NH2, taken off it. An end is written as in a three-letter one, capitals
+ * too, with a hyphen: the O of -OH and the 2 of -NH2 stand for no residue. H- and Z- are one only when the other end is
+ * written as well: H-GK may be a histidine before a gap. The free ends may be written as their groups, H2N-DEVD-COOH.
+ */
+function oneLetterEnds(body: string): { rest: string; nTerm?: NTerminus; cTerm?: CTerminus } {
+  const c = /^(.*[A-Za-z]) ?- ?(OH|CO2H|COOH|NH2|OMe|OEt|OtBu|OBn|OBzl)[\s.,;*]*$/s.exec(body), left = c ? c[1] : body;
+  const n = (c ? /^(Ac|Boc|Fmoc|Cbz|Bz|H2N|NH2|H|Z) ?- ?(?=[A-Za-z])/ : /^(Ac|Boc|Fmoc|Cbz|Bz|H2N|NH2) ?- ?(?=[A-Za-z])/).exec(left);
+  return { rest: n ? left.slice(n[0].length) : left, ...(n ? { nTerm: N_WORDS[n[1].toLowerCase()] } : {}), ...(c ? { cTerm: C_WORDS[c[2].toLowerCase()] } : {}) };
+}
+
+const N_WORDS: Record<string, NTerminus> = { h: 'H', h2n: 'H', nh2: 'H', ac: 'Ac', boc: 'Boc', fmoc: 'Fmoc', cbz: 'Cbz', z: 'Cbz', bz: 'Bz' };
+const C_WORDS: Record<string, CTerminus> = { oh: 'OH', cooh: 'OH', co2h: 'OH', nh2: 'NH2', ome: 'OMe', oet: 'OEt', otbu: 'OtBu', obn: 'OBn', obzl: 'OBn' };
 
 /**
  * The words of a three-letter sequence (D-Ala kept as one word, D~Ala), or null when the text
- * is not one: most words must be three-letter codes (Ala, Gly…), allowing for the two ends.
+ * is not one: most words must be three-letter codes (Ala, Gly…), allowing for the two ends. `numbers` is given the number
+ * written after a code, by its word's place.
  */
-function threeLetterWords(body: string): string[] | null {
-  if (!/^[A-Za-z0-9()\s\-\u2010-\u2015\u2212\uFF0D·,.;/*…，、；]+$/.test(body)) return null;
-  const words = body.replace(/\b([DLdl])[-\u2010-\u2015\u2212\uFF0D]\s*(?=[A-Za-z]{3}\d{0,4}\b)/g, '$1~').split(/[\s\-\u2010-\u2015\u2212\uFF0D·,.;/*…，、；]+/).filter(Boolean)
+function threeLetterWords(body: string, numbers: Map<number, number>): string[] | null {
+  if (!/^[A-Za-z0-9()\s\-·,.;/*]+$/.test(body)) return null;
+  const words = body.replace(/\b([DLdl])-\s*(?=[A-Za-z]{3}\d{0,4}\b)/g, '$1~').split(/[\s\-·,.;/*]+/).filter(Boolean)
     // (a residue's number, Ala1-Gly2, D-Ala1-Gly2)
-    .map((w) => { const m = /^((?:[DLdl]~)?([A-Za-z]{3}))\d+$/.exec(w); return m && THREE.has(m[2].toLowerCase()) ? m[1] : w; });
+    .map((w, i) => {
+      const m = /^((?:[DLdl]~)?([A-Za-z]{3}))(\d+)$/.exec(w);
+      if (!m || !THREE.has(m[2].toLowerCase())) return w;
+      numbers.set(i, Number(m[3]));
+      return m[1];
+    });
   const isCode = (w: string) => THREE.has(w.toLowerCase().replace(/^[dl]~/, ''));
   const codes = words.filter(isCode).length;
+  // (Gly4Ser: a number that is no place, in a word of three-letter codes)
+  if (words.some((w) => /\d/.test(w) && (w.match(/[A-Z][a-z]{2}/g) ?? []).some((c) => THREE.has(c.toLowerCase())))) return words;
+  // (AcAlaGly: two codes or more with something else written onto them)
+  if (words.some((w) => w.length > 6 && /(?:[A-Z][a-z]{2}){2}/.test(w) && (w.match(/[A-Z][a-z]{2}/g) ?? []).filter((c) => THREE.has(c.toLowerCase())).length > 1)) return words;
   if (!codes) return null;
   // Text that is plainly three-letter, however many of its words are no code ("D-Phe-P-R", "Ala, G, Phe", "Boc-Ala-Aib-OMe"), so those are
   // said to be wrong rather than the whole read letter by letter: a code written Ala or after D- or L-; one beside a single letter or, with
@@ -122,7 +231,7 @@ function threeLetterWords(body: string): string[] | null {
   // so may one with gaps ("ACD---ALA").
   const nEnd = N_WORDS[words[0]?.toLowerCase()] ? 1 : 0, cEnd = C_WORDS[words[words.length - 1]?.toLowerCase()] ? 1 : 0;
   const inner = words.slice(nEnd, words.length - cEnd), short = words.every((w) => w.length <= 6);
-  const listed = !/\s/.test(body.trim()) || /[,;/，、；]/.test(body), gaps = /[-\u2010-\u2015\u2212\uFF0D]{2}/.test(body);
+  const listed = !/\s/.test(body.trim()) || /[,;/]/.test(body), gaps = /-{2}/.test(body);
   const blocks = !listed && words.length > 2 && words[0].length === 3 && words.every((w, i) => w.length === 3 || (i === words.length - 1 && w.length < 3));
   if (words.length > 1 && inner.some((w) => isCode(w) && (/^[DLdl]~/.test(w) || /^[A-Z][a-z]{2}$/.test(w)))) return words;
   if (!blocks && !gaps && (inner.some((w) => w.length === 1) || (listed && inner.length > 1 && short))) return words;
@@ -130,7 +239,7 @@ function threeLetterWords(body: string): string[] | null {
   return codes + nEnd + cEnd >= words.length - others && short ? words : null;
 }
 
-function parseThree(words: string[]): ParsedPeptide {
+function parseThree(words: string[], numbers: Map<number, number>): ParsedPeptide {
   const residues: Residue[] = [];
   const problems: string[] = [];
   let nTerm: NTerminus | undefined, cTerm: CTerminus | undefined;
@@ -141,8 +250,13 @@ function parseThree(words: string[]): ParsedPeptide {
     const m = /^([dl])~(\w+)$/i.exec(w);
     const code = THREE.get((m ? m[2] : w).toLowerCase());
     if (code) residues.push({ code, d: !!m && m[1].toUpperCase() === 'D' && code !== 'G' });
-    else problems.push(`"${w.replace('~', '-')}" is not a three-letter amino acid code (Ala, Gly, Phe…).`);
+    else problems.push(`"${w.replace('~', '-')}" is not a three-letter amino acid code (Ala, Gly, Phe…).${/[a-z]\d/.test(w) ? ' Write a repeated residue out (Gly-Gly-Gly).' : ''}`);
   });
+  // (a residue's number rises with its place, from any start, and every residue has one. Any other, the 3 of Ac-Gly3-NH2 or the 2 of
+  // Ala-Gly2-Ser, may be how many there are, which a 1 is either way)
+  const starts = [...numbers].map(([i, n]) => n - i + (nTerm ? 1 : 0)), all = numbers.size > 1 && numbers.size === residues.length;
+  const wrong = new Set(starts).size > 1 || !all ? [...numbers].find(([, n], k) => n !== 1 && (!all || k === 0 || starts[k] !== starts[0])) : undefined;
+  if (wrong) problems.push(`The ${wrong[1]} after ${words[wrong[0]].replace('~', '-')} is not plainly its place in the sequence. Write a repeated residue out (Gly-Gly-Gly), or leave out the number.`);
   if (residues.length > MAX_RESIDUES) problems.push(`That is ${residues.length} residues; up to ${MAX_RESIDUES} can be drawn at once.`);
   return { residues, problems, ...(nTerm ? { nTerm } : {}), ...(cTerm ? { cTerm } : {}) };
 }

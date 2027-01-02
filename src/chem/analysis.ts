@@ -134,9 +134,10 @@ export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string,
     }
     if (d < 0) {
       const own = Math.max(0, out.get(el) ?? 0);
+      // (of several labels the same one first, however the formula was typed)
       // (only labeled atoms there are: a D the adduct's own loss of D already took, so it is short, is none, and the
       // ion is then none, [M-H-D]2- of CT4; outside review of PR #1250)
-      for (const k of [...out.keys()].filter((x) => labelElement(x) === el && (out.get(x) ?? 0) > 0).sort((x, y) => (x === 'D' ? -1 : y === 'D' ? 1 : 0))) {
+      for (const k of [...out.keys()].filter((x) => labelElement(x) === el && (out.get(x) ?? 0) > 0).sort((x, y) => (x === 'D' ? -1 : y === 'D' ? 1 : x < y ? -1 : 1))) {
         const short = -d - own;
         if (short <= 0) break;
         const take = Math.min(short, out.get(k)!);
@@ -670,7 +671,7 @@ export interface JobackResult {
 
 /** A molecule as RDKit's JSON gives it (commonchem), the parts used here. */
 interface JsonMol {
-  atoms: { z?: number; impHs?: number; chg?: number }[];
+  atoms: { z?: number; impHs?: number; chg?: number; nRad?: number }[];
   bonds: { bo?: number; atoms: [number, number] }[];
   extensions?: { name: string; aromaticAtoms?: number[]; atomRings?: number[][] }[];
 }
@@ -772,6 +773,12 @@ export function joback(json: string): JobackResult {
   // (one compound only: the groups of a salt's ions or of several molecules drawn together would add
   // up to one large molecule's, and a mixture has no one boiling point)
   if (pieceCount(j) > 1) return { tb: null, tm: null, groups: {}, missing: 'Joback\'s method is for one molecule: this structure has more than one molecule or ion.' };
+  // (a radical has a carbon or O with a bond missing, which no group of the method is)
+  // (a thiyl radical, RS with one bond and a dot, is told below in the sulfur's own words; a dot on a
+  // sulfur that still has its two bonds is this radical, since -S- would otherwise be counted for it)
+  const radical = (k: number): number => mol.atoms[k].nRad ?? defs.atom?.nRad ?? 0;
+  const thiyl = (k: number): boolean => z[k] === 16 && nb[k].length === 1 && nb[k][0][1] === 1 && !hs[k];
+  if (mol.atoms.some((_a, k) => radical(k) && !thiyl(k))) return { tb: null, tm: null, groups: {}, missing: 'Joback\'s method is for molecules without unpaired electrons: this structure is a radical.' };
   const groups: Record<string, number> = {};
   const done = new Set<number>();
   const add = (g: string, ...atoms: number[]) => { groups[g] = (groups[g] ?? 0) + 1; for (const a of atoms) done.add(a); };

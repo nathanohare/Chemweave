@@ -4,7 +4,7 @@
 import { popupMenu } from './sheet-view';
 import type { SheetView } from './sheet-view';
 import { ToolWindow } from './tool-window';
-import { deleteCount, groupCount, selectedLines } from './sheet-lines';
+import { deleteCount, groupCount, lineAreas, selectedLines } from './sheet-lines';
 import type { Sheet } from '../sheet/workbook';
 import { Range, MAX_ROWS, MAX_COLS, colName } from '../sheet/refs';
 import {
@@ -61,7 +61,7 @@ export class SheetOutline {
       const used = axis === 'row' ? sheet.lastRow : sheet.lastCol;
       let ok = true;
       // (every block selected with Ctrl; rows two of them are in go one level deeper, not two)
-      const areas = this.view.areas();
+      const areas = lineAreas(this.view.areas(), axis);
       // (the first block of them too long to be grouped whole)
       const cut = areas.find((A) => { const [a, b] = this.span(A, axis); return groupCount(A, axis, used) < (a > used ? b - a + 1 : deleteCount(A, axis, used)); });
       if (this.host.edit(`Group ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => {
@@ -77,7 +77,7 @@ export class SheetOutline {
   ungroup(x?: number, y?: number): void {
     const R = this.view.sel.range;
     const run = (axis: Axis) => {
-      const areas = this.view.areas();
+      const areas = lineAreas(this.view.areas(), axis);
       let any = false;
       if (this.host.edit(`Ungroup ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { for (const { at, n } of selectedLines(areas, axis, (A) => this.span(A, axis)[1] - this.span(A, axis)[0] + 1)) any = ungroup(s, axis, at, at + n - 1) || any; }) === false) return;
       if (!any) this.host.flash(`The selected ${axis === 'row' ? 'rows aren\'t' : 'columns aren\'t'} in a group.`);

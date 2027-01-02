@@ -151,7 +151,7 @@ export function computerName(userAgent: string, touchPoints = 0): string {
 /** Who can read a report sent through the relay. */
 export type Visibility = 'private' | 'public';
 
-export interface Picture { name: string; type: string; /** base64, without the data: prefix */ data: string }
+export interface Picture { name: string; type: string; /** base64, without the data: prefix */ data: string; /** drawn by the program, so it holds only what it shows: the relay makes no other picture public */ drawn: true }
 
 /** What Send passes to the relay. */
 export interface RelayReport {
@@ -166,11 +166,11 @@ export interface RelayReport {
 /** The largest picture the relay takes (bytes). */
 export const PICTURE_LIMIT = 3_000_000;
 
-/** A data: URL as a picture to send, or null when it isn't one the relay takes. */
+/** A picture the program drew (a canvas's data: URL, never a file's) as a picture to send, or null when it isn't one the relay takes. */
 export function pictureFromDataUrl(url: string, name: string): Picture | null {
   const m = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/]+=*)$/.exec(url);
   if (!m || m[2].length * 0.75 > PICTURE_LIMIT) return null;
-  return { name, type: m[1], data: m[2] };
+  return { name, type: m[1], data: m[2], drawn: true };
 }
 
 /** The report for the relay: the same title and text as the GitHub issue. */

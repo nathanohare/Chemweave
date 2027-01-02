@@ -383,8 +383,13 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
     speciesHead.textContent = 'Cycle Species';
     const speciesList = document.createElement('div');
     speciesList.className = 'sg-cust-species';
+    // (they go in when the cycle is inserted; the preview shows the species as typed)
+    const takenNote = document.createElement('p');
+    takenNote.className = 'sg-cust-taken muted small';
+    takenNote.hidden = !o.selected;
+    takenNote.textContent = o.selected === 1 ? 'The structure selected on the page takes the place of Species 1.' : `The ${o.selected} structures selected on the page take the places of the first species, as many as the cycle has.`;
 
-    custControls.append(fmtBar, centerWrap, reagentRow, speciesHead, speciesList);
+    custControls.append(fmtBar, centerWrap, reagentRow, speciesHead, takenNote, speciesList);
 
     const custActions = document.createElement('div');
     custActions.className = 'sg-cust-actions';

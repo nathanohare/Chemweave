@@ -1665,7 +1665,7 @@
   "tests/narration-recorder.test.ts": 0,
   "tests/native-fixes-parity.test.ts": 0,
   "tests/native-fixes-reader.test.ts": 0,
-  "tests/native-fixes-xtb-lock.test.ts": 0,
+  "tests/native-fixes-lock.test.ts": 0,
   "tests/native-title-bar-serial.test.ts": 0.1,
   "tests/new-items.test.ts": 0,
   "tests/newman-identity.test.ts": 6.7,

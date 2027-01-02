@@ -508,8 +508,8 @@ interface Entry {
 type At = { row: number; col: number } | null;
 /** A cell followed while a window that writes to it is open (Sheet.follow). */
 interface Followed { /** Only its column is followed, whatever happens to its row. */ column?: boolean; at: At; /** Where it last was. */ last: { row: number; col: number } }
-/** Rows or columns of a sheet put in or taken out: where a cell's key goes, and where each cell followed at the time was before. */
-interface Shift { s: Sheet; axis: 'row' | 'col'; to: (k: number) => number | null; was: Map<Followed, At>; /** Where each was when this was undone, for Redo. */ then: Map<Followed, At> }
+/** Rows or columns of a sheet put in or taken out, or a block of cells cut to another place: where a cell's key goes, and where each cell followed at the time was before. */
+interface Shift { s: Sheet; axis: 'row' | 'col' | 'block'; to: (k: number) => number | null; /** For a block cut: where a cell now was before (rows and columns are looked for). */ from?: (k: number) => number | null; was: Map<Followed, At>; /** Where each was when this was undone, for Redo. */ then: Map<Followed, At> }
 
 let nextSheetUid = 1;
 
@@ -561,6 +561,74 @@ export function runsIn(list: number[]): [number, number][] {
     if (last && last[1] === i - 1) last[1] = i; else out.push([i, i]);
   }
   return out;
+}
+
+/** A table's first record. */
+const firstRecord = (t: TableDef): number => t.range.r1 + (t.header ? 1 : 0);
+
+/** A table's last record. */
+const lastRecord = (t: TableDef): number => Math.max(firstRecord(t), t.range.r2 - (t.totals ? 1 : 0));
+
+/**
+ * A formula written once for rows `first` to `last` of a sheet (a table's calculated column) after rows of the sheet went in or
+ * out, with those rows then. Its first row deleted, the first one left takes over with that row's formula; a row put in right under a
+ * table's headers (`headed`) is its first: what it counts from its own row stays as it was, and only fixed rows ($2) move.
+ */
+function afterRows(formula: string, first: number, last: number, ch: SheetChange, headed = false): { formula: string; first: number; last: number } {
+  const { at, count } = ch, end = at - count;
+  if (count > 0) {
+    const to = (r: number) => (r >= at ? Math.min(r + count, MAX_ROWS - 1) : r);
+    if (headed && at === first) return { formula: mapRefs(formula, (r) => fixedMoved(r, adjustRef(r, ch.sheet, ch))), first, last: to(last) };
+    return { formula: adjustTemplate(formula, ch.sheet, ch, first, last), first: to(first), last: to(last) };
+  }
+  const from = first >= at && first < end ? end : first;
+  const now = from < at ? from : from + count;
+  return { formula: adjustTemplate(shiftFormula(formula, from - first, 0), ch.sheet, ch, from, Math.max(from, last)), first: now, last: Math.max(now, last < at ? last : last < end ? at - 1 : last + count) };
+}
+
+/** A reference with only its fixed rows ($2) as they are after a change (`now`); a running total's, $A$2:A2, is left alone, as it starts at the new row. */
+function fixedMoved(r: RefToken, now: RefToken): RefToken {
+  if (now.broken) return r.a.absRow && (!r.b || r.b.absRow) ? now : r;
+  const a = r.a.absRow ? now.a : r.a, b = r.b && now.b && (r.b.absRow ? now.b : r.b);
+  return b && a.row > b.row && r.a.row <= r.b!.row ? r : { ...r, a, ...(b ? { b } : {}) };
+}
+
+/** A formula for new rows of a table's calculated column through `fn`; a cell that only one of its records read (a row counted from its own) leaves no #REF! for all of them when it is deleted. */
+function calcThrough(f: string, fn: (f: string) => string): string {
+  const now = fn(f);
+  if (!now.includes('#REF!') || f.includes('#REF!')) return now;
+  return mapRefs(f, (r) => {
+    const got = formulaRefs(fn('=' + refText(r)))[0] ?? { ...r, broken: true };
+    return got.broken && (!r.a.absRow || (r.b && !r.b.absRow)) ? r : got;
+  });
+}
+
+/** A formula with what is in square brackets (a table's columns, another workbook) put away under names while `fn` changes its references. */
+function besidesBrackets(f: string, fn: (f: string) => string): string {
+  if (!f.includes('[')) return fn(f);
+  const kept: string[] = [];
+  let out = '', i = 0;
+  while (i < f.length) { // bounded: i grows each time
+    const from = i, ch = f[i++];
+    if (ch === '"' || ch === "'") { while (i < f.length && f[i] !== ch) i++; i++; out += f.slice(from, i); continue; }
+    if (ch !== '[') { out += ch; continue; }
+    // (an apostrophe in a column's name takes the sign after it as it is)
+    for (let deep = 1; deep > 0 && i < f.length; i++) { if (f[i] === "'") i++; else if (f[i] === '[') deep++; else if (f[i] === ']') deep--; }
+    out += `_kept${kept.length}_`;
+    kept.push(f.slice(from, i));
+  }
+  const now = fn(out);
+  // (one that can't be read even so stays as it is)
+  return now === out ? f : now.replace(/_kept(\d+)_/g, (_m, k: string) => kept[Number(k)] ?? '');
+}
+
+/** A calculated column's element (TableDef.columns' `calc`) with its formula, written as in the file, passed through `fn`. */
+function calcMapped(calc: string, fn: (f: string) => string): string {
+  const a = calc.indexOf('>') + 1, b = calc.lastIndexOf('</');
+  if (!a || b < a) return calc;
+  const was = calc.slice(a, b).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#10;|&#xA;/gi, '\n').replace(/&amp;/g, '&');
+  const now = besidesBrackets('=' + was, fn).slice(1);
+  return now === was ? calc : calc.slice(0, a) + now.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + calc.slice(b);
 }
 
 const shifted = (r: Range, dr: number, dc: number): Range => ({ r1: r.r1 + dr, c1: r.c1 + dc, r2: r.r2 + dr, c2: r.c2 + dc });
@@ -2493,22 +2561,35 @@ export class Sheet {
     const block = this.copy(from);
     const unfilter = whole ? this.liftFilter(from, dest, dr, dc) : null;
     this.clear(from, 'all');
+    this.followCut(from, dest, dr, dc);
     const follow = (f: string, home: string) => moveRefs(f, home, this.name, from, dr, dc, mv.to);
     // (a formula that moves to another sheet names the sheet its other references are on)
     const own = (f: string) => (far ? qualifyNames(qualifyRefs(follow(f, this.name), this.name), this.name, other) : follow(f, this.name));
     block.cells = block.cells.map((line) => line.map((c) => (c?.input?.startsWith('=') ? { ...c, input: own(c.input) } : c)));
     this.wb.rewriteAllFormulas(follow, {
-      colDefs: () => true, rules: true,
+      colDefs: () => true, tables: () => true, rules: true,
       // (what a name counts from the cell using it stays as far from that cell)
       relativeName: (f, home) => mapRefs(f, (r) => moveNameRefWith(r, from, (x) => formulaRefs(follow('=' + refText(x), home))[0] ?? x)),
     });
     this.wb.moveTemplates(mv, this, whole ? { sheet: dest, onto: { r1: from.r1 + dr, c1: from.c1 + dc, r2: from.r2 + dr, c2: from.c2 + dc } } : null);
     if (whole) {
       this.moveMerges(from, dest, dr, dc);
-      this.moveBlocks(from, dest, dr, dc);
+      this.moveBlocks(from, dest, dr, dc, (f) => qualifyNames(qualifyRefs(f, this.name), this.name, other));
       unfilter?.();
     }
     return dest.paste(at, { ...block, origin: null, moved: true, from: block.from }, 'all');
+  }
+
+  /** The cells followed in a block cut go with it (one cut to another sheet is gone from this one), and those it lands on are gone. */
+  private followCut(from: Range, dest: Sheet, dr: number, dc: number): void {
+    const onto = shifted(from, dr, dc), here = (r: Range) => (k: number) => inRange(r, rowOf(k), colOf(k)), left = here(from), covered = here(onto);
+    const over = (k: number) => (covered(k) ? null : k);
+    if (dest !== this) {
+      this.moveFollowed('block', (k) => (left(k) ? null : k), (k) => k);
+      dest.moveFollowed('block', over, (k) => k);
+      return;
+    }
+    this.moveFollowed('block', (k) => (left(k) ? keyOf(rowOf(k) + dr, colOf(k) + dc) : over(k)), (k) => (covered(k) ? keyOf(rowOf(k) - dr, colOf(k) - dc) : k));
   }
 
   /** Merged cells wholly in a block cut go with it; those wholly in the cells it lands on are gone. */
@@ -2569,7 +2650,7 @@ export class Sheet {
   }
 
   /** The tables, sparklines and data tables wholly in a block cut go with it, as in Excel; those wholly in the cells it lands on are gone. */
-  private moveBlocks(from: Range, dest: Sheet, dr: number, dc: number): void {
+  private moveBlocks(from: Range, dest: Sheet, dr: number, dc: number, withSheet: (f: string) => string): void {
     const far = dest !== this, onto = shifted(from, dr, dc);
     const { going } = this.tablesCut(from, dest, dr, dc);
     const under = (t: TableDef) => !(dest === this && going.includes(t)) && within(t.range, onto);
@@ -2577,6 +2658,8 @@ export class Sheet {
     if (going.length || dest.tables.some(under)) {
       const stay = dest.tables.filter((t) => !under(t));
       dest.setTables(far ? [...stay, ...going.map(place)] : stay.map((t) => (going.includes(t) ? place(t) : t)));
+      // (its calculated columns' formulas name the sheet their other references are on, as its cells do)
+      if (far) dest.mapCalcs((t) => (going.some((g) => g.id === t.id) ? withSheet : null));
       // (after it is on the other sheet: a query that loads into it goes on loading there)
       if (far && going.length) this.setTables(this.tables.filter((t) => !going.includes(t)));
     }
@@ -2957,15 +3040,15 @@ export class Sheet {
     if (st) for (const told of this.copyWatchers) told(row, col, st);
   }
   /** Move the cells followed as rows or columns go in or out; noted with the change, so Undo and Redo move them too. */
-  private moveFollowed(axis: 'row' | 'col', to: Shift['to']): void {
-    const shift: Shift = { s: this, axis, to, was: new Map(), then: new Map() };
+  private moveFollowed(axis: Shift['axis'], to: Shift['to'], from?: Shift['from']): void {
+    const shift: Shift = { s: this, axis, to, from, was: new Map(), then: new Map() };
     this.wb.noteShift(shift);
     this.followOn(shift);
   }
   /** The cells followed go where a shift takes them. */
   followOn({ axis, to, was, then }: Shift): void {
     for (const p of this.followed) {
-      if (p.column && axis === 'row') continue;
+      if (p.column && axis !== 'col') continue;
       was.set(p, p.at);
       const k = p.at && to(keyOf(p.at.row, p.at.col));
       if (p.at) p.last = p.at;
@@ -2976,19 +3059,20 @@ export class Sheet {
     }
   }
   /** The cells followed go back to where they were before a shift: one followed only since then, to the cell the shift took there. */
-  followBack({ axis, to, was, then }: Shift): void {
+  followBack({ axis, to, from, was, then }: Shift): void {
     const max = axis === 'row' ? MAX_ROWS : MAX_COLS;
     const back = ({ row, col }: { row: number; col: number }): At => {
+      if (from) { const k = from(keyOf(row, col)); return k === null ? null : { row: rowOf(k), col: colOf(k) }; }
       const want = keyOf(row, col), here = axis === 'row' ? row : col;
       for (let d = 0; d < max; d++) for (const i of [here - d, here + d]) {
         if (i < 0 || i >= max) continue;
-        const from = axis === 'row' ? { row: i, col } : { row, col: i };
-        if (to(keyOf(from.row, from.col)) === want) return from;
+        const at = axis === 'row' ? { row: i, col } : { row, col: i };
+        if (to(keyOf(at.row, at.col)) === want) return at;
       }
       return null;
     };
     for (const p of this.followed) {
-      if (p.column && axis === 'row') continue;
+      if (p.column && axis !== 'col') continue;
       if (p.at) { then.set(p, p.at); p.last = p.at; } else then.delete(p);
       p.at = was.has(p) ? was.get(p)! : p.at && back(p.at);
     }
@@ -3007,6 +3091,17 @@ export class Sheet {
     const rows: number[] = [];
     for (const { at, n } of runs) for (let i = 0; i < n; i++) rows.push(at + i);
     this.moveRows(RowMoves.remove(rows));
+  }
+
+  /** Pass the formulas of the tables' calculated columns (TableDef.columns' `calc`, as an Excel file has them) through what `how` gives for each table (null: they stay). */
+  mapCalcs(how: (t: TableDef) => ((f: string) => string) | null): void {
+    const next = this.tables.map((t) => {
+      const fn = t.columns?.some((c) => c.calc) ? how(t) : null;
+      if (!fn) return t;
+      const columns = t.columns!.map((c) => { const calc = c.calc && calcMapped(c.calc, fn); return calc === c.calc ? c : { ...c, calc }; });
+      return columns.some((c, i) => c !== t.columns![i]) ? { ...t, columns } : t;
+    });
+    if (next.some((t, i) => t !== this.tables[i])) this.setTables(next);
   }
 
   insertRows(at: number, count = 1): void { this.shiftAxis('row', at, count); }
@@ -3058,6 +3153,10 @@ export class Sheet {
     change(this.merges, (r) => { const n = block(r); return n && n.r1 === n.r2 && n.c1 === n.c2 ? null : n; }, (l) => this.setMerges(l));
     change(this.extracts, block, (l) => this.setExtracts(l));
     change(this.rangeStyles, (x) => { const range = block(x.range); return range === x.range ? x : range ? { ...x, range } : null; }, (l) => this.setRangeStyles(l));
+    // (the formula of a table's calculated column moves a step at a time, as shiftAxis moves it: before the table does)
+    const steps = m.steps();
+    const chs = steps.map((st): SheetChange => ({ sheet: this.name, axis: 'row', at: st.at, count: st.count }));
+    this.mapCalcs((t) => (f) => chs.reduce((x, ch) => afterRows(x.formula, x.first, x.last, ch, t.header), { formula: f, first: firstRecord(t), last: lastRecord(t) }).formula);
     change(this.tables, (x) => {
       const range = block(x.range), sort = x.sortState && moveSortKept(x.sortState, block);
       // (its Totals Row went)
@@ -3079,8 +3178,6 @@ export class Sheet {
       return items === g.items ? g : items.length ? { ...g, items } : null;
     }, (l) => this.setSparklines(l));
     // rules, frozen panes, objects kept from Excel and the page setup move a step at a time, as shiftAxis moves them
-    const steps = m.steps();
-    const chs = steps.map((st): SheetChange => ({ sheet: this.name, axis: 'row', at: st.at, count: st.count }));
     for (const ch of chs) this.moveFreeze(ch);
     const ruled = <T extends CondFormat | Validation>(kind: Kind<T>, list: T[]) => list.flatMap((x) => chs.reduce<T | null>((y, ch) => y && adjustRule(kind, y, this.name, ch, (q) => rangeAfter(q, ch)), x) ?? []);
     const cfs = ruled(CONDITIONAL, this.condFormats), vs = ruled(VALIDATION, this.validations);
@@ -3104,7 +3201,7 @@ export class Sheet {
       if (firstRow !== d.firstRow || formula !== d.formula) this.setColDef(col, { ...d, firstRow, formula });
     }
     this.wb.rewriteAllFormulas((f, home) => m.formula(f, home, this.name), {
-      colDefs: (s) => s === this, rules: true, relativeName: (f, home) => mapRefs(f, (r) => moveNameRef(r, 'row', (x) => m.ref(x, home, this.name), (at, step) => m.past(at, step))),
+      colDefs: (s) => s === this, tables: (s) => s === this, rules: true, relativeName: (f, home) => mapRefs(f, (r) => moveNameRef(r, 'row', (x) => m.ref(x, home, this.name), (at, step) => m.past(at, step))),
     });
   }
 
@@ -3211,6 +3308,8 @@ export class Sheet {
       if (JSON.stringify(rs) !== JSON.stringify(this.rangeStyles)) this.setRangeStyles(rs);
     }
     if (this.tables.length) {
+      // (a table's calculated column is written for its first record: the first one left takes over, and a row put in above that is the first)
+      if (axis === 'row') this.mapCalcs((t) => (f) => afterRows(f, firstRecord(t), lastRecord(t), ch, t.header).formula);
       // (the Total Row deleted: the table has none from then on, rather than its last record being taken for it)
       const totalsGone = (t: TableDef) => axis === 'row' && count < 0 && !!t.totals && t.range.r2 >= at && t.range.r2 < at - count;
       // (nor its first record for the header row, once that is deleted: Header Row is off, and the table keeps its columns' names)
@@ -3555,7 +3654,26 @@ export class Sheet {
     this.applyFilter();
   }
 
-  /** The rows of the filtered table below its headers (reaching down to the last row of data, but not into a table below it). */
+  /** Whether a row has something in it in these columns (a column of formulas gives blank rows an empty text of its own). */
+  private rowFilled(row: number, c1: number, c2: number): boolean {
+    for (let c = c1; c <= c2; c++) {
+      const k = keyOf(row, c), v = this.values.get(k);
+      if (this.cells.get(k)?.structure || (v !== undefined && v !== '' && !this.defAt(row, c))) return true;
+    }
+    return false;
+  }
+
+  /** The list around a cell for a filter: its currentRegion, but only to the blank rows above and below it where formulas that show nothing join it to what lies past them. */
+  listRegion(row: number, col: number): Range {
+    const R = this.currentRegion(row, col);
+    if (this.tables.some((t) => rangesOverlap(t.range, R)) || !this.rowFilled(row, R.c1, R.c2)) return R;
+    let r1 = row, r2 = row;
+    while (r1 > R.r1 && this.rowFilled(r1 - 1, R.c1, R.c2)) r1--; // bounded: to the region's first row
+    while (r2 < R.r2 && this.rowFilled(r2 + 1, R.c1, R.c2)) r2++; // bounded: to the region's last row
+    return { ...R, r1, r2 };
+  }
+
+  /** The rows of the filtered table below its headers (reaching down over the records typed right under it, as in Excel, to the first blank row, but not into a table below it). */
   /** (`F`: the rows a filter turned on for that table would have.) */
   filterRows(F: Range | undefined = this.filter?.range): { r1: number; r2: number } | null {
     if (!F) return null;
@@ -3564,7 +3682,10 @@ export class Sheet {
     // (the Total Row under the records is not one of them: it is not sorted into them or hidden by the filter)
     if (own) return { r1: F.r1 + 1, r2: own.range.r2 - (own.totals ? 1 : 0) };
     const below = this.tables.filter((t) => t.range.r1 > F.r2 && t.range.c1 <= F.c2 && t.range.c2 >= F.c1).map((t) => t.range.r1 - 1);
-    return { r1: F.r1 + 1, r2: Math.max(F.r2, Math.min(this.lastDataRow, ...below)) };
+    const end = Math.min(this.lastDataRow, ...below);
+    let r2 = F.r2;
+    while (r2 < end && this.rowFilled(r2 + 1, F.c1, F.c2)) r2++; // bounded: to the last row of data
+    return { r1: F.r1 + 1, r2 };
   }
 
   /**
@@ -3597,6 +3718,8 @@ export class Sheet {
     if (!rows) return;
     const conds = Object.entries(this.filter!.conditions).map(([c, cond]) => [Number(c), cond] as const);
     if (!conds.length) return;
+    // (the records it reached are its own from then on, as in Excel, also when one of them is cleared)
+    if (rows.r2 > this.filter!.range.r2) this.assign('filter', { ...this.filter!, range: { ...this.filter!.range, r2: rows.r2 } });
     const limits = conds.map(() => new Map<string, number | string>());
     for (let row = rows.r1; row <= rows.r2; row++) {
       const pass = conds.every(([col, cond], i) => this.passes(row, col, cond, limits[i]) !== false);
@@ -4563,7 +4686,7 @@ export class Workbook {
     this.setSheets(this.sheets.filter((x) => x !== s));
     this.active = Math.min(this.active, this.sheets.length - 1);
     // what pointed at the sheet is #REF! from now on, and stays so if a new sheet is given the same name
-    this.rewriteAllFormulas((f) => breakSheetInFormula(f, s.name, order, nameOn));
+    this.rewriteAllFormulas((f) => breakSheetInFormula(f, s.name, order, nameOn), { forAll: true });
     // a query that loaded into a table on the sheet is a connection only from then on, as in Excel
     const gone = new Set(s.tables.map((t) => t.name.toLowerCase()));
     for (const o of this.sheets) for (const t of o.tables) gone.delete(t.name.toLowerCase());
@@ -4582,7 +4705,7 @@ export class Workbook {
   adjustAllFormulas(ch: SheetChange): void {
     // (the changed sheet's property columns are done with its rows)
     this.rewriteAllFormulas((f, home) => adjustFormula(f, home, ch), {
-      colDefs: (s) => s.name === ch.sheet && ch.axis === 'row', rules: true,
+      colDefs: (s) => s.name === ch.sheet && ch.axis === 'row', tables: (s) => s.name === ch.sheet && ch.axis === 'row', rules: true, forAll: ch.axis === 'col',
       relativeName: (f, home) => mapRefs(f, (r) => moveNameRef(r, ch.axis, (x) => adjustRef(x, home, ch), (at, step) => (ch.count >= 0 || at < ch.at || at >= ch.at - ch.count ? at + step : step > 0 ? ch.at - ch.count : ch.at - 1))),
     });
     this.adjustOtherRules(changeOf(ch));
@@ -4623,6 +4746,12 @@ export class Workbook {
         }
       }
     }
+    // (a table's calculated column only when every record's reading of it moved: its cells hold their own formulas, and it is for new rows)
+    for (const s of this.sheets) s.mapCalcs((t) => (f) => {
+      const row = firstRecord(t), col = t.range.c1;
+      const parts = followParts(formulaRefs(f), s.name, { row, col }, [{ r1: row, c1: col, r2: lastRecord(t), c2: col }], mv);
+      return followIn(f, new Set([...parts[0].follows].filter((i) => parts.every((p) => p.follows.has(i)))), mv);
+    });
     const goneCf: CondFormat[] = [], goneV: Validation[] = [];
     const carry = (s: Sheet) => (goes ? { leaves: s === src, ...(s === goes.sheet ? { onto: goes.onto } : {}) } : null);
     for (const s of this.sheets) {
@@ -4644,10 +4773,10 @@ export class Workbook {
   /**
    * Pass every formula in the workbook (cells, property columns, conditional formatting rules,
    * charts, dashboards) through `fn`. `skip`: the formulas written once for many cells that the
-   * caller changes itself (property columns of some sheets, conditional formatting and validation rules).
+   * caller changes itself (property columns of some sheets, conditional formatting and validation rules, and the calculated columns of some sheets' tables).
    * `relativeName` takes the place of `fn` for the names that stand for other cells in each formula (isRelativeName).
    */
-  rewriteAllFormulas(fn: (formula: string, home: string) => string, skip: { colDefs?: (s: Sheet) => boolean; rules?: boolean; relativeName?: (formula: string, home: string) => string } = {}): void {
+  rewriteAllFormulas(fn: (formula: string, home: string) => string, skip: { colDefs?: (s: Sheet) => boolean; tables?: (s: Sheet) => boolean; rules?: boolean; /** What is taken out is gone for every record of a table (a column, a sheet), not for one. */ forAll?: boolean; relativeName?: (formula: string, home: string) => string } = {}): void {
     for (const s of this.sheets) {
       for (const [k, c] of [...s.cells]) {
         if (!c.input?.startsWith('=')) continue;
@@ -4684,6 +4813,8 @@ export class Workbook {
         });
         if (sl.some((g, i) => g !== s.sparklines[i])) s.setSparklines(sl);
       }
+      // the formulas new rows of a table's calculated columns take
+      if (!skip.tables?.(s)) s.mapCalcs(() => (f) => (skip.forAll ? fn(f, s.name) : calcThrough(f, (x) => fn(x, s.name))));
       // data tables' input cells, and the cells PivotTables report on
       if (s.dataTables.length) {
         const f = (t: string | undefined) => (t ? fn(t, s.name) : t);
@@ -5497,6 +5628,8 @@ export class Workbook {
       const s = c.sheet!, si = this.sheets.indexOf(s);
       if (si < 0) return false;
       const r = rowOf(c.key), col = colOf(c.key), b = g.bounds[si];
+      // (a row under a filtered list filled or blank now: the list may end further down or up, and SUBTOTAL leaves out its hidden rows)
+      if (s.filter && r > s.filter.range.r2 && col >= s.filter.range.c1 && col <= s.filter.range.c2 && !before?.input !== !after?.input && (subtotals ??= this.usesSubtotal())) return false;
       // typing where an array spills (or would) changes where it can
       if (s.spillOwner.has(c.key) || [...s.spillWanted.values()].some((R) => inRange(R, r, col))) return false;
       // a value typed into a property column takes the place of its formula

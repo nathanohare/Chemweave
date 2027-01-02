@@ -12,7 +12,7 @@ import { bondRotamers, scanTorsion, type ScanResult } from '../chem/torsion-scan
 
 export type Model3dRequest =
   | { type: 'init'; resources: string }
-  | { type: 'build'; id: number; molblock: string; count: number; seed: number }
+  | { type: 'build'; id: number; molblock: string; count: number; seed: number; /** Send the first shape on its own, as soon as it is built. */ first?: boolean }
   | { type: 'search'; id: number; molblock: string; opts: Omit<SearchOptions, 'progress'>; seed: number }
   | { type: 'pose'; id: number; molblock: string; cues: DepthCues; L: number }
   | { type: 'rotamers'; id: number; molblock: string; starts: number[][]; t: [number, number, number, number] }
@@ -22,6 +22,7 @@ export type Model3dResponse =
   | { type: 'ready'; ms: number }
   | { type: 'error'; id?: number; message: string }
   | { type: 'build'; id: number; model: Model3d | null; message?: string }
+  | { type: 'first'; id: number; model: Model3d }
   | { type: 'progress'; id: number; done: number; total: number }
   | { type: 'pose'; id: number; result: PoseResult }
   | { type: 'rotamers'; id: number; conformers: { xyz: number[]; energy: number }[]; message?: string }
@@ -41,7 +42,7 @@ self.onmessage = async (e: MessageEvent<Model3dRequest>) => {
     }
   } else if (m.type === 'build') {
     try {
-      const model = buildModel(m.molblock, m.count, m.seed);
+      const model = buildModel(m.molblock, m.count, m.seed, m.first ? (model) => post({ type: 'first', id: m.id, model }) : undefined);
       post({ type: 'build', id: m.id, model, message: model ? undefined : 'Could not build a 3-D model of this structure.' });
     } catch (err) {
       post({ type: 'build', id: m.id, model: null, message: 'Could not build a 3-D model: ' + String((err as Error)?.message ?? err) });

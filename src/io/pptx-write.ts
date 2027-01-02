@@ -40,7 +40,7 @@ import { contentsAlt, titleOverlaps, roughCaptionBox } from '../accessibility';
 import type { Selection } from '../editor/editor';
 import { isFigureFrame } from '../editor/frames';
 import { Package, NS, REL, emu, fromEmu, xml, xmlAttr, hex6, szOf, MediaFiles, structureAltText, isMadeAlt, bytesHash, sameBytes, runTextXml, MAX_COORD, marginEmu, indentEmu, alphaPct } from './ooxml';
-import { SLIDE_SIZE_TYPES, hasItems, boxFrame, type Frame } from '../deck/deck';
+import { SLIDE_SIZE_TYPES, TEXT_VERTS, hasItems, boxFrame, type Frame } from '../deck/deck';
 import { templateName } from '../deck/templates';
 import { masterBoxes } from '../deck/master-view';
 import { notesParagraphs, notesLookKey, type NotesLook } from '../deck/notes-look';
@@ -2427,7 +2427,9 @@ class Writer {
     const anchor = s.textValign === 'top' ? 't' : s.textValign === 'bottom' ? 'b' : 'ctr';
     // (a coefficient of a π orbital is one short line in a box that just fits it: never wrapped)
     const line = !!s.orb?.pi?.mark, ins = def.prst && !line ? 3.6 : 0;
-    const bodyPr = `<a:bodyPr wrap="${line ? 'none' : 'square'}" lIns="${emu(ins)}" tIns="${emu(ins)}" rIns="${emu(ins)}" bIns="${emu(ins)}" rtlCol="0" anchor="${anchor}"><a:noAutofit/></a:bodyPr>`;
+    // (the direction its text ran in the file it came from, written back: this program shows it across)
+    const dir = s.textDir && TEXT_VERTS.includes(s.textDir) ? ` vert="${s.textDir}"` : '';
+    const bodyPr = `<a:bodyPr${dir} wrap="${line ? 'none' : 'square'}" lIns="${emu(ins)}" tIns="${emu(ins)}" rIns="${emu(ins)}" bIns="${emu(ins)}" rtlCol="0" anchor="${anchor}"><a:noAutofit/></a:bodyPr>`;
     const { id: _, x1: _a, y1: _b, x2: _c, y2: _d, ...look } = s;
     if (look.picFill) look.picFill = { ...look.picFill, src: '' };
     const plain = s.text?.runs.map((r) => r.text).join('') ?? '';
