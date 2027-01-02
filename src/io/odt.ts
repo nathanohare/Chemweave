@@ -550,7 +550,13 @@ class OdtReader {
     // (of settings.xml only this is read: a file made from a Word document can have its tab stops from the margin)
     const settings = this.part('settings.xml');
     if (settings && /config:name="TabsRelativeToIndent"[^>]*>\s*false/.test(strFromU8(settings))) this.tabsFromIndent = false;
-    if (stylesDoc) this.readPage(stylesDoc, this.startMaster(stylesDoc, content, body));
+    if (stylesDoc) {
+      const master = this.startMaster(stylesDoc, content, body);
+      this.readPage(stylesDoc, master);
+      // (what a later style's master page lays out is read from here: pageOfMaster)
+      this.stylesDoc = stylesDoc;
+      this.masterNow = attr(master, 'style', 'name') ?? '';
+    }
     const defaultTab = stylesDoc ? this.defaultTab(stylesDoc) : null;
     this.pageFormat = pageFormatOf([content, stylesDoc]);
     this.blocks(kids(body), { list: null });
@@ -888,45 +894,113 @@ class OdtReader {
     }));
   }
 
+  /** The styles of styles.xml, kept to lay out the page of a master page a later style names (pageOfMaster). */
+  private stylesDoc: Document | null = null;
+  /** The master page the text is on: a style that names another starts a page laid out as that one says. */
+  private masterNow = '';
+
+  /**
+   * The page a master page lays out, whole (style:master-page-name on a paragraph or table style, ODF 1.3 Part 3,
+   * 19.505): null where the styles have no master page of that name. Each master page lays its own page out, so this
+   * starts from the usual page here and not from the page the text is on.
+   */
+  private pageOfMaster(name: string): DocText['page'] | null {
+    if (this.masterPages.has(name)) return this.masterPages.get(name) ?? null;
+    const page = this.readMaster(name);
+    this.masterPages.set(name, page);
+    return page;
+  }
+  /** Each master page's own, read once (a file can name the same one over thousands of paragraphs). */
+  private masterPages = new Map<string, DocText['page'] | null>();
+
+  private readMaster(name: string): DocText['page'] | null {
+    const d = this.stylesDoc;
+    if (!d) return null;
+    const master = Array.from(d.getElementsByTagNameNS(NS.style, 'master-page')).find((m) => attr(m, 'style', 'name') === name);
+    if (!master) return null;
+    // (one page of it and then another master page's, as LibreOffice's own First Page is, lays out no section here:
+    // style:next-style-name, 19.510; it begins a page of its own, as it did before this was read)
+    const next = attr(master, 'style', 'next-style-name');
+    if (next && next !== name) return null;
+    const page: Partial<DocText['page']> = {};
+    if (!this.pageInto(d, master, page)) return null;
+    this.pageAreas(d, master, page);
+    return roomyPage({ ...this.b.doc.page, ...page });
+  }
+
+  /**
+   * The page a style's master page begins here (style:master-page-name, ODF 1.3 Part 3, 19.505), where it is another
+   * than the text is on and lays out a page of its own: the text from there on is on it, so its columns are the ones
+   * counted from then. Null where a page break alone is what it begins.
+   */
+  private startsMaster(name: string): DocText['page'] | null {
+    if (name === this.masterNow) return null;
+    const page = this.pageOfMaster(name);
+    if (!page) return null;
+    this.masterNow = name;
+    this.columns = page.cols ?? 1;
+    this.column = 0;
+    return page;
+  }
+
   private readPage(d: Document, master: Element | null): void {
+    this.pageInto(d, master, this.page);
+    this.pageAreas(d, master, this.page);
+  }
+
+  /**
+   * The page a master page lays out (style:master-page, ODF 1.3 Part 3, 16.9), read into `page`: its paper, margins and
+   * columns. The room its header and footer take is added to the margins apart (pageAreas), because the margins this
+   * leaves are where another master's page starts from.
+   */
+  private pageInto(d: Document, master: Element | null, page: Partial<DocText['page']>): boolean {
     // (the page layout the text's master page names, style:page-layout-name, ODF 1.3 Part 3, 16.9; the first layout when none is named or found)
     const layoutName = attr(master, 'style', 'page-layout-name');
     const layout = layoutName ? Array.from(d.getElementsByTagNameNS(NS.style, 'page-layout')).find((l) => attr(l, 'style', 'name') === layoutName) : undefined;
     const pl = (layout ? layout.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0] : undefined) ?? d.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0];
-    if (!pl) return;
+    if (!pl) return false;
     const fo = (n: string) => points(attr(pl, 'fo', n));
     const w = fo('page-width'), h = fo('page-height');
     // (a page smaller than the least paper can't be laid out, as docx-read.ts has it; a damaged file can give any size)
     // (nor is its other side taken then: the usual paper as a whole)
     if ((w === null || w >= MIN_PAPER) && (h === null || h >= MIN_PAPER)) {
-      if (w !== null) this.page.w = Math.min(MOST_PAPER, w);
-      if (h !== null) this.page.h = Math.min(MOST_PAPER, h);
+      if (w !== null) page.w = Math.min(MOST_PAPER, w);
+      if (h !== null) page.h = Math.min(MOST_PAPER, h);
     }
     const side = (n: string) => { const v = fo(n); return v === null ? null : Math.max(0, Math.min(MOST_PAPER, v)); };
     const ml = side('margin-left'), mr = side('margin-right'), mt = side('margin-top'), mb = side('margin-bottom');
-    if (ml !== null) this.page.left = ml;
-    if (mr !== null) this.page.right = mr;
-    if (mt !== null) this.page.top = mt;
-    if (mb !== null) this.page.bottom = mb;
+    if (ml !== null) page.left = ml;
+    if (mr !== null) page.right = mr;
+    if (mt !== null) page.top = mt;
+    if (mb !== null) page.bottom = mb;
     // its columns of text (ODF 1.3 Part 3, 17.12 style:columns): up to the four a page has here, with the space between them, which
     // may be given as each column's own room at its sides instead (17.13 style:column)
     const columns = columnsIn(pl);
     if (columns) {
-      this.columns = columns.count;
-      this.page.cols = columns.cols;
-      this.page.colGap = columns.colGap;
+      if (page === this.page) this.columns = columns.count;
+      page.cols = columns.cols;
+      page.colGap = columns.colGap;
     }
-    // the page's margins run to the header and the footer, where it has them: the text starts below the header's area and
-    // ends above the footer's (style:header-style and style:footer-style, ODF 1.3 Part 3, 16.6 and 16.7); here the top
-    // margin is where the text starts, and the header's own distance is kept beside it
-    // (their paragraphs name styles of styles.xml, as masterHf reads them)
+    return true;
+  }
+
+  /**
+   * The room a master page's header and footer take, added to the margins of `page` (style:header-style and
+   * style:footer-style, ODF 1.3 Part 3, 16.6 and 16.7): here the top margin is where the text starts, and the header's
+   * own distance is kept beside it. (Their paragraphs name styles of styles.xml, as masterHf reads them.)
+   */
+  private pageAreas(d: Document, master: Element | null, page: Partial<DocText['page']>): void {
+    const layoutName = attr(master, 'style', 'page-layout-name');
+    const layout = layoutName ? Array.from(d.getElementsByTagNameNS(NS.style, 'page-layout')).find((l) => attr(l, 'style', 'name') === layoutName) : undefined;
+    const pl = (layout ? layout.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0] : undefined) ?? d.getElementsByTagNameNS(NS.style, 'page-layout-properties')[0];
+    if (!pl) return;
     const areas = this.withStylesOf(d, () => (['header', 'footer'] as const).map((kind) => [kind, this.hfArea(master, kid(pl.parentElement, `${kind}-style`), kind)] as const));
     for (const [kind, area] of areas) {
       if (area === null) continue;
       const side = kind === 'header' ? 'top' : 'bottom';
-      const margin = this.page[side] ?? this.b.doc.page[side];
-      this.page[kind] = margin;
-      this.page[side] = Math.round((margin + area) * 100) / 100;
+      const margin = page[side] ?? this.b.doc.page[side];
+      page[kind] = margin;
+      page[side] = Math.round((margin + area) * 100) / 100;
     }
   }
 
@@ -1194,6 +1268,9 @@ class OdtReader {
             if ((titlePage?.restart ?? t.para.restart) === undefined && (titleBreak || t.para.pageBreak || (t.master && (this.b.paraCount || this.b.hasText)))) this.b.pendingBreak = true;
             const soft = el.getElementsByTagNameNS(NS.text, 'soft-page-break').length;
             let ps = this.tableBegins(el, titlePage);
+            // (a table whose style names another master page is on that page, as a paragraph whose style does is)
+            const onMaster = t.master && (this.b.paraCount || this.b.hasText) ? this.startsMaster(t.master) : null;
+            if (onMaster) ps = { ...ps, section: { kind: 'nextPage', ...ps.section, page: onMaster } };
             const more = this.goOn(el, ps, soft);
             // (a figure of the page it begins, where the text after it is on another: in a line of its own before it, 1 point high as split-tables.ts makes one)
             if (more || t.para.breakAfter || this.startsPage(els, got.to)) ps = this.shapesBefore(ps);
@@ -1287,7 +1364,11 @@ class OdtReader {
     const level = Math.round(Number(attr(el, 'text', 'outline-level') ?? '1')) - 1;
     if (!(level >= 0 && level <= 8) || attr(el, 'text', 'is-list-header') === 'true') return null;
     // (nor where its style takes it out of every list, style:list-style-name="", 19.509)
-    if (this.resolved(attr(el, 'text', 'style-name'), 'paragraph').list === '') return null;
+    const named = this.resolved(attr(el, 'text', 'style-name'), 'paragraph').list;
+    if (named === '') return null;
+    // (nor where its style names a list style of its own: the headings' numbering is for a heading whose style names
+    // none, 16.34, and LibreOffice shows such a heading without a number and without counting it)
+    if (named !== undefined && named !== OUTLINE && (this.levelKinds.has(named) || this.listKinds.has(named))) return null;
     const { n } = this.outline;
     // (one with no number still starts the levels below it again)
     if (!this.levels.get(OUTLINE)?.get(level + 1)?.number) { n.length = Math.min(n.length, level); return null; }
@@ -1445,10 +1526,17 @@ class OdtReader {
       ...(list ? { list: list.kind, ...(list.level ? { level: list.level } : {}), ...(list.cont ? { cont: true } : {}), ...(scheme ? { scheme } : {}), ...(bullet ? { bullet } : {}), indent: further > 0 ? further : undefined, firstLine: undefined } : {}),
     };
     // a style that names a master page starts a new page of it (style:master-page-name, ODF 1.3 Part 3, 19.505), but where the text starts
-    if (!into && look.master && (this.b.paraCount || this.b.hasText)) ps.pageBreak = true;
+    const master = !into && look.master && (this.b.paraCount || this.b.hasText) ? this.startsMaster(look.master) : null;
+    if (!into && look.master && (this.b.paraCount || this.b.hasText)) {
+      // (and where it is another master page, that page's paper, margins and columns are the new section's)
+      if (master) ps.section = { kind: 'nextPage', page: master };
+      else ps.pageBreak = true;
+    }
     if (!into && p.restart !== undefined) {
       delete ps.pageBreak;
       Object.assign(ps, this.pageBegun(p));
+      // (a style that names a master page and starts the page numbers again does both)
+      if (master && ps.section) ps.section = { ...ps.section, page: master };
     }
     // a numbered item the standard numbers otherwise than counting here would (a list that starts again
     // or goes on from another, an item with its own start value): its number is its start (Restart Numbering)
@@ -1605,7 +1693,9 @@ class OdtReader {
         paras[p] = { ...ps, section: { kind: pageBreak ? 'nextPage' : 'continuous', ...own, ...ps.section, page: its } };
       }
     };
-    for (const { at, to, cols, colGap } of this.inColumns) { start(at, { ...one, cols, colGap }); start(to, one); }
+    // (the page the text is on there, which a style's master page may have changed)
+    const pageAt = (p: number): DocText['page'] => { for (let i = Math.min(p, doc.paras.length - 1); i >= 0; i--) { const its = doc.paras[i]?.section?.page; if (its) return its; } return one; };
+    for (const { at, to, cols, colGap } of this.inColumns) { const its = pageAt(at); start(at, { ...its, cols, colGap }); start(to, pageAt(to)); }
     return { ...doc, page, paras };
   }
   private newPage(n = 1): void { this.pageAt += n; this.column = 0; }
