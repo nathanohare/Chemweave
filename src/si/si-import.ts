@@ -31,7 +31,7 @@ import { charBefore } from '../regex-behind';
 import { oneSpace, trimEndChars, trimEndWhere } from '../text/space-runs';
 import { pushAll } from '../io/min-max';
 import { drBeforeLabel, drPattern, methodAside, plainRatios, ratioAfterIsOwn, ratioNext, ratioPoints, unclearRatios, valuesFirst, ofMaterial, METHOD_NOTE } from './dr';
-import { amountPoints, decimalPoints } from './decimal-points';
+import { amountPoints, decimalPoints, readNumber, thousandsOfMilligrams } from './decimal-points';
 import { goesOnAsSentence } from './caption-sentence';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -349,9 +349,13 @@ const STATE = rx(`^(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,4}?(?:${STATE_WORDS}))\\b
 // "… as a white to off-white crystalline solid", "… as a pale yellow oil/crystal"
 const STATE_IN_TEXT = rx(`\\bas\\s+(?:an?\\s+)?(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,5}?(?:${STATE_WORDS})(?:/(?:${STATE_WORDS}|crystal))?)\\b\\s*(?:\\((?P<inside>[^()]*)\\))?`, 'i');
 const YIELD_WORD = rx('^(?:Yield|Isolated\\s+yield)\\b\\s*[:=]?\\s*(?P<inside>[\\d(].*?)[.;]?\\s*$', 'i');
-// (digits counted: a run of tens of thousands of them was read again from each)
-// ("1,250 mg" can be 1250 or 1.25: not read, and never as 250)
-const MASS = rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>mg|g|µg|μg|kg)\\b', '', (m, t) => !/\d,\d{0,3}(?:\.\d{0,3})?$/.test(t.slice(Math.max(0, m.index - 9), m.index)));
+// (the whole number as printed, with its marks: "1,250 mg" can be 1250 or 1.25 and is not read, and never as 250)
+const MASS = rx("(?P<v>\\d{1,3}(?:[ \\u00a0\\u2009\\u202f'’]\\d{3})+(?:[.,]\\d+)?|\\d+(?:[.,]\\d+)*)\\s*(?P<u>mg|g|µg|μg|kg)\\b", '', (m, t) => !/\d[,.'’]?$/.test(t.slice(Math.max(0, m.index - 2), m.index)));
+/** The first mass of `text` that can be read only one way. */
+function massIn(text: string): { text: string; mass: string; unit: string } | null {
+  for (const m of finditer(MASS, text)) { const mass = readNumber(m.group('v')!); if (mass) return { text: m[0], mass, unit: unitOf(m.group('u')!) }; }
+  return null;
+}
 const UNCLEAR_MASS = /\d{1,3},\d{3}(?:\.\d{1,3})?\s?(?:mg|g|µg|μg|kg)\b/, UNCLEAR_PERCENT = /\d{1,3},\d{1,3}\s?%(?!\s?(?:ee|de|e\.\s?e\.))/;
 const PERCENT = rx('(?P<sign>[<>≤≥]\\s*)?(?P<v>\\d+(?:\\.\\d+)?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))', '',
   // (nor one that may be two values or one with a decimal comma, "81,55%"; nor one after its own "ee", "ee 97%", or the end of such a number)
@@ -377,8 +381,8 @@ function insideValues(insideIn: string): Values {
   // ("45 mg, ee (HPLC), 94%": an ee's percentage, not the yield)
   const inside = oneSpace(methodAside(insideIn));
   const out: Values = {};
-  const m = search(MASS, inside);
-  if (m) { out.mass = m.group('v'); out.mass_unit = unitOf(m.group('u')!); }
+  const m = massIn(inside);
+  if (m) { out.mass = m.mass; out.mass_unit = m.unit; }
   const p = search(PERCENT, inside);
   if (p) {
     out.percent = strip(p.group('sign') ?? '') + p.group('v');
@@ -1198,10 +1202,10 @@ export function parseYield(textIn: string): [Values, string, boolean] {
   const body = sub(rx('^\\s*(?:[Ii]solated\\s+)?[Yy]ield\\s*:\\s*'), '', text);
   const value: Values = {};
   let rest = body;
-  const m = search(MASS, body);
+  const m = massIn(body);
   if (m) {
-    value.mass = m.group('v'); value.mass_unit = unitOf(m.group('u')!);
-    rest = rest.replace(m[0], ' ');
+    value.mass = m.mass; value.mass_unit = m.unit;
+    rest = rest.replace(m.text, ' ');
   }
   const p = search(PERCENT, rest);
   if (p) {
@@ -2047,7 +2051,7 @@ export function parseData(textIn: string, into: ImportedCompound, before = ''): 
   // (spaces a PDF puts inside parentheses: "7.47 ( d, J = 8.5 Hz, 2H )")
   const raw = sub(rx('\\(\\s+'), '(', sub(rx('\\s+\\)'), ')', cleanSpace(plainNmrHeadings(withoutOuterSquares(textIn)))));
   // (an er or ee in brackets after a dr is a value of its own, "10:1 dr (97:3 er)", "10:1 dr (94% ee)", but not another isomer's, "10:1 dr (75:25 er) for the minor diastereomer"; as many characters)
-  const text = ratioPoints(plainRatios(valuesFirst(decimalPoints(raw)))).replace(/(\d\s?(?:dr|d\.\s?r\.)|(?:dr|d\.\s?r\.)\s?[=:]?\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3})(\s{1,8})[([](\s{0,8}(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?(?:ee|e\.\s?e\.)|:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:er|e\.\s?r\.))|(?:er|e\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?)\s{0,8})(?:,?\s?major(?:\s(?:isomer|diastereomer))?\s?)?[)\]](?!\s{0,3}[,(]?\s{0,3}(?:(?:for|of|in|as)\s)?(?:the\s|a\s|its\s)?(?:minor|other|second|starting|SM|recovered|before)\b)/g, (w: string, a: string, sp: string, value: string) => `${a},${sp}${value}`.padEnd(w.length)), kept = into.unrecognised.length;
+  const text = ratioPoints(plainRatios(valuesFirst(decimalPoints(thousandsOfMilligrams(raw, into.original || raw))))).replace(/(\d\s?(?:dr|d\.\s?r\.)|(?:dr|d\.\s?r\.)\s?[=:]?\s?[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3})(\s{1,8})[([](\s{0,8}(?:[<≤>≥]?\s?\d{1,3}(?:\.\d{1,3})?\s?(?:%\s?(?:ee|e\.\s?e\.)|:\s?\d{1,3}(?:\.\d{1,3})?\s?(?:er|e\.\s?r\.))|(?:er|e\.\s?r\.)\s?[=:]?\s?\d{1,3}(?:\.\d{1,3})?\s?:\s?\d{1,3}(?:\.\d{1,3})?)\s{0,8})(?:,?\s?major(?:\s(?:isomer|diastereomer))?\s?)?[)\]](?!\s{0,3}[,(]?\s{0,3}(?:(?:for|of|in|as)\s)?(?:the\s|a\s|its\s)?(?:minor|other|second|starting|SM|recovered|before)\b)/g, (w: string, a: string, sp: string, value: string) => `${a},${sp}${value}`.padEnd(w.length)), kept = into.unrecognised.length;
   const spans = itemSpans(text);
   const prefix = spans.length ? text.slice(0, spans[0][1]) : text;
   let labelNext = '';
@@ -2492,7 +2496,7 @@ export function parseCompound(cid: string, name: string, paras: Para[]): Importe
   // The state, mass and yield written in the procedure when the data don't give them.
   if (!('physical_state' in c.values) || !('yield' in c.values)) {
     const plain = cleanSpace(procedure.filter((line) => strip(line)).map((line) => plainOf(parseMarkup(line)[0]?.runs ?? [])).join(' '));
-    const m = search(STATE_IN_TEXT, decimalPoints(plain));
+    const m = search(STATE_IN_TEXT, decimalPoints(thousandsOfMilligrams(plain, c.original)));
     if (m) {
       const before = Object.keys(c.values).length;
       setState(c, m.group('state')!, m.group('inside') ?? '');

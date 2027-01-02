@@ -36,5 +36,34 @@ export function decimalPoints(text: string): string {
   return once === text ? text : units(once, true);
 }
 
+/** Digits in threes, parted by one kind of mark: "1,426", "1 426", "1’426", "1.426.000". */
+const IN_THREES = /^\d{1,3}(?:([,. \u00a0\u2009\u202f'’])\d{3})(?:\1\d{3})*$/;
+/**
+ * A printed number with a point and nothing else, whole: "1,439.9995" and "1.439,9995" are 1439.9995, "1 426" and "1’426" are 1426, "1,5" is 1.5.
+ * '' for one that can be read two ways, "1,250", and for what is no number: a part of a number is never given.
+ */
+export function readNumber(printed: string): string {
+  if (/^\d+(?:\.\d+)?$/.test(printed)) return printed;
+  const last = Math.max(printed.lastIndexOf(','), printed.lastIndexOf('.')), whole = printed.slice(0, last), part = printed.slice(last + 1);
+  const digits = (t: string): string => t.replace(/\D/g, '');
+  if (IN_THREES.test(printed)) {
+    const mark = printed[printed.length - 4], marks = digits(printed).length > 6 ? 2 : 1;
+    // (one comma before three digits is a decimal one only after a 0)
+    return mark === ',' && marks === 1 ? (/^0,/.test(printed) ? printed.replace(',', '.') : '') : digits(printed);
+  }
+  if (last < 0 || !/^\d+$/.test(part)) return '';
+  if (/^\d+$/.test(whole)) return printed[last] === ',' && part.length !== 3 ? `${whole}.${part}` : /^0+$/.test(whole) ? `${whole}.${part}` : '';
+  return IN_THREES.test(whole) && !whole.includes(printed[last]) ? `${digits(whole)}.${part}` : '';
+}
+
+/** Numbers with a decimal point, or with a decimal comma, before a unit or a peak's bracket: how a text writes them. */
+const WITH_POINT = /\d\.\d{1,4}\s?(?:\(|%|(?:mg|g|mmol|mL|Hz|min|equiv)(?!\w))/, WITH_COMMA = /\d,\d{1,2}\s?(?:\(|%|(?:mg|g|mmol|mL|Hz|min|equiv)(?!\w))/;
+/**
+ * "1,426 mg" as "1 426 mg", which is read as 1426, where `whole`, the text it stands in, writes its decimals with a point and none with a comma;
+ * elsewhere it can be 1.426 and stays. (Grams stay as well: "1,426 g" is hardly a thousand of them.)
+ */
+export const thousandsOfMilligrams = (text: string, whole: string): string => (!/\d,\d{3}\s?mg/.test(text) || !WITH_POINT.test(whole) || WITH_COMMA.test(whole) ? text
+  : text.replace(/(^|[^\w,.])([1-9]\d{0,2}),(\d{3})(?=\s?mg(?!\w))/g, '$1$2 $3'));
+
 /** An amount as a number with a point, "1,5" as 1.5; '' for one that may be read two ways, "1,250". */
-export const amountPoints = (v: string): string => (/^[1-9]\d*,\d{3,}$/.test(v) ? '' : v.replace(',', '.'));
+export const amountPoints = readNumber;
