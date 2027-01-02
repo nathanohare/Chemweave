@@ -27,6 +27,11 @@ describe('the reaction scale of compounds made by one general procedure', () => 
     const one = plan(...['toluene', 'benzene'].map((x) => `General Procedure A was followed on a 0.20 mmol scale from ${x}.`));
     expect(one.compounds.map((c) => c.values.scale)).toEqual([{ value: '0.20', unit: 'mmol' }, { value: '0.20', unit: 'mmol' }]);
     expect(one.warnings.filter((w) => UNCLEAR.test(w))).toEqual([]);
+    for (const [a, b, scale] of [['on a 0.20 mmol scale with Pd(OAc)2 (5 mol%).', 'on a 0.20 mmol scale with Pd(OAc)2 (10 mol%).', '0.20'], ['on a 0.20 mmol scale with phenylboronic acid (1.5 mmol).', 'on a 0.20 mmol scale with phenylboronic acid (2.0 mmol).', '0.20'],
+      ['using 4-bromotoluene (34.2 mg, 0.20 mmol) and Pd(PPh3)4 (2 mol%).', 'using 4-bromoanisole (37.4 mg, 0.20 mmol) and Pd(PPh3)4 (5 mol%).', '0.20'], ['with the bromide (1.0 mmol) to afford the product (0.83 mmol, 83%).', 'with the bromide (1.0 mmol) to afford the product (0.75 mmol, 75%).', '1.0']]) {
+      const p = plan(...[a, b].map((x) => `General Procedure A was followed ${x}`));
+      expect([p.compounds.map((c) => c.values.scale?.value), p.warnings.filter((w) => UNCLEAR.test(w))], a).toEqual([[scale, scale], []]);
+    }
   });
   it('is not an amount of the next sentence, after a reference’s raised number and a bold compound number', () => {
     const p = plan('General Procedure A was followed with the bromide (5.0 mmol).^{3} **1** was then dried over 500 µmol of a drying agent.', 'General Procedure A was followed with the bromide (5.0 mmol).');
@@ -39,7 +44,7 @@ describe('the reaction scale of compounds made by one general procedure', () => 
 describe('an ee or er', () => {
   it('is never the ratio of the eluent in the same sentence', () => {
     const how = 'Chiralpak AD-H, n-hexane/i-PrOH = 90:10, 1.0 mL/min, 254 nm';
-    for (const s of [`The enantiomeric excess was determined by HPLC analysis (${how}): tR = 9.1 min (major), 12.0 min (minor).`, `The enantiomeric ratio was determined by HPLC (${how}).`, 'The enantiomeric ratio was determined by HPLC on Chiralpak AD-H, hexane/i-PrOH = 90:10.']) expect(I.parseEe(s).value, s).toBeUndefined();
-    for (const [s, v] of [[`The enantiomeric excess was determined by HPLC (${how}) to be 95%.`, '95% ee'], [`The enantiomeric ratio was determined to be 97:3 by HPLC (${how}).`, '97:3 er'], ['Enantiomeric excess: 95%.', '95% ee']]) expect(I.parseEe(s).value, s).toBe(v);
+    for (const s of [`The enantiomeric excess was determined by HPLC analysis (${how}): tR = 9.1 min (major), 12.0 min (minor).`, `The enantiomeric ratio was determined by HPLC (${how}).`, 'The enantiomeric ratio was determined by HPLC on Chiralpak AD-H, hexane/i-PrOH = 90:10.', 'The enantiomeric excess was determined by HPLC, n-hexane/i-PrOH (v/v) = 90:10.', 'The enantiomeric excess was determined by HPLC with a mobile phase of 90:10 hexane/i-PrOH.']) expect(I.parseEe(s).value, s).toBeUndefined();
+    for (const [s, v] of [[`The enantiomeric excess was determined by HPLC (${how}) to be 95%.`, '95% ee'], [`The enantiomeric ratio was determined to be 97:3 by HPLC (${how}).`, '97:3 er'], ['Enantiomeric excess: 95%.', '95% ee'], ['The enantiomeric ratio R:S was 97:3.', '97:3 er'], ['The enantiomeric ratio of 3a/ent-3a was 97:3.', '97:3 er'], ['The enantiomeric excess was determined by HPLC using n-hexane/i-PrOH = 90:10 to be 95%.', '95% ee'], ['The enantiomeric excess was determined by HPLC at 1 mL/min to be 95%.', '95% ee'], ['The enantiomeric excess determined by HPLC using hexane/EtOH was 95%.', '95% ee']]) expect(I.parseEe(s).value, s).toBe(v);
   });
 });

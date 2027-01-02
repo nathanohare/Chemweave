@@ -1564,11 +1564,19 @@ function eeOfAnother(text: string, at: number): boolean {
   const before = LABELLED_EE.exec(text.slice(Math.max(0, at - 300), at));
   return !!before && ofMaterial(before[2] + (/^[^()]{0,120}\)/.exec(text.slice(at, at + 122))?.[0] ?? ''), before[1]);
 }
+const ELUENT_NAMED = /hexane|heptane|pentane|PrOH|propanol|IPA|EtOH|ethanol|MeOH|MeCN|CH3CN|acetonitrile|water|H2O|CO2|CO₂|MTBE|EtOAc|mobile\sphase|eluent|v\s?\/\s?v/i;
 /** The ee or er a sentence states, "the enantiomeric excess was determined by HPLC (n-hexane/i-PrOH = 90:10) to be 95%": not what its brackets say of the eluent, nor a ratio of solvents. */
 function statedRatio(text: string): ReturnType<typeof search> {
-  const blank = (b: string): string => ' '.repeat(b.length), own = text.replace(/\([^()]*\)/g, blank).replace(/\([^()]*\)/g, blank);
-  const m = search(rx('enantiomeric\\s+(?:excess|ratio)\\b(?P<by>[^.;]*?)(?:to\\s+be|=|:|of|was)\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', 'i'), own);
-  return m && /[A-Za-z\d]\s?[/:]\s?[\w-]+\s?$/.test(m.group('by') ?? '') ? null : m;
+  const hidden = (b: string): string => '_'.repeat(b.length);
+  let own = text.replace(/\([^()]*\)/g, hidden).replace(/\([^()]*\)/g, hidden);
+  for (let n = 0; n < 4; n++) { // bounded: four values at most
+    const m = search(rx('enantiomeric\\s+(?:excess|ratio)\\b(?P<by>[^.;]*?)(?P<is>to\\s+be|=|:|of|was)\\s*(?P<v>[<≤>≥]?\\s*\\d+(?:\\.\\d+)?\\s*(?:%|:\\s*\\d+(?:\\.\\d+)?))', 'i'), own);
+    if (!m) return null;
+    const v = m.group('v')!, by = m.group('by') ?? '', isStated = /^to/i.test(m.group('is')!);
+    if (v.endsWith('%') ? !/yield\s*$/i.test(by) : isStated || !(ELUENT_NAMED.test(by) || ELUENT_NAMED.test(own.slice(m.end, m.end + 12)))) return m;
+    own = own.slice(0, m.end - v.length) + hidden(v) + own.slice(m.end);
+  }
+  return null;
 }
 /** ee or er with how it was measured. */
 export function parseEe(textIn: string): Values {
@@ -2807,6 +2815,8 @@ const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'
 const CITED_LATER = (name: string, ids: string): string => `${ids} ${ids.includes(',') ? 'cite' : 'cites'} ${name} after other sentences: the text is kept as printed and not linked to it.`;
 /** A reference's raised number between a full stop and the next sentence. */
 const AFTER_REFERENCE = /\.\s?\^\{[^{}]{1,40}\}\s+(?=[A-Z]|\*\*)/;
+/** The amounts in mol, mmol or µmol a sentence names before its product, as numbers: not "5 mol%" or "0.1 mol/L". */
+const startingAmounts = (text: string): string => [...text.split(/\b(?:(?:to|which|and)\s(?:give|gave|afford|provide|yield|furnish|deliver|obtain)|(?:giv|afford|provid|yield|furnish|deliver)ing|gave|afforded|provided|yielded|furnished)/)[0].matchAll(/(\d+(?:[.,]\d+)?)\s?([mµμ]?)mol(?![A-Za-z%/]|\s?%|\s?\/|\sL)/g)].map((m) => `${Number(amountPoints(m[1]) || m[1].replace(',', '.'))} ${m[2].replace('μ', 'µ')}`).join();
 const SCALE_UNCLEAR = (name: string): string => `The compounds made by ${name} have different amounts in mmol, and which one is the reaction scale is not clear: their Reaction scale boxes stay empty. Type them in.`;
 const TOO_DIFFERENT = (name: string): string => `The compounds made by ${name} cite it in sentences too different to share one compound sentence: they keep their own text and are not linked to it.`;
 
@@ -2879,14 +2889,15 @@ export function linkGeneralProcedures(plan: ImportPlan): void {
     if (names.filter((x) => x.startsWith('value')).length > 3) { plan.warnings.push(TOO_DIFFERENT(gp.name)); continue; }
     // The same amount in every compound's sentence is the reaction scale: {scale}, with each compound's Reaction scale field filled.
     let commonScale: [string, string] | null = null;
-    // (where another amount differs between the compounds, that one may be the scale: none is taken, and it is said)
-    const isOther = values.some((v) => v.some((x) => /\d\s*[mµμ]?mol\b/.test(x))) || /\}\s*[mµμ]?mol\b/.test(out);
-    if (!names.includes('scale') && isOther) plan.warnings.push(SCALE_UNCLEAR(gp.name));
-    else if (!names.includes('scale')) {
+    if (!names.includes('scale')) {
       const amounts = [...finditer(rx('(\\d+(?:[.,]\\d+)?)\\s*(mmol|µmol|μmol)\\b', '', notFollowing(/[\p{L}\p{N}_.{]/u)), out)];
-      if (amounts.length === 1 && amountPoints(amounts[0].group(1)!)) {
-        commonScale = [amountPoints(amounts[0].group(1)!), amounts[0].group(2)!];
-        out = sub(rx('\\d+(?:[.,]\\d+)?\\s*(?:mmol|µmol|μmol)\\b', '', notFollowing(/[\p{L}\p{N}_.{]/u)), () => '{scale}', out, 1);
+      // ("on a 0.20 mmol scale" says which one it is)
+      const said = amounts.filter((m) => /^\sscale\b/.test(out.slice(m.end, m.end + 8))), one = said.length === 1 ? said[0] : amounts.length === 1 ? amounts[0] : null;
+      // (where another amount differs between the compounds, that one may be the scale: none is taken, and it is said)
+      if (!said.length && new Set(texts.map(startingAmounts)).size > 1) plan.warnings.push(SCALE_UNCLEAR(gp.name));
+      else if (one && amountPoints(one.group(1)!)) {
+        commonScale = [amountPoints(one.group(1)!), one.group(2)!];
+        out = `${out.slice(0, one.index)}{scale}${out.slice(one.end)}`;
       }
     }
     gp.sentence = gpPlaceholder(out, gp);
