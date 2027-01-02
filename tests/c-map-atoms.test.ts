@@ -440,6 +440,25 @@ describe('Map Atoms on metatheses of more than one pair of C=C bonds, or with on
     expect(mapped(['C=CCCCC=C', 'C=Cc1ccccc1', 'C=Cc1ccccc1'], ['c1ccccc1C=CCCCC=Cc1ccccc1', 'C=C', 'C=C'], true)).toEqual({ made: 'C1=C1 C1=C1 C2=C2 C2=C2', broken: 'C1=C2 C1=C2 C1=C2 C1=C2', unmatched: 0 });
   }));
 
+  it('maps one whose larger product is left out, and of an E and a Z alkene the one whose C=C bond stays as drawn', arial(() => {
+    // (the ethenolysis of methyl oleate, drawn with its 1-decene only)
+    expect(mapped(['CCCCCCCC/C=C\\CCCCCCCC(=O)OC', 'C=C'], ['C=CCCCCCCCC'], true)).toMatchObject({ made: 'C1=C2', unmatched: 0 });
+    for (const [one, other] of [['/', '\\'], ['\\', '/']]) {
+      const from = [`C/C=C${one}CCC=C`, `C/C=C${other}CCC=C`, 'C=CC(=O)OC'];
+      expect(mapped(from, [`C/C=C${other}CCC=CC(=O)OC`, 'C=C', from[0]], true)).toMatchObject({ made: 'C1=C1 C2=C2', broken: 'C1=C2 C1=C2', unmatched: 0 });
+      // (the first molecule drawn is the last one drawn)
+      const numbers = [...last.doc.atoms.keys()].map((id) => last.numbers.get(id));
+      expect(numbers.slice(-7).sort(), one).toEqual(numbers.slice(0, 7).sort());
+    }
+  }));
+
+  it('looks at the exchanges of a long peptide for a short time only', { timeout: 30_000 }, arial(() => {
+    // (every C=O of a peptide may go to every N of it: each way was looked at, for 23 s)
+    const peptide = (end: string) => `N${'CC(=O)N'.repeat(49)}CC(=O)${end}`, before = performance.now();
+    expect(mapped([peptide('OC'), 'OCC=C'], [peptide('OCC=C'), 'CO'], true)).toEqual({ made: 'C3–O2', broken: 'C3–O2', unmatched: 0 });
+    expect(performance.now() - before).toBeLessThan(10_000); // budget: 0.5 s alone, 10 s on a busy machine
+  }));
+
   it('opens an epoxide with an alcohol as before where each has a C=C', arial(() => {
     // Clayden, Greeves and Warren: the chapter on nucleophilic substitution at saturated carbon: the alcohol keeps its own C–O bond, and a base opens the epoxide at its less substituted carbon
     expect(mapped(['C=CCC1CO1', 'OCC=C'], ['C=CCC(O)COCC=C'], true)).toEqual({ made: 'C2–O2', broken: 'C2–O2', unmatched: 0 });

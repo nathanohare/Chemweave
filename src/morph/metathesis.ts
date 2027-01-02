@@ -6,11 +6,14 @@
 
 import type { Doc } from '../model';
 import { chemMap } from './bond-pairs';
+import { turnedBonds } from './condense';
 import { massOf, matchBonds, type NodeMap } from './match';
 import { MScene, orderOf } from './scene';
 
-/** How many metatheses one step may have, and how much is looked at: structures times their atoms. */
-const MOST_AT_ONCE = 4, MOST_WORK = 12_000;
+/** How many metatheses one step may have, and how much is looked at: atoms, each as often as its name is worked out. */
+const MOST_AT_ONCE = 4, MOST_WORK = 400_000;
+/** What is left of the work one step may take. */
+interface Work { left: number }
 
 /** A structure as its atoms, each with the order of its bond to each neighbor. */
 type Net = Map<string, Map<string, number>>;
@@ -27,13 +30,15 @@ function changed(net: Net, bonds: [string, string, number][]): Net {
   return next;
 }
 
+/** One molecule of a structure: its name and its atoms. */
+interface Part { name: string; atoms: string[] }
 /**
- * The molecules of a structure, each as a name that two have in common only if they are the same: their atoms told apart by their neighbors' until
+ * The molecules of a structure, each with a name that two have in common only if they are the same: their atoms told apart by their neighbors' until
  * nothing more is told apart. Where the double bonds are follows from the hydrogens, so either way of drawing a benzene ring has one name.
  */
-function molecules(net: Net, atom: (k: string) => string, names: Map<string, number>): string[] {
+function partsOf(net: Net, atom: (k: string) => string, names: Map<string, number>, work: Work): Part[] {
   const id = (s: string): number => { let n = names.get(s); if (n === undefined) names.set(s, n = names.size); return n; };
-  const out: string[] = [], seen = new Set<string>();
+  const out: Part[] = [], seen = new Set<string>();
   for (const k of net.keys()) {
     if (seen.has(k)) continue;
     const part = [k];
@@ -43,12 +48,14 @@ function molecules(net: Net, atom: (k: string) => string, names: Map<string, num
     for (let round = 0; round < part.length && new Set(now.values()).size > kinds; round++) {
       kinds = new Set(now.values()).size;
       const was = now;
+      work.left -= part.length;
       now = new Map(part.map((u) => [u, id(`${was.get(u)}(${[...net.get(u)!.keys()].map((v) => was.get(v)!).sort((a, b) => a - b).join()})`)]));
     }
-    out.push([...now.values()].sort((a, b) => a - b).join());
+    out.push({ name: [...now.values()].sort((a, b) => a - b).join(), atoms: part });
   }
-  return out.sort();
+  return out;
 }
+const namesOf = (parts: readonly Part[]): string[] => parts.map((x) => x.name).sort();
 /** Whether every one of some names is among others, as often. */
 function isAmong(few: string[], many: string[]): boolean {
   const left = new Map<string, number>();
@@ -94,13 +101,20 @@ function transfers(net: Net, z: (k: string) => number | undefined): [string, str
   return out;
 }
 
-/** The pairing by which a structure after the exchange is the products, atom for atom and bond for bond. */
-function laidOn(doc: Doc, A: MScene, net: Net, B: MScene, own: NodeMap, forced: NodeMap): NodeMap | null {
+/**
+ * The pairing by which a structure after the exchange is the products, atom for atom and bond for bond. Only as many of its molecules (`got`) as the products
+ * (`goal`) are paired, those with the most atoms of the pairing found (`own`) first: a larger one that isn't drawn would take the product's atoms.
+ */
+function laidOn(doc: Doc, A: MScene, net: Net, got: readonly Part[], B: MScene, goal: readonly string[], own: NodeMap, forced: NodeMap): NodeMap | null {
+  const need = new Map<string, number>(), kept = new Set<string>();
+  for (const x of goal) need.set(x, (need.get(x) ?? 0) + 1);
+  const paired = (x: Part): number => x.atoms.filter((k) => own.has(k)).length;
+  for (const x of [...got].sort((a, b) => paired(b) - paired(a))) { const n = need.get(x.name) ?? 0; if (n) { need.set(x.name, n - 1); for (const k of x.atoms) kept.add(k); } }
   const like = [...A.bonds.values()][0], next = new MScene(A.style);
-  next.nodes = A.nodes;
-  next.bonds = new Map([...A.bonds].filter(([, b]) => net.get(b.b)!.has(b.e)).map(([k, b]) => [k, orderOf(A, b.b, b.e) === net.get(b.b)!.get(b.e) ? b : { ...b, order: net.get(b.b)!.get(b.e)! }]));
-  for (const [b, at] of net) for (const [e, order] of at) if (b < e && !A.bondBetween(b, e)) next.bonds.set(`${b}>${e}`, { ...like, key: `${b}>${e}`, b, e, order, kekule: undefined, delocal: undefined });
-  const m = chemMap(doc, next, B, own, forced), to = netOf(B);
+  next.nodes = new Map([...A.nodes].filter(([k]) => kept.has(k)));
+  next.bonds = new Map([...A.bonds].filter(([, b]) => kept.has(b.b) && net.get(b.b)!.has(b.e)).map(([k, b]) => [k, orderOf(A, b.b, b.e) === net.get(b.b)!.get(b.e) ? b : { ...b, order: net.get(b.b)!.get(b.e)! }]));
+  for (const [b, at] of net) for (const [e, order] of at) if (b < e && kept.has(b) && !A.bondBetween(b, e)) next.bonds.set(`${b}>${e}`, { ...like, key: `${b}>${e}`, b, e, order, kekule: undefined, delocal: undefined });
+  const m = chemMap(doc, next, B, new Map([...own].filter(([k]) => kept.has(k))), forced), to = netOf(B);
   return m.size === B.nodes.size && matchBonds(next, B, m).size === B.bonds.size && [...m].every(([a, b]) => sum(net, a) === sum(to, b)) ? m : null;
 }
 
@@ -109,43 +123,52 @@ function laidOn(doc: Doc, A: MScene, net: Net, B: MScene, own: NodeMap, forced: 
  * A product may be left out, the ethylene most often. A Cope rearrangement or an acyl transfer that gives them comes first. Pairs in `forced` are kept.
  */
 export function byMetathesis(doc: Doc, A: MScene, B: MScene, own: NodeMap, forced: NodeMap): NodeMap | null {
-  const from = netOf(A), to = netOf(B), isCarbon = (k: string) => doc.atoms.get(Number(k))?.z === 6, names = new Map<string, number>();
+  const from = netOf(A), to = netOf(B), isCarbon = (k: string) => doc.atoms.get(Number(k))?.z === 6, names = new Map<string, number>(), work: Work = { left: MOST_WORK };
   const whole = (u: string, v: string): boolean => { const key = A.bondBetween(u, v); return !key || !A.bonds.get(key)!.delocal; };
   // (an atom paired by hand is itself only)
   const tag = new Map([...forced].flatMap(([a, b], i) => [[`A${a}`, `#${i}`], [`B${b}`, `#${i}`]]));
   const named = (sc: MScene, side: string) => (k: string): string => `${sc.nodes.get(k)!.el} ${massOf(sc.nodes.get(k)!)}${tag.get(side + k) ?? ''}`;
   const a = named(A, 'A'), b = named(B, 'B');
-  const isOne = (net: Net): boolean => net.size > 0 && molecules(net, () => '', new Map()).length === 1;
+  const isOne = (net: Net): boolean => net.size > 0 && partsOf(net, () => '', new Map(), work).length === 1;
   const isomers = from.size === to.size && isOne(from) && isOne(to);
   // (each carbon keeps its hydrogens, so most other steps need no look)
   const kinds = (net: Net, atom: (k: string) => string) => [...net.keys()].map((k) => `${atom(k)} ${sum(net, k)}`);
   if (!isomers && !isAmong(kinds(to, b), kinds(from, a))) return null;
-  const goal = molecules(to, b, names), start = molecules(from, a, names);
+  const goal = namesOf(partsOf(to, b, names, work)), start = namesOf(partsOf(from, a, names, work));
   if (isAmong(goal, start)) return null;
   // (an acyl group that goes from one allylic alcohol to another gives the same products as their metathesis)
   for (const move of transfers(from, (k) => doc.atoms.get(Number(k))?.z)) {
-    const net = changed(from, move);
-    if (!isAmong(goal, molecules(net, a, names))) continue;
+    if (work.left <= 0) return null;
+    const net = changed(from, move), got = partsOf(net, a, names, work);
+    if (!isAmong(goal, namesOf(got))) continue;
     // (the pairing found stays where each carbon in it keeps its hydrogens: it knows cis from trans)
-    return [...own].every(([x, y]) => !isCarbon(x) || sum(from, x) === sum(to, y)) ? null : laidOn(doc, A, net, B, own, forced);
+    return [...own].every(([x, y]) => !isCarbon(x) || sum(from, x) === sum(to, y)) ? null : laidOn(doc, A, net, got, B, goal, own, forced);
   }
   if (isomers) for (const move of copes(from, isCarbon)) {
-    const net = changed(from, move);
-    if (isAmong(goal, molecules(net, a, names))) return laidOn(doc, A, net, B, own, forced);
+    if (work.left <= 0) return null;
+    const net = changed(from, move), got = partsOf(net, a, names, work);
+    if (isAmong(goal, namesOf(got))) return laidOn(doc, A, net, got, B, goal, own, forced);
   }
   const seen = new Set([start.join(';')]);
-  let level = [from], left = MOST_WORK / from.size;
+  let level = [from];
   for (let round = 0; round < MOST_AT_ONCE && level.length; round++) {
     const next: Net[] = [];
+    let best: NodeMap | null = null, fewest = Infinity;
     for (const at of level) for (const move of metatheses(at, isCarbon, whole)) {
-      if (left-- <= 0) return null;
-      const net = changed(at, move), got = molecules(net, a, names), key = got.join(';');
-      // (two ring systems can have one name: each that has the products' is laid on them)
-      if (isAmong(goal, got)) { const m = laidOn(doc, A, net, B, own, forced); if (m) return m; }
+      if (work.left <= 0) return best;
+      const net = changed(at, move), got = partsOf(net, a, names, work), key = namesOf(got).join(';');
+      // (two ring systems can have one name: each that has the products' is laid on them; and of an E and a Z alkene, the one whose C=C bonds stay as drawn reacts)
+      if (isAmong(goal, namesOf(got))) {
+        work.left -= 20 * from.size;
+        const m = laidOn(doc, A, net, got, B, goal, own, forced), turned = m ? turnedBonds(A, B, m) : Infinity;
+        if (!turned) return m;
+        if (turned < fewest) { fewest = turned; best = m; }
+      }
       if (seen.has(key)) continue;
       seen.add(key);
       next.push(net);
     }
+    if (best) return best;
     level = next;
   }
   return null;
