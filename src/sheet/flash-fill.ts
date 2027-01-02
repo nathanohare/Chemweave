@@ -36,6 +36,7 @@ function bare(w: string): [number, number] {
   // the bracket that goes with the one at `at`, looking on (1) or back (-1); -1 where there is none
   const partner = (at: number, own: string, other: string, step: 1 | -1): number => {
     let depth = 0;
+    // bounded: one character of the word a turn
     for (let i = at + step; i >= from && i < to; i += step) {
       if (w[i] === other) { if (!depth) return i; depth--; } else if (w[i] === own) depth++;
     }
