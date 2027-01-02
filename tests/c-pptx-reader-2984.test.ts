@@ -170,3 +170,56 @@ describe('an item too large for any length PowerPoint reads', () => {
     expect(xml).toContain('FF0000');
   });
 });
+
+// A structure's picture changed in PowerPoint: the structure is gone, and nothing of it may be
+// left behind to come back (the drawing rides inside the SVG, ECMA-376 Part 1 20.1.8.13 blip with
+// the SVG extension, 15.2.9 alt text). Ethanol is drawn here, atom by atom.
+const CHANGED_NOTE = 'Structures whose picture was changed in PowerPoint came in as that picture.';
+describe('a structure whose picture was changed in PowerPoint', () => {
+  const ethanol = (d: Doc) => {
+    const c1 = d.addAtom(40, 40, 6).id, c2 = d.addAtom(60, 40, 6).id, o = d.addAtom(80, 40, 8).id;
+    d.addBond(c1, c2);
+    d.addBond(c2, o);
+  };
+  /** The same file with the picture beside the SVG replaced, as Change Picture in PowerPoint leaves it. */
+  const changed = (bytes: Uint8Array): Uint8Array => {
+    const files = unzipSync(bytes);
+    const png = Object.keys(files).find((k) => /^ppt\/media\/.*\.png$/.test(k))!;
+    files[png] = new Uint8Array([...PNG, 9, 9, 9]);
+    return zipSync(files);
+  };
+  const pictures = (doc: Doc) => [...doc.shapes.values()].filter((s) => s.kind === 'picture');
+
+  it('comes in as that picture, with no structure', async () => {
+    const file = changed(await saved(ethanol));
+    const got = readPptx(file);
+    const back = new Doc();
+    back.restoreContents(got.slides[0].contents);
+    expect(back.atoms.size).toBe(0);
+    expect(pictures(back)).toHaveLength(1);
+    expect([...got.warnings]).toContain(CHANGED_NOTE);
+  });
+
+  it('says so for a cropped equation too, which came in as a plain picture with nothing said', async () => {
+    const d = new Doc();
+    d.bulk(() => { d.addShape({ kind: 'picture', x1: 40, y1: 40, x2: 100, y2: 70, src: SVG, px: { w: 60, h: 30 }, crop: { l: 0.1, t: 0, r: 0, b: 0 }, math: { tex: 'E=mc^2', size: 18 } } as never as Shape); });
+    const file = changed(await writePptx({ size: Deck.blank(new Doc()).size, master: Deck.blank(new Doc()).master, slides: [{ id: 1, layout: 'blank', doc: d, notes: '' }] } as DeckData, opts()));
+    const got = readPptx(file);
+    const back = new Doc();
+    back.restoreContents(got.slides[0].contents);
+    expect([...back.shapes.values()].map((x) => !!x.math)).toEqual([false]);
+    expect([...got.warnings]).toContain(CHANGED_NOTE);
+  });
+
+  it('keeps no alt text of the structure it no longer shows', async () => {
+    const back = opened(changed(await saved(ethanol)));
+    expect(pictures(back)[0].alt).toBeUndefined();
+  });
+
+  it('does not bring the old structure back when the file is saved here and opened again', async () => {
+    const back = opened(changed(await saved(ethanol)));
+    const again = opened(await saved((d) => { for (const s of pictures(back)) d.addShape(s); }));
+    expect(again.atoms.size).toBe(0);
+    expect(pictures(again)).toHaveLength(1);
+  });
+});
