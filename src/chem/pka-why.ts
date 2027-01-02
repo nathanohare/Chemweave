@@ -708,7 +708,7 @@ function explain(ref: PkaSubject, target: PkaSubject, kind: Kind, within: boolea
     const lost = sign < 0 ? ` ${cap(target.name)} doesn't.` : '';
     if (isCharged(q.key)) {
       const plus = q.key !== 'O-';
-      const drawn = q.key === 'NH3' && !same.some((x) => s.g.chg[x.atoms[0]] > 0) ? ' (the amine is protonated at this pH)' : q.key === 'O-' && !same.some((x) => x.atoms.some((y) => s.g.chg[y] < 0)) ? ' (the acid has lost its H⁺ at this pH)' : '';
+      const drawn = q.key === 'NH3' && !same.some((x) => s.g.chg[x.atoms[0]] > 0) ? ' (the amine is protonated at this pH)' : q.key === 'O-' && !same.some((x) => x.atoms.some((y) => s.g.chg[y] < 0)) ? ` (the acid${n > 1 ? 's have lost their' : ' has lost its'} H⁺ at this pH)` : '';
       add('charge', sign * sigma * damp, acid
         ? `${it}${sign > 0 ? drawn : ''} ${plus ? `withdraw${s1} electron density inductively and electrostatically stabilize${s1} the negative charge of the conjugate base.` : `already carr${n === 1 ? 'ies' : 'y'} a negative charge. Electrostatic repulsion makes a second negative charge nearby less stable.`}${lost}`
         : `${it}${sign > 0 ? drawn : ''} ${plus ? `already carr${n === 1 ? 'ies' : 'y'} a positive charge. Electrostatic repulsion makes a second positive charge nearby less stable.` : `electrostatically stabilize${s1} the positive charge of the conjugate acid.`}${lost}`, atoms);

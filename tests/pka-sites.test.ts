@@ -214,12 +214,17 @@ describe('values from a source of their own', () => {
     two.sites[0].from = from({ basis: 'symmetry', later: [4.5] });
     const html = htmlFor('OC(=O)C(=O)O', two);
     expect(html).toContain('<span class="pka-v">1.5, then 4.5 <small>measured</small></span>');
-    expect(tipsIn(html).join('\n')).toMatch(/A paper\nThe compound’s sites are equivalent\.\nThe first H⁺ has this value\. With it gone, the next has 4\.5\./);
+    expect(tipsIn(html).join('\n')).toMatch(/A paper\nThe compound’s sites are equivalent\.\nThis is for losing the first H⁺\. Once it is gone, the next has 4\.5\./);
+    // (a diamine takes its first H⁺ at the higher pKa)
+    const di = answer([['base', [0, 3], 'x', 10]]);
+    di.sites[0].from = from({ basis: 'symmetry', later: [7.5] });
+    expect(tipsIn(htmlFor('NCCN', di)).join('\n')).toMatch(/This is for the first H⁺ it takes\. Once it has that one, the next has 7\.5\./);
     // (the note of an overlap is read on both of its sites, and only there)
     const cys = answer([['acid', [6], 'x', 1.7], ['acid', [3], 'x', 8.3], ['base', [0], 'x', 10.8]]), note = 'These lose their protons together';
     cys.sites[0].from = from({ basis: 'paper' });
     cys.sites[1].from = from({ basis: 'paper', coupled: [0], note });
     cys.sites[2].from = from({ basis: 'paper', coupled: [3], note });
+    expect(tipsIn(htmlFor('NC(CS)C(=O)O', cys)).filter((t) => /A source assigns it/.test(t) && t.includes(note))).toEqual([]);
     expect(htmlFor('NC(CS)C(=O)O', cys).split(`<p class="muted">${note}</p>`).length - 1).toBe(2);
   });
   it('gives a measured value’s own note behind the i', () => {

@@ -274,7 +274,7 @@ const sourceNote = (note = ''): string => note.split('; ').filter((x) => x && !/
 /** How a measured value's site was settled, where the source gives it for the compound. */
 const SITE_BASIS: Record<NonNullable<Extract<PkaFrom, { how: 'measured' }>['basis']>, string> = {
   paper: 'A source assigns it to this site.',
-  gap: 'The compound’s acidic and basic groups are of clearly different kinds, which tells which site it belongs to.',
+  gap: 'The compound’s groups are of clearly different kinds, which tells which one the value belongs to.',
   symmetry: 'The compound’s sites are equivalent.',
   single: 'The compound has only this site.',
 };
@@ -283,7 +283,7 @@ const SITE_BASIS: Record<NonNullable<Extract<PkaFrom, { how: 'measured' }>['basi
 export function pkaTip(s: ExplainedSite): string {
   const range = s.range && s.range[1] - s.range[0] >= 0.1 ? `${fmtPka(s.range[0], s.value)} to ${fmtPka(s.range[1], s.value)}` : '';
   const f = s.from;
-  const first = f.how === 'measured' ? `Measured in ${s.solvent}: ${f.approx ? 'about ' : ''}${fmtMeasured(s.value, f.approx).replace('~', '')} (${f.name}).\n${f.paper}${f.basis ? `\n${SITE_BASIS[f.basis]}` : ''}${f.later?.length ? `\nThe first H⁺ has this value. With it gone, the next has ${f.later.map((v) => fmtMeasured(v, f.approx)).join(', then ')}.` : ''}${sourceNote(f.note)}${range ? `\nOther measurements: ${range}` : ''}`
+  const first = f.how === 'measured' ? `Measured in ${s.solvent}: ${f.approx ? 'about ' : ''}${fmtMeasured(s.value, f.approx).replace('~', '')} (${f.name}).\n${f.paper}${f.basis && !f.coupled?.length ? `\n${SITE_BASIS[f.basis]}` : ''}${f.later?.length ? `\n${s.kind === 'acid' ? 'This is for losing the first H⁺. Once it is gone, the next has' : 'This is for the first H⁺ it takes. Once it has that one, the next has'} ${f.later.map((v) => fmtMeasured(v, f.approx)).join(', then ')}.` : ''}${sourceNote(f.note)}${range ? `\nOther measurements: ${range}` : ''}`
     : `${PKA_TIPS[f.how]}${range ? `\nLikely range: ${range}${f.how === 'predicted' ? ' (about 4 in 5 values fall inside)' : ''}.` : ''}`;
   const dmso = s.dmso ? `\nMeasured in DMSO, not comparable with water: ${s.dmso.approx ? 'about ' : ''}${fmtMeasured(s.dmso.value, s.dmso.approx).replace('~', '')}.\n${s.dmso.paper}` : '';
   const k = f.how !== 'measured' && s.known && s.known.pka !== null ? `\nFor comparison, ${s.known.name} is ${s.known.approx ? `about ${Math.round(s.known.pka)}, extrapolated` : `${fmtMeasured(s.known.pka)}, measured`} in ${s.solvent}.\n${s.known.paper}` : '';
