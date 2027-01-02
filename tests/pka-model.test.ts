@@ -106,6 +106,12 @@ describe('pKa values of a drawn molecule', () => {
     expect(answer('CCCO').leftOut.find((x) => x.kind === 'acid')?.why).toBe(WHY_WEAK);
   });
 
+  it('never puts a peptide row\'s value on an amide N–H', () => {
+    // D-leucyl-L-tyrosine 3.12, 8.38, 10.35 (Williams): the carboxyl, the amine and the phenol, none the amide's
+    const a = answer('CC(C)C[C@@H](N)C(=O)N[C@@H](Cc1ccc(O)cc1)C(=O)O');
+    expect(a.sites.some((x) => x.atom === 7 && x.kind === 'acid' && x.solvent === 'water')).toBe(false);
+  });
+
   it('says so for a radical, and still gives its values', () => {
     const a = answer('[CH2]C(=O)O');
     expect(a.note).toBe(WHY_RADICAL);
